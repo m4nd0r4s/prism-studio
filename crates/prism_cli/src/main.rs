@@ -1,1 +1,243 @@
-fn main() {}
+//! The `prism` command line (proposal §4.1: `new`, `check`, later `build`, `test`, `merge`, `diff`),
+//! a thin shell over `prism_studio_core`.
+//!
+//! Exit codes: `0` ok, `1` `prism check` found problems, `2` the command could not run (bad
+//! arguments, the target exists, an I/O error). With `--json` the result is one JSON object on
+//! stdout, for CI and for the Studio.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use prism_studio_core::Project;
+use prism_studio_core::check::{CheckReport, check_path};
+use prism_studio_core::kind::KindRegistry;
+use prism_studio_core::repair::{self, FixReport};
+use prism_studio_core::scaffold::{NewProject, create_project, name_from_dir};
+use serde::Serialize;
+
+#[derive(Parser)]
+#[command(name = "prism", version, about = "Prism Studio's command line")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create a minimal project: Prism.toml, a Cargo package, assets/ and a catalog.
+    New {
+        /// The directory to create (it may exist if it holds none of the files).
+        dir: PathBuf,
+        /// The package and project name (default: the directory name, made valid).
+        #[arg(long)]
+        name: Option<String>,
+        /// Depend on a local checkout of the `bevy_prism` crate instead of the published version.
+        #[arg(long, value_name = "DIR")]
+        prism_path: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate the manifest, the catalog and the references between assets.
+    Check {
+        /// A directory or file inside the project (default: the current directory).
+        path: Option<PathBuf>,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// First repair what is unambiguous: assets moved outside the Studio (their references
+        /// are rewritten), missing catalog entries, entries of deleted assets.
+        #[arg(long)]
+        fix: bool,
+        /// Warnings fail the check too.
+        #[arg(long)]
+        strict: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    match Cli::parse().command {
+        Command::New {
+            dir,
+            name,
+            prism_path,
+            json,
+        } => run_new(&dir, name, prism_path, json),
+        Command::Check {
+            path,
+            json,
+            fix,
+            strict,
+        } => run_check(path.as_deref().unwrap_or(Path::new(".")), json, fix, strict),
+    }
+}
+
+fn fail(json: bool, message: &str) -> ExitCode {
+    if json {
+        println!("{}", serde_json::json!({ "ok": false, "error": message }));
+    } else {
+        eprintln!("error: {message}");
+    }
+    ExitCode::from(2)
+}
+
+fn run_new(dir: &Path, name: Option<String>, prism_path: Option<PathBuf>, json: bool) -> ExitCode {
+    let name = name.unwrap_or_else(|| {
+        let abs = std::fs::canonicalize(dir)
+            .or_else(|_| std::env::current_dir().map(|cwd| cwd.join(dir)))
+            .unwrap_or_else(|_| dir.to_path_buf());
+        name_from_dir(&abs)
+    });
+    let mut new = NewProject::new(&name);
+    if let Some(path) = prism_path {
+        match std::fs::canonicalize(&path) {
+            Ok(abs) if abs.is_dir() => new.prism_path = Some(abs),
+            _ => {
+                return fail(
+                    json,
+                    &format!("--prism-path {}: not a directory", path.display()),
+                );
+            }
+        }
+    }
+    match create_project(dir, &new) {
+        Ok(created) => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "ok": true,
+                        "name": name,
+                        "project": created.project.root(),
+                        "files": created.files,
+                    })
+                );
+            } else {
+                println!(
+                    "Created project `{name}` in {}",
+                    created.project.root().display()
+                );
+                for file in &created.files {
+                    println!("  {file}");
+                }
+                println!("\nNext: cd {} && cargo run", dir.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(json, &e.to_string()),
+    }
+}
+
+#[derive(Serialize)]
+struct CheckOutput<'a> {
+    ok: bool,
+    strict: bool,
+    errors: usize,
+    warnings: usize,
+    #[serde(flatten)]
+    report: &'a CheckReport,
+    /// What `--fix` did; `null` without it.
+    fixed: Option<&'a FixReport>,
+}
+
+fn run_check(path: &Path, json: bool, fix: bool, strict: bool) -> ExitCode {
+    let registry = KindRegistry::builtin();
+    let mut fixed = None;
+    if fix {
+        match Project::open(path) {
+            Ok(project) => match repair::fix_all(&project, &registry) {
+                Ok(report) => fixed = Some(report),
+                Err(e) => return fail(json, &format!("--fix failed: {e}")),
+            },
+            // not a project, or a broken manifest: the check below reports it
+            Err(_) => {}
+        }
+    }
+    let report = check_path(path, &registry);
+    let ok = report.passed(strict);
+    if json {
+        let out = CheckOutput {
+            ok,
+            strict,
+            errors: report.errors(),
+            warnings: report.warnings(),
+            report: &report,
+            fixed: fixed.as_ref(),
+        };
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).expect("serializable")
+        );
+    } else {
+        if let Some(fix) = &fixed {
+            print_fix(fix);
+        }
+        print_report(&report, strict);
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn print_fix(fix: &FixReport) {
+    for m in &fix.repair.moved {
+        println!("fixed: `{}` moved to `{}`", m.from, m.to);
+    }
+    for (file, n) in &fix.repair.rewritten {
+        println!("fixed: {n} reference(s) rewritten in {file}");
+    }
+    for skipped in &fix.repair.skipped {
+        println!("not fixed: {skipped}");
+    }
+    if !fix.added.is_empty() {
+        println!("fixed: {} asset(s) added to the catalog", fix.added.len());
+    }
+    for path in &fix.dropped {
+        println!("fixed: dropped the catalog entry of deleted `{path}`");
+    }
+    for v in &fix.ambiguous {
+        println!(
+            "not fixed: `{}` has several possible new homes ({}); move or edit it by hand",
+            v.path,
+            v.candidates
+                .iter()
+                .map(|c| format!("`{}`", c.path))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+}
+
+fn print_report(report: &CheckReport, strict: bool) {
+    for problem in &report.problems {
+        println!("{}", problem.render());
+    }
+    let (errors, warnings) = (report.errors(), report.warnings());
+    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    let location = report
+        .project
+        .as_ref()
+        .map(|p| format!(" ({})", p.display()))
+        .unwrap_or_default();
+    if errors == 0 && (!strict || warnings == 0) {
+        let tail = if warnings > 0 {
+            format!(", {}", plural(warnings, "warning"))
+        } else {
+            String::new()
+        };
+        println!(
+            "prism check: ok, {}, {}{tail}{location}",
+            plural(report.stats.assets, "asset"),
+            plural(report.stats.references, "reference"),
+        );
+    } else {
+        println!(
+            "prism check: {}, {}{location}",
+            plural(errors, "error"),
+            plural(warnings, "warning"),
+        );
+    }
+}
