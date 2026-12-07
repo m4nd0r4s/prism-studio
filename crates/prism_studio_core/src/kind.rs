@@ -1,0 +1,509 @@
+//! Asset kinds (proposal §1.3.1) and the registry that classifies files and reads their
+//! references (§1.3.4 "Dependencies", §4.4 "`AssetKind` is the central extension point").
+//!
+//! A kind is an id plus file name patterns plus a [`Refs`] policy. Prism's own kinds are
+//! registered through the same API an extension would use, so there are no privileged built-ins:
+//! [`KindRegistry::builtin`] is just a list of [`KindSpec`]s. A kind whose references cannot be
+//! read yet (scenes arrive in S4) is registered as [`Refs::Pending`]: the index reports it as
+//! "not scanned" instead of silently pretending it has no references.
+
+use std::borrow::Cow;
+use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
+
+use crate::project::Project;
+use crate::scan::Scan;
+
+/// The identity of an asset kind. A plain name (`Material`), as written in `catalog.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+pub struct KindId(Cow<'static, str>);
+
+impl KindId {
+    pub const fn from_static(name: &'static str) -> Self {
+        Self(Cow::Borrowed(name))
+    }
+
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(Cow::Owned(name.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for KindId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Ids of the kinds of §1.3.1.
+pub mod kinds {
+    use super::KindId;
+    pub const MATERIAL: KindId = KindId::from_static("Material");
+    pub const SHADER_GRAPH: KindId = KindId::from_static("ShaderGraph");
+    pub const SHADER: KindId = KindId::from_static("Shader");
+    pub const VFX: KindId = KindId::from_static("Vfx");
+    pub const SCENE: KindId = KindId::from_static("Scene");
+    pub const DATA: KindId = KindId::from_static("Data");
+    pub const SCRIPT: KindId = KindId::from_static("Script");
+    pub const TEXTURE: KindId = KindId::from_static("Texture");
+    pub const MODEL: KindId = KindId::from_static("Model");
+    pub const AUDIO: KindId = KindId::from_static("Audio");
+    pub const INPUT_MAP: KindId = KindId::from_static("InputMap");
+    pub const LOCALIZATION: KindId = KindId::from_static("Localization");
+    pub const CURVE: KindId = KindId::from_static("Curve");
+    pub const GRADIENT: KindId = KindId::from_static("Gradient");
+    pub const KERNEL_PRESET: KindId = KindId::from_static("KernelPreset");
+    pub const PIPELINES: KindId = KindId::from_static("Pipelines");
+}
+
+/// A reference found in an asset: the text of a path (or module) inside the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawRef {
+    /// The asset path it names, relative to an asset root (`materials/rock.mat.ron`).
+    pub target: String,
+    /// Byte range **of the target text** in the file (inside the quotes for a string literal), so
+    /// a rewrite is a splice that keeps everything else.
+    pub span: Range<usize>,
+    pub class: RefClass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RefClass {
+    /// A path written out in the file.
+    Path,
+    /// A module path (`use ai::shade`) resolved to the file that holds it. Rewriting a module
+    /// reference is not a text replacement of the file path, so repair skips these.
+    Module,
+}
+
+/// What a reader gets to see.
+pub struct ReadContext<'a> {
+    pub project: &'a Project,
+    pub registry: &'a KindRegistry,
+    /// Every asset of the project: lets a reader check that a target exists.
+    pub scan: &'a Scan,
+    /// The asset path of the file being read.
+    pub path: &'a str,
+    pub text: &'a str,
+}
+
+/// A problem reading a file's references (it is reported, never fatal).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadError {
+    pub message: String,
+    pub offset: usize,
+}
+
+/// Reads the references of one kind of file. Implement it to give an extension kind dependency
+/// tracking.
+pub trait ReferenceReader: Send + Sync {
+    fn references(&self, ctx: &ReadContext<'_>) -> Result<Vec<RawRef>, ReadError>;
+}
+
+/// How a kind's references are found.
+#[derive(Clone)]
+pub enum Refs {
+    /// The kind cannot reference other assets (a texture, audio, a curve).
+    Leaf,
+    /// A reader parses the file.
+    Reader(Arc<dyn ReferenceReader>),
+    /// The references exist but cannot be read yet; the string says why. The index counts these
+    /// files and reports them as not scanned.
+    Pending(&'static str),
+}
+
+#[derive(Clone)]
+pub struct KindSpec {
+    pub id: KindId,
+    /// A pattern starting with `.` matches the end of the file name (`.mat.ron`); any other
+    /// pattern matches the whole file name (`pipelines.ron`). The longest match wins.
+    pub patterns: Vec<String>,
+    pub refs: Refs,
+}
+
+impl KindSpec {
+    pub fn new(id: KindId, patterns: &[&str], refs: Refs) -> Self {
+        Self {
+            id,
+            patterns: patterns.iter().map(|p| (*p).to_string()).collect(),
+            refs,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct KindRegistry {
+    specs: Vec<KindSpec>,
+}
+
+impl KindRegistry {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Prism's own kinds (§1.3.1).
+    pub fn builtin() -> Self {
+        let ron: Arc<dyn ReferenceReader> = Arc::new(RonPathReader);
+        let gobo: Arc<dyn ReferenceReader> = Arc::new(GoboReader);
+        let reader = |r: &Arc<dyn ReferenceReader>| Refs::Reader(r.clone());
+        let mut reg = Self::empty();
+        for spec in [
+            KindSpec::new(kinds::MATERIAL, &[".mat.ron"], reader(&ron)),
+            KindSpec::new(kinds::SHADER_GRAPH, &[".pgraph"], reader(&ron)),
+            KindSpec::new(
+                kinds::SHADER,
+                &[".wesl"],
+                Refs::Pending("WESL imports are not read yet"),
+            ),
+            KindSpec::new(kinds::VFX, &[".vfx.ron"], reader(&ron)),
+            // Scenes arrive with the scene model (S4): `of`, `base`, mesh, material and script
+            // references are read by the SDM's serializer. Register a reader then.
+            KindSpec::new(
+                kinds::SCENE,
+                &[".scene.ron"],
+                Refs::Pending("scene references arrive with the scene model (S4)"),
+            ),
+            KindSpec::new(kinds::DATA, &[".data.ron"], reader(&ron)),
+            KindSpec::new(kinds::SCRIPT, &[".gobo"], reader(&gobo)),
+            KindSpec::new(
+                kinds::TEXTURE,
+                &[".png", ".jpg", ".jpeg", ".ktx2", ".hdr", ".exr"],
+                Refs::Leaf,
+            ),
+            KindSpec::new(kinds::MODEL, &[".glb", ".gltf"], Refs::Leaf),
+            KindSpec::new(kinds::AUDIO, &[".ogg", ".wav", ".mp3", ".flac"], Refs::Leaf),
+            KindSpec::new(kinds::INPUT_MAP, &[".input.ron"], reader(&ron)),
+            KindSpec::new(kinds::LOCALIZATION, &[".loc.ron"], Refs::Leaf),
+            KindSpec::new(kinds::CURVE, &[".curve.ron"], Refs::Leaf),
+            KindSpec::new(kinds::GRADIENT, &[".gradient.ron"], Refs::Leaf),
+            KindSpec::new(kinds::KERNEL_PRESET, &[".kernel.ron"], reader(&ron)),
+            KindSpec::new(kinds::PIPELINES, &["pipelines.ron"], reader(&ron)),
+        ] {
+            reg.register(spec);
+        }
+        reg
+    }
+
+    /// Add a kind, replacing one with the same id.
+    pub fn register(&mut self, spec: KindSpec) {
+        self.specs.retain(|s| s.id != spec.id);
+        self.specs.push(spec);
+    }
+
+    pub fn get(&self, id: &KindId) -> Option<&KindSpec> {
+        self.specs.iter().find(|s| &s.id == id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &KindSpec> {
+        self.specs.iter()
+    }
+
+    /// The kind of a file, from its name (path separators are `/`). `None`: not an asset.
+    pub fn classify(&self, path: &str) -> Option<&KindSpec> {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if name.ends_with(".meta") {
+            return None; // Bevy's loader settings, they belong to the asset next to them
+        }
+        let mut best: Option<(&KindSpec, usize)> = None;
+        for spec in &self.specs {
+            for pattern in &spec.patterns {
+                let hit = if pattern.starts_with('.') {
+                    name.len() > pattern.len() && name.ends_with(pattern.as_str())
+                } else {
+                    name == pattern
+                };
+                if hit && best.is_none_or(|(_, len)| pattern.len() > len) {
+                    best = Some((spec, pattern.len()));
+                }
+            }
+        }
+        best.map(|(spec, _)| spec)
+    }
+
+    pub fn kind_of(&self, path: &str) -> Option<KindId> {
+        self.classify(path).map(|s| s.id.clone())
+    }
+}
+
+/// Every string literal of a RON file that names a registered kind of asset (`parent`, `inherits`,
+/// `graph`, textures, shaders, subgraphs…). Prism's text formats write references as plain path
+/// literals, so this reads all of them without knowing each format's field names. Comments are
+/// skipped; literals with escapes or raw strings are not paths and are ignored.
+pub struct RonPathReader;
+
+impl ReferenceReader for RonPathReader {
+    fn references(&self, ctx: &ReadContext<'_>) -> Result<Vec<RawRef>, ReadError> {
+        let mut refs = Vec::new();
+        for lit in ron_string_literals(ctx.text)? {
+            let value = &ctx.text[lit.clone()];
+            let plausible = !value.is_empty()
+                && !value.starts_with('/')
+                && !value.contains("://")
+                && !value.chars().any(char::is_whitespace);
+            if plausible && ctx.registry.classify(value).is_some() {
+                refs.push(RawRef {
+                    target: value.to_string(),
+                    span: lit,
+                    class: RefClass::Path,
+                });
+            }
+        }
+        Ok(refs)
+    }
+}
+
+/// Byte ranges (inside the quotes) of the plain string literals of a RON text.
+pub fn ron_string_literals(text: &str) -> Result<Vec<Range<usize>>, ReadError> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let start = i;
+                let mut depth = 0usize;
+                loop {
+                    match (bytes.get(i), bytes.get(i + 1)) {
+                        (Some(b'/'), Some(b'*')) => {
+                            depth += 1;
+                            i += 2;
+                        }
+                        (Some(b'*'), Some(b'/')) => {
+                            depth -= 1;
+                            i += 2;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        (Some(_), _) => i += 1,
+                        (None, _) => {
+                            return Err(ReadError {
+                                message: "unterminated block comment".into(),
+                                offset: start,
+                            });
+                        }
+                    }
+                }
+            }
+            b'\'' => {
+                // a char literal ('"' must not open a string)
+                i += 1;
+                if bytes.get(i) == Some(&b'\\') {
+                    i += 1;
+                }
+                // skip one (possibly multi-byte) char, then the closing quote
+                i += text[i..].chars().next().map_or(0, char::len_utf8);
+                if bytes.get(i) == Some(&b'\'') {
+                    i += 1;
+                }
+            }
+            b'r' if matches!(bytes.get(i + 1), Some(b'"' | b'#'))
+                && (i == 0 || !is_ident(bytes[i - 1])) =>
+            {
+                // raw string r#"..."#
+                let start = i;
+                let mut j = i + 1;
+                let mut hashes = 0;
+                while bytes.get(j) == Some(&b'#') {
+                    hashes += 1;
+                    j += 1;
+                }
+                if bytes.get(j) != Some(&b'"') {
+                    i += 1;
+                    continue;
+                }
+                let closer = format!("\"{}", "#".repeat(hashes));
+                match text[j + 1..].find(&closer) {
+                    Some(end) => i = j + 1 + end + closer.len(),
+                    None => {
+                        return Err(ReadError {
+                            message: "unterminated raw string".into(),
+                            offset: start,
+                        });
+                    }
+                }
+            }
+            b'"' => {
+                let start = i + 1;
+                let mut j = start;
+                let mut escaped = false;
+                loop {
+                    match bytes.get(j) {
+                        None | Some(b'\n') => {
+                            return Err(ReadError {
+                                message: "unterminated string literal".into(),
+                                offset: i,
+                            });
+                        }
+                        Some(b'\\') => {
+                            escaped = true;
+                            j += 2;
+                        }
+                        Some(b'"') => break,
+                        Some(_) => j += 1,
+                    }
+                }
+                if !escaped {
+                    out.push(start..j);
+                }
+                i = j + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    Ok(out)
+}
+
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// The references of a `.gobo` script: `use asset "path" as name`, and `use a::b::item` module
+/// imports resolved to the file that holds the module (module path = file path under the
+/// project's `scripts.root`).
+///
+/// A module import names a project file only when its first segment matches a file or directory
+/// of the scripts root; anything else (`std`, `ecs`, `time`, host modules) is not a reference.
+pub struct GoboReader;
+
+impl ReferenceReader for GoboReader {
+    fn references(&self, ctx: &ReadContext<'_>) -> Result<Vec<RawRef>, ReadError> {
+        let scripts = ctx.project.scripts_asset_prefix();
+        let mut refs = Vec::new();
+        let mut offset = 0;
+        for line in ctx.text.split_inclusive('\n') {
+            let line_start = offset;
+            offset += line.len();
+            let trimmed = line.trim_start();
+            let Some(rest) = trimmed.strip_prefix("use ") else {
+                continue;
+            };
+            let indent = line.len() - trimmed.len();
+            let rest_start = line_start + indent + "use ".len();
+            let rest_trim = rest.trim_start();
+            let rest_start = rest_start + (rest.len() - rest_trim.len());
+            if let Some(after) = rest_trim.strip_prefix("asset") {
+                let after_trim = after.trim_start();
+                if let Some(body) = after_trim.strip_prefix('"') {
+                    if let Some(end) = body.find('"') {
+                        let start = rest_start + (rest_trim.len() - body.len());
+                        refs.push(RawRef {
+                            target: body[..end].to_string(),
+                            span: start..start + end,
+                            class: RefClass::Path,
+                        });
+                    } else {
+                        return Err(ReadError {
+                            message: "unterminated `use asset` path".into(),
+                            offset: rest_start,
+                        });
+                    }
+                    continue;
+                }
+            }
+            let Some(prefix) = scripts.as_deref() else {
+                continue;
+            };
+            // `use a::b::c;` `use a::b::{c, d};` `use a::b as x`
+            let path_end = rest_trim
+                .find(|c: char| c == ';' || c == '{' || c.is_whitespace())
+                .unwrap_or(rest_trim.len());
+            let path = rest_trim[..path_end].trim_end_matches("::");
+            let segments: Vec<&str> = path.split("::").filter(|s| !s.is_empty()).collect();
+            let Some(first) = segments.first() else {
+                continue;
+            };
+            let file_of = |n: usize| format!("{prefix}/{}.gobo", segments[..n].join("/"));
+            let is_project_module = ctx
+                .scan
+                .files
+                .contains_key(&format!("{prefix}/{first}.gobo"))
+                || ctx.scan.has_dir(&format!("{prefix}/{first}"));
+            if !is_project_module {
+                continue;
+            }
+            // the longest prefix of the path that is a file; the rest names items inside it
+            let target = (1..=segments.len())
+                .rev()
+                .map(file_of)
+                .find(|f| ctx.scan.files.contains_key(f))
+                .unwrap_or_else(|| file_of(segments.len()));
+            refs.push(RawRef {
+                target,
+                span: rest_start..rest_start + path.len(),
+                class: RefClass::Module,
+            });
+        }
+        Ok(refs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lits(text: &str) -> Vec<&str> {
+        ron_string_literals(text)
+            .unwrap()
+            .into_iter()
+            .map(|r| &text[r])
+            .collect()
+    }
+
+    #[test]
+    fn classify_by_longest_suffix_and_exact_name() {
+        let reg = KindRegistry::builtin();
+        assert_eq!(reg.kind_of("materials/rock.mat.ron"), Some(kinds::MATERIAL));
+        assert_eq!(
+            reg.kind_of("scenes/levels/hall.scene.ron"),
+            Some(kinds::SCENE)
+        );
+        assert_eq!(reg.kind_of("textures/moss.png"), Some(kinds::TEXTURE));
+        assert_eq!(reg.kind_of("pipelines.ron"), Some(kinds::PIPELINES));
+        assert_eq!(reg.kind_of("sub/pipelines.ron"), Some(kinds::PIPELINES));
+        assert_eq!(reg.kind_of("sub/my_pipelines.ron"), None);
+        assert_eq!(reg.kind_of("textures/moss.png.meta"), None);
+        assert_eq!(
+            reg.kind_of(".mat.ron"),
+            None,
+            "a bare extension is not a name"
+        );
+        assert_eq!(reg.kind_of("notes.txt"), None);
+        assert_eq!(
+            reg.kind_of("graphs/nodes/dissolve.wesl"),
+            Some(kinds::SHADER)
+        );
+    }
+
+    #[test]
+    fn register_replaces_by_id_and_adds_new_kinds() {
+        let mut reg = KindRegistry::builtin();
+        reg.register(KindSpec::new(KindId::new("Fake"), &[".fake"], Refs::Leaf));
+        assert_eq!(reg.kind_of("a/b.fake"), Some(KindId::new("Fake")));
+        reg.register(KindSpec::new(kinds::MATERIAL, &[".material"], Refs::Leaf));
+        assert_eq!(reg.kind_of("a.mat.ron"), None);
+        assert_eq!(reg.kind_of("a.material"), Some(kinds::MATERIAL));
+    }
+
+    #[test]
+    fn ron_literals_skip_comments_chars_and_raw_strings() {
+        let text = "// a \"comment\" with quotes\n(\n a: \"x/y.png\", /* \"no\" /* nested */ \"no\" */ b: '\"', c: r#\"raw \"q\" \"#, d: \"e\\n\", f: \"z.mat.ron\",\n)";
+        assert_eq!(lits(text), ["x/y.png", "z.mat.ron"]);
+    }
+
+    #[test]
+    fn ron_literals_report_unterminated_strings() {
+        let err = ron_string_literals("(a: \"oops,\n b: 1)").unwrap_err();
+        assert_eq!(err.offset, 4);
+    }
+}

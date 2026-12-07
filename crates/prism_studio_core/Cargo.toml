@@ -1,0 +1,26 @@
+[package]
+name = "prism_studio_core"
+description = "Prism Studio's UI-less core: project, manifest, catalog, dependency index, Cargo runner, watcher."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Pure Rust on purpose: no bevy, no bevy_prism. It builds in seconds and keeps working while the
+# game's own code does not compile (proposal 4.5).
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ron.workspace = true
+toml_edit.workspace = true
+sha2.workspace = true
+globset.workspace = true
+thiserror.workspace = true
+notify.workspace = true
+notify-debouncer-full.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

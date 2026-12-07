@@ -1,0 +1,266 @@
+//! `prism new`: write a minimal project (proposal §1.2). It writes files and runs nothing: no
+//! `cargo`, no `git`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::catalog::Catalog;
+use crate::error::{Error, Result};
+use crate::manifest::{MANIFEST_FILE, ManifestDoc};
+use crate::project::Project;
+use crate::versions;
+
+#[derive(Clone, Debug)]
+pub struct NewProject {
+    /// The Cargo package name and `project.name`.
+    pub name: String,
+    /// A local checkout of `bevy_prism` to depend on by path. Without it the generated
+    /// `Cargo.toml` names the version this Studio targets (not published yet at the time of S1).
+    pub prism_path: Option<PathBuf>,
+}
+
+impl NewProject {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            prism_path: None,
+        }
+    }
+}
+
+pub struct Created {
+    pub project: Project,
+    /// What was written, relative to the project root.
+    pub files: Vec<String>,
+}
+
+/// A Cargo-compatible package name: ASCII letters, digits, `-` and `_`, not starting with a digit
+/// or `-`.
+pub fn validate_name(name: &str) -> Result<()> {
+    let bad = |reason| {
+        Err(Error::InvalidName {
+            name: name.to_string(),
+            reason,
+        })
+    };
+    let Some(first) = name.chars().next() else {
+        return bad("it is empty");
+    };
+    if name.len() > 64 {
+        return bad("it is longer than 64 characters");
+    }
+    if first.is_ascii_digit() || first == '-' {
+        return bad("it must start with a letter or `_`");
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return bad("use only ASCII letters, digits, `-` and `_`");
+    }
+    Ok(())
+}
+
+/// A valid package name from a directory name (`My Game` → `my_game`).
+pub fn name_from_dir(dir: &Path) -> String {
+    let raw = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut name: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_ascii_digit() || c == '-')
+    {
+        name.insert(0, '_');
+    }
+    name
+}
+
+fn manifest_text(name: &str) -> String {
+    format!(
+        r#"# Prism.toml: the Prism Studio manifest (see docs/project.md). Hand-editable; the Studio
+# edits it in place and keeps your comments.
+format = 1
+
+[project]
+name = "{name}"
+prism = "{prism}"
+bevy = "{bevy}"
+# startup_scene = "scenes/levels/main.scene.ron"
+
+[assets]
+roots = ["assets"]
+ignore = ["**/*.psd", "**/.DS_Store"]
+
+[scripts]
+root = "assets/scripts"
+
+[studio]
+edit_world = "stock"
+play = "process"
+extensions = ["extensions"]
+"#,
+        prism = versions::PRISM_MINOR,
+        bevy = versions::BEVY_MINOR,
+    )
+}
+
+fn cargo_text(new: &NewProject) -> String {
+    let prism_dep = match &new.prism_path {
+        Some(path) => format!(
+            "bevy_prism = {{ path = {} }}",
+            toml_edit::Value::from(path.to_string_lossy().as_ref())
+        ),
+        None => format!("bevy_prism = \"{}\"", versions::PRISM_MINOR),
+    };
+    format!(
+        r#"[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = "{bevy}"
+{prism_dep}
+"#,
+        name = new.name,
+        bevy = versions::BEVY_DEPENDENCY,
+    )
+}
+
+const MAIN_RS: &str = r#"use bevy::prelude::*;
+use bevy_prism::PrismPlugins;
+
+fn main() {
+    App::new()
+        .add_plugins((DefaultPlugins, PrismPlugins))
+        .run();
+}
+"#;
+
+/// Create the project in `dir` (created if missing). Nothing that exists is overwritten: if any
+/// file to write is already there the call fails before writing anything. An existing
+/// `.gitignore` only gets the missing lines.
+pub fn create_project(dir: &Path, new: &NewProject) -> Result<Created> {
+    validate_name(&new.name)?;
+    let files: [(&str, String); 4] = [
+        (MANIFEST_FILE, manifest_text(&new.name)),
+        ("Cargo.toml", cargo_text(new)),
+        ("src/main.rs", MAIN_RS.to_string()),
+        ("assets/catalog.ron", Catalog::default().to_ron()),
+    ];
+    for (rel, _) in &files {
+        let path = dir.join(rel);
+        if path.exists() {
+            return Err(Error::AlreadyExists(path));
+        }
+    }
+    fs::create_dir_all(dir.join("assets")).map_err(|e| Error::io(dir, e))?;
+    fs::create_dir_all(dir.join("src")).map_err(|e| Error::io(dir, e))?;
+    let mut written = Vec::new();
+    for (rel, text) in &files {
+        let path = dir.join(rel);
+        fs::write(&path, text).map_err(|e| Error::io(&path, e))?;
+        written.push((*rel).to_string());
+    }
+    let root = fs::canonicalize(dir).map_err(|e| Error::io(dir, e))?;
+    let doc = ManifestDoc::load(root.join(MANIFEST_FILE))?;
+    let project = Project::from_parts(root, doc);
+    if !project.ensure_gitignore()?.is_empty() {
+        written.push(".gitignore".to_string());
+    }
+    Ok(Created {
+        project,
+        files: written,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creates_a_minimal_project_that_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("halflight");
+        let created = create_project(&root, &NewProject::new("halflight")).unwrap();
+        assert_eq!(
+            created.files,
+            [
+                "Prism.toml",
+                "Cargo.toml",
+                "src/main.rs",
+                "assets/catalog.ron",
+                ".gitignore"
+            ]
+        );
+        let project = Project::open(&root).unwrap();
+        assert_eq!(project.manifest().project.name, "halflight");
+        assert_eq!(project.manifest().format, Some(1));
+        assert!(project.compatibility().is_ok());
+        assert!(project.manifest_doc().unknown_keys().is_empty());
+        let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("bevy = \"0.20.1\""), "{cargo}");
+        assert!(cargo.contains("bevy_prism = \"0.9\""), "{cargo}");
+        assert!(root.join("assets").is_dir());
+        assert!(
+            Catalog::load(&project.catalog_path()).unwrap().is_empty(),
+            "an empty catalog"
+        );
+        let ignore = fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert!(ignore.contains(".prism/") && ignore.contains("target/"));
+    }
+
+    #[test]
+    fn a_path_dependency_for_bevy_prism() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut new = NewProject::new("g");
+        new.prism_path = Some(PathBuf::from("/opt/prism/crates/bevy_prism"));
+        create_project(dir.path(), &new).unwrap();
+        let cargo = fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+        assert!(
+            cargo.contains("bevy_prism = { path = \"/opt/prism/crates/bevy_prism\" }"),
+            "{cargo}"
+        );
+        // the generated Cargo.toml is valid TOML
+        cargo.parse::<toml_edit::DocumentMut>().unwrap();
+    }
+
+    #[test]
+    fn refuses_to_overwrite_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Cargo.toml"), "# mine\n").unwrap();
+        let err = create_project(dir.path(), &NewProject::new("x"))
+            .err()
+            .unwrap();
+        assert!(matches!(err, Error::AlreadyExists(_)), "{err:?}");
+        assert!(!dir.path().join("Prism.toml").exists());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Cargo.toml")).unwrap(),
+            "# mine\n"
+        );
+    }
+
+    #[test]
+    fn names_are_validated() {
+        for ok in ["halflight", "my-game", "_x", "g2"] {
+            assert!(validate_name(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "2fast", "-x", "has space", "ünï", &"a".repeat(65)] {
+            assert!(validate_name(bad).is_err(), "{bad}");
+        }
+        assert_eq!(name_from_dir(Path::new("/x/My Game")), "my_game");
+        assert_eq!(name_from_dir(Path::new("/x/2d")), "_2d");
+    }
+}

@@ -1,8 +1,9 @@
-# Prism Studio, session S0 (spikes). Throwaway-ish code: every spike is a small binary that
-# answers one question of docs/spikes.md. Built with a private target dir (./target).
+# Prism Studio. `spikes/*` (session S0) are throwaway binaries that each answer one question of
+# docs/spikes.md; `crates/*` are the real crates (S1 on: `prism_studio_core`, `prism_cli`).
+# Built with a private target dir (./target).
 [workspace]
 resolver = "3"
-members = ["spikes/*"]
+members = ["spikes/*", "crates/*"]
 
 [workspace.package]
 version = "0.0.0"
@@ -20,6 +21,18 @@ prism_test = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ron = "=0.12.3"
+# S1: the UI-less core and the CLI. Pure Rust, no bevy.
+toml_edit = { version = "0.25", features = ["serde"] }
+sha2 = "0.10"
+globset = "0.4"
+thiserror = "2"
+notify = "8"
+notify-debouncer-full = "0.7"
+libc = "0.2"
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"
+assert_cmd = "2"
+predicates = "3"
 
 [profile.dev]
 debug = 0

@@ -1,0 +1,56 @@
+//! Prism Studio's UI-less core (proposal §4.1).
+//!
+//! Pure Rust on purpose: no bevy, no `bevy_prism`, no UI. It builds in seconds, is testable
+//! headlessly, is shared by the `prism` CLI and the Studio, and keeps working while the game's own
+//! code does not compile (§4.5).
+//!
+//! | Module | What |
+//! |---|---|
+//! | [`project`] | [`Project`]: open (find `Prism.toml` upward), create, layout, `.prism/` |
+//! | [`manifest`] | `Prism.toml`: typed [`Manifest`] plus a lossless, comment-preserving [`ManifestDoc`] |
+//! | [`kind`] | asset kinds (§1.3.1): the [`KindRegistry`], classification, reference readers |
+//! | [`scan`] | the asset tree with content hashes |
+//! | [`catalog`] | `assets/catalog.ron`: path ↔ GUID for repair (§1.3.2) |
+//! | [`index`] | the dependency index: who references whom |
+//! | [`repair`] | detect and repair assets moved outside the Studio |
+//! | [`check`] | `prism check`: manifest, catalog and references, as typed problems |
+//! | [`build`] | the Cargo runner and the Build panel's data model |
+//! | [`watch`] | the debounced, classifying file watcher |
+//! | [`scaffold`] | `prism new` |
+//!
+//! ```ignore
+//! use prism_studio_core::{build::{BuildRunner, CargoOptions, BuildEvent}, Project};
+//!
+//! let project = Project::open(".")?;
+//! println!("{} ({} asset root(s))", project.manifest().project.name, project.asset_roots().len());
+//! let build = BuildRunner::spawn(&project, CargoOptions::build())?;
+//! for event in build.events() {
+//!     if let BuildEvent::Finished(done) = event {
+//!         println!("{:?} in {:?}", done.outcome, done.duration);
+//!     }
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+pub mod build;
+pub mod catalog;
+pub mod check;
+pub mod error;
+pub mod index;
+pub mod kind;
+pub mod manifest;
+pub mod project;
+pub mod repair;
+pub mod scaffold;
+pub mod scan;
+mod util;
+pub mod versions;
+pub mod watch;
+
+pub use catalog::{Catalog, CatalogEntry, Guid};
+pub use error::{Error, Result, SourceError};
+pub use index::Index;
+pub use kind::{KindId, KindRegistry, KindSpec};
+pub use manifest::{Manifest, ManifestDoc};
+pub use project::{AssetRoot, Layout, Project};
+pub use scan::Scan;
