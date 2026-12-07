@@ -1,0 +1,9 @@
+[package]
+name = "spike_b2_subapp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+spike_common = { path = "../common" }

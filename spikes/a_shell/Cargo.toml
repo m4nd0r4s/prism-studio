@@ -1,0 +1,10 @@
+[package]
+name = "spike_a_shell"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+bevy_prism.workspace = true
+spike_common = { path = "../common" }

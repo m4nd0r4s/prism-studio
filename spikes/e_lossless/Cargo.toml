@@ -1,0 +1,11 @@
+[package]
+name = "spike_e_lossless"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ron.workspace = true
+serde.workspace = true
+# The real `MatDocEdit`, to measure what `ron_doc` gives as is on a `.mat.ron`.
+prism_asset.workspace = true

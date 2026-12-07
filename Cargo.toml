@@ -1,0 +1,29 @@
+# Prism Studio, session S0 (spikes). Throwaway-ish code: every spike is a small binary that
+# answers one question of docs/spikes.md. Built with a private target dir (./target).
+[workspace]
+resolver = "3"
+members = ["spikes/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "bevy_feathers"] }
+# TEMPORARY path: the v0.8 shell lives on Prism's `ux/v0.8` branch (a git worktree). When v0.8
+# merges to Prism's main, point this at ../prism.
+bevy_prism = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b4b5f5/crates/bevy_prism", features = ["inspector"] }
+prism_asset = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b4b5f5/crates/prism_asset" }
+prism_test = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b4b5f5/crates/prism_test" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ron = "=0.12.3"
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

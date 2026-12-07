@@ -1,0 +1,37 @@
+// assets/scenes/levels/hall.scene.ron
+// Hand-written on purpose: comments, a trailing comma style, an inline map, a block comment.
+(
+    version: 1,
+    role: Level,
+    name: "Hall of Prisms",
+    settings: (
+        ambient: Rgba(0.02, 0.03, 0.05, 1.0),
+        environment: "textures/env/dusk.hdr",
+        gravity: (0.0, -9.81, 0.0),
+    ),
+    entities: [
+        ( id: "sun",  name: "Sun",
+          components: {
+              "DirectionalLight": ( illuminance: 11000.0, shadows: true ),
+              "Transform": ( rotation: Euler(-0.9, 0.4, 0.0) ),   // a tilted sun
+          } ),
+
+        // an instance of a variant: a reference plus a patch, one line per override
+        ( id: "pedestal_a", name: "Pedestal A",
+          of: "scenes/prefabs/crystal_pedestal_red.scene.ron",
+          at: ( translation: (4.0, 0.0, -2.0) ),
+          overrides: {
+              "$pulse_period":             1.4,                      // an exposed parameter
+              "crystal:Material.instance.wetness": 0.35,             // #[instance]: free, batched
+              "crystal:Pulse.period":      1.4,                      // a Gobo behaviour's export
+          },
+          added:   [ ( id: "label", parent: "root", components: { "Name": "Pedestal A" } ) ],
+          removed: [ "sparkles" ] ),
+
+        /* the door keeps its own look */
+        ( id: "door_hall", name: "Hall door",
+          of: "scenes/prefabs/door.scene.ron",
+          at: ( translation: (0.0, 0.0, -8.0) ),
+          overrides: { "leaf:Door.open_angle": 110.0, "leaf:Door.locked": true } ),
+    ],
+)
