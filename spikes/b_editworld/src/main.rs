@@ -103,6 +103,7 @@ fn main() -> AppExit {
         PrismPlugins,
         SpikeRunPlugin,
     ))
+    .insert_resource(if std::env::var("STUDIO_B_IDLE").is_ok() { bevy::winit::WinitSettings::desktop_app() } else { bevy::winit::WinitSettings::game() })
     .init_gizmo_group::<EditGizmos>()
     .add_message::<ViewportPointer>()
     .init_resource::<Drag>()
@@ -111,7 +112,7 @@ fn main() -> AppExit {
     .add_systems(Startup, setup)
     .add_systems(
         Update,
-        (open_shell, script, handle_pointer, draw_gizmo, stream).chain(),
+        (open_shell, script, handle_pointer, draw_gizmo, stream, idle_probe).chain(),
     );
     app.run()
 }
@@ -530,4 +531,18 @@ fn stream(mut commands: Commands, targets: Res<Targets>, mut n: Local<u32>, mut 
             println!("SPIKE_B streamed {k} frames of {bytes} bytes");
         }
     });
+}
+
+/// `STUDIO_B_IDLE=1`: reactive winit (`WinitSettings::desktop_app`), no script, no input: how many
+/// frames does the Studio run in 4 s when nothing changes? (budget of the proposal: ~0)
+fn idle_probe(mut frames: Local<u32>, mut t0: Local<Option<Instant>>, mut exit: MessageWriter<AppExit>) {
+    if std::env::var("STUDIO_B_IDLE").is_err() {
+        return;
+    }
+    let t0 = t0.get_or_insert_with(Instant::now);
+    *frames += 1;
+    if t0.elapsed().as_secs_f32() > 4.0 {
+        println!("SPIKE_B idle: {} frames in {:.1} s (reactive winit, shell closed, nothing moving)", *frames, t0.elapsed().as_secs_f32());
+        exit.write(AppExit::Success);
+    }
 }

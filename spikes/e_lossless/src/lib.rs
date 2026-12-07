@@ -93,7 +93,7 @@ fn offset(src: &str, s: &str) -> usize {
 
 /// `RawValue` slices of the entries of a struct or a map, or the items of a list.
 enum Parts<'a> {
-    Fields(Vec<(&'a RawValue, &'a RawValue)>),
+    Fields(Vec<(&'a str, &'a RawValue)>),
     Items(Vec<&'a RawValue>),
     Leaf,
 }
@@ -108,7 +108,7 @@ impl<'de> serde::Deserialize<'de> for Parts<'de> {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Parts<'de>, A::Error> {
                 let mut v = Vec::new();
-                while let Some((k, val)) = m.next_entry::<&'de RawValue, &'de RawValue>()? {
+                while let Some((k, val)) = m.next_entry::<&'de str, &'de RawValue>()? {
                     v.push((k, val));
                 }
                 Ok(Parts::Fields(v))
@@ -224,7 +224,7 @@ impl RonDoc {
         // `into_rust` re-parses the slice, so its borrowed slices point into `slice`, which is a
         // sub-slice of `self.src`: offsets stay valid.
         let abs = |r: &RawValue| {
-            let t = r.get_ron().trim();
+            let t = r.trim().get_ron();
             let st = offset(s, t);
             st..st + t.len()
         };
@@ -236,11 +236,17 @@ impl RonDoc {
                 let ch = v
                     .into_iter()
                     .map(|(k, val)| {
-                        let kt = k.get_ron().trim();
-                        let ks = offset(s, kt);
-                        let vt = val.get_ron().trim();
+                        // `ron` hands back the key borrowed from the input: an identifier for a
+                        // struct field, the string's contents (without quotes) for a map key.
+                        let mut ks = offset(s, k);
+                        let mut ke = ks + k.len();
+                        if kind == Kind::Map && s.as_bytes().get(ks.wrapping_sub(1)) == Some(&b'"') {
+                            ks -= 1;
+                            ke += 1;
+                        }
+                        let vt = val.trim().get_ron();
                         let vs = offset(s, vt);
-                        Child { key: unquote(kt), key_span: ks..ks + kt.len(), span: vs..vs + vt.len() }
+                        Child { key: k.to_string(), key_span: ks..ke, span: vs..vs + vt.len() }
                     })
                     .collect();
                 (kind, ch)
@@ -250,7 +256,7 @@ impl RonDoc {
                     .into_iter()
                     .enumerate()
                     .map(|(i, val)| {
-                        let vt = val.get_ron().trim();
+                        let vt = val.trim().get_ron();
                         let vs = offset(s, vt);
                         Child { key: i.to_string(), key_span: 0..0, span: vs..vs + vt.len() }
                     })
