@@ -1,0 +1,11 @@
+[package]
+name = "spike_g_fidelity"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+bevy_prism.workspace = true
+prism_test.workspace = true
+spike_common = { path = "../common" }

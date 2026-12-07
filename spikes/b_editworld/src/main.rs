@@ -23,8 +23,12 @@ use bevy_prism::inspector::{InspectorUi, InspectorUiCommand, Panel};
 use bevy_prism::prelude::*;
 use spike_common::SpikeRunPlugin;
 
-const W: u32 = 1024;
-const H: u32 = 640;
+fn dims() -> (u32, u32) {
+    std::env::var("STUDIO_B_SIZE")
+        .ok()
+        .and_then(|s| s.split_once('x').map(|(a, b)| (a.parse().unwrap_or(1024), b.parse().unwrap_or(640))))
+        .unwrap_or((1024, 640))
+}
 const SCENE: usize = 1;
 const PICK: usize = 2;
 const OVERLAY: usize = 3;
@@ -76,7 +80,7 @@ struct PickState {
 }
 
 fn target_image(format: TextureFormat) -> Image {
-    let mut img = Image::new_target_texture(W, H, format, None);
+    let mut img = Image::new_target_texture(dims().0, dims().1, format, None);
     img.asset_usage = RenderAssetUsages::default();
     img.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     img
@@ -89,7 +93,7 @@ fn main() -> AppExit {
         DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Prism Studio spike b: the Edit World".into(),
-                resolution: WindowResolution::new(W + 520, H + 24).with_scale_factor_override(1.0),
+                resolution: WindowResolution::new(dims().0 + 520, dims().1 + 24).with_scale_factor_override(1.0),
                 position: WindowPosition::At(IVec2::new(60, 60)),
                 present_mode: if n_extra > 0 { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
                 ..default()
@@ -107,7 +111,7 @@ fn main() -> AppExit {
     .add_systems(Startup, setup)
     .add_systems(
         Update,
-        (open_shell, script, handle_pointer, draw_gizmo).chain(),
+        (open_shell, script, handle_pointer, draw_gizmo, stream).chain(),
     );
     app.run()
 }
@@ -133,7 +137,7 @@ fn setup(
     commands
         .spawn((
             Viewport,
-            Node { width: Val::Px(W as f32), height: Val::Px(H as f32), ..default() },
+            Node { width: Val::Px(dims().0 as f32), height: Val::Px(dims().1 as f32), ..default() },
             ImageNode::new(color.clone()),
         ))
         .observe(|e: On<PointerPress>, mut w: MessageWriter<ViewportPointer>, q: Query<(&ComputedNode, &UiGlobalTransform), With<Viewport>>| {
@@ -497,4 +501,33 @@ fn open_shell(mut done: Local<bool>, ui: Res<InspectorUi>, mut layout: ResMut<Sh
         cmds.write(InspectorUiCommand::Open(true));
     }
     cmds.write(InspectorUiCommand::Show(Panel::Materials));
+}
+
+/// `STUDIO_B_STREAM=1`: read the colour image back **every frame** (the frame-stream path of spike
+/// d: what a game process would do to hand its picture to the Studio through shared memory).
+fn stream(mut commands: Commands, targets: Res<Targets>, mut n: Local<u32>, mut sizes: Local<Option<std::sync::Arc<std::sync::atomic::AtomicU32>>>) {
+    if std::env::var("STUDIO_B_STREAM").is_err() {
+        return;
+    }
+    let done = sizes.get_or_insert_with(Default::default).clone();
+    // At most 3 in flight, like a ring of 3 slots.
+    let inflight = *n - done.load(std::sync::atomic::Ordering::Relaxed);
+    if inflight >= 3 {
+        return;
+    }
+    *n += 1;
+    commands.spawn(Screenshot::image(targets.color.clone())).observe(move |e: On<ScreenshotCaptured>| {
+        // The shared-memory write: one copy of the frame.
+        let bytes = e.image.data.as_ref().map_or(0, |d| d.len());
+        let mut sink = vec![0u8; 0];
+        if let Some(d) = e.image.data.as_ref() {
+            sink.extend_from_slice(d);
+        }
+        std::hint::black_box(&sink);
+        let _ = bytes;
+        let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if k % 100 == 0 {
+            println!("SPIKE_B streamed {k} frames of {bytes} bytes");
+        }
+    });
 }

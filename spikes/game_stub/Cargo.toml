@@ -1,0 +1,14 @@
+[package]
+name = "spike_game_stub"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# A stand-in for a user's game: a Bevy app with its own reflected types (a Prism material, a
+# component with a Handle, an enum, a nested struct, a generic) and the Studio link: BRP over
+# loopback HTTP plus `prism.hello`. Built the way a project would be (`studio` feature).
+[dependencies]
+bevy = { workspace = true, features = ["bevy_remote"] }
+bevy_prism.workspace = true
+serde_json.workspace = true
+spike_common = { path = "../common" }

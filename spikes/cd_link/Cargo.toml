@@ -1,0 +1,10 @@
+[package]
+name = "spike_cd_link"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# No Bevy here: the Studio side of the link is a plain client (it is `prism_studio_core`'s
+# `SlpClient` in the real thing). BRP is JSON-RPC 2.0 over HTTP, so a TcpStream is enough.
+[dependencies]
+serde_json.workspace = true

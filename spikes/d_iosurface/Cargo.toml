@@ -1,0 +1,7 @@
+[package]
+name = "spike_d_iosurface"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
