@@ -205,7 +205,7 @@ impl RonDoc {
     fn root_span(&self) -> Range<usize> {
         let s = &self.src;
         let a = skip_ws(s, 0, false);
-        let raw: &RawValue = RawValue::from_ron(&s[a..]).map(|r| r).unwrap_or_else(|_| unreachable!());
+        let raw: &RawValue = RawValue::from_ron(&s[a..]).unwrap_or_else(|_| unreachable!());
         let start = offset(s, raw.get_ron());
         start..start + raw.get_ron().len()
     }
@@ -223,12 +223,6 @@ impl RonDoc {
         let parts: Parts = raw.into_rust().map_err(|e| DocError::Parse(e.to_string()))?;
         // `into_rust` re-parses the slice, so its borrowed slices point into `slice`, which is a
         // sub-slice of `self.src`: offsets stay valid.
-        let abs = |r: &RawValue| {
-            let t = r.trim().get_ron();
-            let st = offset(s, t);
-            st..st + t.len()
-        };
-        let _ = abs;
         Ok(match parts {
             Parts::Leaf => (Kind::Leaf, vec![]),
             Parts::Fields(v) => {

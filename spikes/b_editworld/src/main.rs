@@ -6,6 +6,7 @@
 //! Cameras: edit (layer 1) and overlay (layer 3) draw into the colour image; the pick camera
 //! (layer 2) draws into an `Rgba8Unorm` image that is read back on a click.
 //!
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
 //! Environment: `STUDIO_B_ENTITIES=<n>` spawns n extra cubes (stress), `STUDIO_B_SCRIPT=0` turns
 //! the scripted check off (interactive: click to select, drag a gizmo arrow to move).
 use std::time::Instant;
@@ -380,12 +381,9 @@ fn draw_gizmo(mut gizmos: Gizmos<EditGizmos>, sel: Query<&GlobalTransform, With<
 
 #[derive(Default)]
 struct Script {
-    t0: Option<Instant>,
-    frames_at_start: u32,
     times: Vec<f32>,
     results: Vec<String>,
     stage: u32,
-    wait: u32,
     last_stage_frame: u32,
 }
 
@@ -398,8 +396,7 @@ fn script(
     last: Option<Res<LastPick>>,
     st: Res<PickState>,
     mut out: MessageWriter<ViewportPointer>,
-    mut exit: MessageWriter<AppExit>,
-) {
+    ) {
     if std::env::var("STUDIO_B_SCRIPT").as_deref() == Ok("0") {
         return;
     }
@@ -484,7 +481,6 @@ fn script(
                 println!("SPIKE_B {r}");
             }
             local.stage = 7;
-            let _ = &exit;
         }
         _ => {}
     }
@@ -527,7 +523,7 @@ fn stream(mut commands: Commands, targets: Res<Targets>, mut n: Local<u32>, mut 
         std::hint::black_box(&sink);
         let _ = bytes;
         let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        if k % 100 == 0 {
+        if k.is_multiple_of(100) {
             println!("SPIKE_B streamed {k} frames of {bytes} bytes");
         }
     });

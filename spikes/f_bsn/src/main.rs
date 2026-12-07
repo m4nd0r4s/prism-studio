@@ -33,7 +33,7 @@ fn main() {
         #Hero
         Health { current: 80.0 }
         Faction(2)
-        Children [ ( #Sword Faction(9) ) ]
+        Children [ #Sword Faction(9) ]
     };
     let mut patch = ScenePatch::load(&server, scene);
     let patches = app.world().resource::<Assets<ScenePatch>>();

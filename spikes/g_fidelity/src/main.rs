@@ -9,6 +9,7 @@
 //! * `--mode compare`: runs both and compares the pictures with Prism's golden machinery
 //!   (`prism_test::golden`, 0/255 and counts).
 //!
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
 //! Determinism: fixed 1/60 s steps, synchronous pipeline compilation, the effect is spawned only
 //! once every asset is loaded and has a seed, and the capture happens a fixed number of frames
 //! after the spawn.
@@ -20,7 +21,7 @@ use bevy::camera::{ImageRenderTarget, RenderTarget};
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
-use bevy::render::settings::{RenderCreation, WgpuSettings};
+use bevy::render::settings::RenderCreation;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::{WindowPosition, WindowResolution};
@@ -105,7 +106,7 @@ fn run(mode: Mode, out: PathBuf) -> AppExit {
                     ..default()
                 })
                 .set(RenderPlugin {
-                    render_creation: RenderCreation::Automatic(Box::new(WgpuSettings::default())),
+                    render_creation: RenderCreation::Automatic(Box::default()),
                     synchronous_pipeline_compilation: true,
                     ..default()
                 }),
@@ -135,7 +136,7 @@ fn setup(
     let layers = (*mode == Mode::Edit).then(|| RenderLayers::layer(scene_layer));
     let stone: Handle<DynamicSurfaceMaterial> = server.load("materials/moss_stone_mat.mat.ron");
     let vfx: Handle<Vfx> = server.load("vfx/inspector_demo.vfx.ron");
-    let mut ent = |commands: &mut Commands, bundle: &mut dyn FnMut(&mut EntityCommands)| {
+    let ent = |commands: &mut Commands, bundle: &mut dyn FnMut(&mut EntityCommands)| {
         let mut e = commands.spawn_empty();
         bundle(&mut e);
         if let Some(l) = &layers {
@@ -162,7 +163,7 @@ fn setup(
         ));
     });
     let cam_tf = Transform::from_xyz(0.0, 2.6, 7.5).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
-    let mut target = None;
+    let target;
     let mut pick = None;
     match *mode {
         Mode::Game => {
@@ -257,18 +258,15 @@ fn step(
     let since = phase.frame - phase.spawned_at.unwrap();
     if since == WARMUP && !phase.shot {
         phase.shot = true;
-        match (*mode, &h.target) {
-            (_, Some(t)) => {
-                commands.spawn(Screenshot::image(t.clone())).observe(save_to_disk(out.0.clone()));
-                if let Some(p) = &h.pick {
-                    // `save_to_disk` cannot write an `Rgba8Unorm` image: go through Prism's helper.
-                    let path = out.0.with_extension("pick.png");
-                    commands.spawn(Screenshot::image(p.clone())).observe(move |e: On<ScreenshotCaptured>| {
-                        prism_test::golden::Rgba8Image::from_image(&e.image).save_png(&path).expect("pick png");
-                    });
-                }
+        if let Some(t) = &h.target {
+            commands.spawn(Screenshot::image(t.clone())).observe(save_to_disk(out.0.clone()));
+            if let Some(p) = &h.pick {
+                // `save_to_disk` cannot write an `Rgba8Unorm` image: go through Prism's helper.
+                let path = out.0.with_extension("pick.png");
+                commands.spawn(Screenshot::image(p.clone())).observe(move |e: On<ScreenshotCaptured>| {
+                    prism_test::golden::Rgba8Image::from_image(&e.image).save_png(&path).expect("pick png");
+                });
             }
-            _ => {}
         }
     }
     if since == WARMUP + 20 {

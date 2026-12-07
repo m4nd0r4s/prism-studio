@@ -72,7 +72,7 @@ fn random_walk() {
     for i in 0..3000 {
         let (p, v) = &targets[rnd(targets.len())];
         let before = d.text().to_string();
-        let value = if rnd(2) == 0 { v.to_string() } else { format!("{v}") };
+        let value = v.to_string();
         d.set(p, &value).unwrap();
         let (rm, add) = diff_lines(&before, d.text());
         assert!(rm <= 1 && add <= 1, "step {i}: {rm}/{add}");

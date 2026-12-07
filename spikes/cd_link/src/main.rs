@@ -26,15 +26,14 @@ fn rpc(port: u16, method: &str, params: Value) -> Result<Value, String> {
     let mut body = Vec::new();
     let mut pos = None;
     loop {
-        if pos.is_none() {
-            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                pos = Some(i + 4);
-            }
+        if pos.is_none()
+            && let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+        {
+            pos = Some(i + 4);
         }
         if let Some(mut p) = pos {
             // Decode as many complete chunks as are in the buffer.
-            loop {
-                let Some(le) = buf[p..].windows(2).position(|w| w == b"\r\n") else { break };
+            while let Some(le) = buf[p..].windows(2).position(|w| w == b"\r\n") {
                 let size = usize::from_str_radix(std::str::from_utf8(&buf[p..p + le]).unwrap_or("").trim(), 16).map_err(|e| e.to_string())?;
                 if size == 0 {
                     let v: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
