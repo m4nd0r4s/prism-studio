@@ -1,1 +1,787 @@
-//! `prism check` (written in a later commit).
+//! `prism check` (proposal §2.7 "Validation", §2.8): the project's health as typed problems.
+//!
+//! It validates the manifest (syntax, schema, format, version pins, unknown keys, the files it
+//! names), the layout (Cargo package, asset roots), the catalog (parses, no duplicate paths, no
+//! entry whose file is gone) and the references between assets (dangling ones, with the file,
+//! line and column of each). It never writes: [`crate::repair::fix_all`] is the repair.
+//!
+//! The same report feeds the CLI (`--json` for CI and the Studio) and, later, the Problems panel.
+//! Problem `code`s are stable identifiers of the form `area/what`.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::catalog::Catalog;
+use crate::error::Error;
+use crate::index::Index;
+use crate::kind::{KindRegistry, RefClass};
+use crate::manifest::MANIFEST_FILE;
+use crate::project::Project;
+use crate::repair::{self, Reconciliation};
+use crate::scan::Scan;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    /// Worth knowing, never a failure.
+    Info,
+    /// Incomplete or suspicious; fails only under `--strict`.
+    Warning,
+    /// The project is inconsistent.
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub severity: Severity,
+    /// `manifest/invalid`, `refs/dangling`, `catalog/vanished`…
+    pub code: String,
+    pub message: String,
+    /// Project-relative, `/` separators.
+    pub file: Option<String>,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+}
+
+impl Problem {
+    fn new(severity: Severity, code: &str, message: impl Into<String>) -> Self {
+        Self {
+            severity,
+            code: code.to_string(),
+            message: message.into(),
+            file: None,
+            line: None,
+            column: None,
+        }
+    }
+
+    fn at(mut self, file: impl Into<String>, line: Option<usize>, column: Option<usize>) -> Self {
+        self.file = Some(file.into());
+        self.line = line;
+        self.column = column;
+        self
+    }
+
+    /// `file:line:column: severity[code]: message`, the shape editors and CI log parsers know.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        if let Some(file) = &self.file {
+            out.push_str(file);
+            if let Some(line) = self.line {
+                out.push_str(&format!(":{line}"));
+                if let Some(column) = self.column {
+                    out.push_str(&format!(":{column}"));
+                }
+            }
+            out.push_str(": ");
+        }
+        let word = match self.severity {
+            Severity::Info => "info",
+            Severity::Warning => "warning",
+            Severity::Error => "error",
+        };
+        out.push_str(&format!("{word}[{}]: {}", self.code, self.message));
+        out
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Stats {
+    pub assets: usize,
+    pub catalog_entries: usize,
+    pub references: usize,
+    pub dangling: usize,
+    pub untracked: usize,
+    pub vanished: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CheckReport {
+    pub project: Option<PathBuf>,
+    pub problems: Vec<Problem>,
+    pub stats: Stats,
+}
+
+impl CheckReport {
+    pub fn count(&self, severity: Severity) -> usize {
+        self.problems
+            .iter()
+            .filter(|p| p.severity == severity)
+            .count()
+    }
+
+    pub fn errors(&self) -> usize {
+        self.count(Severity::Error)
+    }
+
+    pub fn warnings(&self) -> usize {
+        self.count(Severity::Warning)
+    }
+
+    /// No errors. Warnings do not fail a check unless `strict`.
+    pub fn passed(&self, strict: bool) -> bool {
+        self.errors() == 0 && (!strict || self.warnings() == 0)
+    }
+}
+
+/// Open the project that contains `start` and check it. A project that cannot be opened is a
+/// report with one problem, not an error.
+pub fn check_path(start: &Path, registry: &KindRegistry) -> CheckReport {
+    let mut report = CheckReport::default();
+    let root = match Project::find_root(start) {
+        Ok(root) => root,
+        Err(Error::ProjectNotFound { start }) => {
+            report.problems.push(Problem::new(
+                Severity::Error,
+                "project/not-found",
+                format!(
+                    "no Prism.toml in {} or any parent directory (create a project with `prism new`)",
+                    start.display()
+                ),
+            ));
+            return report;
+        }
+        Err(e) => {
+            report
+                .problems
+                .push(Problem::new(Severity::Error, "project/io", e.to_string()));
+            return report;
+        }
+    };
+    report.project = Some(root.clone());
+    match Project::open(&root) {
+        Ok(project) => check_project(&project, registry),
+        Err(e) => {
+            let relative = |file: &Path| {
+                file.strip_prefix(&root)
+                    .unwrap_or(file)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            };
+            report.problems.push(match e {
+                Error::Source(s) => {
+                    Problem::new(Severity::Error, "manifest/invalid", s.message.clone()).at(
+                        relative(&s.file),
+                        s.line,
+                        s.column,
+                    )
+                }
+                Error::NewerFormat {
+                    file,
+                    found,
+                    supported,
+                } => Problem::new(
+                    Severity::Error,
+                    "manifest/newer-format",
+                    format!(
+                        "format {found} is newer than the format {supported} this version understands; update Prism Studio"
+                    ),
+                )
+                .at(relative(&file), None, None),
+                other => Problem::new(Severity::Error, "manifest/io", other.to_string()),
+            });
+            report
+        }
+    }
+}
+
+/// Check an open project.
+pub fn check_project(project: &Project, registry: &KindRegistry) -> CheckReport {
+    let mut report = CheckReport {
+        project: Some(project.root().to_path_buf()),
+        ..CheckReport::default()
+    };
+    check_manifest(project, &mut report);
+    check_layout(project, &mut report);
+
+    let scan = match Scan::run(project, registry, None) {
+        Ok(scan) => scan,
+        Err(e) => {
+            report
+                .problems
+                .push(Problem::new(Severity::Error, "assets/io", e.to_string()));
+            return report;
+        }
+    };
+    let index = Index::build(project, registry, &scan);
+    report.stats.assets = scan.files.len();
+    report.stats.references = index.reference_count();
+
+    check_startup_scene(project, &scan, &mut report);
+    let reconciliation = check_catalog(project, &scan, &mut report);
+    check_references(
+        project,
+        registry,
+        &scan,
+        &index,
+        reconciliation.as_ref(),
+        &mut report,
+    );
+    report.stats.dangling = report
+        .problems
+        .iter()
+        .filter(|p| p.code == "refs/dangling")
+        .count();
+    report.problems.sort_by(|a, b| {
+        (b.severity, &a.file, a.line, &a.code).cmp(&(a.severity, &b.file, b.line, &b.code))
+    });
+    report
+}
+
+fn check_manifest(project: &Project, report: &mut CheckReport) {
+    let doc = project.manifest_doc();
+    let manifest = project.manifest();
+    if manifest.format.is_none() {
+        report.problems.push(
+            Problem::new(
+                Severity::Warning,
+                "manifest/no-format",
+                "no `format` key: add `format = 1` so a newer Studio knows how to read this file",
+            )
+            .at(MANIFEST_FILE, None, None),
+        );
+    }
+    for key in doc.unknown_keys() {
+        report.problems.push(
+            Problem::new(
+                Severity::Warning,
+                "manifest/unknown-key",
+                format!("unknown key `{}` (a typo?)", key.path),
+            )
+            .at(MANIFEST_FILE, Some(key.line), Some(key.column)),
+        );
+    }
+    let compat = project.compatibility();
+    if let Some(m) = compat.prism {
+        report.problems.push(
+            Problem::new(
+                Severity::Error,
+                "manifest/prism-version",
+                format!(
+                    "project.prism is `{}` but this Studio edits Prism {}: the Studio refuses to open it; run the upgrade assistant",
+                    m.project, m.studio
+                ),
+            )
+            .at(MANIFEST_FILE, None, None),
+        );
+    }
+    if let Some(m) = compat.bevy {
+        report.problems.push(
+            Problem::new(
+                Severity::Warning,
+                "manifest/bevy-version",
+                format!(
+                    "project.bevy is `{}` but Prism targets Bevy {}",
+                    m.project, m.studio
+                ),
+            )
+            .at(MANIFEST_FILE, None, None),
+        );
+    }
+    for (pattern, reason) in project.invalid_ignore_globs() {
+        report.problems.push(
+            Problem::new(
+                Severity::Error,
+                "manifest/bad-glob",
+                format!("assets.ignore: `{pattern}` is not a valid glob ({reason})"),
+            )
+            .at(MANIFEST_FILE, None, None),
+        );
+    }
+}
+
+fn check_layout(project: &Project, report: &mut CheckReport) {
+    if !project.cargo_toml().is_file() {
+        report.problems.push(
+            Problem::new(
+                Severity::Error,
+                "project/no-cargo-toml",
+                "a Studio project is a Cargo package, but there is no Cargo.toml next to Prism.toml",
+            )
+            .at("Cargo.toml", None, None),
+        );
+    }
+    for root in project.asset_roots() {
+        if !root.path.is_dir() {
+            report.problems.push(
+                Problem::new(
+                    Severity::Error,
+                    "assets/root-missing",
+                    format!("the asset root `{}` is not a directory", root.name),
+                )
+                .at(MANIFEST_FILE, None, None),
+            );
+        }
+    }
+}
+
+fn check_startup_scene(project: &Project, scan: &Scan, report: &mut CheckReport) {
+    let Some(scene) = &project.manifest().project.startup_scene else {
+        return;
+    };
+    if !scan.files.contains_key(scene) {
+        report.problems.push(
+            Problem::new(
+                Severity::Error,
+                "manifest/startup-scene-missing",
+                format!("project.startup_scene `{scene}` does not exist in any asset root"),
+            )
+            .at(MANIFEST_FILE, None, None),
+        );
+    }
+}
+
+/// Catalog problems; returns the reconciliation (for the hints on dangling references).
+fn check_catalog(
+    project: &Project,
+    scan: &Scan,
+    report: &mut CheckReport,
+) -> Option<Reconciliation> {
+    let path = project.catalog_path();
+    let shown = relative_to(project.root(), &path);
+    if !path.is_file() {
+        report.problems.push(
+            Problem::new(
+                Severity::Warning,
+                "catalog/missing",
+                "there is no catalog: moves made outside the Studio cannot be repaired (`prism check --fix` creates it)",
+            )
+            .at(shown, None, None),
+        );
+        return None;
+    }
+    let catalog = match Catalog::load(&path) {
+        Ok(catalog) => catalog,
+        Err(Error::Source(e)) => {
+            report.problems.push(
+                Problem::new(Severity::Error, "catalog/invalid", e.message)
+                    .at(shown, e.line, e.column),
+            );
+            return None;
+        }
+        Err(Error::NewerFormat {
+            found, supported, ..
+        }) => {
+            report.problems.push(
+                Problem::new(
+                    Severity::Error,
+                    "catalog/newer-format",
+                    format!("catalog version {found} is newer than the version {supported} this version understands"),
+                )
+                .at(shown, None, None),
+            );
+            return None;
+        }
+        Err(e) => {
+            report
+                .problems
+                .push(Problem::new(Severity::Error, "catalog/io", e.to_string()));
+            return None;
+        }
+    };
+    report.stats.catalog_entries = catalog.len();
+    for (path, guids) in catalog.duplicate_paths() {
+        report.problems.push(
+            Problem::new(
+                Severity::Error,
+                "catalog/duplicate-path",
+                format!(
+                    "`{path}` is claimed by {} entries ({}): a bad merge?",
+                    guids.len(),
+                    guids.join(", ")
+                ),
+            )
+            .at(shown.clone(), None, None),
+        );
+    }
+
+    let rec = repair::reconcile(&catalog, scan);
+    report.stats.vanished = rec.vanished.len();
+    report.stats.untracked = rec.untracked.len();
+    for v in &rec.vanished {
+        let hint = match (&v.auto, v.candidates.first()) {
+            (Some(to), _) => {
+                format!("it moved to `{to}` (same content): `prism check --fix` repairs it")
+            }
+            (None, Some(c)) => format!(
+                "it may have moved to `{}` ({:?}), pick one: {}",
+                c.path,
+                c.confidence,
+                v.candidates
+                    .iter()
+                    .map(|c| format!("`{}`", c.path))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            (None, None) => "no file has its content or name: it was deleted (`prism check --fix` drops the entry)".to_string(),
+        };
+        report.problems.push(
+            Problem::new(
+                Severity::Error,
+                "catalog/vanished",
+                format!(
+                    "the catalog lists `{}` but the file is gone; {hint}",
+                    v.path
+                ),
+            )
+            .at(shown.clone(), None, None),
+        );
+    }
+    for path in &rec.untracked {
+        report.problems.push(
+            Problem::new(
+                Severity::Warning,
+                "catalog/untracked",
+                format!("`{path}` is not in the catalog (`prism check --fix` adds it)"),
+            )
+            .at(shown.clone(), None, None),
+        );
+    }
+    Some(rec)
+}
+
+fn check_references(
+    project: &Project,
+    registry: &KindRegistry,
+    scan: &Scan,
+    index: &Index,
+    rec: Option<&Reconciliation>,
+    report: &mut CheckReport,
+) {
+    let roots = project.asset_roots();
+    let file_of = |asset_path: &str| {
+        let root = scan.files.get(asset_path).map_or(0, |f| f.root);
+        let name = roots.get(root).map_or("assets", |r| r.name.as_str());
+        format!("{}/{asset_path}", name.trim_end_matches('/'))
+    };
+    for d in index.dangling() {
+        let r = &d.reference;
+        let what = match r.class {
+            RefClass::Path => format!("`{}` does not exist", r.target),
+            RefClass::Module => format!("the module file `{}` does not exist", r.target),
+        };
+        let hint = rec
+            .and_then(|rec| rec.vanished.iter().find(|v| v.path == r.target))
+            .and_then(|v| match (&v.auto, v.candidates.first()) {
+                (Some(to), _) => Some(format!(
+                    " (it moved to `{to}`: `prism check --fix` repairs the reference)"
+                )),
+                (None, Some(c)) => Some(format!(" (maybe `{}`)", c.path)),
+                _ => None,
+            })
+            .unwrap_or_default();
+        report.problems.push(
+            Problem::new(Severity::Error, "refs/dangling", format!("{what}{hint}")).at(
+                file_of(&d.from),
+                Some(r.line),
+                Some(r.column),
+            ),
+        );
+    }
+    for (path, message) in index.unreadable() {
+        report.problems.push(
+            Problem::new(
+                Severity::Warning,
+                "refs/unreadable",
+                format!("its references could not be read: {message}"),
+            )
+            .at(file_of(path), None, None),
+        );
+    }
+    let unscanned: BTreeMap<_, _> = index.unscanned(registry);
+    for (kind, u) in unscanned {
+        report.problems.push(Problem::new(
+            Severity::Info,
+            "refs/not-scanned",
+            format!(
+                "{} {kind} file{} not scanned for references: {}",
+                u.count,
+                if u.count == 1 { " was" } else { "s were" },
+                u.reason
+            ),
+        ));
+    }
+}
+
+fn relative_to(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::index::tests::put;
+    use crate::kind::{KindId, KindSpec, RawRef, ReadContext, ReadError, ReferenceReader, Refs};
+    use crate::project::tests::temp_project;
+
+    fn run(project: &Project) -> CheckReport {
+        check_path(project.root(), &KindRegistry::builtin())
+    }
+
+    fn codes(report: &CheckReport) -> Vec<&str> {
+        report.problems.iter().map(|p| p.code.as_str()).collect()
+    }
+
+    fn fixed(project: &Project) {
+        repair::fix_all(project, &KindRegistry::builtin()).unwrap();
+    }
+
+    #[test]
+    fn a_fresh_project_is_clean() {
+        let (_g, project) = temp_project();
+        let report = run(&project);
+        assert!(report.problems.is_empty(), "{:#?}", report.problems);
+        assert!(report.passed(true));
+    }
+
+    #[test]
+    fn not_a_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = check_path(dir.path(), &KindRegistry::builtin());
+        assert_eq!(codes(&report), ["project/not-found"]);
+        assert!(!report.passed(false));
+        assert!(report.project.is_none());
+    }
+
+    #[test]
+    fn a_broken_manifest_is_one_problem_with_file_and_line() {
+        let (_g, project) = temp_project();
+        fs::write(
+            project.root().join("Prism.toml"),
+            "[project]\nname = \"x\"\n\n[studio]\nedit_world = \"banana\"\n",
+        )
+        .unwrap();
+        let report = run(&project);
+        assert_eq!(report.problems.len(), 1);
+        let p = &report.problems[0];
+        assert_eq!(
+            (p.code.as_str(), p.file.as_deref(), p.line),
+            ("manifest/invalid", Some("Prism.toml"), Some(5))
+        );
+        assert!(p.render().starts_with("Prism.toml:5:"), "{}", p.render());
+        assert!(p.message.contains("banana"));
+    }
+
+    #[test]
+    fn manifest_warnings_and_errors() {
+        let (_g, project) = temp_project();
+        fs::write(
+            project.root().join("Prism.toml"),
+            "[project]\nname = \"x\"\nprism = \"0.8\"\nbevy = \"0.19\"\nstartup_sene = \"a\"\nstartup_scene = \"scenes/none.scene.ron\"\n\n[assets]\nignore = [\"[\"]\n",
+        )
+        .unwrap();
+        fs::remove_file(project.root().join("Cargo.toml")).unwrap();
+        let report = run(&project);
+        let mut got = codes(&report);
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                "manifest/bad-glob",
+                "manifest/bevy-version",
+                "manifest/no-format",
+                "manifest/prism-version",
+                "manifest/startup-scene-missing",
+                "manifest/unknown-key",
+                "project/no-cargo-toml",
+            ]
+        );
+        let unknown = report
+            .problems
+            .iter()
+            .find(|p| p.code == "manifest/unknown-key")
+            .unwrap();
+        assert_eq!(unknown.line, Some(5));
+        assert_eq!(report.errors(), 4);
+        assert!(!report.passed(false));
+    }
+
+    #[test]
+    fn a_newer_manifest_format_is_reported() {
+        let (_g, project) = temp_project();
+        fs::write(
+            project.root().join("Prism.toml"),
+            "format = 5\n[project]\nname = \"x\"\n",
+        )
+        .unwrap();
+        let report = run(&project);
+        assert_eq!(codes(&report), ["manifest/newer-format"]);
+    }
+
+    #[test]
+    fn dangling_references_have_file_line_and_column() {
+        let (_g, project) = temp_project();
+        put(
+            &project,
+            "materials/m.mat.ron",
+            "(\n    texture: \"textures/gone.png\",\n)\n",
+        );
+        fixed(&project);
+        let report = run(&project);
+        assert_eq!(codes(&report), ["refs/dangling"]);
+        let p = &report.problems[0];
+        assert_eq!(p.file.as_deref(), Some("assets/materials/m.mat.ron"));
+        assert_eq!((p.line, p.column), (Some(2), Some(15)));
+        assert_eq!(
+            p.render(),
+            "assets/materials/m.mat.ron:2:15: error[refs/dangling]: `textures/gone.png` does not exist"
+        );
+        assert_eq!(report.stats.dangling, 1);
+        assert_eq!(report.stats.references, 1);
+    }
+
+    #[test]
+    fn an_external_move_is_explained_and_repairable() {
+        let (_g, project) = temp_project();
+        put(&project, "textures/moss.png", "bytes");
+        put(
+            &project,
+            "materials/m.mat.ron",
+            "(t: \"textures/moss.png\")",
+        );
+        fixed(&project);
+        fs::create_dir_all(project.root().join("assets/textures/stone")).unwrap();
+        fs::rename(
+            project.root().join("assets/textures/moss.png"),
+            project.root().join("assets/textures/stone/moss.png"),
+        )
+        .unwrap();
+        let report = run(&project);
+        let mut got = codes(&report);
+        got.sort_unstable();
+        assert_eq!(got, ["catalog/vanished", "refs/dangling"]);
+        for p in &report.problems {
+            assert!(
+                p.message.contains("textures/stone/moss.png"),
+                "{}",
+                p.render()
+            );
+            assert!(p.message.contains("--fix"), "{}", p.render());
+        }
+        assert_eq!(report.stats.vanished, 1);
+
+        repair::fix_all(&project, &KindRegistry::builtin()).unwrap();
+        let report = run(&project);
+        assert!(report.problems.is_empty(), "{:#?}", report.problems);
+    }
+
+    #[test]
+    fn untracked_assets_are_a_warning_and_a_missing_catalog_too() {
+        let (_g, project) = temp_project();
+        put(&project, "textures/a.png", "a");
+        let report = run(&project);
+        assert_eq!(codes(&report), ["catalog/untracked"]);
+        assert!(report.passed(false), "warnings do not fail");
+        assert!(!report.passed(true), "--strict does");
+
+        fs::rename(
+            project.root().join("assets/catalog.ron"),
+            project.root().join("catalog.bak"),
+        )
+        .unwrap();
+        let report = run(&project);
+        assert_eq!(codes(&report), ["catalog/missing"]);
+    }
+
+    #[test]
+    fn a_broken_catalog_is_an_error_with_a_position() {
+        let (_g, project) = temp_project();
+        fs::write(
+            project.catalog_path(),
+            "(\n  version: 1,\n  assets: { \"a\": ( path: 3 ) },\n)",
+        )
+        .unwrap();
+        let report = run(&project);
+        assert_eq!(codes(&report), ["catalog/invalid"]);
+        let p = &report.problems[0];
+        assert_eq!(
+            (p.file.as_deref(), p.line),
+            (Some("assets/catalog.ron"), Some(3))
+        );
+    }
+
+    #[test]
+    fn duplicate_catalog_paths_are_an_error() {
+        let (_g, project) = temp_project();
+        put(&project, "a.mat.ron", "()");
+        fs::write(
+            project.catalog_path(),
+            "(version: 1, assets: {\n\"aaaa-0001\": ( path: \"a.mat.ron\", kind: Material, hash: \"h\" ),\n\"aaaa-0002\": ( path: \"a.mat.ron\", kind: Material, hash: \"h\" ),\n})",
+        )
+        .unwrap();
+        assert!(codes(&run(&project)).contains(&"catalog/duplicate-path"));
+    }
+
+    #[test]
+    fn scenes_are_an_info_until_s4_and_never_fail() {
+        let (_g, project) = temp_project();
+        put(&project, "scenes/levels/hall.scene.ron", "()");
+        fixed(&project);
+        let report = run(&project);
+        assert_eq!(codes(&report), ["refs/not-scanned"]);
+        assert_eq!(report.problems[0].severity, Severity::Info);
+        assert!(
+            report.problems[0]
+                .message
+                .contains("1 Scene file was not scanned")
+        );
+        assert!(report.passed(true));
+    }
+
+    struct FakeReader;
+    impl ReferenceReader for FakeReader {
+        fn references(&self, ctx: &ReadContext<'_>) -> Result<Vec<RawRef>, ReadError> {
+            Ok(ctx
+                .text
+                .lines()
+                .filter_map(|l| l.strip_prefix("needs: "))
+                .map(|t| {
+                    let start = ctx.text.find(t).unwrap();
+                    RawRef {
+                        target: t.to_string(),
+                        span: start..start + t.len(),
+                        class: RefClass::Path,
+                    }
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn extension_kinds_are_checked_like_built_in_ones() {
+        let (_g, project) = temp_project();
+        put(&project, "a.fake", "needs: nowhere.fake\n");
+        let mut reg = KindRegistry::builtin();
+        reg.register(KindSpec::new(
+            KindId::new("Fake"),
+            &[".fake"],
+            Refs::Reader(Arc::new(FakeReader)),
+        ));
+        repair::fix_all(&project, &reg).unwrap();
+        let report = check_path(project.root(), &reg);
+        assert_eq!(codes(&report), ["refs/dangling"]);
+        assert_eq!(report.problems[0].file.as_deref(), Some("assets/a.fake"));
+    }
+
+    #[test]
+    fn the_json_shape_is_stable() {
+        let (_g, project) = temp_project();
+        put(&project, "m.mat.ron", "(t: \"x.png\")");
+        fixed(&project);
+        let json = serde_json::to_value(run(&project)).unwrap();
+        assert_eq!(json["problems"][0]["severity"], "error");
+        assert_eq!(json["problems"][0]["code"], "refs/dangling");
+        assert_eq!(json["problems"][0]["file"], "assets/m.mat.ron");
+        assert_eq!(json["problems"][0]["line"], 1);
+        assert_eq!(json["stats"]["dangling"], 1);
+        assert!(json["project"].is_string());
+    }
+}
