@@ -1159,3 +1159,21 @@ Session S0 (bead `prism-studio-nq1.5`, 2026-12-07): the seven spikes of [`spikes
 ### What remains
 
 Open follow-ups, all beads under `prism-studio-nq1`: `.25` `prism_doc`, `.26` pick pass, `.27` `StudioLink`, `.28` `IOSurface` GPU half, `.29` schema extras, `.30` the Prism-side issues to file (six: particle layers, `Reflect` on Prism components, shell page registry, backend and editor-owned assets, the bundled inspector plugin, VFX golden tolerance), `.31` standing fidelity check, `.32` BSN at Bevy 0.21, `.33` second-App Edit World. Not tested in S0: compute graphs and post stacks in the fidelity check, a window surface as the game's target, more than one effect, Windows and Linux, a game with a real `src/`.
+
+### Decision after S0: scene format (2026-12-07)
+
+- **Decision (the author):** stay on Bevy 0.20.1, keep `.scene.ron`, and decide about BSN when 0.21 ships. Tracking Bevy `main` was rejected: Prism, v0.8, Gobo and `bevy_gobo` would all have to follow a moving API, and even `main` does not yet give the editor what it needs.
+- **Rule for S4:** the SDM stays independent of the file format. `.scene.ron` is only a serializer of the SDM, with no format-specific logic in the overrides, prefabs, variants or undo, so a `.bsn` serializer can later be added beside it (§5.3, point 5).
+- **Upstream state on 2026-12-07** (Bevy `main`, the future 0.21):
+
+  | Pull request | What it adds | State |
+  |---|---|---|
+  | #26043 | `.bsn` lexer, parser and AST | merged on 2026-10-15, so it ships in 0.21 |
+  | #23648 | asset catalog that loads and saves `.bsn` | closed without merging |
+  | #26391, #23586 | formatter and CLI | open |
+
+  Nothing records which fields a patch sets.
+- **At the 0.21 release** (bead `.32`), repeat spike (f), then:
+  - check whether the #26043 AST is lossless (comments, order, spans), which would let us write `.bsn` ourselves;
+  - check whether a loader exists;
+  - if both answers are yes, add the `.bsn` serializer and `prism migrate scenes --to bsn`.
