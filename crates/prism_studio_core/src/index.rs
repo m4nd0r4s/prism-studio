@@ -432,6 +432,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn gobo_glob_and_group_imports_name_the_module_file() {
+        let (_g, project) = temp_project();
+        put(&project, "scripts/bullets.gobo", "");
+        put(
+            &project,
+            "scripts/main.gobo",
+            "use bullets::*;\nuse bullets::{Bullet, spawn};\nuse bullets as b;\n",
+        );
+        let (_reg, _scan, index) = build(&project);
+        let deps: Vec<_> = index
+            .dependencies_of("scripts/main.gobo")
+            .iter()
+            .map(|r| (r.target.as_str(), r.resolved))
+            .collect();
+        assert_eq!(deps, [("scripts/bullets.gobo", true); 3]);
+    }
+
+    #[test]
     fn scenes_are_reported_as_not_scanned_until_a_reader_exists() {
         let (_g, project) = temp_project();
         put(

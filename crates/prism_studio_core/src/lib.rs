@@ -1,6 +1,6 @@
 //! Prism Studio's UI-less core (proposal §4.1).
 //!
-//! Pure Rust on purpose: no bevy, no `bevy_prism`, no UI. It builds in seconds, is testable
+//! The guide is `docs/project.md`. Pure Rust on purpose: no bevy, no `bevy_prism`, no UI. It builds in seconds, is testable
 //! headlessly, is shared by the `prism` CLI and the Studio, and keeps working while the game's own
 //! code does not compile (§4.5).
 //!
