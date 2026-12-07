@@ -209,10 +209,9 @@ fn dropping_the_handle_stops_a_running_build() {
     loop {
         if let Ok(BuildEvent::Output { line, .. }) =
             handle.events().recv_timeout(Duration::from_secs(120))
+            && line == "started"
         {
-            if line == "started" {
-                break;
-            }
+            break;
         }
     }
     let t = Instant::now();

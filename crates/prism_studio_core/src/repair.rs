@@ -260,6 +260,9 @@ pub struct RepairReport {
     pub skipped: Vec<String>,
 }
 
+/// `(span of the old path in the referrer, old path, new path)`.
+type Edit<'a> = (Range<usize>, &'a str, &'a str);
+
 /// Re-point catalog entries and rewrite every referrer of the moved paths.
 ///
 /// `index` and `scan` must describe the tree as it is now (the files already moved). The
@@ -272,8 +275,8 @@ pub fn apply_moves(
     moves: &[Move],
 ) -> Result<RepairReport> {
     let mut report = RepairReport::default();
-    // referrer → [(span, old, new)]
-    let mut edits: BTreeMap<&str, Vec<(Range<usize>, &str, &str)>> = BTreeMap::new();
+    // referrer → what to rewrite in it
+    let mut edits: BTreeMap<&str, Vec<Edit<'_>>> = BTreeMap::new();
     for mv in moves {
         for (from, r) in index.references_to(&mv.from) {
             if r.class != RefClass::Path {
@@ -295,7 +298,7 @@ pub fn apply_moves(
         };
         let path = project.asset_roots()[info.root].path.join(referrer);
         let mut text = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?;
-        list.sort_by(|a, b| b.0.start.cmp(&a.0.start));
+        list.sort_by_key(|e| std::cmp::Reverse(e.0.start));
         let mut done = 0;
         for (span, old, new) in list {
             if text.get(span.clone()) == Some(old) {

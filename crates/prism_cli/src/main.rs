@@ -145,13 +145,12 @@ fn run_check(path: &Path, json: bool, fix: bool, strict: bool) -> ExitCode {
     let registry = KindRegistry::builtin();
     let mut fixed = None;
     if fix {
-        match Project::open(path) {
-            Ok(project) => match repair::fix_all(&project, &registry) {
+        // not a project, or a broken manifest: the check below reports it
+        if let Ok(project) = Project::open(path) {
+            match repair::fix_all(&project, &registry) {
                 Ok(report) => fixed = Some(report),
                 Err(e) => return fail(json, &format!("--fix failed: {e}")),
-            },
-            // not a project, or a broken manifest: the check below reports it
-            Err(_) => {}
+            }
         }
     }
     let report = check_path(path, &registry);
