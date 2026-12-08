@@ -1,0 +1,13 @@
+[package]
+name = "prism_doc"
+description = "A generic, path-addressed, lossless RON document: edit one value, change one line."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Pure Rust on purpose (no bevy): it builds in seconds and `prism_studio_core` and the CLI use it.
+[dependencies]
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true

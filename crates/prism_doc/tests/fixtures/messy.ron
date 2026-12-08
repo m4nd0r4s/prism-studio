@@ -1,0 +1,41 @@
+#![enable(implicit_some)]
+// A deliberately awkward file: every layout the editor must survive.
+(
+    name: "a \"quoted\" name",   // escapes in a value
+    /* a block comment /* nested */ still a comment */
+    table: {
+        "plain": 1,
+        "with \"quote\" and \\ backslash": 2,    // an escaped key
+        "unicode ✓": 3,
+        r#"raw "key""#: 4,
+    },
+    by_number: { 1: "one", 2: "two", -3: "minus three" },
+    by_tuple: { (1, 2): 0.5, (3, 4): 1.5 },
+    gap: // a comment between the key and its value
+        42,
+    gap2: /* inline */ 43,
+    inline: ( a: 1, b: 2, ), tail: 7,
+    one_line_list: [1, 2, 3],
+    multi_list: [
+        10,   // ten
+        20,
+        30    // thirty, no comma
+    ],
+    last_shares_line: (
+        x: 1,
+        y: 2 ),
+    empty_struct: (),
+    empty_list: [],
+    empty_map: {},
+    empty_multiline: (
+    ),
+    color: Rgba(0.1, 0.2, 0.3, 1.0),
+    maybe: Some(5),
+    nothing: None,
+    mat: Mat4((1.0, 0.0), (0.0, 1.0)),
+    nested: (
+        deep: (
+            deeper: [ ( id: "a", v: 1 ), ( id: "b", v: 2 ) ],
+        ),
+    ),
+)

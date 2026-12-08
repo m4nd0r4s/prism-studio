@@ -2,7 +2,7 @@
 # Prism Studio gate: the whole quality gate in one command.
 #
 #   1. cargo fmt --check, on the real crates only (the spikes are throwaway and unformatted on
-#      purpose): prism_studio_core and prism_cli;
+#      purpose): prism_doc, prism_studio_core, prism_cli (and prism_studio, added below);
 #   2. cargo clippy --all-targets -D warnings, for the whole workspace;
 #   3. cargo test, for the whole workspace (unit, integration and doc tests).
 #
@@ -21,7 +21,7 @@ export CARGO_TARGET_DIR="$PWD/target"
 export CARGO_INCREMENTAL=0
 export CARGO_TERM_COLOR=never
 
-REAL_CRATES=(-p prism_studio_core -p prism_cli)
+REAL_CRATES=(-p prism_doc -p prism_studio_core -p prism_cli)
 scope=(--workspace)
 if [[ "${1:-}" == "--core" ]]; then
   scope=("${REAL_CRATES[@]}")

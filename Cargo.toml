@@ -40,3 +40,7 @@ debug = 0
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# The document fuzz test makes thousands of edits; optimised it takes seconds, not a minute.
+[profile.dev.package.prism_doc]
+opt-level = 2

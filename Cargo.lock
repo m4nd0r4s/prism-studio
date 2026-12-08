@@ -4965,6 +4965,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism_doc"
+version = "0.0.0"
+dependencies = [
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "prism_gpu"
 version = "0.0.0"
 dependencies = [
@@ -4997,6 +5006,7 @@ dependencies = [
  "prism_gpu",
  "prism_graph",
  "prism_inspector_core",
+ "prism_instances",
  "prism_material",
  "prism_nodes",
  "prism_particles",

@@ -1,0 +1,11 @@
+// crlf source: the test turns every \n into \r\n
+(
+    a: 1,   // one
+    list: [
+        1,
+        2,   // two
+    ],
+    map: {
+        "k": 1,
+    },
+)
