@@ -1,1 +1,31 @@
-fn main() {}
+//! `prism-studio [project]`: the Studio. With no argument it shows the hub.
+//!
+//! Environment: `PRISM_STUDIO_CHECK=1` runs the scripted check and exits (see `docs/studio.md`),
+//! `PRISM_STUDIO_STATS=1` prints start-up, idle-frame and memory numbers and exits,
+//! `PRISM_STUDIO_CONFIG_DIR` moves the per-user directory.
+
+use bevy::prelude::*;
+use prism_studio::{Options, app, check, stats};
+
+fn main() -> AppExit {
+    let started = std::time::Instant::now();
+    let mut options = Options::from_env();
+    // The scripted check points everything at a temporary directory before anything else.
+    let check = check::Check::from_env(&mut options);
+    // The shell keeps its layout in a file (the zone's width, the last page): the Studio's is
+    // per user, beside the recents, unless the environment says otherwise.
+    if std::env::var_os(bevy_prism::inspector::theme::PREFS_ENV).is_none()
+        && let Some(dir) = &options.config_dir
+    {
+        let _ = std::fs::create_dir_all(dir);
+        // SAFETY: nothing else is running yet: this is the first thing `main` does, before Bevy
+        // starts any thread.
+        unsafe { std::env::set_var(bevy_prism::inspector::theme::PREFS_ENV, dir.join("ui.ron")) };
+    }
+    let mut app = app(options);
+    if let Some(check) = check {
+        check.install(&mut app);
+    }
+    stats::install(&mut app, started);
+    app.run()
+}

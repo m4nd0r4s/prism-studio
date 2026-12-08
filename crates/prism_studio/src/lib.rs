@@ -1,1 +1,404 @@
-//! Prism Studio.
+//! Prism Studio: the standalone editor window on the v0.8 shell (session S2).
+//!
+//! `prism_studio_core` holds the behaviour (project, documents, build, watcher) with no UI; this
+//! crate is the window around it:
+//!
+//! | Module | What |
+//! |---|---|
+//! | [`model`] | [`Studio`](model::Studio): the one resource (open project, recents, prompts, view) |
+//! | [`commands`] | [`StudioCommand`](commands::StudioCommand): what the user can ask, and what each does; the palette entries and the keys |
+//! | [`hub`] | the start screen: recent projects, Open…, New… |
+//! | [`workspace`] | the project bar, the tabs, the generic document view, the prompts |
+//! | [`pages`] | the Studio's pages in the shell (Assets, Hierarchy, Build, Console) |
+//! | [`ownership`] | the world-ownership rule: what the Studio creates is the editor's, not the game's |
+//! | [`check`] | the scripted check (`PRISM_STUDIO_CHECK=1`) |
+//! | [`stats`] | start-up, idle-frame and memory measurements (`PRISM_STUDIO_STATS=1`) |
+//!
+//! The guide is `docs/studio.md`.
+
+pub mod check;
+pub mod commands;
+pub mod hub;
+pub mod model;
+pub mod ownership;
+pub mod pages;
+pub mod stats;
+pub mod ui;
+pub mod workspace;
+
+use std::path::PathBuf;
+
+use bevy::input::ButtonInput;
+use bevy::input_focus::InputFocus;
+use bevy::prelude::*;
+use bevy::text::EditableText;
+use bevy::window::{PrimaryWindow, WindowCloseRequested, WindowResolution};
+use bevy::winit::{EventLoopProxyWrapper, WinitSettings, WinitUserEvent};
+use bevy_prism::PrismPlugins;
+use bevy_prism::inspector::shell::{STATUS_H, ShellLayout};
+use bevy_prism::inspector::theme::{PrismTheme, token};
+use bevy_prism::inspector::{InspectorPlugin, InspectorUi, InspectorUiCommand};
+use prism_studio_core::Waker;
+use prism_studio_core::config;
+
+use commands::{Effect, StudioCommand};
+use model::Studio;
+
+/// The root of the Studio's own UI: it fills the window left of the shell's zone.
+#[derive(Component)]
+pub struct StudioRoot;
+
+/// The regions of the root, each built again when its counter in [`model::Revs`] moves.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Region {
+    /// The hub.
+    Hub,
+    /// The project bar, tabs and toolbar.
+    Bar,
+    /// The document.
+    Doc,
+    /// The prompt.
+    Prompt,
+}
+
+/// The counter a region was built at.
+#[derive(Component, Clone, Copy, Debug)]
+struct BuiltAt(u64);
+
+/// What the process was asked to do.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// A project to open at start (the first argument).
+    pub project: Option<PathBuf>,
+    /// Where per-user state lives (default: `~/.config/prism-studio`).
+    pub config_dir: Option<PathBuf>,
+}
+
+impl Options {
+    /// From the command line and the environment.
+    pub fn from_env() -> Self {
+        Options {
+            project: std::env::args_os().nth(1).map(PathBuf::from),
+            config_dir: config::config_dir(),
+        }
+    }
+}
+
+/// The Studio's plugin: the resource, the regions, the commands, the pages.
+pub struct StudioPlugin(pub Options);
+
+impl Plugin for StudioPlugin {
+    fn build(&self, app: &mut App) {
+        // A thread that has something to say wakes the event loop (the app draws nothing else).
+        let proxy = app
+            .world()
+            .get_resource::<EventLoopProxyWrapper>()
+            .map(|p| (**p).clone());
+        let wake = Waker::new(move || {
+            if let Some(p) = &proxy {
+                let _ = p.send_event(WinitUserEvent::WakeUp);
+            }
+        });
+        app.insert_resource(Studio::new(self.0.config_dir.clone(), wake))
+            .insert_resource(ClearColor(Color::srgb_u8(0x16, 0x18, 0x1d)))
+            .add_message::<StudioCommand>()
+            .add_plugins(ui_plugin)
+            .add_observer(workspace::on_number)
+            .add_observer(workspace::on_toggle)
+            .add_observer(workspace::on_text)
+            .add_systems(Startup, (setup, open_given(self.0.project.clone())))
+            .add_systems(
+                Update,
+                (
+                    poll,
+                    commands::keys,
+                    undo_keys,
+                    close_requests,
+                    apply_commands,
+                    sync_regions,
+                    pages::refresh,
+                    (pages::status, sync_title).run_if(resource_changed::<Studio>),
+                    layout_root,
+                )
+                    .chain(),
+            );
+        pages::register(app);
+        commands::register(app);
+    }
+}
+
+fn ui_plugin(app: &mut App) {
+    ui::plugin(app);
+}
+
+/// The app: the window, Prism without its own shell, the shell added by the Studio, the Studio.
+pub fn app(options: Options) -> App {
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Prism Studio".into(),
+                resolution: WindowResolution::new(1440, 900),
+                ..default()
+            }),
+            // The Studio decides when to close: a window with unsaved documents asks first.
+            close_when_requested: false,
+            ..default()
+        }),
+    )
+    // Everything of Prism but the shell, then the shell ourselves (docs/guide/inspector.md,
+    // "Disabling the inspector"): the Studio owns when it exists.
+    .add_plugins(PrismPlugins.build().disable::<InspectorPlugin>())
+    .add_plugins(InspectorPlugin)
+    .insert_resource(WinitSettings::desktop_app())
+    .add_plugins(StudioPlugin(options));
+    app
+}
+
+// ---- systems ----------------------------------------------------------------------------------
+
+fn setup(mut commands: Commands) {
+    commands.spawn((Camera2d, bevy::ui::IsDefaultUiCamera, Name::new("studio camera")));
+    let root = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                right: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            StudioRoot,
+            Name::new("studio root"),
+        ))
+        .id();
+    for (region, node) in [
+        (Region::Hub, Node { flex_grow: 1.0, flex_direction: FlexDirection::Column, ..default() }),
+        (Region::Bar, Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0, ..default() }),
+        (Region::Doc, Node { flex_grow: 1.0, min_height: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }),
+        (Region::Prompt, Node { position_type: PositionType::Absolute, ..default() }),
+    ] {
+        commands.spawn((node, region, BuiltAt(u64::MAX), ChildOf(root), Name::new(format!("studio {region:?}"))));
+    }
+}
+
+/// Opens the project named on the command line.
+fn open_given(project: Option<PathBuf>) -> impl FnMut(MessageWriter<StudioCommand>) {
+    move |mut out| {
+        if let Some(p) = &project {
+            out.write(StudioCommand::OpenProject(p.clone()));
+        }
+    }
+}
+
+/// Takes in what the background threads produced. A frame happens because a thread woke the loop
+/// (or the user did something); the resource is marked changed only if something changed.
+fn poll(mut studio: ResMut<Studio>, mut commands: Commands) {
+    let mut fx = Vec::new();
+    let changed = studio.bypass_change_detection().poll(&mut fx);
+    if changed {
+        studio.set_changed();
+    }
+    run_effects(fx, &mut commands);
+}
+
+fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
+    for e in fx {
+        match e {
+            Effect::Toast(t) => commands.trigger(t),
+            Effect::Ui(c) => commands.queue(move |w: &mut World| {
+                w.write_message(c);
+            }),
+            Effect::Exit => commands.queue(|w: &mut World| {
+                w.write_message(AppExit::Success);
+            }),
+        }
+    }
+}
+
+/// Applies the commands of the frame. The native dialogs are opened here (they need the window)
+/// and turned into the command that does the work.
+fn apply_commands(
+    mut reader: MessageReader<StudioCommand>,
+    mut studio: ResMut<Studio>,
+    mut commands: Commands,
+) {
+    let batch: Vec<StudioCommand> = reader.read().cloned().collect();
+    if batch.is_empty() {
+        return;
+    }
+    for cmd in batch {
+        let cmd = match cmd {
+            StudioCommand::OpenProjectDialog => {
+                match rfd::FileDialog::new().set_title("Open a Prism project").pick_folder() {
+                    Some(p) => StudioCommand::OpenProject(p),
+                    None => continue,
+                }
+            }
+            StudioCommand::NewProjectDialog => {
+                match rfd::FileDialog::new()
+                    .set_title("New Prism project: choose a name and a place")
+                    .set_file_name("my_game")
+                    .save_file()
+                {
+                    Some(p) => StudioCommand::NewProject(p),
+                    None => continue,
+                }
+            }
+            other => other,
+        };
+        let mut fx = Vec::new();
+        studio.run(cmd, &mut fx);
+        run_effects(fx, &mut commands);
+    }
+}
+
+fn close_requests(mut closes: MessageReader<WindowCloseRequested>, mut out: MessageWriter<StudioCommand>) {
+    if closes.read().next().is_some() {
+        out.write(StudioCommand::WindowCloseRequested);
+    }
+}
+
+/// `Cmd+Z` and `Cmd+Shift+Z` act on the document while a Studio page is open (or the shell is
+/// closed); on a page of Prism's own the shell keeps them for that page's scope.
+fn undo_keys(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    ui: Res<InspectorUi>,
+    focus: Option<Res<InputFocus>>,
+    editables: Query<(), With<EditableText>>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let Some(keys) = keys else { return };
+    if !keys.just_pressed(KeyCode::KeyZ) {
+        return;
+    }
+    let held = |a, b| keys.any_pressed([a, b]);
+    let command = if cfg!(target_os = "macos") {
+        held(KeyCode::SuperLeft, KeyCode::SuperRight)
+    } else {
+        held(KeyCode::ControlLeft, KeyCode::ControlRight)
+    };
+    let alt = held(KeyCode::AltLeft, KeyCode::AltRight);
+    if !command || alt {
+        return;
+    }
+    if ui.open && !pages::is_studio_page(ui.panel) {
+        return;
+    }
+    // A text field undoes its own typing.
+    if focus.and_then(|f| f.get()).is_some_and(|e| editables.contains(e)) {
+        return;
+    }
+    out.write(if held(KeyCode::ShiftLeft, KeyCode::ShiftRight) {
+        StudioCommand::Redo
+    } else {
+        StudioCommand::Undo
+    });
+}
+
+/// Builds the regions whose counter moved.
+fn sync_regions(world: &mut World) {
+    if !world.resource_ref::<Studio>().is_changed() {
+        return;
+    }
+    let (revs, open) = {
+        let s = world.resource::<Studio>();
+        (s.revs, s.is_open())
+    };
+    let regions: Vec<(Entity, Region, u64)> = world
+        .query::<(Entity, &Region, &BuiltAt)>()
+        .iter(world)
+        .map(|(e, r, b)| (e, *r, b.0))
+        .collect();
+    for (e, region, built) in regions {
+        let rev = match region {
+            Region::Hub => revs.hub,
+            Region::Bar => revs.bar,
+            Region::Doc => revs.doc,
+            Region::Prompt => revs.prompts,
+        };
+        // Which regions show at all.
+        let shown = match region {
+            Region::Hub => !open,
+            Region::Bar | Region::Doc => open,
+            Region::Prompt => true,
+        };
+        if let Some(mut n) = world.get_mut::<Node>(e) {
+            let display = if shown { Display::Flex } else { Display::None };
+            if n.display != display {
+                n.display = display;
+            }
+        }
+        // The prompt sits above everything: it has no size of its own.
+        if built == rev {
+            continue;
+        }
+        let kids: Vec<Entity> = world.get::<Children>(e).map(|c| c.iter().collect()).unwrap_or_default();
+        for k in kids {
+            world.entity_mut(k).despawn();
+        }
+        world.entity_mut(e).insert(BuiltAt(rev));
+        world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
+            ui::build(world, |c, theme| match region {
+                Region::Hub if !open => hub::build(c, theme, e, &studio),
+                Region::Bar if open => workspace::build_bar(c, theme, e, &studio),
+                Region::Doc if open => workspace::build_doc(c, theme, e, &studio),
+                Region::Prompt => workspace::build_prompt(c, theme, e, &studio),
+                _ => {}
+            });
+        });
+    }
+}
+
+/// The root fills the window, left of the shell's zone and above its status bar.
+fn layout_root(
+    layout: Res<ShellLayout>,
+    ui: Res<InspectorUi>,
+    mut root: Query<&mut Node, With<StudioRoot>>,
+) {
+    if !(layout.is_changed() || ui.is_changed()) {
+        return;
+    }
+    let Ok(mut n) = root.single_mut() else { return };
+    let open = ui.open;
+    let (right, bottom, display) = if open {
+        if layout.maximized {
+            (0.0, STATUS_H, Display::None)
+        } else {
+            (layout.width, STATUS_H, Display::Flex)
+        }
+    } else {
+        (0.0, 0.0, Display::Flex)
+    };
+    if n.right != Val::Px(right) {
+        n.right = Val::Px(right);
+    }
+    if n.bottom != Val::Px(bottom) {
+        n.bottom = Val::Px(bottom);
+    }
+    if n.display != display {
+        n.display = display;
+    }
+}
+
+/// The window's title follows the active document: `Prism Studio · halflight · rock.mat.ron •`.
+fn sync_title(studio: Res<Studio>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+    let title = studio.window_title();
+    for mut w in &mut windows {
+        if w.title != title {
+            w.title.clone_from(&title);
+        }
+    }
+}
+
+/// Opens the shell on the Studio's first page when a project opens (a helper for the check).
+pub fn show_page(world: &mut World, page: bevy_prism::inspector::Panel) {
+    world.write_message(InspectorUiCommand::Show(page));
+}
+
+/// The theme's surface colour, for code that has no `PrismTheme` yet.
+pub fn base_color(theme: &PrismTheme) -> Color {
+    theme.color(token::SURFACE_BASE)
+}

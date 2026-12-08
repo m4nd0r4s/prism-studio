@@ -5130,6 +5130,7 @@ dependencies = [
  "prism_studio_core",
  "prism_test",
  "rfd",
+ "ron",
  "serde",
  "tempfile",
 ]
