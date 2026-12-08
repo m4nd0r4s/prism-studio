@@ -5125,6 +5125,7 @@ dependencies = [
  "libc",
  "notify",
  "notify-debouncer-full",
+ "prism_doc",
  "ron",
  "serde",
  "serde_json",

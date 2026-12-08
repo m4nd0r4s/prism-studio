@@ -375,3 +375,29 @@ fn floats_keep_their_dot() {
     d.set_value(&p("a"), &2.0f32).unwrap();
     assert_eq!(d.text(), "(a: 2.0)");
 }
+
+#[test]
+fn between_finds_the_smallest_edit() {
+    use prism_doc::Edit;
+    for (a, b) in [
+        ("hello world", "hello brave world"),
+        ("abc", "abc"),
+        ("", "xyz"),
+        ("xyz", ""),
+        ("aXb", "aYYb"),
+        ("héllo wörld", "héllo wörld!"),
+        ("日本語", "日本"),
+        ("aaaa", "aaaaa"),
+    ] {
+        let e = Edit::between(a, b);
+        let mut s = a.to_string();
+        s.replace_range(e.at..e.at + e.old.len(), &e.new);
+        assert_eq!(s, b, "{a:?} -> {b:?}: {e:?}");
+    }
+    // Two edits of one value (a drag) fold into one.
+    let mut d = doc("(v: 1.0)");
+    let mut first = d.set(&p("v"), "2.0").unwrap();
+    assert!(first.absorb(&d.set(&p("v"), "3.5").unwrap()));
+    assert_eq!((first.old.as_str(), first.new.as_str()), ("1.0", "3.5"));
+    assert!(!first.absorb(&Edit::between("(v: 3.5)", "(w: 3.5)")));
+}

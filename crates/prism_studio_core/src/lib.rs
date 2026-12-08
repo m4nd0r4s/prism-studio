@@ -16,6 +16,7 @@
 //! | [`check`] | `prism check`: manifest, catalog and references, as typed problems |
 //! | [`build`] | the Cargo runner and the Build panel's data model |
 //! | [`watch`] | the debounced, classifying file watcher |
+//! | [`document`], [`undo`] | open documents: lossless text, dirty state, per-document undo, external changes |
 //! | [`scaffold`] | `prism new` |
 //!
 //! ```ignore
@@ -35,6 +36,7 @@
 pub mod build;
 pub mod catalog;
 pub mod check;
+pub mod document;
 pub mod error;
 pub mod index;
 pub mod kind;
@@ -43,6 +45,7 @@ pub mod project;
 pub mod repair;
 pub mod scaffold;
 pub mod scan;
+pub mod undo;
 mod util;
 pub mod versions;
 pub mod watch;

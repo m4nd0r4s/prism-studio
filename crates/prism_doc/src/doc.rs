@@ -110,6 +110,37 @@ impl Edit {
     pub fn is_noop(&self) -> bool {
         self.old == self.new
     }
+
+    /// The smallest single edit that turns `old` into `new` (common prefix and suffix kept).
+    /// This is how a plain-text document records a change as an [`Edit`].
+    pub fn between(old: &str, new: &str) -> Edit {
+        let prefix = old
+            .char_indices()
+            .zip(new.chars())
+            .take_while(|((_, a), b)| a == b)
+            .last()
+            .map_or(0, |((i, c), _)| i + c.len_utf8());
+        let (o, n) = (&old[prefix..], &new[prefix..]);
+        let suffix = o
+            .chars()
+            .rev()
+            .zip(n.chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum::<usize>();
+        Edit { at: prefix, old: o[..o.len() - suffix].to_string(), new: n[..n.len() - suffix].to_string() }
+    }
+
+    /// Folds `next` (made right after `self`, on the text `self` produced) into `self` when both
+    /// touch the same place, so a drag of a slider is one edit. `false` if they do not.
+    pub fn absorb(&mut self, next: &Edit) -> bool {
+        if next.at == self.at && next.old == self.new {
+            self.new = next.new.clone();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 /// One row of the tree view ([`RonDoc::entries`]).

@@ -9,6 +9,7 @@ publish.workspace = true
 # Pure Rust on purpose: no bevy, no bevy_prism. It builds in seconds and keeps working while the
 # game's own code does not compile (proposal 4.5).
 [dependencies]
+prism_doc = { path = "../prism_doc" }
 serde.workspace = true
 serde_json.workspace = true
 ron.workspace = true
