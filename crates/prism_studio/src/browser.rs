@@ -264,6 +264,8 @@ pub struct Browser {
     pub confirm: Option<Confirm>,
     /// What is being dragged (paths).
     pub drag: Option<Vec<String>>,
+    /// How long the last rebuild of the rows took (the budget run reports it).
+    pub last_refresh: std::time::Duration,
     hays: Vec<Haystack>,
     hay_paths: Vec<String>,
     built_lib: u64,
@@ -427,6 +429,7 @@ impl Browser {
         if !lib_changed && self.built_inputs == self.inputs {
             return false;
         }
+        let started = std::time::Instant::now();
         if lib_changed {
             self.hay_paths = lib.files().keys().cloned().collect();
             self.hays = self
@@ -463,6 +466,7 @@ impl Browser {
         self.built_inputs = self.inputs;
         self.revs.lists += 1;
         self.revs.detail += 1;
+        self.last_refresh = started.elapsed();
         true
     }
 

@@ -974,9 +974,25 @@ fn parent_label(p: &str) -> String {
 
 // ---- the sync system ----------------------------------------------------------------------------
 
+static LAST_SYNC_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How long the last run of [`sync`] took, ms (the budget run reports it).
+pub fn last_sync_ms() -> f32 {
+    LAST_SYNC_US.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0
+}
+
 /// Keeps the page in line with the model: the library's state, the regions, the lists, the
 /// thumbnails. Runs every frame the Studio draws; does nothing while nothing changed.
 pub fn sync(world: &mut World) {
+    let started = std::time::Instant::now();
+    sync_inner(world);
+    LAST_SYNC_US.store(
+        started.elapsed().as_micros() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+fn sync_inner(world: &mut World) {
     // the model first: rows follow the library
     {
         let Some(mut studio) = world.get_resource_mut::<Studio>() else {

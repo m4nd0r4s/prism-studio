@@ -18,6 +18,7 @@
 
 pub mod assets_ui;
 pub mod browser;
+pub mod budget;
 pub mod check;
 pub mod commands;
 pub mod hub;

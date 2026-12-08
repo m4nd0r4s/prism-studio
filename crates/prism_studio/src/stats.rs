@@ -57,7 +57,7 @@ pub fn install(app: &mut App, started: Instant) {
     .add_systems(Last, measure);
 }
 
-fn rss_mib() -> f64 {
+pub(crate) fn rss_mib() -> f64 {
     let pid = std::process::id().to_string();
     std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &pid])
