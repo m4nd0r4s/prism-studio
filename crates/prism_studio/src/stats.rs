@@ -10,8 +10,8 @@
 //! STUDIO_STATS rss_mib=…
 //! ```
 //!
-//! `PRISM_STUDIO_STATS_SECS` sets the idle window (default 5); the idle count starts one second
-//! after the Studio is ready, so the start-up frames and the shell's skeletons are not counted.
+//! `PRISM_STUDIO_STATS_SECS` sets the idle window (default 5); the idle count starts
+//! `PRISM_STUDIO_STATS_SETTLE` seconds (default 1) after the Studio is ready, so the start-up frames and the shell's skeletons are not counted.
 
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,7 @@ struct Stats {
     ready: Option<(Instant, Duration)>,
     window_start: Option<(Instant, u32)>,
     secs: f32,
+    settle: f32,
     printed_exit: bool,
 }
 
@@ -47,6 +48,10 @@ pub fn install(app: &mut App, started: Instant) {
         ready: None,
         window_start: None,
         secs,
+        settle: std::env::var("PRISM_STUDIO_STATS_SETTLE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1.0),
         printed_exit: false,
     })
     .add_systems(Last, measure);
@@ -93,7 +98,7 @@ fn measure(
         );
     }
     let Some((at, _)) = stats.ready else { return };
-    if stats.window_start.is_none() && at.elapsed() >= Duration::from_secs(1) {
+    if stats.window_start.is_none() && at.elapsed().as_secs_f32() >= stats.settle {
         stats.window_start = Some((Instant::now(), frames.0));
     }
     if let Some((t0, f0)) = stats.window_start

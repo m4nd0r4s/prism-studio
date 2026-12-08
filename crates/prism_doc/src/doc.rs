@@ -128,7 +128,11 @@ impl Edit {
             .take_while(|(a, b)| a == b)
             .map(|(c, _)| c.len_utf8())
             .sum::<usize>();
-        Edit { at: prefix, old: o[..o.len() - suffix].to_string(), new: n[..n.len() - suffix].to_string() }
+        Edit {
+            at: prefix,
+            old: o[..o.len() - suffix].to_string(),
+            new: n[..n.len() - suffix].to_string(),
+        }
     }
 
     /// Folds `next` (made right after `self`, on the text `self` produced) into `self` when both

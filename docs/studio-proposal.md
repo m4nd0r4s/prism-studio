@@ -1210,3 +1210,39 @@ Session S1 (bead `prism-studio-nq1.6`, 2026-12-07): `crates/prism_studio_core` (
 ### What remains
 
 Beads under `prism-studio-nq1`: persist the index and the hash cache in `.prism/index/` and measure the 5,000-asset budget; a catalog per asset root (or namespaced GUIDs) for mounted packages; WESL import and glTF URI readers; a merge driver or pre-merge hook that regenerates `catalog.ron` and the `.gitattributes` for LFS (§2.5, §1.3.2); a Windows process-tree cancel; building a generated project once `bevy_prism` is reachable (S1 checks that `prism new` writes valid TOML and a project that `prism check` passes, not that it compiles). Not tested in S1: Windows and Linux (the watcher, the process group), a project of 5,000 assets, a catalog with a real merge conflict.
+
+## Deviations (S2)
+
+Session S2 (bead `prism-studio-nq1.7`, with `.25`, 2026-12-08): `crates/prism_doc`, the document manager and the session in `prism_studio_core`, and `crates/prism_studio` (binary `prism-studio`). How to use them is in [`studio.md`](studio.md). Tests: `prism_doc` 7 unit, 18 behaviour, 4 `.mat.ron`, 1 fuzz (3,131 model-checked edits) and a doctest; the core gained 22 document, 5 session and 4 config tests; `prism_studio` has the command tests (no window) and the ownership test; the **scripted check** runs the real binary (68 checks). Budgets are measured in `studio.md`.
+
+### What differed from the plan
+
+| Where | Plan | What S2 found or chose | Consequence |
+|---|---|---|---|
+| §4.1 `prism_doc` | "promoted ... if the Studio needs it", in or beside `prism_asset` | A **standalone crate in this repo** (`ron` + `serde` only). Prism's `ron_doc` is untouched and stays `.mat.ron`-only. Beyond the spike: map keys with escapes, non-string keys, a comment between a key and its value, nested block comments, `#![enable(..)]`, named tuples as containers, CRLF, an empty `( )` as a struct, `insert_item`, `Edit` (`at`, `old`, `new`) with `invert`/`absorb`/`between`, and a fix of the spike's insert after a trailing comma on the closing line. A comment *above* an entry stays when it is removed | Bead `.25` closed. S3/S4 write through `prism_doc`; patches map onto `set_entry` and `remove` |
+| §2.4 "Reuse the v0.8 `UndoStack`" | one stack per scope, closures | **Not reused**: it is a Bevy resource of `World` closures keyed by a closed `UndoScope` enum of inspector objects, and `prism_studio_core` has no Bevy. `DocUndo` keeps its rules (labels, 100 steps, a gesture is one step, a new edit drops the redo steps, a reload drops all) and stores text `Edit`s, so "undo is restoring the previous text span" holds. Cmd+Z acts on the document only while a Studio page is open or the shell is closed | Bead `.42` (Prism: an open scope so the History tab and Cmd+Z can show a host's stack) |
+| §2.8 external change | "3-way prompt (keep mine, take theirs, compare)" | Keep mine, take theirs (itself an undo step, so mine can come back) and **decide later** (flagged, cannot be saved until decided). *Compare* is only the count of differing lines; the view is not built. A save that finds the disk changed before the watcher said so becomes the same prompt. A clean document reloads silently and drops its undo steps; an unparseable external write is not taken | Bead `.46` |
+| §2.2 / S1 deviation "opens `NewerFormat` read-only" | read-only open | `Project::open` fails on a newer manifest, so the hub shows the error (with the "update Prism Studio" text) | Bead `.44` |
+| §1.2 "the Studio refuses a project whose `prism` minor differs" | refuse in the Studio | `Session::open` refuses it with the pins named; a Bevy mismatch is a toast | The Upgrade assistant (later) |
+| §6.2 S2 "status bar" | the build status in the shell's status bar | The status bar's items are a fixed struct: **a host cannot add one**. The status lives in the Studio's project bar (a chip that opens the Build page), the Studio tab's badge (error count) and the Build breadcrumb | Bead `.41` (Prism) |
+| §4.2 the shell's layout file | per project, `.prism/ui.ron` | The shell reads one file at start, so it is **per user**: `~/.config/prism-studio/ui.ron` (`PRISM_UI_PREFS`) | Bead `.45` |
+| §3.1 hub | recents, Open, New | Recents in `~/.config/prism-studio/recents.ron` (12, per user, outside any project); a recent whose folder is gone stays dimmed until tried. Open and New use the native dialogs (`rfd`); New asks for a name and a place in one panel and uses `scaffold::create_project` (a generated project depends on `bevy_prism` by `PRISM_STUDIO_PRISM_PATH`, since it is not published) | |
+| §3.14 settings | Studio settings where needed | None needed: the shell's settings (density, scale, zone width, theme, key map) are reused through the `Settings` command | |
+| §4.2 world ownership (S0 decision for S2) | decide the rule | **The Studio's own `World` is the Edit World; Prism's panels read its `Assets` as they are; everything the Studio creates goes through `EditorAssets` / `EditorOwned`** (`ownership::OwnedAssets` makes it one call). Checked in the scripted check against Prism's model | S5's proxies, gizmos and viewport image must use it |
+| §4.6 idle | 0 frames when nothing changes | The loop sleeps; **background threads wake it** (`Waker` in `WatchConfig` and `CargoOptions`, which sends winit's `WakeUp`), so a build or an external change draws frames and nothing else does. UI regions rebuild from per-region counters, not every frame | Measured: 1 to 2 idle frames in 5 s (S0: 8), 224 to 266 ms to the hub, about 300 MiB; but **in about 1 of 4 launches the loop runs continuously** for the window, cause not found (bead `.51`). Numbers in `studio.md` |
+| §4.1 pages | the shell hosts the Studio's pages | The page registry (U8s) did it with no patch. Found: a host page's body is a clipped column (it has no scroll: the Studio makes its own); the Studio's tab is seventh and its label is cut at the 520 px zone | Bead `.43` (Prism) |
+| tests | `UiDriver` | The UI is covered by the scripted check in the real binary (window and GPU) and by headless `Studio::run` tests; `UiDriver`/`TestId` tests are not written | Bead `.47` |
+
+### Sessions affected
+
+- **S3**: the Assets page is a stopgap list of text files that S3 replaces; the browser opens documents with `StudioCommand::OpenDocument`; renames must tell `Documents` (the watcher already makes a document follow a rename); virtual lists are needed (bead `.48`).
+- **S4**: the scene kind is a `RonDoc` with `Seg::Id` paths for entities; the Hierarchy page is registered and empty; assets the Studio makes go through `OwnedAssets`.
+- **S5**: pick proxies, gizmo meshes and the viewport image are editor-owned (`OwnedAssets`, `EditorOwned`); the viewport goes in the Studio's document area.
+- **S6**: Prism's panels are hosted as documents: their edits must go through `Document` (so dirty, undo and external changes work), not through `InspectorCommand` alone.
+- **S7**: the Console page and the status of Play join the project bar; `Waker` is the way a thread wakes the UI.
+- **S10**: `.prism/history` (bead `.50`) and the project stack above `DocUndo`.
+- **S18**: the budgets are measured here once (`studio.md`); the scripted check is the base of the acceptance script.
+
+### What remains
+
+Beads under `prism-studio-nq1`: `.41` to `.43` (Prism: status bar items, a host undo scope, the tab strip), `.44` newer-format read-only, `.45` per-project layout, `.46` compare view, `.47` `UiDriver` tests, `.48` virtual tree and text view and RON text editing, `.49` Windows and Linux, `.50` history safety net. Not tested in S2: Windows and Linux, a project of 5,000 assets, a window wider than 1728 px, the native dialogs (they need a person).

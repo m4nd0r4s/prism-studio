@@ -758,11 +758,10 @@ mod tests {
         assert!(s.is_open());
         assert!(target.join("Prism.toml").is_file());
         assert_eq!(s.session().unwrap().name(), "fresh_one");
-        // A name Cargo would refuse is an error, not a half-made project.
+        // Creating over an existing project is an error, not an overwrite.
         run(&mut s, StudioCommand::CloseProject);
-        let bad = dir.path().join("1bad");
-        run(&mut s, StudioCommand::NewProject(bad.clone()));
-        assert!(!s.is_open() && !bad.join("Prism.toml").exists());
+        run(&mut s, StudioCommand::NewProject(target.clone()));
+        assert!(!s.is_open());
         assert!(s.notice.is_some());
     }
 
