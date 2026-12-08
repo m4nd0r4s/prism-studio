@@ -79,7 +79,7 @@ pub struct Session {
     source_stale: bool,
     wake: Option<Waker>,
     target_dir: Option<PathBuf>,
-    files: Option<Vec<String>>,
+    files: Mutex<Option<Arc<Vec<String>>>>,
     /// Incremented for every change of what the build panel shows.
     build_revision: u64,
 }
@@ -124,7 +124,7 @@ impl Session {
             source_stale: false,
             wake,
             target_dir: None,
-            files: None,
+            files: Mutex::new(None),
             build_revision: 0,
         })
     }
@@ -179,26 +179,29 @@ impl Session {
     /// The project's text files worth opening, project-relative, sorted: `Prism.toml`,
     /// `Cargo.toml`, `src/**.rs`, and the asset roots' RON, graph, shader, script, TOML and
     /// Markdown files. Cached until a file appears or vanishes.
-    pub fn files(&mut self) -> &[String] {
-        if self.files.is_none() {
-            let mut out = Vec::new();
-            let root = self.project.root().to_path_buf();
-            for rel in ["Prism.toml", "Cargo.toml"] {
-                if root.join(rel).is_file() {
-                    out.push(rel.to_string());
-                }
-            }
-            let mut dirs: Vec<PathBuf> = vec![root.join("src")];
-            dirs.extend(self.project.asset_roots().into_iter().map(|r| r.path));
-            dirs.extend(self.project.layout().extension_roots);
-            for dir in dirs {
-                collect_text_files(&root, &dir, &mut out, 0);
-            }
-            out.sort();
-            out.dedup();
-            self.files = Some(out);
+    pub fn files(&self) -> Arc<Vec<String>> {
+        let mut cache = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(files) = cache.as_ref() {
+            return files.clone();
         }
-        self.files.as_deref().unwrap_or_default()
+        let mut out = Vec::new();
+        let root = self.project.root().to_path_buf();
+        for rel in ["Prism.toml", "Cargo.toml"] {
+            if root.join(rel).is_file() {
+                out.push(rel.to_string());
+            }
+        }
+        let mut dirs: Vec<PathBuf> = vec![root.join("src")];
+        dirs.extend(self.project.asset_roots().into_iter().map(|r| r.path));
+        dirs.extend(self.project.layout().extension_roots);
+        for dir in dirs {
+            collect_text_files(&root, &dir, &mut out, 0);
+        }
+        out.sort();
+        out.dedup();
+        let files = Arc::new(out);
+        *cache = Some(files.clone());
+        files
     }
 
     // ---- the build ----
@@ -308,7 +311,7 @@ impl Session {
                 }
             }
             if files {
-                self.files = None;
+                *self.files.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 events.push(SessionEvent::FilesChanged);
             }
         }

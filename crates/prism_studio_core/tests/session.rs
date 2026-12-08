@@ -64,10 +64,10 @@ fn opens_a_project_lists_files_and_refuses_another_prism_minor() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("demo");
     tiny_project(&root, "demo", "fn main() {}\n", "0.9");
-    let mut s = Session::open(&root, None).unwrap();
+    let s = Session::open(&root, None).unwrap();
     assert_eq!(s.name(), "demo");
     assert_eq!(
-        s.files(),
+        *s.files(),
         [
             "Cargo.toml",
             "Prism.toml",

@@ -1,0 +1,30 @@
+[package]
+name = "prism_studio"
+description = "Prism Studio: the standalone editor window on the v0.8 shell."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "prism-studio"
+
+[lib]
+name = "prism_studio"
+path = "src/lib.rs"
+
+[[bin]]
+name = "prism-studio"
+path = "src/main.rs"
+
+[dependencies]
+bevy.workspace = true
+bevy_prism.workspace = true
+prism_doc = { path = "../prism_doc" }
+prism_studio_core = { path = "../prism_studio_core" }
+rfd.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+# The UI test harness (`UiDriver`, `TestId`): feature `testing` of the shell crate.
+prism_inspector = { workspace = true, features = ["testing"] }
+prism_test.workspace = true
+tempfile.workspace = true
