@@ -516,12 +516,12 @@ struct Tx {
 }
 
 impl Tx {
-    fn send(&self, event: BuildEvent) -> Result<(), mpsc::SendError<BuildEvent>> {
-        let r = self.tx.send(event);
+    fn send(&self, event: BuildEvent) {
+        // A receiver that is gone (the handle was dropped) is not an error for the reader threads.
+        let _ = self.tx.send(event);
         if let Some(w) = &self.wake {
             w.wake();
         }
-        r
     }
 }
 
@@ -636,7 +636,7 @@ impl BuildRunner {
         });
         let mut command_line = vec![cargo.to_string_lossy().into_owned()];
         command_line.extend(args);
-        let _ = tx.send(BuildEvent::Started {
+        tx.send(BuildEvent::Started {
             command_line,
             cwd: dir.to_path_buf(),
         });
@@ -671,7 +671,7 @@ impl BuildRunner {
                     warnings: shared.warnings.load(Ordering::SeqCst),
                 };
                 shared.finished.store(true, Ordering::SeqCst);
-                let _ = tx.send(BuildEvent::Finished(finished));
+                tx.send(BuildEvent::Finished(finished));
             })
         };
         Ok(BuildHandle {
@@ -741,20 +741,20 @@ fn read_stdout(stdout: impl Read, tx: &Tx, shared: &Shared) {
                         _ => 0,
                     };
                 }
-                let _ = tx.send(BuildEvent::Diagnostic(d));
+                tx.send(BuildEvent::Diagnostic(d));
             }
             Some(Parsed::Artifact(a)) => {
                 let completed = shared.completed.fetch_add(1, Ordering::SeqCst) + 1;
                 let current = Some(a.package.clone());
-                let _ = tx.send(BuildEvent::Artifact(a));
-                let _ = tx.send(BuildEvent::Progress(Progress { completed, current }));
+                tx.send(BuildEvent::Artifact(a));
+                tx.send(BuildEvent::Progress(Progress { completed, current }));
             }
             Some(Parsed::BuildFinished(success)) => {
                 *shared.build_success.lock().unwrap() = Some(success);
             }
             Some(Parsed::Ignored) => {}
             None => {
-                let _ = tx.send(BuildEvent::Output {
+                tx.send(BuildEvent::Output {
                     stream: Stream::Stdout,
                     line,
                 });
@@ -769,12 +769,12 @@ fn read_stderr(stderr: impl Read, tx: &Tx, shared: &Shared) {
             .trim_end_matches('\r')
             .to_string();
         if let Some(current) = compiling_crate(&line) {
-            let _ = tx.send(BuildEvent::Progress(Progress {
+            tx.send(BuildEvent::Progress(Progress {
                 completed: shared.completed.load(Ordering::SeqCst),
                 current: Some(current),
             }));
         }
-        let _ = tx.send(BuildEvent::Output {
+        tx.send(BuildEvent::Output {
             stream: Stream::Stderr,
             line,
         });

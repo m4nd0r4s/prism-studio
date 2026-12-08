@@ -78,6 +78,7 @@ pub struct Session {
     /// Source changed after the last build started.
     source_stale: bool,
     wake: Option<Waker>,
+    target_dir: Option<PathBuf>,
     files: Option<Vec<String>>,
     /// Incremented for every change of what the build panel shows.
     build_revision: u64,
@@ -122,6 +123,7 @@ impl Session {
             built: false,
             source_stale: false,
             wake,
+            target_dir: None,
             files: None,
             build_revision: 0,
         })
@@ -201,6 +203,11 @@ impl Session {
 
     // ---- the build ----
 
+    /// Where Cargo puts its output (`CARGO_TARGET_DIR`); `None`: the project's own `target/`.
+    pub fn set_target_dir(&mut self, dir: Option<PathBuf>) {
+        self.target_dir = dir;
+    }
+
     /// What the build panel shows.
     pub fn build_state(&self) -> &BuildState {
         &self.build_state
@@ -238,6 +245,7 @@ impl Session {
             CargoOptions::build()
         };
         options.wake = self.wake.clone();
+        options.target_dir = self.target_dir.clone();
         let handle = BuildRunner::spawn(&self.project, options)?;
         *self.build.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
         self.build_state = BuildState {

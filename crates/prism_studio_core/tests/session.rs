@@ -170,18 +170,25 @@ fn the_watcher_reaches_the_documents_through_poll_and_wakes_the_ui() {
 fn a_build_that_succeeds_and_one_that_fails_with_file_and_line() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("target");
-    // Cargo reads this from the environment of the test process.
-    unsafe { std::env::set_var("CARGO_TARGET_DIR", &target) };
     let root = dir.path().join("demo");
     tiny_project(&root, "demo", "fn main() {}\n", "0.9");
     let mut s = Session::open(&root, None).unwrap();
+    s.set_target_dir(Some(target));
 
     s.start_build(false).unwrap();
     assert!(s.build_running());
     assert!(s.start_build(false).is_err(), "one build at a time");
     pump(&mut s, |s, _| !s.build_running());
     let st = s.build_state();
-    assert!(st.succeeded(), "{:?}", st.finished);
+    assert!(
+        st.succeeded(),
+        "{:?} {:?}",
+        st.finished,
+        st.diagnostics
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+    );
     assert_eq!(st.errors(), 0);
     assert!(!s.build_is_stale());
 
@@ -216,7 +223,6 @@ fn a_build_that_succeeds_and_one_that_fails_with_file_and_line() {
 #[test]
 fn a_build_can_be_cancelled() {
     let dir = tempfile::tempdir().unwrap();
-    unsafe { std::env::set_var("CARGO_TARGET_DIR", dir.path().join("target")) };
     let root = dir.path().join("demo");
     // A build script that sleeps gives us time to cancel.
     tiny_project(&root, "demo", "fn main() {}\n", "0.9");
@@ -226,6 +232,7 @@ fn a_build_can_be_cancelled() {
     )
     .unwrap();
     let mut s = Session::open(&root, None).unwrap();
+    s.set_target_dir(Some(dir.path().join("target")));
     s.start_build(false).unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     s.cancel_build();
