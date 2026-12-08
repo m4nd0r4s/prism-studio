@@ -949,6 +949,75 @@ impl Documents {
         }
     }
 
+    /// Makes the open documents follow what a project operation did to the files (S3): a document
+    /// of a file (or of anything inside a folder) that moved takes its new path; one whose file
+    /// was rewritten takes the new text (a clean document reloads; a dirty one is a conflict like
+    /// any change on disk, which the operation avoids by asking to save first); one whose file is
+    /// gone is closed if it is clean and orphaned if it has edits. The watcher's echo of the same
+    /// change then finds nothing to do.
+    pub fn follow(
+        &mut self,
+        renamed: &[(String, String)],
+        rewritten: &[String],
+        removed: &[String],
+    ) -> Vec<DocEvent> {
+        let mut events = Vec::new();
+        let under = |rel: &str, dir: &str| -> Option<String> {
+            if rel == dir {
+                Some(String::new())
+            } else {
+                rel.strip_prefix(&format!("{dir}/")).map(str::to_string)
+            }
+        };
+        for (from, to) in renamed {
+            let hits: Vec<(String, String)> = self
+                .docs
+                .iter()
+                .filter_map(|d| {
+                    under(&d.rel, from).map(|rest| {
+                        let new = if rest.is_empty() {
+                            to.clone()
+                        } else {
+                            format!("{to}/{rest}")
+                        };
+                        (d.rel.clone(), new)
+                    })
+                })
+                .collect();
+            for (old, new) in hits {
+                if !self.index.contains_key(&new) {
+                    self.rename(&old, &new);
+                    events.push(DocEvent::Renamed { from: old, to: new });
+                }
+            }
+        }
+        for rel in rewritten {
+            if let Some(&i) = self.index.get(rel) {
+                let abs = self.abs_of(rel);
+                events.extend(self.docs[i].refresh(&abs));
+            }
+        }
+        for gone in removed {
+            let hits: Vec<String> = self
+                .docs
+                .iter()
+                .filter(|d| under(&d.rel, gone).is_some())
+                .map(|d| d.rel.clone())
+                .collect();
+            for rel in hits {
+                let Some(&i) = self.index.get(&rel) else {
+                    continue;
+                };
+                if self.docs[i].needs_save() {
+                    events.extend(self.docs[i].orphan());
+                } else {
+                    let _ = self.close(&rel, CloseMode::Discard);
+                }
+            }
+        }
+        events
+    }
+
     /// Decides what to do about a change on disk that the document could not take in alone.
     pub fn resolve(&mut self, rel: &str, how: Resolution) -> Result<()> {
         let doc = self.require(rel)?;

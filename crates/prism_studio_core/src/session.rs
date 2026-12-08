@@ -11,14 +11,20 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::build::{BuildEvent, BuildHandle, BuildRunner, BuildState, CargoOptions};
 use crate::document::{DocEvent, Documents};
 use crate::error::Error;
+use crate::import::{ImportEdit, TextureImport};
 use crate::kind::KindRegistry;
+use crate::library::Library;
+use crate::ops::{Applied, Assets, DeletePlan, MovePlan, OpError, ProjectUndo};
 use crate::project::{Compat, Project};
 use crate::scaffold::{self, NewProject};
+use crate::thumbs::Thumbnailer;
 use crate::wake::Waker;
 use crate::watch::{ChangeKind, FileClass, ProjectWatcher, WatchBatch, WatchConfig};
 
@@ -31,6 +37,12 @@ pub enum SessionEvent {
     Build,
     /// Files appeared, vanished or were renamed in the project (a file list is stale).
     FilesChanged,
+    /// The asset library finished loading (the first scan of the project).
+    LibraryReady,
+    /// The assets changed **from outside the Studio** (an editor, `git`, Finder): what the library
+    /// found different. The Studio's own operations update the library as they write, so their
+    /// echo from the watcher is not reported.
+    AssetsChanged(crate::library::Refreshed),
     /// `Prism.toml` changed on disk and was read again (`Err`: it did not read; the old one stays).
     ManifestReloaded(std::result::Result<(), String>),
     /// Rust source or `Cargo.toml` changed since the last build.
@@ -84,6 +96,68 @@ pub struct Session {
     files: Mutex<Option<Arc<Vec<String>>>>,
     /// Incremented for every change of what the build panel shows.
     build_revision: u64,
+    library: Mutex<LibraryCell>,
+    /// The watcher said something while the library was loading: read the disk again once it is.
+    stale_during_load: bool,
+    project_undo: ProjectUndo,
+    thumbs: Thumbnailer,
+    /// Grows with every change of the assets, the project stack or the library's state.
+    assets_revision: u64,
+}
+
+/// The open documents among `dirty` that an operation would lose edits in.
+fn blocked(dirty: &[String], at_risk: &[String]) -> std::result::Result<(), OpError> {
+    let hit: Vec<String> = dirty
+        .iter()
+        .filter(|d| at_risk.contains(d))
+        .cloned()
+        .collect();
+    if hit.is_empty() {
+        Ok(())
+    } else {
+        Err(OpError::DirtyDocuments(hit))
+    }
+}
+
+/// Scans the project on a background thread.
+fn spawn_library(
+    project: &Project,
+    registry: &Arc<KindRegistry>,
+    wake: Option<Waker>,
+) -> LibraryCell {
+    let (tx, rx) = mpsc::channel();
+    let (project, registry) = (project.clone(), registry.clone());
+    let spawned = std::thread::Builder::new()
+        .name("prism-library".into())
+        .spawn(move || {
+            let result = Library::load(&project, &registry).map_err(|e| e.to_string());
+            let _ = tx.send(result);
+            if let Some(w) = wake {
+                w.wake();
+            }
+        });
+    match spawned {
+        Ok(_) => LibraryCell::Loading(rx),
+        Err(e) => LibraryCell::Failed(e.to_string()),
+    }
+}
+
+/// The library: loading in the background, ready, or failed.
+enum LibraryCell {
+    Loading(Receiver<std::result::Result<Library, String>>),
+    Ready(Box<Library>),
+    Failed(String),
+}
+
+/// Where the asset library is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LibraryStatus {
+    /// The first scan is running on a background thread.
+    Loading,
+    /// Ready to browse.
+    Ready,
+    /// The scan failed: why.
+    Failed(String),
 }
 
 impl Session {
@@ -115,6 +189,9 @@ impl Session {
         )?;
         // Best effort: a read-only checkout still opens.
         let _ = project.ensure_prism_dir();
+        crate::ops::prune_trash(&project, 14);
+        let library = spawn_library(&project, &registry, wake.clone());
+        let thumbs = Thumbnailer::new(project.cache_dir().join("thumbs"), wake.clone());
         Ok(Self {
             project,
             docs,
@@ -129,6 +206,11 @@ impl Session {
             target_dir: None,
             files: Mutex::new(None),
             build_revision: 0,
+            library: Mutex::new(library),
+            stale_during_load: false,
+            project_undo: ProjectUndo::default(),
+            thumbs,
+            assets_revision: 1,
         })
     }
 
@@ -297,9 +379,20 @@ impl Session {
                     .into_iter()
                     .map(SessionEvent::Doc),
             );
-            let mut files = batch.rescan;
+            let mut files = false;
+            let mut assets = batch.rescan;
             for c in &batch.changes {
-                files |= !matches!(c.kind, ChangeKind::Modified);
+                let asset_class = matches!(
+                    c.class,
+                    FileClass::Asset { .. }
+                        | FileClass::AssetMeta { .. }
+                        | FileClass::Catalog
+                        | FileClass::Other
+                );
+                assets |= asset_class;
+                // An asset's own change is judged by the library below: the Studio's own
+                // operation has already updated it, so its echo is not news.
+                files |= !asset_class && !matches!(c.kind, ChangeKind::Modified);
                 match c.class {
                     FileClass::Manifest => {
                         let r = self.project.reload_manifest().map_err(|e| e.to_string());
@@ -321,6 +414,16 @@ impl Session {
                     _ => {}
                 }
             }
+            if assets {
+                match self.refresh_library() {
+                    Some(r) if !r.is_empty() => {
+                        files |= !matches!(r.changed.len(), 0) || r.dirs_changed;
+                        events.push(SessionEvent::AssetsChanged(r));
+                    }
+                    Some(_) => {}
+                    None => self.stale_during_load = true,
+                }
+            }
             if files {
                 *self.files.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 events.push(SessionEvent::FilesChanged);
@@ -329,8 +432,250 @@ impl Session {
         if self.poll_build() {
             events.push(SessionEvent::Build);
         }
+        if self.poll_library() {
+            events.push(SessionEvent::LibraryReady);
+        }
         events
     }
+
+    // ---- the asset library (S3) ----
+
+    /// Where the asset library is: loading, ready, or failed.
+    pub fn library_status(&self) -> LibraryStatus {
+        match &*self.library.lock().unwrap_or_else(|e| e.into_inner()) {
+            LibraryCell::Loading(_) => LibraryStatus::Loading,
+            LibraryCell::Ready(_) => LibraryStatus::Ready,
+            LibraryCell::Failed(why) => LibraryStatus::Failed(why.clone()),
+        }
+    }
+
+    /// Runs `f` on the library if it is ready.
+    pub fn with_library<R>(&self, f: impl FnOnce(&Library) -> R) -> Option<R> {
+        match &*self.library.lock().unwrap_or_else(|e| e.into_inner()) {
+            LibraryCell::Ready(lib) => Some(f(lib)),
+            _ => None,
+        }
+    }
+
+    /// Grows with every change the asset browser shows: the library, the project stack, whether
+    /// the library is ready.
+    pub fn assets_revision(&self) -> u64 {
+        self.assets_revision
+    }
+
+    /// Takes the finished scan if it is there. `true` when the library just became ready.
+    fn poll_library(&mut self) -> bool {
+        let mut cell = self.library.lock().unwrap_or_else(|e| e.into_inner());
+        let LibraryCell::Loading(rx) = &*cell else {
+            return false;
+        };
+        let next = match rx.try_recv() {
+            Ok(Ok(lib)) => LibraryCell::Ready(Box::new(lib)),
+            Ok(Err(why)) => LibraryCell::Failed(why),
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => LibraryCell::Failed("the scan stopped".into()),
+        };
+        *cell = next;
+        drop(cell);
+        self.assets_revision += 1;
+        if std::mem::take(&mut self.stale_during_load) {
+            self.refresh_library();
+        }
+        true
+    }
+
+    /// Reads the disk again into the library. `None` while it is loading.
+    fn refresh_library(&mut self) -> Option<crate::library::Refreshed> {
+        let mut cell = self.library.lock().unwrap_or_else(|e| e.into_inner());
+        let LibraryCell::Ready(lib) = &mut *cell else {
+            return None;
+        };
+        let r = lib.refresh(&self.project, &self.registry).ok()?;
+        if !r.is_empty() {
+            self.assets_revision += 1;
+        }
+        Some(r)
+    }
+
+    /// Waits until the library is ready (or failed). For tests and scripts; the UI never waits.
+    pub fn wait_library(&mut self, timeout: Duration) -> LibraryStatus {
+        let start = Instant::now();
+        loop {
+            self.poll_library();
+            let status = self.library_status();
+            if status != LibraryStatus::Loading || start.elapsed() > timeout {
+                return status;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Runs an asset operation with the library, the project stack and the paths of the open
+    /// documents that have unsaved changes, then makes the open documents follow what it did.
+    fn asset_op(
+        &mut self,
+        f: impl FnOnce(&mut Assets<'_>, &[String]) -> std::result::Result<Applied, OpError>,
+    ) -> std::result::Result<Applied, OpError> {
+        let dirty = self.docs.dirty();
+        let mut cell = self.library.lock().unwrap_or_else(|e| e.into_inner());
+        let LibraryCell::Ready(lib) = &mut *cell else {
+            return Err(OpError::NotReady);
+        };
+        let mut assets = Assets {
+            project: &self.project,
+            registry: &self.registry,
+            lib,
+            undo: &mut self.project_undo,
+        };
+        let applied = f(&mut assets, &dirty)?;
+        drop(cell);
+        let t = &applied.touched;
+        self.docs.follow(&t.renamed, &t.rewritten, &t.removed);
+        *self.files.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.assets_revision += 1;
+        Ok(applied)
+    }
+
+    /// A new folder.
+    pub fn create_folder(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_folder(parent, name))
+    }
+
+    /// A new material.
+    pub fn create_material(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_material(parent, name))
+    }
+
+    /// What renaming would do (nothing changes).
+    pub fn plan_rename(
+        &self,
+        path: &str,
+        new_name: &str,
+    ) -> std::result::Result<MovePlan, OpError> {
+        self.plan(|a| a.plan_rename(path, new_name))
+    }
+
+    /// What moving would do (nothing changes).
+    pub fn plan_move_into(
+        &self,
+        paths: &[String],
+        dir: &str,
+    ) -> std::result::Result<MovePlan, OpError> {
+        self.plan(|a| a.plan_move_into(paths, dir))
+    }
+
+    /// What deleting would do (nothing changes).
+    pub fn plan_delete(&self, paths: &[String]) -> std::result::Result<DeletePlan, OpError> {
+        self.plan(|a| a.plan_delete(paths))
+    }
+
+    fn plan<R>(
+        &self,
+        f: impl FnOnce(&Assets<'_>) -> std::result::Result<R, OpError>,
+    ) -> std::result::Result<R, OpError> {
+        let mut cell = self.library.lock().unwrap_or_else(|e| e.into_inner());
+        let LibraryCell::Ready(lib) = &mut *cell else {
+            return Err(OpError::NotReady);
+        };
+        let mut undo = ProjectUndo::default();
+        let assets = Assets {
+            project: &self.project,
+            registry: &self.registry,
+            lib,
+            undo: &mut undo,
+        };
+        f(&assets)
+    }
+
+    /// Renames an asset or folder, rewriting every referrer, as one group. Open documents with
+    /// unsaved changes in a file that is rewritten are [`OpError::DirtyDocuments`].
+    pub fn rename_asset(
+        &mut self,
+        path: &str,
+        new_name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, dirty| {
+            let plan = a.plan_rename(path, new_name)?;
+            blocked(dirty, &plan.at_risk)?;
+            a.apply_move(plan)
+        })
+    }
+
+    /// Moves assets and folders into the folder `dir`, rewriting every referrer, as one group.
+    pub fn move_assets(
+        &mut self,
+        paths: &[String],
+        dir: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, dirty| {
+            let plan = a.plan_move_into(paths, dir)?;
+            blocked(dirty, &plan.at_risk)?;
+            a.apply_move(plan)
+        })
+    }
+
+    /// Deletes assets and folders into `.prism/trash` (undoable).
+    pub fn delete_assets(&mut self, paths: &[String]) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, dirty| {
+            let plan = a.plan_delete(paths)?;
+            blocked(dirty, &plan.at_risk)?;
+            a.delete(paths)
+        })
+    }
+
+    /// Edits one import setting of a texture (one group, one line of its `.meta`).
+    pub fn edit_import(
+        &mut self,
+        asset: &str,
+        edit: ImportEdit,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.edit_texture_import(asset, edit))
+    }
+
+    /// The import settings of a texture.
+    pub fn texture_import(&self, asset: &str) -> std::result::Result<TextureImport, OpError> {
+        self.plan(|a| a.texture_import(asset))
+    }
+
+    /// Takes the last project group back (all of it).
+    pub fn undo_assets(&mut self) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, dirty| {
+            blocked(dirty, &a.undo_at_risk())?;
+            a.undo_last()
+        })
+    }
+
+    /// Applies the project group that was undone.
+    pub fn redo_assets(&mut self) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, dirty| {
+            blocked(dirty, &a.redo_at_risk())?;
+            a.redo_next()
+        })
+    }
+
+    /// The project stack (labels for the toolbar and the History).
+    pub fn project_undo(&self) -> &ProjectUndo {
+        &self.project_undo
+    }
+
+    /// The thumbnail maker.
+    pub fn thumbs(&mut self) -> &mut Thumbnailer {
+        &mut self.thumbs
+    }
+
+    /// The absolute path of an asset or folder (the first root that has it).
+    pub fn asset_abs(&self, path: &str) -> Option<PathBuf> {
+        self.with_library(|l| l.abs(&self.project, path)).flatten()
+    }
+
 
     /// Folds the build's events into [`Session::build_state`].
     fn poll_build(&mut self) -> bool {
