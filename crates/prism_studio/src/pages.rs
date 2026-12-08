@@ -83,7 +83,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
     let rev = world.resource::<Studio>().revs.pages;
     world.entity_mut(body).insert(BuiltAt(rev));
     match p {
-        ASSETS => assets(world, body),
+        ASSETS => crate::assets_ui::build_page(world, body),
         HIERARCHY => placeholder(
             world,
             body,
@@ -108,7 +108,7 @@ pub fn refresh(world: &mut World) {
     let stale: Vec<(Entity, Panel)> = world
         .query::<(Entity, &HostPageBody, &BuiltAt)>()
         .iter(world)
-        .filter(|(_, p, built)| is_studio_page(p.0) && built.0 != rev)
+        .filter(|(_, p, built)| is_studio_page(p.0) && p.0 != ASSETS && built.0 != rev)
         .map(|(e, p, _)| (e, p.0))
         .collect();
     for (e, p) in stale {
@@ -191,91 +191,6 @@ fn placeholder(world: &mut World, body: Entity, glyph: Icon, title: &str, senten
             sentence,
             None,
         );
-    });
-}
-
-// ---- Assets: a stopgap list of the project's files, until the browser of S3 ---------------------
-
-fn assets(world: &mut World, body: Entity) {
-    let files: Vec<String> = world
-        .resource::<Studio>()
-        .session()
-        .map(|s| s.files().as_ref().clone())
-        .unwrap_or_default();
-    if files.is_empty() {
-        placeholder(
-            world,
-            body,
-            Icon::Folder,
-            "Assets",
-            "Open a project to see its files. The asset browser arrives in S3.",
-        );
-        return;
-    }
-    ui::build(world, |c, theme| {
-        let head = ui::hbox(c, body, 6.0);
-        c.entity(head).insert(Node {
-            padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(6.0),
-            ..default()
-        });
-        ui::label(
-            c,
-            theme,
-            head,
-            TextRole::BodyStrong,
-            token::TEXT_PRIMARY,
-            "Project files",
-        );
-        ui::label(
-            c,
-            theme,
-            head,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            format!("{} · the asset browser replaces this in S3", files.len()),
-        );
-        let scroll = ui::scroll_area(c, body);
-        for rel in files.iter().take(500) {
-            let row = ui::clickable_row(
-                c,
-                theme,
-                scroll,
-                Node {
-                    height: Val::Px(theme.metrics().row),
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(0.0)),
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(8.0),
-                    border_radius: BorderRadius::all(Val::Px(4.0)),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                StudioCommand::OpenDocument {
-                    rel: rel.clone(),
-                    line: None,
-                },
-            );
-            ui::icon(c, theme, row, file_icon(rel), 14.0, token::TEXT_SECONDARY);
-            ui::label(
-                c,
-                theme,
-                row,
-                TextRole::Small,
-                token::TEXT_PRIMARY,
-                rel.as_str(),
-            );
-        }
-        if files.len() > 500 {
-            ui::label(
-                c,
-                theme,
-                scroll,
-                TextRole::Caption,
-                token::TEXT_TERTIARY,
-                format!("… and {} more", files.len() - 500),
-            );
-        }
     });
 }
 

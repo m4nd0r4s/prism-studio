@@ -37,6 +37,12 @@ pub enum Prompt {
     Quit,
     /// A file changed on disk under a document with unsaved edits.
     External(String),
+    /// The name of a new folder or material, or the new name of an asset (S3).
+    Name,
+    /// Deleting assets that something uses (S3): lists them.
+    DeleteAssets,
+    /// Open documents have unsaved changes an asset operation would rewrite (S3).
+    SaveFirst,
 }
 
 /// What the user chose in a [`Prompt`].
@@ -125,6 +131,8 @@ pub struct Studio {
     pub deferred: HashSet<String>,
     /// Where Cargo puts its output for the next builds (`None`: the project's own `target/`).
     pub target_dir: Option<PathBuf>,
+    /// The asset browser (S3).
+    pub browser: crate::browser::Browser,
 }
 
 impl Studio {
@@ -156,6 +164,7 @@ impl Studio {
             },
             deferred: HashSet::new(),
             target_dir: None,
+            browser: Default::default(),
         }
     }
 

@@ -1,0 +1,2214 @@
+//! The asset browser page (S3): the Studio's `studio.assets` page of the shell.
+//!
+//! ```text
+//! ┌ search ………………………………… [grid|list] ┐   the regions below are built again only when their own
+//! │ chips: All  Materials 12  Textures 8 …  │   counter ([`BRevs`]) moves: typing in the search field
+//! │ assets › textures › ui        + − ↶ ↷   │   never rebuilds the field
+//! ├ tree ──┬ content (virtual grid or list) ┤
+//! │ ▾ tex… │ ▢ ▢ ▢ ▢                         │
+//! ├────────┴─────────────────────────────────┤
+//! │ details of the selection: uses, used by, import settings
+//! └───────────────────────────────────────────┘
+//! ```
+//!
+//! # Virtual lists
+//!
+//! The content and the tree are **virtual**: the scroll area is a real one (wheel, trackpad,
+//! scrollbar), holding a spacer as tall as every row would be and a **fixed pool of cells** that
+//! are placed and filled for the rows in view ([`virtual_lists`]). Cell `i` of the pool always
+//! shows the rows whose index is `i` modulo the pool size, so scrolling moves cells instead of
+//! creating them: the node count depends on the window, never on the number of assets (5,000
+//! assets and 5 assets cost the same, which the budget check measures).
+//!
+//! # Thumbnails
+//!
+//! A texture's cell shows its thumbnail: the core makes it on a worker thread and caches it by
+//! content hash (`prism_studio_core::thumbs`); [`poll_thumbs`] turns what finished into a Bevy
+//! image (made through `EditorAssets`, so it is the editor's) and the cell fills again. Anything
+//! else, and a texture while it waits or when it cannot be decoded, shows its kind's icon.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use bevy::asset::RenderAssetUsages;
+use bevy::input::ButtonInput;
+use bevy::input_focus::InputFocus;
+use bevy::picking::cursor::EntityCursor;
+use bevy::picking::events::{
+    PointerClick, PointerDrag, PointerDragDrop, PointerDragEnd, PointerDragEnter, PointerDragLeave,
+    PointerDragStart, PointerPress,
+};
+use bevy::picking::pointer::PointerButton;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::text::EditableText;
+use bevy::ui_widgets::ValueChange;
+use bevy::window::SystemCursorIcon;
+use bevy_prism::inspector::fonts::Icon;
+use bevy_prism::inspector::shell::HostPageBody;
+use bevy_prism::inspector::theme::{PrismTheme, TextRole, layer, token};
+use bevy_prism::inspector::widgets::kit::common::inert;
+use bevy_prism::inspector::widgets::kit::notes::{NotesChanged, spawn_notes_field};
+use bevy_prism::inspector::widgets::kit::{
+    ButtonKind, ContextMenu, Ellipsis, EnumSpec, MenuChosen, MenuEntry, MenuItem, SearchChanged,
+    Tooltip, spawn_chip_button, spawn_empty_state, spawn_enum_field, spawn_search_field,
+    spawn_skeleton, spawn_toggle_field,
+};
+use bevy_prism::inspector::{InspectorUi, theme::Pillar};
+use prism_studio_core::import::{ImportEdit, Sampler};
+use prism_studio_core::kind::{KindId, kinds};
+use prism_studio_core::session::LibraryStatus;
+use prism_studio_core::thumbs;
+
+use crate::browser::{
+    AssetCmd, BRevs, Browser, Confirm, Mode, NameAction, Row, kind_icon, kind_label, kind_name,
+    size_text,
+};
+use crate::commands::StudioCommand;
+use crate::model::{Prompt, Studio};
+use crate::ownership::EditorAssets;
+use crate::pages;
+use crate::ui;
+
+/// Grid cell, px.
+const CELL_W: f32 = 104.0;
+const CELL_H: f32 = 116.0;
+const GAP: f32 = 6.0;
+const PAD: f32 = 8.0;
+/// List row height, px.
+const LIST_H: f32 = 40.0;
+/// Tree row height, px.
+const TREE_H: f32 = 24.0;
+/// Width of the tree column, px.
+const TREE_W: f32 = 150.0;
+/// Most thumbnails kept as images.
+const THUMB_CAP: usize = 600;
+
+// ---- components ---------------------------------------------------------------------------------
+
+/// The root of the page: its regions are children.
+#[derive(Component)]
+pub struct BrowserRoot {
+    /// It was built for a library that was ready.
+    ready: bool,
+}
+
+/// Which region of the page an entity is, and the counter it was built at.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Region {
+    /// The kind chips.
+    Chips,
+    /// The breadcrumb and the actions.
+    Crumbs,
+    /// The grid and list buttons.
+    Modes,
+    /// The selection's details.
+    Detail,
+}
+
+#[derive(Component, Clone, Copy)]
+struct BuiltAt(u64);
+
+/// A virtual list.
+#[derive(Component)]
+pub struct VList {
+    kind: ListKind,
+    spacer: Entity,
+    pool: Vec<Entity>,
+    geom: Option<Geom>,
+    /// What the cells were last filled for: `(first item, lists counter, thumbs counter)`.
+    filled: Option<(usize, u64, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListKind {
+    Content,
+    Tree,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Geom {
+    kind: ListKind,
+    mode: Mode,
+    cols: usize,
+    stride_h: f32,
+    cell_w: f32,
+    view_w: f32,
+    view_h: f32,
+    pool: usize,
+    flat: bool,
+}
+
+/// A cell of a pool: which row it shows now.
+#[derive(Component)]
+pub struct Cell {
+    list: ListKind,
+    /// The row index, `usize::MAX` when the cell is not showing a row.
+    index: usize,
+    selected: bool,
+    parts: Parts,
+}
+
+#[derive(Clone, Copy)]
+struct Parts {
+    image: Entity,
+    icon: Entity,
+    name: Entity,
+    sub: Entity,
+    chevron: Option<Entity>,
+}
+
+/// The chevron of a tree row.
+#[derive(Component)]
+struct Chevron;
+
+/// The kind chip of the chip row (`None` is "All").
+#[derive(Component)]
+struct KindChip(Option<String>);
+
+/// The search field.
+#[derive(Component)]
+struct BrowserSearch;
+
+/// The name field of the name prompt.
+#[derive(Component)]
+struct NameField;
+
+/// The import settings' switch of a texture.
+#[derive(Component)]
+struct SrgbToggle(String);
+
+/// The import settings' sampler dropdown of a texture.
+#[derive(Component)]
+struct SamplerChoice(String);
+
+/// A click target of the details: what it reveals (a dependency link).
+#[derive(Component)]
+struct Link;
+
+/// The drag ghost.
+#[derive(Resource, Default)]
+struct Ghost(Option<Entity>);
+
+/// The thumbnails as Bevy images.
+#[derive(Resource, Default)]
+pub struct ThumbCache {
+    slots: HashMap<String, Slot>,
+    order: VecDeque<String>,
+    /// Grows when a thumbnail arrives: the visible cells fill again.
+    pub rev: u64,
+}
+
+/// What a thumbnail is.
+#[derive(Clone, Debug)]
+pub enum Slot {
+    /// Asked for, not there yet.
+    Pending,
+    /// A Bevy image.
+    Ready(Handle<Image>),
+    /// It cannot be made: why.
+    Failed(String),
+}
+
+impl ThumbCache {
+    /// The state of the thumbnail of a content hash.
+    pub fn get(&self, hash: &str) -> Option<&Slot> {
+        self.slots.get(hash)
+    }
+}
+
+/// Registers the observers and the resources.
+pub fn plugin(app: &mut App) {
+    app.init_resource::<ThumbCache>()
+        .init_resource::<Ghost>()
+        .add_observer(on_cell_click)
+        .add_observer(on_cell_press)
+        .add_observer(on_cell_menu)
+        .add_observer(on_drag_start)
+        .add_observer(on_drag)
+        .add_observer(on_drag_end)
+        .add_observer(on_drag_enter)
+        .add_observer(on_drag_leave)
+        .add_observer(on_drop)
+        .add_observer(on_search)
+        .add_observer(on_kind_chip)
+        .add_observer(on_name_text)
+        .add_observer(on_srgb)
+        .add_observer(on_sampler);
+}
+
+// ---- the page -----------------------------------------------------------------------------------
+
+/// The page body, built when the page is shown. A page that is open stays: its regions and lists
+/// update through [`sync`].
+pub fn build_page(world: &mut World, body: Entity) {
+    let (open, status) = {
+        let s = world.resource::<Studio>();
+        (s.is_open(), s.library_status())
+    };
+    if !open {
+        crate::ui::build(world, |c, theme| {
+            spawn_empty_state(
+                c,
+                theme,
+                body,
+                "studio.assets.empty",
+                Icon::Folder,
+                "No project",
+                "Open a project to browse its assets.",
+                None,
+            );
+        });
+        return;
+    }
+    let ready = status == Some(LibraryStatus::Ready);
+    {
+        let mut s = world.resource_mut::<Studio>();
+        // The search field starts empty, so the model does too.
+        if !s.browser.query.is_empty() {
+            s.browser.query.clear();
+            s.browser.revs.lists += 1;
+        }
+        s.sync_browser();
+    }
+    let root = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            BrowserRoot { ready },
+            ui::tid("studio.assets.root"),
+            ChildOf(body),
+        ))
+        .id();
+    build_root(world, root, status);
+}
+
+fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
+    let revs = world.resource::<Studio>().browser.revs;
+    let theme = world.resource::<PrismTheme>().clone();
+    match status {
+        Some(LibraryStatus::Ready) => {}
+        Some(LibraryStatus::Failed(why)) => {
+            crate::ui::build(world, |c, theme| {
+                spawn_empty_state(
+                    c,
+                    theme,
+                    root,
+                    "studio.assets.failed",
+                    Icon::Error,
+                    "Could not read the assets",
+                    &why,
+                    None,
+                );
+            });
+            return;
+        }
+        _ => {
+            crate::ui::build(world, |c, theme| {
+                let col = ui::vbox(c, root, 8.0);
+                c.entity(col).insert(Node {
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::all(Val::Px(14.0)),
+                    row_gap: Val::Px(10.0),
+                    ..default()
+                });
+                ui::label(
+                    c,
+                    theme,
+                    col,
+                    TextRole::BodyStrong,
+                    token::TEXT_PRIMARY,
+                    "Scanning the assets…",
+                );
+                for i in 0..6 {
+                    spawn_skeleton(c, theme, col, format!("studio.assets.skeleton.{i}"), Val::Percent(100.0 - 8.0 * i as f32), 22.0);
+                }
+            });
+            return;
+        }
+    }
+    // The top row: the search field and the view buttons.
+    let top = world
+        .spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                column_gap: Val::Px(8.0),
+                align_items: AlignItems::Center,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ChildOf(root),
+        ))
+        .id();
+    crate::ui::build(world, |c, theme| {
+        let search = spawn_search_field(
+            c,
+            theme,
+            top,
+            "studio.assets.search",
+            "Search by name or path",
+        );
+        c.entity(search).insert(BrowserSearch);
+        c.queue(move |w: &mut World| {
+            if let Some(mut f) = w.get_mut::<bevy_prism::inspector::widgets::kit::SearchField>(search) {
+                f.slash = true;
+            }
+        });
+    });
+    region(world, root, Region::Modes, top, revs);
+    // chips, crumbs
+    let chips = world
+        .spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
+                column_gap: Val::Px(4.0),
+                row_gap: Val::Px(2.0),
+                flex_wrap: FlexWrap::Wrap,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ChildOf(root),
+        ))
+        .id();
+    region(world, root, Region::Chips, chips, revs);
+    let crumbs = world
+        .spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                column_gap: Val::Px(4.0),
+                align_items: AlignItems::Center,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ChildOf(root),
+        ))
+        .id();
+    region(world, root, Region::Crumbs, crumbs, revs);
+    // the tree and the content
+    let split = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                border: UiRect::top(Val::Px(1.0)),
+                ..default()
+            },
+            BorderColor::all(theme.color(token::BORDER_SUBTLE)),
+            ChildOf(root),
+        ))
+        .id();
+    let tree_col = world
+        .spawn((
+            Node {
+                width: Val::Px(TREE_W),
+                flex_shrink: 0.0,
+                min_height: Val::Px(0.0),
+                border: UiRect::right(Val::Px(1.0)),
+                ..default()
+            },
+            BorderColor::all(theme.color(token::BORDER_SUBTLE)),
+            ChildOf(split),
+        ))
+        .id();
+    spawn_vlist(world, tree_col, ListKind::Tree);
+    let content_col = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_width: Val::Px(0.0),
+                min_height: Val::Px(0.0),
+                ..default()
+            },
+            ChildOf(split),
+        ))
+        .id();
+    spawn_vlist(world, content_col, ListKind::Content);
+    // the details
+    let detail = world
+        .spawn((
+            Node {
+                flex_shrink: 0.0,
+                height: Val::Px(236.0),
+                border: UiRect::top(Val::Px(1.0)),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            BackgroundColor(theme.color(token::SURFACE_RAISED)),
+            BorderColor::all(theme.color(token::BORDER_SUBTLE)),
+            ChildOf(root),
+        ))
+        .id();
+    region(world, root, Region::Detail, detail, revs);
+}
+
+/// Marks `holder` as a region and builds it.
+fn region(world: &mut World, _root: Entity, which: Region, holder: Entity, revs: BRevs) {
+    let rev = rev_of(which, revs);
+    world.entity_mut(holder).insert((which, BuiltAt(rev)));
+    build_region(world, holder, which);
+}
+
+fn rev_of(r: Region, revs: BRevs) -> u64 {
+    match r {
+        Region::Chips => revs.chips,
+        Region::Crumbs => revs.crumbs,
+        Region::Modes => revs.modes,
+        Region::Detail => revs.detail,
+    }
+}
+
+/// A scroll area with a spacer and an empty pool; [`virtual_lists`] fills it.
+fn spawn_vlist(world: &mut World, parent: Entity, kind: ListKind) {
+    let body = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_width: Val::Px(0.0),
+                min_height: Val::Px(0.0),
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
+    let scroll = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_width: Val::Px(0.0),
+                min_height: Val::Px(0.0),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            bevy::ui_widgets::ScrollArea,
+            ChildOf(body),
+        ))
+        .id();
+    let spacer = world
+        .spawn((
+            Node {
+                width: Val::Px(1.0),
+                height: Val::Px(1.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            inert(),
+            ChildOf(scroll),
+        ))
+        .id();
+    world.entity_mut(scroll).insert(VList {
+        kind,
+        spacer,
+        pool: Vec::new(),
+        geom: None,
+        filled: None,
+    });
+    // the scrollbar
+    crate::ui::build(world, |c, _theme| {
+        use bevy::ecs::template::EntityTemplate;
+        use bevy::feathers::controls::FeathersScrollbar;
+        use bevy::ui_widgets::ControlOrientation;
+        c.spawn_scene(bsn! {
+            @FeathersScrollbar {
+                @target: {EntityTemplate::from(scroll)},
+                @orientation: {ControlOrientation::Vertical},
+                @auto_hide: {true},
+            }
+        })
+        .insert((
+            Node {
+                width: Val::Px(8.0),
+                border_radius: BorderRadius::all(Val::Px(3.0)),
+                ..default()
+            },
+            ChildOf(body),
+        ));
+    });
+}
+
+// ---- the regions --------------------------------------------------------------------------------
+
+fn build_region(world: &mut World, holder: Entity, which: Region) {
+    world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
+        crate::ui::build(world, |c, theme| match which {
+            Region::Chips => build_chips(c, theme, holder, &studio),
+            Region::Crumbs => build_crumbs(c, theme, holder, &studio),
+            Region::Modes => build_modes(c, theme, holder, &studio),
+            Region::Detail => build_detail(c, theme, holder, &studio),
+        });
+    });
+}
+
+fn cmd(c: AssetCmd) -> StudioCommand {
+    StudioCommand::Assets(c)
+}
+
+fn build_chips(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
+    let b = &studio.browser;
+    let all = spawn_chip_button(
+        c,
+        theme,
+        parent,
+        "studio.assets.chip.all",
+        &format!("All {}", b.total),
+        None,
+        b.kinds.is_empty(),
+    );
+    c.entity(all).insert(KindChip(None));
+    for (kind, n) in &b.counts {
+        let chip = spawn_chip_button(
+            c,
+            theme,
+            parent,
+            format!("studio.assets.chip.{kind}"),
+            &format!("{} {n}", kind_label(kind)),
+            Some(kind_icon(kind)),
+            b.kind_on(kind),
+        );
+        c.entity(chip).insert(KindChip(Some(kind.to_string())));
+    }
+}
+
+fn build_modes(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
+    let mode = studio.browser.mode;
+    for (m, icon, id, tip) in [
+        (Mode::Grid, Icon::Grid, "studio.assets.grid", "Grid"),
+        (Mode::List, Icon::List, "studio.assets.list", "List"),
+    ] {
+        let b = ui::button(
+            c,
+            theme,
+            parent,
+            id,
+            "",
+            Some(icon),
+            None,
+            if mode == m {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Ghost
+            },
+            cmd(AssetCmd::SetMode(m)),
+            true,
+        );
+        c.entity(b).insert(Tooltip::new(tip));
+    }
+}
+
+fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
+    let b = &studio.browser;
+    // The breadcrumb takes the free space and clips.
+    let trail = c
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                column_gap: Val::Px(2.0),
+                align_items: AlignItems::Center,
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
+    let mut acc = String::new();
+    let mut segs: Vec<(String, String)> = vec![(String::new(), "assets".into())];
+    for seg in b.dir.split('/').filter(|s| !s.is_empty()) {
+        acc = if acc.is_empty() {
+            seg.to_string()
+        } else {
+            format!("{acc}/{seg}")
+        };
+        segs.push((acc.clone(), seg.to_string()));
+    }
+    let last = segs.len() - 1;
+    for (i, (path, name)) in segs.into_iter().enumerate() {
+        if i > 0 {
+            ui::icon(c, theme, trail, Icon::ChevronRight, 10.0, token::TEXT_TERTIARY);
+        }
+        let seg = ui::clickable_row(
+            c,
+            theme,
+            trail,
+            Node {
+                padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            cmd(AssetCmd::GoTo(path.clone())),
+        );
+        c.entity(seg)
+            .insert((DropDir(path), ui::tid(format!("studio.assets.crumb.{i}"))));
+        ui::label(
+            c,
+            theme,
+            seg,
+            if i == last {
+                TextRole::SmallStrong
+            } else {
+                TextRole::Small
+            },
+            if i == last {
+                token::TEXT_PRIMARY
+            } else {
+                token::TEXT_SECONDARY
+            },
+            name,
+        );
+    }
+    if b.flat {
+        let what = match (b.query.trim().is_empty(), b.kinds.is_empty()) {
+            (false, _) => format!("{} found", b.rows.len()),
+            _ => format!("{} shown", b.rows.len()),
+        };
+        ui::label(c, theme, trail, TextRole::Caption, token::TEXT_TERTIARY, format!("· {what}"));
+    }
+    // The actions.
+    let s = studio.session();
+    let undo = s.and_then(|s| s.project_undo().undo_label().map(str::to_string));
+    let redo = s.and_then(|s| s.project_undo().redo_label().map(str::to_string));
+    for (icon, id, label, command, tip) in [
+        (Icon::Plus, "studio.assets.new_folder", "Folder", AssetCmd::NewFolder, "New folder here"),
+        (Icon::Materials, "studio.assets.new_material", "Material", AssetCmd::NewMaterial, "New material here"),
+    ] {
+        let btn = ui::button(c, theme, parent, id, label, Some(icon), None, ButtonKind::Secondary, cmd(command), true);
+        c.entity(btn).insert(Tooltip::new(tip));
+    }
+    for (icon, id, label, command) in [
+        (Icon::Undo, "studio.assets.undo", undo, AssetCmd::Undo),
+        (Icon::Redo, "studio.assets.redo", redo, AssetCmd::Redo),
+    ] {
+        let enabled = label.is_some();
+        let btn = ui::button(c, theme, parent, id, "", Some(icon), None, ButtonKind::Ghost, cmd(command), enabled);
+        let name = if id.ends_with("undo") { "Undo" } else { "Redo" };
+        c.entity(btn).insert(Tooltip::new(match &label {
+            Some(l) => format!("{name} {l}"),
+            None => format!("Nothing to {}", name.to_lowercase()),
+        }));
+    }
+}
+
+/// A row that drops assets into a folder.
+#[derive(Component, Clone)]
+pub struct DropDir(pub String);
+
+fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, title: &str, n: usize) -> Entity {
+    let head = ui::hbox(c, parent, 6.0);
+    c.entity(head).insert(Node {
+        margin: UiRect::top(Val::Px(8.0)),
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(6.0),
+        ..default()
+    });
+    ui::label(c, theme, head, TextRole::SmallStrong, token::TEXT_SECONDARY, title);
+    ui::label(c, theme, head, TextRole::Caption, token::TEXT_TERTIARY, n.to_string());
+    let col = ui::vbox(c, parent, 1.0);
+    col
+}
+
+fn link_row(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    icon: Icon,
+    text: &str,
+    note: Option<&str>,
+    ok: bool,
+    target: &str,
+) {
+    let row = ui::clickable_row(
+        c,
+        theme,
+        parent,
+        Node {
+            height: Val::Px(22.0),
+            padding: UiRect::axes(Val::Px(6.0), Val::Px(0.0)),
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
+            border_radius: BorderRadius::all(Val::Px(4.0)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        cmd(AssetCmd::Reveal(target.to_string())),
+    );
+    c.entity(row).insert(Link);
+    ui::icon(
+        c,
+        theme,
+        row,
+        icon,
+        12.0,
+        if ok { token::TEXT_SECONDARY } else { token::STATUS_ERROR },
+    );
+    ui::label(
+        c,
+        theme,
+        row,
+        TextRole::Small,
+        if ok { token::TEXT_PRIMARY } else { token::STATUS_ERROR },
+        text,
+    );
+    if let Some(n) = note {
+        ui::label(c, theme, row, TextRole::Caption, token::TEXT_TERTIARY, n);
+    }
+}
+
+fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
+    let b = &studio.browser;
+    let scroll = ui::scroll_area(c, parent);
+    c.entity(scroll).insert(ui::tid("studio.assets.detail"));
+    let Some(session) = studio.session() else { return };
+    let hint = |c: &mut Commands, t: &str| {
+        ui::label(c, theme, scroll, TextRole::Small, token::TEXT_TERTIARY, t);
+    };
+    match b.selection.len() {
+        0 => {
+            let here = b.rows.iter().filter(|r| r.is_dir).count();
+            hint(c, &format!(
+                "{} assets in the project. Select one to see what it uses and what uses it.",
+                b.total
+            ));
+            if here > 0 && !b.flat {
+                hint(c, "Drag assets onto a folder to move them; every file that points at them is rewritten.");
+            }
+            return;
+        }
+        1 => {}
+        n => {
+            ui::label(c, theme, scroll, TextRole::BodyStrong, token::TEXT_PRIMARY, format!("{n} items selected"));
+            hint(c, "Drag them onto a folder to move them. Delete removes them to .prism/trash.");
+            let row = ui::hbox(c, scroll, 6.0);
+            ui::button(c, theme, row, "studio.assets.detail.delete", "Delete", Some(Icon::Trash), None, ButtonKind::Secondary, cmd(AssetCmd::Delete), true);
+            return;
+        }
+    }
+    let path = b.selection[0].clone();
+    let info = session.with_library(|l| {
+        let file = l.get(&path).cloned();
+        let is_dir = file.is_none() && l.is_dir(&path);
+        (
+            file,
+            is_dir,
+            l.uses(&path),
+            l.used_by(&path),
+            l.children(&path),
+        )
+    });
+    let Some((file, is_dir, uses, used_by, children)) = info else { return };
+    // header
+    let head = ui::hbox(c, scroll, 10.0);
+    c.entity(head).insert(Node {
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(10.0),
+        flex_shrink: 0.0,
+        ..default()
+    });
+    let icon = match &file {
+        Some(f) => kind_icon(&f.kind),
+        None => Icon::Folder,
+    };
+    let thumb = file.as_ref().and_then(|f| {
+        (f.kind == kinds::TEXTURE && thumbs::supported(&path)).then(|| (f.hash.clone(), path.clone()))
+    });
+    let tile = c
+        .spawn((
+            Node {
+                width: Val::Px(48.0),
+                height: Val::Px(48.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(theme.color(token::SURFACE_HIGH)),
+            DetailThumb(thumb),
+            ChildOf(head),
+        ))
+        .id();
+    ui::icon(c, theme, tile, icon, 22.0, token::TEXT_SECONDARY);
+    let text = ui::vbox(c, head, 1.0);
+    c.entity(text).insert(Node {
+        flex_direction: FlexDirection::Column,
+        flex_grow: 1.0,
+        flex_basis: Val::Px(0.0),
+        min_width: Val::Px(0.0),
+        ..default()
+    });
+    c.spawn((
+        Text::new(name_of(&path)),
+        theme.text(TextRole::BodyStrong),
+        TextColor(theme.color(token::TEXT_PRIMARY)),
+        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+        Ellipsis::new(name_of(&path)),
+        Node { min_width: Val::Px(0.0), ..default() },
+        inert(),
+        ChildOf(text),
+    ));
+    let sub = match &file {
+        Some(f) => format!("{} · {} · {}", kind_name(&f.kind), size_text(f.size), parent_label(&path)),
+        None => format!("Folder · {} items · {}", children.dirs.len() + children.files.len(), parent_label(&path)),
+    };
+    c.spawn((
+        Text::new(sub.clone()),
+        theme.text(TextRole::Caption),
+        TextColor(theme.color(token::TEXT_TERTIARY)),
+        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+        Ellipsis::new(sub),
+        Node { min_width: Val::Px(0.0), ..default() },
+        inert(),
+        ChildOf(text),
+    ));
+    // actions
+    let actions = ui::hbox(c, head, 4.0);
+    c.entity(actions).insert(Node { flex_shrink: 0.0, column_gap: Val::Px(4.0), align_items: AlignItems::Center, ..default() });
+    let openable = file.as_ref().is_some_and(|f| {
+        f.kind != kinds::TEXTURE && f.kind != kinds::MODEL && f.kind != kinds::AUDIO
+    });
+    for (id, label, icon, command, enabled) in [
+        ("studio.assets.detail.open", "Open", Icon::File, AssetCmd::Open(path.clone()), openable || is_dir),
+        ("studio.assets.detail.rename", "Rename", Icon::Edit, AssetCmd::Rename, true),
+        ("studio.assets.detail.delete", "", Icon::Trash, AssetCmd::Delete, true),
+        ("studio.assets.detail.finder", "", Icon::ExternalLink, AssetCmd::ShowInFinder(path.clone()), true),
+    ] {
+        let btn = ui::button(c, theme, actions, id, label, Some(icon), None, ButtonKind::Secondary, cmd(command), enabled);
+        if label.is_empty() {
+            c.entity(btn).insert(Tooltip::new(if id.ends_with("delete") { "Delete" } else { "Show in Finder" }));
+        }
+    }
+    // import settings of a texture
+    if file.as_ref().is_some_and(|f| f.kind == kinds::TEXTURE)
+        && let Ok(t) = session.texture_import(&path)
+    {
+        let col = section(c, theme, scroll, "Import settings", 0);
+        let toggles = ui::vbox(c, col, 4.0);
+        c.entity(toggles).insert(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)), ..default() });
+        let row = ui::hbox(c, toggles, 10.0);
+        c.entity(row).insert(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() });
+        ui::label(c, theme, row, TextRole::Small, token::TEXT_SECONDARY, "sRGB");
+        let sw = spawn_toggle_field(c, theme, row, "studio.assets.import.srgb", t.srgb, Some(true), Pillar::Tools);
+        c.entity(sw).insert(SrgbToggle(path.clone()));
+        ui::label(c, theme, row, TextRole::Small, token::TEXT_SECONDARY, "Sampler");
+        let current = Sampler::PRESETS.iter().position(|s| *s == t.sampler).unwrap_or(0);
+        let mut options: Vec<&'static str> = Sampler::PRESETS.iter().map(|s| s.label()).collect();
+        if t.sampler == Sampler::Custom {
+            options.push("Custom");
+        }
+        let sel = if t.sampler == Sampler::Custom { options.len() - 1 } else { current };
+        let dd = spawn_enum_field(c, theme, row, "studio.assets.import.sampler", EnumSpec::new(options), sel);
+        c.entity(dd).insert(SamplerChoice(path.clone()));
+        let note = match (&t.problem, t.exists) {
+            (Some(p), _) => format!("{path}.meta does not read: {p}"),
+            (None, true) => format!("Written to {path}.meta, one line per change. Undo with the arrows above."),
+            (None, false) => format!("No {path}.meta yet: the first change creates it."),
+        };
+        ui::label(c, theme, toggles, TextRole::Caption, if t.problem.is_some() { token::STATUS_WARNING } else { token::TEXT_TERTIARY }, note);
+    }
+    // uses and used by
+    let col = section(c, theme, scroll, "Uses", uses.len());
+    if uses.is_empty() {
+        ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, if file.is_some() { "Nothing referenced." } else { "" });
+    }
+    for u in uses.iter().take(8) {
+        let kind = session.with_library(|l| l.get(&u.target).map(|f| f.kind.clone())).flatten();
+        link_row(
+            c,
+            theme,
+            col,
+            kind.as_ref().map_or(Icon::Warning, kind_icon),
+            &u.target,
+            Some(&if u.resolved { format!("line {}", u.line) } else { format!("missing · line {}", u.line) }),
+            u.resolved,
+            &u.target,
+        );
+    }
+    if uses.len() > 8 {
+        ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", uses.len() - 8));
+    }
+    let col = section(c, theme, scroll, "Used by", used_by.len());
+    if used_by.is_empty() {
+        ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, "Nothing uses it: safe to delete.");
+    }
+    for u in used_by.iter().take(8) {
+        let kind = session.with_library(|l| l.get(&u.path).map(|f| f.kind.clone())).flatten();
+        let lines = u.lines.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+        link_row(c, theme, col, kind.as_ref().map_or(Icon::File, kind_icon), &u.path, Some(&format!("line {lines}")), true, &u.path);
+    }
+    if used_by.len() > 8 {
+        ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", used_by.len() - 8));
+    }
+}
+
+/// The thumbnail tile of the details: filled by [`sync`] once the thumbnail exists.
+#[derive(Component)]
+struct DetailThumb(Option<(String, String)>);
+
+fn name_of(p: &str) -> &str {
+    p.rsplit('/').next().unwrap_or(p)
+}
+
+fn parent_label(p: &str) -> String {
+    match p.rsplit_once('/') {
+        Some((d, _)) => d.to_string(),
+        None => "assets".to_string(),
+    }
+}
+
+// ---- the sync system ----------------------------------------------------------------------------
+
+/// Keeps the page in line with the model: the library's state, the regions, the lists, the
+/// thumbnails. Runs every frame the Studio draws; does nothing while nothing changed.
+pub fn sync(world: &mut World) {
+    // the model first: rows follow the library
+    {
+        let Some(mut studio) = world.get_resource_mut::<Studio>() else {
+            return;
+        };
+        if studio.is_open() {
+            let changed = studio.bypass_change_detection().sync_browser();
+            if changed {
+                studio.set_changed();
+            }
+        }
+    }
+    poll_thumbs(world);
+    // the page's root: built again when the library's state changes (loading, ready, failed)
+    let roots: Vec<(Entity, bool)> = world
+        .query::<(Entity, &BrowserRoot)>()
+        .iter(world)
+        .map(|(e, r)| (e, r.ready))
+        .collect();
+    for (root, ready) in roots {
+        let status = world.resource::<Studio>().library_status();
+        let now = status == Some(LibraryStatus::Ready);
+        if now != ready {
+            despawn_children(world, root);
+            world.entity_mut(root).insert(BrowserRoot { ready: now });
+            build_root(world, root, status);
+            continue;
+        }
+        // the regions whose counter moved
+        let revs = world.resource::<Studio>().browser.revs;
+        let stale: Vec<(Entity, Region)> = world
+            .query::<(Entity, &Region, &BuiltAt)>()
+            .iter(world)
+            .filter(|(_, r, b)| b.0 != rev_of(**r, revs))
+            .map(|(e, r, _)| (e, *r))
+            .collect();
+        for (e, r) in stale {
+            despawn_children(world, e);
+            world.entity_mut(e).insert(BuiltAt(rev_of(r, revs)));
+            build_region(world, e, r);
+        }
+    }
+    virtual_lists(world);
+    detail_thumbs(world);
+}
+
+fn despawn_children(world: &mut World, e: Entity) {
+    let kids: Vec<Entity> = world
+        .get::<Children>(e)
+        .map(|c| c.iter().collect())
+        .unwrap_or_default();
+    for k in kids {
+        world.entity_mut(k).despawn();
+    }
+}
+
+/// Whether the Assets page body exists (it is built only while the page is shown).
+pub fn page_exists(world: &mut World) -> bool {
+    world
+        .query_filtered::<(), With<HostPageBody>>()
+        .iter(world)
+        .next()
+        .is_some()
+        && world
+            .query_filtered::<(), With<BrowserRoot>>()
+            .iter(world)
+            .next()
+            .is_some()
+}
+
+// ---- thumbnails ---------------------------------------------------------------------------------
+
+/// Turns the thumbnails the workers finished into Bevy images (the editor's) and tells the cells.
+fn poll_thumbs(world: &mut World) {
+    let done = {
+        let Some(mut studio) = world.get_resource_mut::<Studio>() else {
+            return;
+        };
+        let Some(s) = studio.bypass_change_detection().session.as_mut() else {
+            return;
+        };
+        s.thumbs().poll()
+    };
+    if done.is_empty() {
+        return;
+    }
+    world.resource_scope(|world: &mut World, mut cache: Mut<ThumbCache>| {
+        world.resource_scope(|world: &mut World, mut editor: Mut<EditorAssets>| {
+            world.resource_scope(|_world: &mut World, mut images: Mut<Assets<Image>>| {
+                for d in done {
+                    let slot = match d.result {
+                        Ok(t) => {
+                            let image = Image::new(
+                                Extent3d {
+                                    width: t.width,
+                                    height: t.height,
+                                    depth_or_array_layers: 1,
+                                },
+                                TextureDimension::D2,
+                                t.rgba.as_ref().clone(),
+                                TextureFormat::Rgba8UnormSrgb,
+                                RenderAssetUsages::RENDER_WORLD,
+                            );
+                            Slot::Ready(editor.add(&mut images, image))
+                        }
+                        Err(why) => Slot::Failed(why),
+                    };
+                    cache.order.push_back(d.hash.clone());
+                    cache.slots.insert(d.hash, slot);
+                }
+                while cache.order.len() > THUMB_CAP {
+                    if let Some(old) = cache.order.pop_front() {
+                        cache.slots.remove(&old);
+                    }
+                }
+                cache.rev += 1;
+            });
+        });
+    });
+}
+
+/// The thumbnail in the details tile.
+fn detail_thumbs(world: &mut World) {
+    let tiles: Vec<(Entity, String, String)> = world
+        .query_filtered::<(Entity, &DetailThumb), Without<DetailThumbDone>>()
+        .iter(world)
+        .filter_map(|(e, t)| t.0.clone().map(|(h, p)| (e, h, p)))
+        .collect();
+    for (tile, hash, path) in tiles {
+        let slot = world.resource::<ThumbCache>().get(&hash).cloned();
+        match slot {
+            Some(Slot::Ready(handle)) => {
+                let size = world
+                    .resource::<Assets<Image>>()
+                    .get(&handle)
+                    .map_or(UVec2::splat(1), |i| i.size());
+                let (w, h) = fit(size, 44.0, 44.0);
+                let kids: Vec<Entity> = world
+                    .get::<Children>(tile)
+                    .map(|c| c.iter().collect())
+                    .unwrap_or_default();
+                for k in kids {
+                    world.entity_mut(k).despawn();
+                }
+                world.spawn((
+                    Node {
+                        width: Val::Px(w),
+                        height: Val::Px(h),
+                        ..default()
+                    },
+                    ImageNode::new(handle),
+                    inert(),
+                    ChildOf(tile),
+                ));
+                world.entity_mut(tile).insert(DetailThumbDone);
+            }
+            Some(_) => {
+                world.entity_mut(tile).insert(DetailThumbDone);
+            }
+            None => {
+                request_thumb(world, &hash, &path);
+                world
+                    .resource_mut::<ThumbCache>()
+                    .slots
+                    .insert(hash, Slot::Pending);
+            }
+        }
+    }
+}
+
+#[derive(Component)]
+struct DetailThumbDone;
+
+fn request_thumb(world: &mut World, hash: &str, path: &str) {
+    let Some(mut studio) = world.get_resource_mut::<Studio>() else {
+        return;
+    };
+    let studio = studio.bypass_change_detection();
+    let Some(s) = studio.session.as_mut() else { return };
+    if let Some(abs) = s.asset_abs(path) {
+        s.thumbs().request(hash, abs);
+    }
+}
+
+/// `size` scaled to fit the box, keeping the ratio, never above its own size by more than 2x.
+fn fit(size: UVec2, w: f32, h: f32) -> (f32, f32) {
+    let (sw, sh) = (size.x.max(1) as f32, size.y.max(1) as f32);
+    let k = (w / sw).min(h / sh).min(2.0);
+    ((sw * k).max(1.0), (sh * k).max(1.0))
+}
+
+// ---- the virtual lists --------------------------------------------------------------------------
+
+fn virtual_lists(world: &mut World) {
+    let lists: Vec<Entity> = world
+        .query_filtered::<Entity, With<VList>>()
+        .iter(world)
+        .collect();
+    if lists.is_empty() {
+        return;
+    }
+    let theme = world.resource::<PrismTheme>().clone();
+    world.resource_scope(|world: &mut World, mut studio: Mut<Studio>| {
+        world.resource_scope(|world: &mut World, mut cache: Mut<ThumbCache>| {
+            let studio = studio.bypass_change_detection();
+            let cache = cache.bypass_change_detection();
+            let mut visible: HashSet<String> = HashSet::new();
+            for e in lists {
+                update_list(world, &theme, studio, cache, e, &mut visible);
+            }
+            // work that scrolled out of view is dropped, and asked for again if it comes back
+            if let Some(s) = studio.session.as_mut() {
+                s.thumbs().want(&visible);
+            }
+            cache
+                .slots
+                .retain(|h, s| !matches!(s, Slot::Pending) || visible.contains(h));
+        });
+    });
+}
+
+fn update_list(
+    world: &mut World,
+    theme: &PrismTheme,
+    studio: &mut Studio,
+    cache: &mut ThumbCache,
+    e: Entity,
+    visible: &mut HashSet<String>,
+) {
+    let Some(node) = world.get::<ComputedNode>(e) else {
+        return;
+    };
+    let k = node.inverse_scale_factor();
+    let (vw, vh) = (node.size().x * k, node.size().y * k);
+    if vw < 8.0 || vh < 8.0 {
+        return;
+    }
+    let scroll_y = world.get::<ScrollPosition>(e).map_or(0.0, |s| s.y);
+    let (kind, spacer, old_geom, filled) = {
+        let l = world.get::<VList>(e).expect("a list");
+        (l.kind, l.spacer, l.geom, l.filled)
+    };
+    let b = &studio.browser;
+    let (total, mode, flat) = match kind {
+        ListKind::Content => (b.rows.len(), b.mode, b.flat),
+        ListKind::Tree => (b.tree.len(), Mode::List, false),
+    };
+    let bar = 8.0;
+    let (cols, stride_h, cell_w, pad) = match (kind, mode) {
+        (ListKind::Content, Mode::Grid) => (
+            (((vw - 2.0 * PAD - bar + GAP) / (CELL_W + GAP)).floor() as usize).max(1),
+            CELL_H + GAP,
+            CELL_W,
+            PAD,
+        ),
+        (ListKind::Content, Mode::List) => (1, LIST_H, (vw - 2.0 * PAD - bar).max(40.0), PAD),
+        (ListKind::Tree, _) => (1, TREE_H, (vw - bar).max(40.0), 2.0),
+    };
+    let rows_total = total.div_ceil(cols);
+    let total_h = rows_total as f32 * stride_h + 2.0 * pad;
+    let visible_rows = (vh / stride_h).ceil() as usize + 2;
+    let geom = Geom {
+        kind,
+        mode,
+        cols,
+        stride_h,
+        cell_w,
+        view_w: vw.round(),
+        view_h: vh.round(),
+        pool: visible_rows * cols,
+        flat,
+    };
+    if old_geom != Some(geom) {
+        // a new pool: the window changed, or grid and list swapped
+        let old: Vec<Entity> = world.get::<VList>(e).map(|l| l.pool.clone()).unwrap_or_default();
+        for c in old {
+            world.entity_mut(c).despawn();
+        }
+        let pool: Vec<Entity> = (0..geom.pool)
+            .map(|_| spawn_cell(world, theme, e, &geom))
+            .collect();
+        let mut l = world.get_mut::<VList>(e).expect("a list");
+        l.pool = pool;
+        l.geom = Some(geom);
+        l.filled = None;
+    }
+    if let Some(mut n) = world.get_mut::<Node>(spacer) {
+        let h = Val::Px(total_h.max(1.0));
+        if n.height != h {
+            n.height = h;
+        }
+    }
+    let first_row = (scroll_y / stride_h).floor().max(0.0) as usize;
+    let first = first_row * cols;
+    let key = (first, b.revs.lists, cache.rev);
+    let pool = world.get::<VList>(e).expect("a list").pool.clone();
+    if filled == Some(key) && old_geom == Some(geom) {
+        // texture cells still waiting keep their place in `visible`
+        for i in first..(first + pool.len()).min(total) {
+            if let (ListKind::Content, Some(r)) = (kind, studio.browser.rows.get(i))
+                && !r.hash.is_empty()
+            {
+                visible.insert(r.hash.clone());
+            }
+        }
+        return;
+    }
+    let mut requests: Vec<(String, String)> = Vec::new();
+    for slot in 0..pool.len() {
+        // the item this cell shows: the one in the window whose index is `slot` modulo the pool
+        let base = first - first % pool.len().max(1);
+        let mut i = base + slot;
+        if i < first {
+            i += pool.len();
+        }
+        let cell = pool[slot];
+        if i >= total {
+            if let Some(mut n) = world.get_mut::<Node>(cell) {
+                n.display = Display::None;
+            }
+            if let Some(mut c) = world.get_mut::<Cell>(cell) {
+                c.index = usize::MAX;
+            }
+            continue;
+        }
+        let (col, row) = (i % cols, i / cols);
+        let (left, top) = match kind {
+            ListKind::Content if mode == Mode::Grid => (
+                pad + col as f32 * (CELL_W + GAP),
+                pad + row as f32 * stride_h,
+            ),
+            _ => (if kind == ListKind::Tree { 0.0 } else { pad }, pad + row as f32 * stride_h),
+        };
+        if let Some(mut n) = world.get_mut::<Node>(cell) {
+            n.display = Display::Flex;
+            n.left = Val::Px(left);
+            n.top = Val::Px(top);
+        }
+        match kind {
+            ListKind::Content => {
+                let Some(r) = studio.browser.rows.get(i).cloned() else {
+                    continue;
+                };
+                let selected = studio.browser.is_selected(&r.path);
+                fill_content(world, theme, cache, cell, i, &r, selected, mode, flat, &mut requests);
+                if !r.hash.is_empty() {
+                    visible.insert(r.hash.clone());
+                }
+            }
+            ListKind::Tree => {
+                let Some(t) = studio.browser.tree.get(i).cloned() else {
+                    continue;
+                };
+                let selected = studio.browser.dir == t.path && !studio.browser.flat;
+                fill_tree(world, theme, cell, i, &t, selected);
+            }
+        }
+    }
+    for (hash, path) in requests {
+        if let Some(s) = studio.session.as_mut()
+            && let Some(abs) = s.asset_abs(&path)
+        {
+            s.thumbs().request(&hash, abs);
+        }
+        cache.slots.insert(hash, Slot::Pending);
+    }
+    if let Some(mut l) = world.get_mut::<VList>(e) {
+        l.filled = Some(key);
+    }
+}
+
+// ---- cells --------------------------------------------------------------------------------------
+
+fn text_bundle(
+    theme: &PrismTheme,
+    role: TextRole,
+    color: bevy::feathers::theme::ThemeToken,
+    s: &str,
+) -> impl Bundle {
+    (
+        Text::new(s),
+        theme.text(role),
+        TextColor(theme.color(color)),
+        TextLayout {
+            linebreak: LineBreak::NoWrap,
+            ..default()
+        },
+        inert(),
+    )
+}
+
+fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> Entity {
+    let kind = g.kind;
+    let root_node = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Px(g.cell_w),
+        height: Val::Px(match (kind, g.mode) {
+            (ListKind::Content, Mode::Grid) => CELL_H,
+            (ListKind::Content, Mode::List) => LIST_H - 2.0,
+            (ListKind::Tree, _) => TREE_H,
+        }),
+        display: Display::None,
+        ..default()
+    };
+    let grid = kind == ListKind::Content && g.mode == Mode::Grid;
+    let root = world
+        .spawn((
+            Node {
+                flex_direction: if grid {
+                    FlexDirection::Column
+                } else {
+                    FlexDirection::Row
+                },
+                align_items: AlignItems::Center,
+                padding: if grid {
+                    UiRect::all(Val::Px(6.0))
+                } else {
+                    UiRect::axes(Val::Px(6.0), Val::Px(0.0))
+                },
+                column_gap: Val::Px(8.0),
+                row_gap: Val::Px(4.0),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..root_node
+            },
+            BackgroundColor(Color::NONE),
+            EntityCursor::System(SystemCursorIcon::Pointer),
+            ChildOf(list),
+        ))
+        .id();
+    // the picture: an image over an icon, in a box
+    let (box_w, box_h) = if grid {
+        (CELL_W - 12.0, 72.0)
+    } else if kind == ListKind::Tree {
+        (16.0, 16.0)
+    } else {
+        (28.0, 28.0)
+    };
+    let tile = world
+        .spawn((
+            Node {
+                width: Val::Px(box_w),
+                height: Val::Px(box_h),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                flex_shrink: 0.0,
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            BackgroundColor(if kind == ListKind::Tree {
+                Color::NONE
+            } else {
+                theme.color(token::SURFACE_HIGH)
+            }),
+            inert(),
+            ChildOf(root),
+        ))
+        .id();
+    let icon_px = if grid { 28.0 } else if kind == ListKind::Tree { 14.0 } else { 16.0 };
+    let icon = world
+        .spawn((
+            Text::new(Icon::File.glyph().to_string()),
+            theme.icon(icon_px),
+            bevy_prism::inspector::fonts::ICON_LINE_HEIGHT,
+            TextColor(theme.color(token::TEXT_SECONDARY)),
+            inert(),
+            ChildOf(tile),
+        ))
+        .id();
+    let image = world
+        .spawn((
+            Node {
+                width: Val::Px(box_w),
+                height: Val::Px(box_h),
+                display: Display::None,
+                ..default()
+            },
+            ImageNode::default(),
+            inert(),
+            ChildOf(tile),
+        ))
+        .id();
+    let mut chevron = None;
+    if kind == ListKind::Tree {
+        // the chevron goes before the folder icon, and is the one part that takes a click
+        let ch = world
+            .spawn((
+                Node {
+                    width: Val::Px(16.0),
+                    height: Val::Px(TREE_H),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Chevron,
+                EntityCursor::System(SystemCursorIcon::Pointer),
+                ChildOf(root),
+            ))
+            .id();
+        world.spawn((
+            Text::new(String::new()),
+            theme.icon(10.0),
+            bevy_prism::inspector::fonts::ICON_LINE_HEIGHT,
+            TextColor(theme.color(token::TEXT_TERTIARY)),
+            inert(),
+            ChildOf(ch),
+        ));
+        // `ChildOf` order: the chevron was spawned after the tile, so move the tile after it
+        world.entity_mut(root).add_child(tile);
+        chevron = Some(ch);
+    }
+    // the text
+    let col = world
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: if grid { AlignItems::Center } else { AlignItems::FlexStart },
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                width: if grid { Val::Percent(100.0) } else { Val::Auto },
+                ..default()
+            },
+            inert(),
+            ChildOf(root),
+        ))
+        .id();
+    let name = world
+        .spawn((
+            text_bundle(theme, if kind == ListKind::Tree { TextRole::Small } else { TextRole::SmallStrong }, token::TEXT_PRIMARY, ""),
+            Ellipsis::new(""),
+            Node {
+                min_width: Val::Px(0.0),
+                max_width: Val::Percent(100.0),
+                ..default()
+            },
+            ChildOf(col),
+        ))
+        .id();
+    let sub = world
+        .spawn((
+            text_bundle(theme, TextRole::Caption, token::TEXT_TERTIARY, ""),
+            Ellipsis::new(""),
+            Node {
+                min_width: Val::Px(0.0),
+                max_width: Val::Percent(100.0),
+                display: if kind == ListKind::Tree { Display::None } else { Display::Flex },
+                ..default()
+            },
+            ChildOf(col),
+        ))
+        .id();
+    world.entity_mut(root).insert(Cell {
+        list: kind,
+        index: usize::MAX,
+        selected: false,
+        parts: Parts {
+            image,
+            icon,
+            name,
+            sub,
+            chevron,
+        },
+    });
+    root
+}
+
+fn set_text(world: &mut World, e: Entity, s: &str) {
+    if let Some(mut t) = world.get_mut::<Text>(e)
+        && t.0 != s
+    {
+        t.0 = s.to_string();
+    }
+    if let Some(mut el) = world.get_mut::<Ellipsis>(e) {
+        el.set(s);
+    }
+}
+
+fn set_glyph(world: &mut World, e: Entity, icon: Icon) {
+    if let Some(mut t) = world.get_mut::<Text>(e) {
+        let g = icon.glyph().to_string();
+        if t.0 != g {
+            t.0 = g;
+        }
+    }
+}
+
+fn set_bg(world: &mut World, e: Entity, c: Color) {
+    if let Some(mut b) = world.get_mut::<BackgroundColor>(e)
+        && b.0 != c
+    {
+        b.0 = c;
+    }
+}
+
+fn select_color(theme: &PrismTheme) -> Color {
+    theme.color_a(token::ACCENT_TOOLS, 0.2)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_content(
+    world: &mut World,
+    theme: &PrismTheme,
+    cache: &ThumbCache,
+    cell: Entity,
+    index: usize,
+    r: &Row,
+    selected: bool,
+    mode: Mode,
+    flat: bool,
+    requests: &mut Vec<(String, String)>,
+) {
+    let parts = {
+        let mut c = world.get_mut::<Cell>(cell).expect("a cell");
+        c.index = index;
+        c.selected = selected;
+        c.parts
+    };
+    set_bg(
+        world,
+        cell,
+        if selected { select_color(theme) } else { Color::NONE },
+    );
+    set_text(world, parts.name, &r.name);
+    let sub = if r.is_dir {
+        format!("{} item{}", r.items, if r.items == 1 { "" } else { "s" })
+    } else {
+        let kind = r.kind.as_ref().map_or("", kind_name);
+        match (mode, flat) {
+            (Mode::List, true) => format!("{} · {kind} · {}", folder_of(&r.folder), size_text(r.size)),
+            (Mode::List, false) => format!("{kind} · {}", size_text(r.size)),
+            (Mode::Grid, true) => folder_of(&r.folder).to_string(),
+            (Mode::Grid, false) => kind.to_string(),
+        }
+    };
+    set_text(world, parts.sub, &sub);
+    // the picture: a thumbnail when a texture has one, else the kind's icon
+    let mut shown = None;
+    let mut failure = None;
+    if r.kind.as_ref() == Some(&kinds::TEXTURE) && thumbs::supported(&r.path) {
+        match cache.get(&r.hash) {
+            Some(Slot::Ready(h)) => shown = Some(h.clone()),
+            Some(Slot::Failed(why)) => failure = Some(why.clone()),
+            Some(Slot::Pending) => {}
+            None => requests.push((r.hash.clone(), r.path.clone())),
+        }
+    } else if r.kind.as_ref() == Some(&kinds::TEXTURE) {
+        failure = Some(thumbs::unsupported_reason(&r.path));
+    }
+    let (tile_w, tile_h) = match mode {
+        Mode::Grid => (CELL_W - 12.0, 72.0),
+        Mode::List => (28.0, 28.0),
+    };
+    match shown {
+        Some(handle) => {
+            let size = world
+                .resource::<Assets<Image>>()
+                .get(&handle)
+                .map_or(UVec2::splat(1), |i| i.size());
+            let (w, h) = fit(size, tile_w - 4.0, tile_h - 4.0);
+            if let Some(mut n) = world.get_mut::<Node>(parts.image) {
+                n.display = Display::Flex;
+                n.width = Val::Px(w);
+                n.height = Val::Px(h);
+            }
+            if let Some(mut im) = world.get_mut::<ImageNode>(parts.image)
+                && im.image != handle
+            {
+                im.image = handle;
+            }
+            if let Some(mut n) = world.get_mut::<Node>(parts.icon) {
+                n.display = Display::None;
+            }
+        }
+        None => {
+            if let Some(mut n) = world.get_mut::<Node>(parts.image) {
+                n.display = Display::None;
+            }
+            if let Some(mut n) = world.get_mut::<Node>(parts.icon) {
+                n.display = Display::Flex;
+            }
+            set_glyph(
+                world,
+                parts.icon,
+                if r.is_dir {
+                    Icon::Folder
+                } else {
+                    r.kind.as_ref().map_or(Icon::File, kind_icon)
+                },
+            );
+        }
+    }
+    // folders take drops
+    if r.is_dir {
+        world.entity_mut(cell).insert(DropDir(r.path.clone()));
+    } else {
+        world.entity_mut(cell).remove::<DropDir>();
+    }
+    let tip = Tooltip::new(r.path.clone());
+    let tip = match failure {
+        Some(why) => tip.body(why),
+        None => tip,
+    };
+    world.entity_mut(cell).insert((tip, ContextMenu::new(menu_for(r, selected))));
+}
+
+fn folder_of(f: &str) -> &str {
+    if f.is_empty() { "assets" } else { f }
+}
+
+fn menu_for(r: &Row, _selected: bool) -> Vec<MenuItem> {
+    vec![
+        MenuEntry::new("open", if r.is_dir { "Open folder" } else { "Open" })
+            .icon(Icon::File)
+            .into(),
+        MenuItem::Separator,
+        MenuEntry::new("rename", "Rename").icon(Icon::Edit).shortcut("F2").into(),
+        MenuEntry::new("delete", "Delete").icon(Icon::Trash).shortcut("\u{232b}").into(),
+        MenuItem::Separator,
+        MenuEntry::new("finder", "Show in Finder").icon(Icon::ExternalLink).into(),
+    ]
+}
+
+fn fill_tree(
+    world: &mut World,
+    theme: &PrismTheme,
+    cell: Entity,
+    index: usize,
+    t: &crate::browser::TreeRow,
+    selected: bool,
+) {
+    let parts = {
+        let mut c = world.get_mut::<Cell>(cell).expect("a cell");
+        c.index = index;
+        c.selected = selected;
+        c.parts
+    };
+    set_bg(
+        world,
+        cell,
+        if selected { select_color(theme) } else { Color::NONE },
+    );
+    if let Some(mut n) = world.get_mut::<Node>(cell) {
+        n.padding.left = Val::Px(6.0 + t.depth as f32 * 12.0);
+    }
+    set_text(world, parts.name, &t.name);
+    set_glyph(world, parts.icon, if t.depth == 0 { Icon::Folder } else { Icon::Folder });
+    if let Some(ch) = parts.chevron {
+        let glyph = if t.has_children {
+            if t.open { Icon::ChevronDown } else { Icon::ChevronRight }
+        } else {
+            Icon::Minus
+        };
+        let kid = world.get::<Children>(ch).and_then(|c| c.iter().next());
+        if let Some(kid) = kid {
+            if t.has_children {
+                set_glyph(world, kid, glyph);
+            } else if let Some(mut tx) = world.get_mut::<Text>(kid) {
+                tx.0.clear();
+            }
+        }
+    }
+    world.entity_mut(cell).insert(DropDir(t.path.clone()));
+}
+
+// ---- the pointer --------------------------------------------------------------------------------
+
+fn modifiers(keys: &ButtonInput<KeyCode>) -> (bool, bool) {
+    let extend = if cfg!(target_os = "macos") {
+        keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+    } else {
+        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+    };
+    (extend, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]))
+}
+
+/// The path a cell shows now.
+fn path_of(studio: &Studio, cell: &Cell) -> Option<String> {
+    match cell.list {
+        ListKind::Content => studio.browser.rows.get(cell.index).map(|r| r.path.clone()),
+        ListKind::Tree => studio.browser.tree.get(cell.index).map(|t| t.path.clone()),
+    }
+}
+
+fn on_cell_click(
+    ev: On<PointerClick>,
+    cells: Query<&Cell>,
+    chevrons: Query<&ChildOf, With<Chevron>>,
+    studio: Res<Studio>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    let target = ev.event_target();
+    if let Ok(parent) = chevrons.get(target) {
+        // the chevron opens or closes the folder and nothing else
+        if let Ok(cell) = cells.get(parent.parent())
+            && let Some(path) = path_of(&studio, cell)
+        {
+            out.write(cmd(AssetCmd::ToggleDir(path)));
+        }
+        return;
+    }
+    let Ok(cell) = cells.get(target) else { return };
+    let Some(path) = path_of(&studio, cell) else { return };
+    match cell.list {
+        ListKind::Tree => {
+            out.write(cmd(AssetCmd::GoTo(path)));
+        }
+        ListKind::Content => {
+            if ev.count >= 2 {
+                out.write(cmd(AssetCmd::Open(path)));
+            } else {
+                let (extend, range) = modifiers(&keys);
+                out.write(cmd(AssetCmd::Click { path, extend, range }));
+            }
+        }
+    }
+}
+
+/// A secondary press selects the row it is on (when it is not selected already), so the context
+/// menu acts on it.
+fn on_cell_press(
+    ev: On<PointerPress>,
+    cells: Query<&Cell>,
+    studio: Res<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if ev.button != PointerButton::Secondary {
+        return;
+    }
+    let Ok(cell) = cells.get(ev.event_target()) else { return };
+    if cell.list != ListKind::Content || cell.selected {
+        return;
+    }
+    if let Some(path) = path_of(&studio, cell) {
+        out.write(cmd(AssetCmd::Click { path, extend: false, range: false }));
+    }
+}
+
+fn on_cell_menu(
+    ev: On<MenuChosen>,
+    cells: Query<&Cell>,
+    studio: Res<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let Ok(cell) = cells.get(ev.entity) else { return };
+    let Some(path) = path_of(&studio, cell) else { return };
+    let command = match ev.id.as_ref() {
+        "open" => AssetCmd::Open(path),
+        "rename" => AssetCmd::Rename,
+        "delete" => AssetCmd::Delete,
+        "finder" => AssetCmd::ShowInFinder(path),
+        _ => return,
+    };
+    out.write(cmd(command));
+}
+
+fn on_drag_start(
+    ev: On<PointerDragStart>,
+    cells: Query<&Cell>,
+    mut studio: ResMut<Studio>,
+    mut ghost: ResMut<Ghost>,
+    theme: Res<PrismTheme>,
+    mut commands: Commands,
+) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(cell) = cells.get(ev.event_target()) else { return };
+    if cell.list != ListKind::Content {
+        return;
+    }
+    let Some(path) = path_of(&studio, cell) else { return };
+    let paths = if studio.browser.is_selected(&path) {
+        studio.browser.selection.clone()
+    } else {
+        vec![path.clone()]
+    };
+    let label = match paths.as_slice() {
+        [one] => name_of(one).to_string(),
+        many => format!("{} items", many.len()),
+    };
+    studio.bypass_change_detection().browser.drag = Some(paths);
+    let e = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(ev.pointer.position.x + 12.0),
+                top: Val::Px(ev.pointer.position.y + 12.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(theme.color(token::SURFACE_FLOAT)),
+            BorderColor::all(theme.color(token::ACCENT_TOOLS)),
+            GlobalZIndex(layer::DIALOG),
+            inert(),
+            ui::tid("studio.assets.ghost"),
+        ))
+        .id();
+    commands.spawn((
+        Text::new(label),
+        theme.text(TextRole::Small),
+        TextColor(theme.color(token::TEXT_PRIMARY)),
+        inert(),
+        ChildOf(e),
+    ));
+    ghost.0 = Some(e);
+}
+
+fn on_drag(
+    ev: On<PointerDrag>,
+    ghost: Res<Ghost>,
+    scale: Res<UiScale>,
+    mut nodes: Query<&mut Node>,
+) {
+    let Some(g) = ghost.0 else { return };
+    if let Ok(mut n) = nodes.get_mut(g) {
+        let k = scale.0.max(0.01);
+        n.left = Val::Px(ev.pointer.position.x / k + 12.0);
+        n.top = Val::Px(ev.pointer.position.y / k + 12.0);
+    }
+}
+
+fn on_drag_end(
+    _ev: On<PointerDragEnd>,
+    mut studio: ResMut<Studio>,
+    mut ghost: ResMut<Ghost>,
+    mut commands: Commands,
+) {
+    if studio.browser.drag.is_some() {
+        studio.bypass_change_detection().browser.drag = None;
+    }
+    if let Some(g) = ghost.0.take() {
+        commands.entity(g).despawn();
+    }
+}
+
+fn on_drag_enter(
+    ev: On<PointerDragEnter>,
+    targets: Query<&DropDir>,
+    mut colors: Query<&mut BackgroundColor>,
+    studio: Res<Studio>,
+    theme: Res<PrismTheme>,
+) {
+    if studio.browser.drag.is_none() || targets.get(ev.event_target()).is_err() {
+        return;
+    }
+    if let Ok(mut bg) = colors.get_mut(ev.event_target()) {
+        bg.0 = theme.color_a(token::ACCENT_TOOLS, 0.35);
+    }
+}
+
+fn on_drag_leave(
+    ev: On<PointerDragLeave>,
+    targets: Query<&DropDir>,
+    cells: Query<&Cell>,
+    mut colors: Query<&mut BackgroundColor>,
+    theme: Res<PrismTheme>,
+) {
+    if targets.get(ev.event_target()).is_err() {
+        return;
+    }
+    if let Ok(mut bg) = colors.get_mut(ev.event_target()) {
+        let selected = cells.get(ev.event_target()).is_ok_and(|c| c.selected);
+        bg.0 = if selected { select_color(&theme) } else { Color::NONE };
+    }
+}
+
+/// What dropping the dragged assets on `target` does: a move into that folder.
+pub fn drop_command(studio: &Studio, dir: &str) -> Option<StudioCommand> {
+    let paths = studio.browser.drag.clone()?;
+    Some(cmd(AssetCmd::Move {
+        paths,
+        dir: dir.to_string(),
+    }))
+}
+
+fn on_drop(
+    ev: On<PointerDragDrop>,
+    targets: Query<&DropDir>,
+    studio: Res<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let Ok(DropDir(dir)) = targets.get(ev.event_target()) else { return };
+    if let Some(c) = drop_command(&studio, dir) {
+        out.write(c);
+    }
+}
+
+// ---- the controls -------------------------------------------------------------------------------
+
+fn on_search(
+    ev: On<SearchChanged>,
+    fields: Query<(), With<BrowserSearch>>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if fields.get(ev.entity).is_ok() {
+        out.write(cmd(AssetCmd::Search(ev.text.clone())));
+    }
+}
+
+fn on_kind_chip(
+    ev: On<ValueChange<bool>>,
+    chips: Query<&KindChip>,
+    switches: Query<&SrgbToggle>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if let Ok(chip) = chips.get(ev.source) {
+        out.write(cmd(match &chip.0 {
+            Some(k) => AssetCmd::ToggleKind(k.clone()),
+            None => AssetCmd::ClearKinds,
+        }));
+    } else if let Ok(SrgbToggle(path)) = switches.get(ev.source) {
+        out.write(cmd(AssetCmd::SetImport {
+            path: path.clone(),
+            edit: ImportEdit::Srgb(ev.value),
+        }));
+    }
+}
+
+fn on_srgb(_ev: On<ValueChange<bool>>) {}
+
+fn on_sampler(
+    ev: On<ValueChange<usize>>,
+    choices: Query<&SamplerChoice>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let Ok(SamplerChoice(path)) = choices.get(ev.source) else { return };
+    if let Some(s) = Sampler::PRESETS.get(ev.value) {
+        out.write(cmd(AssetCmd::SetImport {
+            path: path.clone(),
+            edit: ImportEdit::Sampler(*s),
+        }));
+    }
+}
+
+fn on_name_text(
+    ev: On<NotesChanged>,
+    fields: Query<(), With<NameField>>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if fields.get(ev.entity).is_ok() {
+        out.write(cmd(AssetCmd::EntryText(ev.text.clone())));
+    }
+}
+
+// ---- keys ---------------------------------------------------------------------------------------
+
+/// `F2`, `Delete` and `Enter` on the Assets page; `Enter` and `Esc` in the asset prompts.
+pub fn keys(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    ui: Res<InspectorUi>,
+    studio: Res<Studio>,
+    focus: Option<Res<InputFocus>>,
+    editables: Query<(), With<EditableText>>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let Some(keys) = keys else { return };
+    let asset_prompt = matches!(
+        studio.prompts.front(),
+        Some(Prompt::Name | Prompt::DeleteAssets | Prompt::SaveFirst)
+    );
+    if asset_prompt {
+        if keys.just_pressed(KeyCode::Escape) {
+            out.write(cmd(AssetCmd::CancelPrompt));
+        } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+            out.write(cmd(match studio.prompts.front() {
+                Some(Prompt::Name) => AssetCmd::EntrySubmit,
+                Some(Prompt::DeleteAssets) => AssetCmd::ConfirmDelete,
+                _ => AssetCmd::SaveAndRetry,
+            }));
+        }
+        return;
+    }
+    if !ui.open || ui.panel != pages::ASSETS || !studio.is_open() || !studio.prompts.is_empty() {
+        return;
+    }
+    if focus.and_then(|f| f.get()).is_some_and(|e| editables.contains(e)) {
+        return;
+    }
+    if keys.just_pressed(KeyCode::F2) {
+        out.write(cmd(AssetCmd::Rename));
+    } else if keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace) {
+        out.write(cmd(AssetCmd::Delete));
+    } else if keys.just_pressed(KeyCode::Enter)
+        && let Some(p) = studio.browser.single()
+    {
+        out.write(cmd(AssetCmd::Open(p.to_string())));
+    }
+}
+
+// ---- the prompts --------------------------------------------------------------------------------
+
+/// The asset prompts: the name of a folder, material or rename; deleting what something uses;
+/// saving first. Called by `workspace::build_prompt`.
+pub fn build_prompt(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    card: Entity,
+    studio: &Studio,
+    prompt: &Prompt,
+) {
+    let b = &studio.browser;
+    let title_text = |c: &mut Commands, t: String| {
+        c.spawn((
+            Text::new(t),
+            theme.text(TextRole::Title),
+            TextColor(theme.color(token::TEXT_PRIMARY)),
+            ChildOf(card),
+        ));
+    };
+    let body_text = |c: &mut Commands, t: String, color| {
+        c.spawn((
+            Text::new(t),
+            theme.text(TextRole::Body),
+            TextColor(theme.color(color)),
+            ChildOf(card),
+        ));
+    };
+    let mut buttons: Vec<(&str, AssetCmd, ButtonKind)> = Vec::new();
+    match prompt {
+        Prompt::Name => {
+            let Some(entry) = &b.entry else { return };
+            let (title, go, hint) = match &entry.action {
+                NameAction::NewFolder { parent } => (
+                    "New folder".to_string(),
+                    "Create",
+                    format!("in {}", if parent.is_empty() { "assets" } else { parent }),
+                ),
+                NameAction::NewMaterial { parent } => (
+                    "New material".to_string(),
+                    "Create",
+                    format!("in {} (the .mat.ron is added)", if parent.is_empty() { "assets" } else { parent }),
+                ),
+                NameAction::Rename { path, ext } => (
+                    format!("Rename {}", name_of(path)),
+                    "Rename",
+                    if ext.is_empty() {
+                        "Every file inside keeps its place; their references are rewritten.".to_string()
+                    } else {
+                        format!("The extension {ext} stays. Every file that points at it is rewritten.")
+                    },
+                ),
+            };
+            title_text(c, title);
+            body_text(c, hint, token::TEXT_SECONDARY);
+            let field = spawn_notes_field(c, theme, card, "studio.prompt.name", &entry.text, 1.0);
+            c.entity(field).insert(NameField);
+            c.queue(move |w: &mut World| {
+                if let Some(mut f) = w.get_resource_mut::<InputFocus>() {
+                    f.set(field, bevy::input_focus::FocusCause::Auto);
+                }
+            });
+            if let Some(err) = &entry.error {
+                body_text(c, err.clone(), token::STATUS_ERROR);
+            }
+            buttons.push((go, AssetCmd::EntrySubmit, ButtonKind::Primary));
+        }
+        Prompt::DeleteAssets => {
+            let Some(Confirm::Delete(plan)) = &b.confirm else { return };
+            let what = match plan.items.as_slice() {
+                [one] => name_of(&one.path).to_string(),
+                many => format!("{} items", many.len()),
+            };
+            let users = plan.referrers();
+            title_text(c, format!("Delete {what}?"));
+            body_text(
+                c,
+                format!(
+                    "{} asset{} still use{} it. Deleting leaves {} with a missing reference:",
+                    users.len(),
+                    if users.len() == 1 { "" } else { "s" },
+                    if users.len() == 1 { "s" } else { "" },
+                    if users.len() == 1 { "it" } else { "them" },
+                ),
+                token::TEXT_SECONDARY,
+            );
+            let list = c
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(2.0),
+                        padding: UiRect::all(Val::Px(8.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(theme.color(token::SURFACE_HIGH)),
+                    ui::tid("studio.prompt.users"),
+                    ChildOf(card),
+                ))
+                .id();
+            for u in users.iter().take(8) {
+                let lines = u.lines.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+                ui::label(c, theme, list, TextRole::MonoSmall, token::TEXT_PRIMARY, format!("{}  :{lines}", u.path));
+            }
+            if users.len() > 8 {
+                ui::label(c, theme, list, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", users.len() - 8));
+            }
+            body_text(
+                c,
+                "It goes to .prism/trash, and Undo brings it back.".into(),
+                token::TEXT_TERTIARY,
+            );
+            buttons.push(("Delete anyway", AssetCmd::ConfirmDelete, ButtonKind::Primary));
+        }
+        Prompt::SaveFirst => {
+            let Some(Confirm::SaveFirst { files, .. }) = &b.confirm else { return };
+            title_text(
+                c,
+                format!(
+                    "{} open document{} with unsaved changes",
+                    files.len(),
+                    if files.len() == 1 { "" } else { "s" }
+                ),
+            );
+            body_text(
+                c,
+                "This changes text inside them. Save them first, so nothing is lost:".into(),
+                token::TEXT_SECONDARY,
+            );
+            let list = ui::vbox(c, card, 2.0);
+            for f in files.iter().take(8) {
+                ui::label(c, theme, list, TextRole::MonoSmall, token::TEXT_PRIMARY, f.as_str());
+            }
+            buttons.push(("Save and continue", AssetCmd::SaveAndRetry, ButtonKind::Primary));
+        }
+        _ => return,
+    }
+    buttons.push(("Cancel", AssetCmd::CancelPrompt, ButtonKind::Ghost));
+    let row = ui::hbox(c, card, 8.0);
+    c.entity(row).insert(Node {
+        margin: UiRect::top(Val::Px(6.0)),
+        column_gap: Val::Px(8.0),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::FlexEnd,
+        ..default()
+    });
+    for (i, (label, command, kind)) in buttons.into_iter().enumerate() {
+        ui::button(c, theme, row, format!("studio.prompt.{i}"), label, None, None, kind, cmd(command), true);
+    }
+}
+
+#[allow(dead_code)]
+fn _unused(_: &KindId, _: &Browser) {}

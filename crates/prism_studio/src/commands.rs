@@ -71,6 +71,8 @@ pub enum StudioCommand {
     WindowCloseRequested,
     /// Exit (asks first if something is unsaved).
     Quit,
+    /// Something on the asset browser (S3).
+    Assets(crate::browser::AssetCmd),
 }
 
 /// What a command needs from outside the model.
@@ -84,11 +86,11 @@ pub enum Effect {
     Exit,
 }
 
-fn toast_ok(t: &str, d: impl Into<String>) -> Effect {
+pub(crate) fn toast_ok(t: &str, d: impl Into<String>) -> Effect {
     Effect::Toast(ShowToast::success(t, d))
 }
 
-fn toast_err(t: &str, d: impl Into<String>) -> Effect {
+pub(crate) fn toast_err(t: &str, d: impl Into<String>) -> Effect {
     Effect::Toast(ShowToast::error(t, d))
 }
 
@@ -150,6 +152,7 @@ impl Studio {
                 self.revs.doc += 1;
             }
             C::Answer(a) => self.answer(a, fx),
+            C::Assets(a) => self.run_assets(a, fx),
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {
                     self.after = Some(After::Quit);
@@ -450,6 +453,11 @@ impl Studio {
                     self.revs.pages += 1;
                 }
                 SessionEvent::FilesChanged => self.revs.pages += 1,
+                SessionEvent::LibraryReady => {
+                    self.browser.built_lib_reset();
+                    self.bump_assets();
+                }
+                SessionEvent::AssetsChanged(_) => self.bump_assets(),
                 SessionEvent::SourceChanged => {
                     self.revs.bar += 1;
                     self.revs.pages += 1;

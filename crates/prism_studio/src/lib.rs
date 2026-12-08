@@ -16,6 +16,8 @@
 //!
 //! The guide is `docs/studio.md`.
 
+pub mod assets_ui;
+pub mod browser;
 pub mod check;
 pub mod commands;
 pub mod hub;
@@ -117,6 +119,8 @@ impl Plugin for StudioPlugin {
                     apply_commands,
                     sync_regions,
                     pages::refresh,
+                    assets_ui::keys,
+                    assets_ui::sync,
                     (pages::status, sync_title).run_if(resource_changed::<Studio>),
                     layout_root,
                 )
@@ -129,6 +133,7 @@ impl Plugin for StudioPlugin {
 
 fn ui_plugin(app: &mut App) {
     ui::plugin(app);
+    assets_ui::plugin(app);
 }
 
 /// The app: the window, Prism without its own shell, the shell added by the Studio, the Studio.

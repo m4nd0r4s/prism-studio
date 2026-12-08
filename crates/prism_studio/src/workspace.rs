@@ -1002,6 +1002,11 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
                 ],
             )
         }
+        Prompt::Name | Prompt::DeleteAssets | Prompt::SaveFirst => (
+            String::new(),
+            String::new(),
+            Vec::new(),
+        ),
         Prompt::External(rel) => {
             let diff = studio
                 .session()
@@ -1062,6 +1067,10 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
             ChildOf(scrim),
         ))
         .id();
+    if matches!(p, Prompt::Name | Prompt::DeleteAssets | Prompt::SaveFirst) {
+        crate::assets_ui::build_prompt(c, theme, card, studio, p);
+        return;
+    }
     c.spawn((
         Text::new(title),
         theme.text(TextRole::Title),
