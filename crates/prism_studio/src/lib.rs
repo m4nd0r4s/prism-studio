@@ -119,6 +119,7 @@ impl Plugin for StudioPlugin {
                     apply_commands,
                     sync_regions,
                     pages::refresh,
+                    ui::middle_ellipsis,
                     assets_ui::keys,
                     assets_ui::sync,
                     (pages::status, sync_title).run_if(resource_changed::<Studio>),
@@ -349,7 +350,16 @@ fn undo_keys(
     {
         return;
     }
-    out.write(if held(KeyCode::ShiftLeft, KeyCode::ShiftRight) {
+    let redo = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
+    // On the Assets page the keys act on the project's stack (a move, a rename, a delete are one
+    // group); everywhere else on the active document.
+    out.write(if ui.open && ui.panel == pages::ASSETS {
+        StudioCommand::Assets(if redo {
+            browser::AssetCmd::Redo
+        } else {
+            browser::AssetCmd::Undo
+        })
+    } else if redo {
         StudioCommand::Redo
     } else {
         StudioCommand::Undo

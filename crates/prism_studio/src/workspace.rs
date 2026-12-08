@@ -20,6 +20,7 @@ use bevy::ui_widgets::ValueChange;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::theme::{Pillar, PrismTheme, TextRole, layer, token};
 use bevy_prism::inspector::widgets::kit::notes::{NotesChanged, spawn_notes_field};
+use bevy_prism::inspector::widgets::kit::{Ellipsis, Tooltip};
 use bevy_prism::inspector::widgets::kit::{
     ButtonKind, NumberSpec, spawn_empty_state, spawn_number_field, spawn_toggle_field,
 };
@@ -100,7 +101,9 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         token::TEXT_PRIMARY,
         s.name(),
     );
-    // The path takes the free space and is clipped, so it never runs under the chip.
+    // The path takes the free space, cut in the middle so its end (the folder's name) shows; the
+    // tooltip has all of it.
+    let full = crate::hub::tidy(s.root());
     let path_box = c
         .spawn((
             Node {
@@ -110,17 +113,19 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
                 overflow: Overflow::clip(),
                 ..default()
             },
+            Tooltip::new(s.root().display().to_string()),
             ChildOf(bar),
         ))
         .id();
     c.spawn((
-        Text::new(crate::hub::tidy(s.root())),
+        Text::new(full.clone()),
         theme.text(TextRole::MonoSmall),
         TextColor(theme.color(token::TEXT_TERTIARY)),
         TextLayout {
             linebreak: LineBreak::NoWrap,
             ..default()
         },
+        ui::MiddleEllipsis { full },
         ChildOf(path_box),
     ));
     // The build status chip: click opens the Build page.
@@ -143,7 +148,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     } else {
         "not built".to_string()
     };
-    ui::chip(c, theme, chip, glyph, &format!("Build: {text}"), color);
+    ui::chip(c, theme, chip, glyph, &text, color);
     if s.build_running() {
         ui::button(
             c,
@@ -165,11 +170,12 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             "studio.bar.build",
             "Build",
             Some(Icon::Play),
-            Some(&kbd("B")),
+            None,
             ButtonKind::Secondary,
             StudioCommand::Build,
             true,
         );
+        // (the key is in the tooltip: the bar is narrow beside the shell's zone)
     }
     // The tabs.
     let docs = s.docs();
@@ -292,7 +298,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             ChildOf(parent),
         ))
         .id();
-    ui::button(
+    let undo = ui::button(
         c,
         theme,
         tool,
@@ -304,7 +310,11 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         StudioCommand::Undo,
         doc.can_undo(),
     );
-    ui::button(
+    c.entity(undo).insert(Tooltip::new(match doc.undo_label() {
+        Some(l) => format!("Undo {l}"),
+        None => "Nothing to undo".to_string(),
+    }));
+    let redo = ui::button(
         c,
         theme,
         tool,
@@ -316,6 +326,12 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         StudioCommand::Redo,
         doc.can_redo(),
     );
+    c.entity(redo).insert(Tooltip::new(match doc.redo_label() {
+        Some(l) => format!("Redo {l}"),
+        None => "Nothing to redo".to_string(),
+    }));
+    // The next undo step's label (or the redo one), cut to what fits; with nothing to undo or
+    // redo the box stays as a spacer and says nothing.
     let hint = c
         .spawn((
             Node {
@@ -328,18 +344,29 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             ChildOf(tool),
         ))
         .id();
-    ui::label(
-        c,
-        theme,
-        hint,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        match (doc.undo_label(), doc.redo_label()) {
-            (Some(u), _) => format!("Undo: {u}"),
-            (None, Some(r)) => format!("Redo: {r}"),
-            _ => "No changes yet".to_string(),
-        },
-    );
+    let step = match (doc.undo_label(), doc.redo_label()) {
+        (Some(u), _) => Some(format!("Undo: {u}")),
+        (None, Some(r)) => Some(format!("Redo: {r}")),
+        _ => None,
+    };
+    if let Some(text) = step {
+        c.spawn((
+            Text::new(text.clone()),
+            theme.text(TextRole::Caption),
+            TextColor(theme.color(token::TEXT_TERTIARY)),
+            TextLayout {
+                linebreak: LineBreak::NoWrap,
+                ..default()
+            },
+            Ellipsis::new(text.clone()),
+            Node {
+                min_width: Val::Px(0.0),
+                ..default()
+            },
+            ChildOf(hint),
+        ));
+        c.entity(hint).insert(Tooltip::new(text));
+    }
     // State chips.
     let mode = studio.view.mode;
     if let Some(reason) = doc.read_only() {
@@ -394,14 +421,14 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         seg(c, "Values", ViewMode::Values, "studio.view.values");
         seg(c, "Text", ViewMode::Text, "studio.view.text");
     }
-    ui::button(
+    let save = ui::button(
         c,
         theme,
         tool,
         "studio.save",
         "Save",
         Some(Icon::Save),
-        Some(&kbd("S")),
+        None,
         if doc.needs_save() {
             ButtonKind::Primary
         } else {
@@ -410,6 +437,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         StudioCommand::Save,
         doc.needs_save(),
     );
+    c.entity(save).insert(Tooltip::new("Save").kbd(kbd("S")));
 }
 
 fn build_look(

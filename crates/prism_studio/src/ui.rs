@@ -291,3 +291,77 @@ pub fn chip(
     );
     root
 }
+
+/// A one-line text that shortens itself **in the middle** with `…` to the width of its box
+/// (`~/dev/.personal/…/prism-studio`): the end of a path is what tells projects apart, so that is
+/// kept. The text is monospace, so the width of one character is measured from the text as it is
+/// shown and the number that fit follows (one or two frames after a resize). The box is the
+/// text's parent: it must be allowed to shrink (`min_width: 0`, a flex child) and clip.
+#[derive(Component, Clone, Debug)]
+pub struct MiddleEllipsis {
+    /// The whole text.
+    pub full: String,
+}
+
+/// The `full` text cut to `fit` characters with a `…` in the middle, the tail longer than the head.
+pub fn middle_cut(full: &str, fit: usize) -> String {
+    let chars: Vec<char> = full.chars().collect();
+    if chars.len() <= fit {
+        return full.to_string();
+    }
+    if fit < 5 {
+        // hardly any room: what tells projects apart is the end
+        let tail = fit.saturating_sub(1);
+        let mut out = String::from("…");
+        out.extend(&chars[chars.len() - tail..]);
+        return out;
+    }
+    let keep = fit - 1;
+    let head = keep * 2 / 5;
+    let tail = keep - head;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+/// Fits every [`MiddleEllipsis`] to its box. Writes only when the shown text changes.
+pub fn middle_ellipsis(
+    mut texts: Query<(&mut Text, &MiddleEllipsis, &ComputedNode, &ChildOf)>,
+    boxes: Query<&ComputedNode>,
+) {
+    for (mut text, m, own, parent) in &mut texts {
+        let Ok(container) = boxes.get(parent.parent()) else {
+            continue;
+        };
+        let k = own.inverse_scale_factor();
+        let (own_w, avail) = (own.size().x * k, container.size().x * container.inverse_scale_factor());
+        let shown = text.0.chars().count();
+        if own_w < 1.0 || avail < 1.0 || shown == 0 {
+            continue;
+        }
+        let per_char = own_w / shown as f32;
+        let fit = (avail / per_char).floor() as usize;
+        let want = middle_cut(&m.full, fit);
+        if text.0 != want {
+            text.0 = want;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_cut_in_the_middle_and_keeps_its_end() {
+        let p = "~/dev/.personal/prism-studio";
+        assert_eq!(middle_cut(p, 40), p);
+        let cut = middle_cut(p, 16);
+        assert_eq!(cut.chars().count(), 16, "{cut}");
+        assert!(cut.starts_with("~/d") && cut.ends_with("prism-studio"), "{cut}");
+        assert!(cut.contains('…'));
+        // hardly any room: the end, with the ellipsis
+        assert_eq!(middle_cut(p, 4), "…dio");
+    }
+}

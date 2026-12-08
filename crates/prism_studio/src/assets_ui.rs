@@ -163,7 +163,7 @@ struct Chevron;
 
 /// The kind chip of the chip row (`None` is "All").
 #[derive(Component)]
-struct KindChip(Option<String>);
+pub(crate) struct KindChip(Option<String>);
 
 /// The search field.
 #[derive(Component)]
@@ -358,7 +358,19 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
             }
         });
     });
-    region(world, root, Region::Modes, top, revs);
+    // the view buttons are their own region: rebuilding them must not touch the search field
+    let modes = world
+        .spawn((
+            Node {
+                column_gap: Val::Px(2.0),
+                align_items: AlignItems::Center,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ChildOf(top),
+        ))
+        .id();
+    region(world, root, Region::Modes, modes, revs);
     // chips, crumbs
     let chips = world
         .spawn((
@@ -431,7 +443,7 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
         .spawn((
             Node {
                 flex_shrink: 0.0,
-                height: Val::Px(236.0),
+                height: Val::Px(300.0),
                 border: UiRect::top(Val::Px(1.0)),
                 flex_direction: FlexDirection::Column,
                 ..default()
@@ -696,7 +708,7 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
 #[derive(Component, Clone)]
 pub struct DropDir(pub String);
 
-fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, title: &str, n: usize) -> Entity {
+fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, title: &str, n: Option<usize>) -> Entity {
     let head = ui::hbox(c, parent, 6.0);
     c.entity(head).insert(Node {
         margin: UiRect::top(Val::Px(8.0)),
@@ -705,7 +717,9 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, title: &str, n:
         ..default()
     });
     ui::label(c, theme, head, TextRole::SmallStrong, token::TEXT_SECONDARY, title);
-    ui::label(c, theme, head, TextRole::Caption, token::TEXT_TERTIARY, n.to_string());
+    if let Some(n) = n {
+        ui::label(c, theme, head, TextRole::Caption, token::TEXT_TERTIARY, n.to_string());
+    }
     let col = ui::vbox(c, parent, 1.0);
     col
 }
@@ -884,7 +898,7 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
     if file.as_ref().is_some_and(|f| f.kind == kinds::TEXTURE)
         && let Ok(t) = session.texture_import(&path)
     {
-        let col = section(c, theme, scroll, "Import settings", 0);
+        let col = section(c, theme, scroll, "Import settings", None);
         let toggles = ui::vbox(c, col, 4.0);
         c.entity(toggles).insert(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)), ..default() });
         let row = ui::hbox(c, toggles, 10.0);
@@ -909,7 +923,7 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
         ui::label(c, theme, toggles, TextRole::Caption, if t.problem.is_some() { token::STATUS_WARNING } else { token::TEXT_TERTIARY }, note);
     }
     // uses and used by
-    let col = section(c, theme, scroll, "Uses", uses.len());
+    let col = section(c, theme, scroll, "Uses", Some(uses.len()));
     if uses.is_empty() {
         ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, if file.is_some() { "Nothing referenced." } else { "" });
     }
@@ -929,7 +943,7 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
     if uses.len() > 8 {
         ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", uses.len() - 8));
     }
-    let col = section(c, theme, scroll, "Used by", used_by.len());
+    let col = section(c, theme, scroll, "Used by", Some(used_by.len()));
     if used_by.is_empty() {
         ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, "Nothing uses it: safe to delete.");
     }
@@ -1219,7 +1233,7 @@ fn update_list(
             PAD,
         ),
         (ListKind::Content, Mode::List) => (1, LIST_H, (vw - 2.0 * PAD - bar).max(40.0), PAD),
-        (ListKind::Tree, _) => (1, TREE_H, (vw - bar).max(40.0), 2.0),
+        (ListKind::Tree, _) => (1, TREE_H, (vw - bar - 8.0).max(40.0), 2.0),
     };
     let rows_total = total.div_ceil(cols);
     let total_h = rows_total as f32 * stride_h + 2.0 * pad;
@@ -1294,7 +1308,7 @@ fn update_list(
                 pad + col as f32 * (CELL_W + GAP),
                 pad + row as f32 * stride_h,
             ),
-            _ => (if kind == ListKind::Tree { 0.0 } else { pad }, pad + row as f32 * stride_h),
+            _ => (if kind == ListKind::Tree { 4.0 } else { pad }, pad + row as f32 * stride_h),
         };
         if let Some(mut n) = world.get_mut::<Node>(cell) {
             n.display = Display::Flex;
@@ -1559,7 +1573,7 @@ fn set_bg(world: &mut World, e: Entity, c: Color) {
 }
 
 fn select_color(theme: &PrismTheme) -> Color {
-    theme.color_a(token::ACCENT_TOOLS, 0.2)
+    theme.color_a(token::ACCENT_TOOLS, 0.14)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2207,6 +2221,182 @@ pub fn build_prompt(
     });
     for (i, (label, command, kind)) in buttons.into_iter().enumerate() {
         ui::button(c, theme, row, format!("studio.prompt.{i}"), label, None, None, kind, cmd(command), true);
+    }
+}
+
+// ---- probes for the scripted check -------------------------------------------------------------
+
+/// What the scripted check can ask of the page without knowing its entities.
+pub mod probe {
+    use super::*;
+
+    /// Content cells that show a row, and the pool's size (the nodes the content costs).
+    pub fn content_cells(world: &mut World) -> (usize, usize) {
+        let lists: Vec<(Vec<Entity>, ListKind)> = world
+            .query::<&VList>()
+            .iter(world)
+            .map(|l| (l.pool.clone(), l.kind))
+            .collect();
+        let mut shown = 0;
+        let mut pool = 0;
+        for (cells, kind) in lists {
+            if kind != ListKind::Content {
+                continue;
+            }
+            pool += cells.len();
+            shown += cells
+                .iter()
+                .filter(|c| world.get::<Cell>(**c).is_some_and(|c| c.index != usize::MAX))
+                .count();
+        }
+        (shown, pool)
+    }
+
+    /// Every UI entity the page spawned: the root and everything under it.
+    pub fn page_entities(world: &mut World) -> usize {
+        let roots: Vec<Entity> = world
+            .query_filtered::<Entity, With<BrowserRoot>>()
+            .iter(world)
+            .collect();
+        fn count(world: &World, e: Entity) -> usize {
+            1 + world
+                .get::<Children>(e)
+                .map(|c| c.iter().map(|k| count(world, k)).sum())
+                .unwrap_or(0)
+        }
+        roots.into_iter().map(|r| count(world, r)).sum()
+    }
+
+    /// The scroll area of the content, to scroll it.
+    pub fn content_scroll(world: &mut World) -> Option<Entity> {
+        world
+            .query::<(Entity, &VList)>()
+            .iter(world)
+            .find(|(_, l)| l.kind == ListKind::Content)
+            .map(|(e, _)| e)
+    }
+
+    /// How many thumbnails are images now.
+    pub fn thumbs_ready(world: &World) -> usize {
+        world
+            .resource::<ThumbCache>()
+            .slots
+            .values()
+            .filter(|s| matches!(s, Slot::Ready(_)))
+            .count()
+    }
+
+    /// Types in the search field, as the keyboard would (the field reports the change itself).
+    pub fn set_search(world: &mut World, text: &str) -> bool {
+        let field = world
+            .query_filtered::<&bevy_prism::inspector::widgets::kit::SearchField, With<BrowserSearch>>()
+            .iter(world)
+            .next()
+            .map(|f| f.input);
+        let Some(input) = field else { return false };
+        if let Some(mut e) = world.get_mut::<EditableText>(input) {
+            e.editor_mut().set_text(text);
+            e.queue_edit(bevy::text::TextEdit::TextEnd(false));
+            return true;
+        }
+        false
+    }
+
+    /// What the search field looks like, for a failure message.
+    pub fn search_debug(world: &mut World) -> String {
+        let marked = world.query_filtered::<Entity, With<BrowserSearch>>().iter(world).count();
+        let fields = world
+            .query::<&bevy_prism::inspector::widgets::kit::SearchField>()
+            .iter(world)
+            .map(|f| f.input)
+            .collect::<Vec<_>>();
+        let editable = fields.iter().filter(|e| world.get::<EditableText>(**e).is_some()).count();
+        format!("{marked} marked, {} search fields, {editable} with an EditableText", fields.len())
+    }
+
+    /// Turns a kind chip on (`None` is "All"), through the chip's own change event.
+    pub fn click_chip(world: &mut World, kind: Option<&str>) -> bool {
+        let chip = world
+            .query::<(Entity, &KindChip)>()
+            .iter(world)
+            .find(|(_, c)| c.0.as_deref() == kind)
+            .map(|(e, _)| e);
+        let Some(chip) = chip else { return false };
+        world.trigger(ValueChange {
+            source: chip,
+            value: true,
+            is_final: true,
+        });
+        true
+    }
+
+    /// Flips the sRGB switch of the details, through its change event.
+    pub fn set_srgb(world: &mut World, on: bool) -> bool {
+        let sw = world
+            .query_filtered::<Entity, With<SrgbToggle>>()
+            .iter(world)
+            .next();
+        let Some(sw) = sw else { return false };
+        world.trigger(ValueChange {
+            source: sw,
+            value: on,
+            is_final: true,
+        });
+        true
+    }
+
+    /// Every text under the details region.
+    pub fn detail_texts(world: &mut World) -> Vec<String> {
+        let regions: Vec<Entity> = world
+            .query::<(Entity, &Region)>()
+            .iter(world)
+            .filter(|(_, r)| **r == Region::Detail)
+            .map(|(e, _)| e)
+            .collect();
+        let mut out = Vec::new();
+        fn walk(world: &World, e: Entity, out: &mut Vec<String>) {
+            if let Some(t) = world.get::<Text>(e) {
+                out.push(t.0.clone());
+            }
+            if let Some(c) = world.get::<Children>(e) {
+                for k in c.iter() {
+                    walk(world, k, out);
+                }
+            }
+        }
+        for r in regions {
+            walk(world, r, &mut out);
+        }
+        out
+    }
+
+    /// Whether any text in the window contains `needle` (a prompt's list, a label).
+    pub fn any_text(world: &mut World, needle: &str) -> bool {
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|t| t.0.contains(needle))
+    }
+
+    /// The dependency links of the details: the asset each reveals.
+    pub fn links(world: &mut World) -> Vec<String> {
+        world
+            .query_filtered::<&ui::Clickable, With<Link>>()
+            .iter(world)
+            .filter_map(|c| match &c.command {
+                StudioCommand::Assets(AssetCmd::Reveal(p)) => Some(p.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The dropped-on folder of a cell of the tree or the content: the target of a drag.
+    pub fn drop_target(world: &mut World, dir: &str) -> Option<Entity> {
+        world
+            .query::<(Entity, &DropDir)>()
+            .iter(world)
+            .find(|(_, d)| d.0 == dir)
+            .map(|(e, _)| e)
     }
 }
 

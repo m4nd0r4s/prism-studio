@@ -41,6 +41,7 @@ use prism_studio_core::config::Recents;
 use prism_studio_core::document::External;
 
 use crate::Options;
+use crate::browser::{AssetCmd, Confirm, Mode, NameAction};
 use crate::commands::StudioCommand;
 use crate::model::{Answer, Prompt, Studio};
 use crate::ownership::OwnedAssets;
@@ -49,6 +50,9 @@ use crate::ui::Clickable;
 use crate::workspace::DocField;
 
 const MAT: &str = "assets/materials/rock.mat.ron";
+const MOSSY: &str = "assets/materials/mossy.mat.ron";
+/// What the rock material is after the document steps (moss_amount saved at 0.7).
+const ROCK_AFTER_EDITS: &str = "// A rock for the check.\n(\n    type: \"rock\",\n    params: (\n        moss_amount: 0.7,   // wet\n        uv_scale: (3.0, 2.0),\n    ),\n    textures: ( moss: \"textures/moss.png\" ),\n)\n";
 const ROCK: &str = "// A rock for the check.\n(\n    type: \"rock\",\n    params: (\n        moss_amount: 0.6,   // wet\n        uv_scale: (3.0, 2.0),\n    ),\n    textures: ( moss: \"textures/moss.png\" ),\n)\n";
 const BROKEN: &str =
     "fn main() {\n    let answer: i32 = \"forty-two\";\n    println!(\"{answer}\");\n}\n";
@@ -82,6 +86,20 @@ impl Check {
         );
         write("src/main.rs", BROKEN);
         write(MAT, ROCK);
+        // S3: textures that are real images (the thumbnails decode them) and a second referrer.
+        fs::create_dir_all(root.join("assets/textures/ui")).expect("the fixture's directory");
+        let png = |rel: &str, w: u32, h: u32, k: u8| {
+            let img = image::RgbImage::from_fn(w, h, |x, y| {
+                image::Rgb([(x * 255 / w.max(1)) as u8, (y * 255 / h.max(1)) as u8, k])
+            });
+            img.save(root.join(rel)).expect("a fixture image");
+        };
+        png("assets/textures/moss.png", 160, 96, 40);
+        png("assets/textures/ui/icon.png", 32, 32, 200);
+        write(
+            MOSSY,
+            "// Inherits from rock and shows the moss.\n( parent: \"materials/rock.mat.ron\", params: ( moss_amount: 0.9 ), textures: ( moss: \"textures/moss.png\" ) )\n",
+        );
         write(
             "assets/notes.md",
             "# Notes\nThe demo project of the scripted check.\n",
@@ -432,6 +450,543 @@ fn disk(root: &Path, rel: &str) -> String {
     fs::read_to_string(root.join(rel)).unwrap_or_default()
 }
 
+fn acmd(w: &mut World, c: AssetCmd) {
+    w.write_message(StudioCommand::Assets(c));
+}
+
+fn rows(w: &World) -> Vec<String> {
+    studio(w)
+        .browser
+        .rows
+        .iter()
+        .map(|r| r.path.clone())
+        .collect()
+}
+
+fn on_disk(root: &Path, rel: &str) -> bool {
+    root.join("assets").join(rel).exists()
+}
+
+/// A pause of `secs` (the watcher's echo of what the Studio just wrote arrives in it).
+fn pause(p: &mut Prog, what: &str, secs: f32) {
+    let mut t0: Option<Instant> = None;
+    p.until(what, 20, move |_| {
+        t0.get_or_insert_with(Instant::now).elapsed().as_secs_f32() >= secs
+    });
+}
+
+fn name_prompt(p: &mut Prog, text: &'static str) {
+    p.until("the name prompt", 10, |w| {
+        matches!(studio(w).prompts.front(), Some(Prompt::Name))
+    });
+    p.act(2, "type a name", move |w, _| {
+        acmd(w, AssetCmd::EntryText(text.into()))
+    });
+}
+
+/// The asset browser: views, search, filters, create, rename with the referrer rewritten, the
+/// group undo, delete with "used by", the dependency view, import settings, a drop on a folder.
+fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
+    use crate::assets_ui::probe;
+    const CS: &[KeyCode] = &[KeyCode::ControlLeft, KeyCode::ShiftLeft];
+    let root = root.to_path_buf();
+
+    // The Assets page, once the library has loaded in the background.
+    p.act(2, "away from the page", |w, _| {
+        w.write_message(InspectorUiCommand::Show(Panel::Materials));
+    });
+    p.until("the Materials page", 10, |w| page_ready(w, Panel::Materials));
+    p.keys(CS, KeyCode::KeyA, 2);
+    p.until("the asset library and the page", 30, |w| {
+        page_ready(w, pages::ASSETS)
+            && session(w).library_status() == prism_studio_core::session::LibraryStatus::Ready
+            && probe::content_cells(w).0 > 0
+    });
+    p.act(6, "the root", |w, r| {
+        let rows = rows(w);
+        r.ok(
+            rows == ["materials", "textures"],
+            format!("the root shows its folders ({rows:?})"),
+        );
+        let b = &studio(w).browser;
+        r.ok(
+            b.total == 4 && b.counts.len() == 2,
+            format!("4 assets of 2 kinds ({} of {})", b.total, b.counts.len()),
+        );
+    });
+    // Into textures: the grid has thumbnails made off the main thread.
+    p.act(2, "go to textures", |w, _| {
+        acmd(w, AssetCmd::GoTo("textures".into()))
+    });
+    p.until("a thumbnail", 20, |w| probe::thumbs_ready(w) >= 1);
+    p.act(8, "the grid", |w, r| {
+        let rows = rows(w);
+        r.ok(
+            rows == ["textures/ui", "textures/moss.png"],
+            format!("the folder's contents, folders first ({rows:?})"),
+        );
+        r.ok(
+            probe::thumbs_ready(w) >= 1,
+            "the texture has its thumbnail (made by a worker, cached by hash)",
+        );
+        let thumbs = session(w).root().join(".prism/cache/thumbs");
+        let n = fs::read_dir(&thumbs).map(|d| d.count()).unwrap_or(0);
+        r.ok(
+            n >= 1,
+            format!("the thumbnails are cached under .prism/cache/thumbs ({n} files)"),
+        );
+    });
+    p.shot(shots, "grid");
+
+    // List view and a search.
+    p.act(2, "back to the root, list view", |w, _| {
+        acmd(w, AssetCmd::GoTo(String::new()));
+        acmd(w, AssetCmd::SetMode(Mode::List));
+    });
+    p.act(4, "type in the search field", |w, r| {
+        let ok = probe::set_search(w, "moss");
+        r.ok(ok, format!("the search field takes text ({})", probe::search_debug(w)));
+    });
+    p.until("the search ran", 10, |w| studio(w).browser.query == "moss");
+    p.act(8, "the results", |w, r| {
+        let rows = rows(w);
+        r.ok(
+            rows == ["textures/moss.png", "materials/mossy.mat.ron"],
+            format!("the fuzzy search ranks the name first, across folders ({rows:?})"),
+        );
+        r.ok(studio(w).browser.flat, "a search is a flat result");
+    });
+    p.shot(shots, "list_search");
+    // The kind chips.
+    p.act(2, "clear the search, turn Textures on", |w, r| {
+        probe::set_search(w, "");
+        r.ok(
+            probe::click_chip(w, Some("Texture")),
+            "the Textures chip is there",
+        );
+    });
+    p.until("the chip applied", 10, |w| {
+        studio(w).browser.kinds.contains("Texture") && studio(w).browser.query.is_empty()
+    });
+    p.act(6, "only textures", |w, r| {
+        let rows = rows(w);
+        r.ok(
+            rows == ["textures/moss.png", "textures/ui/icon.png"],
+            format!("the kind chip shows only that kind, from every folder ({rows:?})"),
+        );
+    });
+    p.act(2, "All again", |w, _| {
+        probe::click_chip(w, None);
+    });
+    p.until("all kinds", 10, |w| studio(w).browser.kinds.is_empty());
+
+    // Create a folder and a material (the name prompt, the Enter key).
+    p.act(2, "New folder", |w, _| acmd(w, AssetCmd::NewFolder));
+    name_prompt(p, "stone");
+    p.keys(&[], KeyCode::Enter, 2);
+    {
+        let root = root.clone();
+        p.act(8, "the folder", move |w, r| {
+            r.ok(
+                root.join("assets/stone").is_dir(),
+                "the new folder exists on disk",
+            );
+            r.ok(
+                studio(w).prompts.is_empty() && studio(w).browser.single() == Some("stone"),
+                "the prompt closed and the new folder is selected",
+            );
+            r.ok(
+                session(w).project_undo().undo_label() == Some("New folder stone"),
+                "it is on the project stack",
+            );
+        });
+    }
+    p.act(2, "into materials, New material", |w, _| {
+        acmd(w, AssetCmd::GoTo("materials".into()));
+        acmd(w, AssetCmd::NewMaterial);
+    });
+    name_prompt(p, "granite");
+    p.keys(&[], KeyCode::Enter, 2);
+    {
+        let root = root.clone();
+        p.act(8, "the material", move |w, r| {
+            let text = disk(&root, "assets/materials/granite.mat.ron");
+            r.ok(
+                text == prism_studio_core::ops::MATERIAL_TEMPLATE,
+                "the new material is the template",
+            );
+            let cat = disk(&root, "assets/catalog.ron");
+            r.ok(
+                cat.contains("materials/granite.mat.ron") && cat.contains("kind: Material"),
+                "the catalog has a line for it",
+            );
+            r.ok(
+                rows(w).contains(&"materials/granite.mat.ron".to_string()),
+                "the browser lists it",
+            );
+        });
+    }
+    // A bad name is refused in the prompt, which stays.
+    p.act(2, "New folder with a bad name", |w, _| {
+        acmd(w, AssetCmd::NewFolder)
+    });
+    name_prompt(p, "a/b");
+    p.act(1, "submit", |w, _| acmd(w, AssetCmd::EntrySubmit));
+    p.act(6, "the prompt says why", |w, r| {
+        r.ok(
+            studio(w)
+                .browser
+                .entry
+                .as_ref()
+                .is_some_and(|e| e.error.is_some())
+                && matches!(studio(w).prompts.front(), Some(Prompt::Name)),
+            "a name with a slash is refused and the prompt stays with the reason",
+        );
+        acmd(w, AssetCmd::CancelPrompt);
+    });
+
+    // Rename a texture that two materials use, with the document of one of them open.
+    p.act(2, "open the referrer", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: MAT.into(),
+            line: None,
+        });
+        acmd(w, AssetCmd::Reveal("textures/moss.png".into()));
+    });
+    p.act(8, "select the texture, F2", |w, r| {
+        r.ok(
+            studio(w).browser.single() == Some("textures/moss.png"),
+            "the texture is selected",
+        );
+        chord(w, &[], KeyCode::F2, true);
+    });
+    p.act(1, "release F2", |w, _| chord(w, &[], KeyCode::F2, false));
+    p.until("the rename prompt", 10, |w| {
+        matches!(studio(w).prompts.front(), Some(Prompt::Name))
+    });
+    p.act(2, "the stem is offered, the extension stays", |w, r| {
+        let e = studio(w).browser.entry.clone();
+        r.ok(
+            e.as_ref().is_some_and(|e| {
+                e.text == "moss"
+                    && matches!(&e.action, NameAction::Rename { ext, .. } if ext == ".png")
+            }),
+            format!("the prompt offers the stem and keeps .png ({e:?})"),
+        );
+        acmd(w, AssetCmd::EntryText("lichen".into()));
+    });
+    p.keys(&[], KeyCode::Enter, 2);
+    {
+        let root = root.clone();
+        p.act(10, "renamed", move |w, r| {
+            r.ok(
+                on_disk(&root, "textures/lichen.png") && !on_disk(&root, "textures/moss.png"),
+                "the texture is renamed on disk",
+            );
+            let rock = disk(&root, MAT);
+            r.ok(
+                rock.contains("\"textures/lichen.png\"") && !rock.contains("moss.png"),
+                "the material that used it points at the new name",
+            );
+            r.ok(
+                rock.lines().count() == ROCK_AFTER_EDITS.lines().count()
+                    && prism_doc::diff_lines(ROCK_AFTER_EDITS, &rock) == (1, 1),
+                format!(
+                    "and exactly one line of its file changed ({:?})",
+                    prism_doc::diff_lines(ROCK_AFTER_EDITS, &rock)
+                ),
+            );
+            let mossy = disk(&root, MOSSY);
+            r.ok(
+                mossy.contains("textures/lichen.png")
+                    && mossy.contains("\"materials/rock.mat.ron\""),
+                "the second referrer too, and its other reference is untouched",
+            );
+            r.ok(
+                doc_text(w, MAT).contains("textures/lichen.png")
+                    && !session(w).docs().get(MAT).unwrap().is_dirty(),
+                "the open document of the material followed, clean",
+            );
+            let cat = disk(&root, "assets/catalog.ron");
+            r.ok(
+                cat.contains("textures/lichen.png") && !cat.contains("textures/moss.png"),
+                "the catalog line follows the rename",
+            );
+            r.ok(
+                studio(w).browser.single() == Some("textures/lichen.png"),
+                "the renamed asset stays selected",
+            );
+        });
+    }
+    // The watcher's echo of the Studio's own write is not news.
+    pause(p, "the watcher's echo", 1.8);
+    p.act(2, "no external change was reported", |w, r| {
+        r.ok(
+            studio(w).prompts.is_empty(),
+            "the Studio's own rename raised no \"changed on disk\" prompt",
+        );
+        r.ok(
+            session(w)
+                .docs()
+                .get(MAT)
+                .is_some_and(|d| d.external().is_none()),
+            "and the open document has no external change",
+        );
+    });
+    // One undo takes back the whole group (Cmd+Z on the Assets page).
+    p.keys(&[COMMAND], KeyCode::KeyZ, 2);
+    {
+        let root = root.clone();
+        p.act(10, "undone", move |w, r| {
+            r.ok(
+                on_disk(&root, "textures/moss.png") && !on_disk(&root, "textures/lichen.png"),
+                "Cmd+Z on the Assets page takes the rename back",
+            );
+            r.ok(
+                disk(&root, MAT).contains("textures/moss.png")
+                    && disk(&root, MOSSY).contains("textures/moss.png"),
+                "both referrers are back, together with the file",
+            );
+            r.ok(
+                doc_text(w, MAT).contains("textures/moss.png"),
+                "the open document follows the undo",
+            );
+            r.ok(
+                session(w).project_undo().can_redo(),
+                "the group can be redone",
+            );
+        });
+    }
+    p.keys(&[COMMAND, KeyCode::ShiftLeft], KeyCode::KeyZ, 2);
+    {
+        let root = root.clone();
+        p.act(10, "redone", move |_, r| {
+            r.ok(
+                on_disk(&root, "textures/lichen.png") && disk(&root, MAT).contains("lichen"),
+                "Cmd+Shift+Z does the whole group again",
+            );
+        });
+    }
+    p.keys(&[COMMAND], KeyCode::KeyZ, 2);
+    p.act(8, "back to moss for the rest", |w, _| {
+        acmd(w, AssetCmd::Reveal("textures/moss.png".into()));
+    });
+
+    // Delete a referenced texture: the prompt lists who uses it.
+    p.act(8, "Delete", |w, r| {
+        r.ok(
+            studio(w).browser.single() == Some("textures/moss.png"),
+            "the texture is selected again",
+        );
+        chord(w, &[], KeyCode::Delete, true);
+    });
+    p.act(1, "release", |w, _| chord(w, &[], KeyCode::Delete, false));
+    p.until("the delete prompt", 10, |w| {
+        matches!(studio(w).prompts.front(), Some(Prompt::DeleteAssets))
+    });
+    p.act(8, "the users are listed", |w, r| {
+        let users: Vec<String> = match &studio(w).browser.confirm {
+            Some(Confirm::Delete(plan)) => plan.referrers().into_iter().map(|u| u.path).collect(),
+            _ => Vec::new(),
+        };
+        r.ok(
+            users == ["materials/mossy.mat.ron", "materials/rock.mat.ron"],
+            format!("deleting a used asset asks first and knows who uses it ({users:?})"),
+        );
+        r.ok(
+            probe::any_text(w, "materials/rock.mat.ron") && probe::any_text(w, "Delete anyway"),
+            "the prompt shows them and offers Delete anyway",
+        );
+    });
+    p.shot(shots, "delete_prompt");
+    p.act(2, "Cancel", |w, _| acmd(w, AssetCmd::CancelPrompt));
+    {
+        let root = root.clone();
+        p.act(6, "cancelled", move |w, r| {
+            r.ok(
+                on_disk(&root, "textures/moss.png") && studio(w).prompts.is_empty(),
+                "Cancel leaves everything as it was",
+            );
+        });
+    }
+    p.act(2, "Delete again, confirm", |w, _| acmd(w, AssetCmd::Delete));
+    p.until("the delete prompt", 10, |w| {
+        matches!(studio(w).prompts.front(), Some(Prompt::DeleteAssets))
+    });
+    p.act(2, "Delete anyway", |w, _| acmd(w, AssetCmd::ConfirmDelete));
+    {
+        let root = root.clone();
+        p.act(10, "deleted", move |w, r| {
+            r.ok(
+                !on_disk(&root, "textures/moss.png"),
+                "the texture is gone from the asset folder",
+            );
+            let trash = fs::read_dir(root.join(".prism/trash"))
+                .map(|d| d.count())
+                .unwrap_or(0);
+            r.ok(trash == 1, format!("it is in .prism/trash ({trash} entries)"));
+            r.ok(
+                session(w).with_library(|l| l.index().dangling().len()) == Some(2),
+                "the two references now dangle, and the index says so",
+            );
+        });
+    }
+    p.keys(&[COMMAND], KeyCode::KeyZ, 2);
+    {
+        let root = root.clone();
+        p.act(10, "undelete", move |_, r| {
+            r.ok(
+                on_disk(&root, "textures/moss.png"),
+                "Cmd+Z brings the deleted texture back",
+            );
+        });
+    }
+    p.act(4, "select the unused icon", |w, _| {
+        acmd(w, AssetCmd::Reveal("textures/ui/icon.png".into()));
+    });
+    p.act(8, "Delete the icon", |w, _| acmd(w, AssetCmd::Delete));
+    {
+        let root = root.clone();
+        p.act(10, "icon deleted", move |w, r| {
+            r.ok(
+                !on_disk(&root, "textures/ui/icon.png") && studio(w).prompts.is_empty(),
+                "an asset nothing uses goes to the trash with no question",
+            );
+        });
+    }
+    p.keys(&[COMMAND], KeyCode::KeyZ, 2);
+    p.act(8, "icon back", |_, _| {});
+
+    // The dependency view.
+    p.act(2, "select the rock material", |w, _| {
+        acmd(w, AssetCmd::Reveal("materials/rock.mat.ron".into()));
+    });
+    p.act(10, "uses and used by", |w, r| {
+        let links = probe::links(w);
+        r.ok(
+            links == ["textures/moss.png", "materials/mossy.mat.ron"],
+            format!("the details link what it uses and what uses it ({links:?})"),
+        );
+        let texts = probe::detail_texts(w);
+        r.ok(
+            texts.iter().any(|t| t == "Uses") && texts.iter().any(|t| t == "Used by"),
+            "with Uses and Used by sections",
+        );
+    });
+    p.shot(shots, "dependency_view");
+    p.act(2, "click a link", |w, _| {
+        acmd(w, AssetCmd::Reveal("materials/mossy.mat.ron".into()));
+    });
+    p.act(10, "a link selects", |w, r| {
+        r.ok(
+            studio(w).browser.single() == Some("materials/mossy.mat.ron"),
+            "a click on a link selects that asset",
+        );
+    });
+
+    // Import settings of a texture.
+    p.act(2, "select the texture", |w, _| {
+        acmd(w, AssetCmd::Reveal("textures/moss.png".into()))
+    });
+    p.act(10, "flip sRGB", |w, r| {
+        r.ok(probe::set_srgb(w, false), "the details have the sRGB switch");
+    });
+    {
+        let root = root.clone();
+        p.act(10, "the .meta", move |w, r| {
+            let meta = disk(&root, "assets/textures/moss.png.meta");
+            r.ok(
+                meta.contains("is_srgb: false,")
+                    && meta.contains("bevy_image::image_loader::ImageLoader"),
+                "turning sRGB off wrote Bevy's .meta, created from the loader's defaults",
+            );
+            r.ok(
+                session(w).project_undo().undo_label() == Some("Set sRGB off of moss.png"),
+                "the edit is a group on the project stack",
+            );
+            r.ok(
+                session(w)
+                    .texture_import("textures/moss.png")
+                    .is_ok_and(|t| !t.srgb && t.exists),
+                "and reads back",
+            );
+        });
+    }
+    p.shot(shots, "import_settings");
+    p.keys(&[COMMAND], KeyCode::KeyZ, 2);
+    {
+        let root = root.clone();
+        p.act(10, "meta undone", move |_, r| {
+            r.ok(
+                !root.join("assets/textures/moss.png.meta").exists(),
+                "undo removes the .meta it created",
+            );
+        });
+    }
+
+    // Drag and drop: the drop on a folder moves.
+    p.act(2, "drag the icon onto a folder", |w, r| {
+        r.ok(
+            probe::drop_target(w, "materials").is_some(),
+            "a folder row of the tree is a drop target",
+        );
+        w.resource_mut::<Studio>().browser.drag = Some(vec!["textures/ui/icon.png".to_string()]);
+        let cmd = crate::assets_ui::drop_command(w.resource::<Studio>(), "materials");
+        r.ok(
+            matches!(&cmd, Some(StudioCommand::Assets(AssetCmd::Move { dir, .. })) if dir == "materials"),
+            "dropping on a folder is a move into it",
+        );
+        if let Some(c) = cmd {
+            w.write_message(c);
+        }
+        w.resource_mut::<Studio>().browser.drag = None;
+    });
+    {
+        let root = root.clone();
+        p.act(10, "moved", move |w, r| {
+            r.ok(
+                on_disk(&root, "materials/icon.png") && !on_disk(&root, "textures/ui/icon.png"),
+                "the dragged asset moved into the folder",
+            );
+            r.ok(
+                session(w).project_undo().undo_label() == Some("Move icon.png to materials"),
+                "as one group",
+            );
+        });
+    }
+    p.keys(&[COMMAND], KeyCode::KeyZ, 2);
+    p.act(8, "icon back", |_, _| {});
+
+    // Opening: a document from the browser.
+    p.act(2, "open the mossy material", |w, _| {
+        acmd(w, AssetCmd::Open("materials/mossy.mat.ron".into()));
+    });
+    p.act(8, "opened", |w, r| {
+        r.ok(
+            session(w).docs().get(MOSSY).is_some() && session(w).docs().active() == Some(MOSSY),
+            "opening an asset from the browser opens it as a document",
+        );
+    });
+    pause(p, "the watcher's echo of the undos", 1.5);
+    p.act(2, "still nothing external", |w, r| {
+        r.ok(
+            studio(w).prompts.is_empty(),
+            "no \"changed on disk\" prompt after the whole session of Studio-made changes",
+        );
+        r.ok(
+            session(w).docs().iter().all(|d| d.external().is_none()),
+            "and no document has an external change",
+        );
+        let (shown, pool) = probe::content_cells(w);
+        r.ok(
+            pool < 120 && shown <= pool,
+            format!(
+                "the content costs a pool of cells, not a row per asset ({shown} shown, {pool} in the pool)"
+            ),
+        );
+    });
+}
+
 // ---- the program ------------------------------------------------------------------------------
 
 fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
@@ -745,6 +1300,32 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             "the window title has the dirty dot",
         );
     });
+    p.act(4, "the toolbar's undo label and the project bar's path", |w, r| {
+        let undo = w
+            .query::<&Text>()
+            .iter(w)
+            .find(|t| t.0.starts_with("Undo:"))
+            .map(|t| t.0.clone());
+        r.ok(
+            undo.as_deref().is_some_and(|t| t.len() > "Undo:".len()),
+            format!("the toolbar names the next undo step, not an empty \"Undo:\" ({undo:?})"),
+        );
+        let root = session(w).root().display().to_string();
+        let tip = w
+            .query::<&bevy_prism::inspector::widgets::kit::Tooltip>()
+            .iter(w)
+            .any(|t| t.title == root);
+        r.ok(tip, "the project bar's path has a tooltip with the whole path");
+        let path_text = w
+            .query::<(&Text, &crate::ui::MiddleEllipsis)>()
+            .iter(w)
+            .map(|(t, _)| t.0.clone())
+            .next();
+        r.ok(
+            path_text.as_deref().is_some_and(|t| t.ends_with("demo")),
+            format!("the path shown keeps its end, the folder's name ({path_text:?})"),
+        );
+    });
     p.shot(&shots, "document_dirty");
     p.keys(&[COMMAND], KeyCode::KeyZ, 2);
     p.act(6, "undone", |w, r| {
@@ -917,6 +1498,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             "and leaves out the one the Studio made through OwnedAssets",
         );
     });
+
+    // ---- 9b. the asset browser (S3) -----------------------------------------------------------
+    s3(&mut p, &shots, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {

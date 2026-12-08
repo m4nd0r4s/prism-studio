@@ -21,6 +21,7 @@ bevy_prism.workspace = true
 prism_doc = { path = "../prism_doc" }
 prism_studio_core = { path = "../prism_studio_core" }
 rfd.workspace = true
+image.workspace = true
 ron.workspace = true
 serde.workspace = true
 
