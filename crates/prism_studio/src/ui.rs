@@ -57,11 +57,7 @@ fn on_activate(
     }
 }
 
-fn on_click(
-    ev: On<PointerClick>,
-    rows: Query<&Clickable>,
-    mut out: MessageWriter<StudioCommand>,
-) {
+fn on_click(ev: On<PointerClick>, rows: Query<&Clickable>, mut out: MessageWriter<StudioCommand>) {
     if ev.button != bevy::picking::pointer::PointerButton::Primary {
         return;
     }
@@ -285,6 +281,13 @@ pub fn chip(
         ))
         .id();
     icon(c, theme, root, glyph, 12.0, color);
-    label(c, theme, root, TextRole::CaptionStrong, token::TEXT_PRIMARY, text);
+    label(
+        c,
+        theme,
+        root,
+        TextRole::CaptionStrong,
+        token::TEXT_PRIMARY,
+        text,
+    );
     root
 }

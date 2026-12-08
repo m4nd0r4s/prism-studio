@@ -72,7 +72,10 @@ fn measure(
 ) {
     if stats.first_frame.is_none() {
         stats.first_frame = Some(stats.started.elapsed());
-        println!("STUDIO_STATS first_frame_ms={:.0}", stats.started.elapsed().as_secs_f64() * 1000.0);
+        println!(
+            "STUDIO_STATS first_frame_ms={:.0}",
+            stats.started.elapsed().as_secs_f64() * 1000.0
+        );
     }
     // Ready: the hub is built, or the project's shell page is.
     let ready = if studio.is_open() {
@@ -83,7 +86,11 @@ fn measure(
     if ready && stats.ready.is_none() {
         let d = stats.started.elapsed();
         stats.ready = Some((Instant::now(), d));
-        println!("STUDIO_STATS ready_ms={:.0} frame={}", d.as_secs_f64() * 1000.0, frames.0);
+        println!(
+            "STUDIO_STATS ready_ms={:.0} frame={}",
+            d.as_secs_f64() * 1000.0,
+            frames.0
+        );
     }
     let Some((at, _)) = stats.ready else { return };
     if stats.window_start.is_none() && at.elapsed() >= Duration::from_secs(1) {

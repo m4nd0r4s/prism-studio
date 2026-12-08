@@ -11,7 +11,9 @@ use bevy::prelude::*;
 use bevy_prism::inspector::Panel;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::shell::strip::Badge;
-use bevy_prism::inspector::shell::{Group, GroupSpec, HostPageBody, Page, PageStatus, RegisterPage};
+use bevy_prism::inspector::shell::{
+    Group, GroupSpec, HostPageBody, Page, PageStatus, RegisterPage,
+};
 use bevy_prism::inspector::theme::{Pillar, TextRole, token};
 use bevy_prism::inspector::widgets::kit::{ButtonKind, spawn_empty_state};
 use prism_studio_core::build::{Level, Outcome};
@@ -161,7 +163,11 @@ pub fn build_summary(s: &prism_studio_core::session::Session) -> String {
     };
     match f.outcome {
         Outcome::Success if b.warnings() > 0 => {
-            format!("ok, {} warnings, {:.1} s", b.warnings(), f.duration.as_secs_f32())
+            format!(
+                "ok, {} warnings, {:.1} s",
+                b.warnings(),
+                f.duration.as_secs_f32()
+            )
         }
         Outcome::Success => format!("ok in {:.1} s", f.duration.as_secs_f32()),
         Outcome::Cancelled => "cancelled".into(),
@@ -175,7 +181,16 @@ pub fn build_summary(s: &prism_studio_core::session::Session) -> String {
 
 fn placeholder(world: &mut World, body: Entity, glyph: Icon, title: &str, sentence: &str) {
     ui::build(world, |c, theme| {
-        spawn_empty_state(c, theme, body, format!("studio.{}", title.to_lowercase()), glyph, title, sentence, None);
+        spawn_empty_state(
+            c,
+            theme,
+            body,
+            format!("studio.{}", title.to_lowercase()),
+            glyph,
+            title,
+            sentence,
+            None,
+        );
     });
 }
 
@@ -188,7 +203,13 @@ fn assets(world: &mut World, body: Entity) {
         .map(|s| s.files().as_ref().clone())
         .unwrap_or_default();
     if files.is_empty() {
-        placeholder(world, body, Icon::Folder, "Assets", "Open a project to see its files. The asset browser arrives in S3.");
+        placeholder(
+            world,
+            body,
+            Icon::Folder,
+            "Assets",
+            "Open a project to see its files. The asset browser arrives in S3.",
+        );
         return;
     }
     ui::build(world, |c, theme| {
@@ -199,7 +220,14 @@ fn assets(world: &mut World, body: Entity) {
             column_gap: Val::Px(6.0),
             ..default()
         });
-        ui::label(c, theme, head, TextRole::BodyStrong, token::TEXT_PRIMARY, "Project files");
+        ui::label(
+            c,
+            theme,
+            head,
+            TextRole::BodyStrong,
+            token::TEXT_PRIMARY,
+            "Project files",
+        );
         ui::label(
             c,
             theme,
@@ -223,13 +251,30 @@ fn assets(world: &mut World, body: Entity) {
                     flex_shrink: 0.0,
                     ..default()
                 },
-                StudioCommand::OpenDocument { rel: rel.clone(), line: None },
+                StudioCommand::OpenDocument {
+                    rel: rel.clone(),
+                    line: None,
+                },
             );
             ui::icon(c, theme, row, file_icon(rel), 14.0, token::TEXT_SECONDARY);
-            ui::label(c, theme, row, TextRole::Small, token::TEXT_PRIMARY, rel.as_str());
+            ui::label(
+                c,
+                theme,
+                row,
+                TextRole::Small,
+                token::TEXT_PRIMARY,
+                rel.as_str(),
+            );
         }
         if files.len() > 500 {
-            ui::label(c, theme, scroll, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", files.len() - 500));
+            ui::label(
+                c,
+                theme,
+                scroll,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                format!("… and {} more", files.len() - 500),
+            );
         }
     });
 }
@@ -294,7 +339,9 @@ fn build_view(studio: &Studio) -> BuildView {
     let diagnostics = b
         .diagnostics
         .iter()
-        .filter(|d| !d.is_summary() && matches!(d.level, Level::Error | Level::Ice | Level::Warning))
+        .filter(|d| {
+            !d.is_summary() && matches!(d.level, Level::Error | Level::Ice | Level::Warning)
+        })
         .map(|d| {
             let span = d.primary_span();
             // Cargo reports workspace-relative paths; a file outside the project cannot be opened.
@@ -332,7 +379,11 @@ fn build_view(studio: &Studio) -> BuildView {
             "{} unit{} finished{}",
             b.progress.completed,
             if b.progress.completed == 1 { "" } else { "s" },
-            b.progress.current.as_ref().map(|c| format!(" · {c}")).unwrap_or_default()
+            b.progress
+                .current
+                .as_ref()
+                .map(|c| format!(" · {c}"))
+                .unwrap_or_default()
         ),
         outcome: b.finished.as_ref().map(|f| f.outcome),
         errors: b.errors(),
@@ -347,7 +398,16 @@ fn build_page(world: &mut World, body: Entity) {
     let v = build_view(world.resource::<Studio>());
     ui::build(world, |c, theme| {
         if !v.open {
-            spawn_empty_state(c, theme, body, "studio.build.empty", Icon::Bolt, "No project", "Open a project to build it with Cargo.", None);
+            spawn_empty_state(
+                c,
+                theme,
+                body,
+                "studio.build.empty",
+                Icon::Bolt,
+                "No project",
+                "Open a project to build it with Cargo.",
+                None,
+            );
             return;
         }
         // The bar: run, check, cancel.
@@ -359,9 +419,42 @@ fn build_page(world: &mut World, body: Entity) {
             flex_shrink: 0.0,
             ..default()
         });
-        ui::button(c, theme, bar, "studio.build.run", "Build", Some(Icon::Play), Some(&crate::commands::kbd("B")), ButtonKind::Primary, StudioCommand::Build, !v.running);
-        ui::button(c, theme, bar, "studio.build.check", "Check", Some(Icon::Check), None, ButtonKind::Secondary, StudioCommand::Check, !v.running);
-        ui::button(c, theme, bar, "studio.build.cancel", "Cancel", Some(Icon::Close), None, ButtonKind::Secondary, StudioCommand::CancelBuild, v.running);
+        ui::button(
+            c,
+            theme,
+            bar,
+            "studio.build.run",
+            "Build",
+            Some(Icon::Play),
+            Some(&crate::commands::kbd("B")),
+            ButtonKind::Primary,
+            StudioCommand::Build,
+            !v.running,
+        );
+        ui::button(
+            c,
+            theme,
+            bar,
+            "studio.build.check",
+            "Check",
+            Some(Icon::Check),
+            None,
+            ButtonKind::Secondary,
+            StudioCommand::Check,
+            !v.running,
+        );
+        ui::button(
+            c,
+            theme,
+            bar,
+            "studio.build.cancel",
+            "Cancel",
+            Some(Icon::Close),
+            None,
+            ButtonKind::Secondary,
+            StudioCommand::CancelBuild,
+            v.running,
+        );
         // The state.
         let state = ui::vbox(c, body, 2.0);
         c.entity(state).insert(Node {
@@ -372,14 +465,26 @@ fn build_page(world: &mut World, body: Entity) {
             ..default()
         });
         let (glyph, color, line) = match (v.running, v.outcome) {
-            (true, _) => (Icon::Busy, token::ACCENT_TOOLS, format!("Building… {}", v.progress)),
+            (true, _) => (
+                Icon::Busy,
+                token::ACCENT_TOOLS,
+                format!("Building… {}", v.progress),
+            ),
             (_, Some(Outcome::Success)) => (
                 Icon::Success,
                 token::STATUS_SUCCESS,
                 format!(
                     "Build succeeded in {:.1} s{}",
                     v.seconds.unwrap_or(0.0),
-                    if v.warnings > 0 { format!(", {} warning{}", v.warnings, if v.warnings == 1 { "" } else { "s" }) } else { String::new() }
+                    if v.warnings > 0 {
+                        format!(
+                            ", {} warning{}",
+                            v.warnings,
+                            if v.warnings == 1 { "" } else { "s" }
+                        )
+                    } else {
+                        String::new()
+                    }
                 ),
             ),
             (_, Some(Outcome::Failed)) => (
@@ -393,29 +498,79 @@ fn build_page(world: &mut World, body: Entity) {
                     if v.warnings == 1 { "" } else { "s" }
                 ),
             ),
-            (_, Some(Outcome::Cancelled)) => (Icon::Warning, token::STATUS_WARNING, "Build cancelled".to_string()),
-            (_, None) => (Icon::Info, token::TEXT_TERTIARY, "Not built yet in this session".to_string()),
+            (_, Some(Outcome::Cancelled)) => (
+                Icon::Warning,
+                token::STATUS_WARNING,
+                "Build cancelled".to_string(),
+            ),
+            (_, None) => (
+                Icon::Info,
+                token::TEXT_TERTIARY,
+                "Not built yet in this session".to_string(),
+            ),
         };
         let head = ui::hbox(c, state, 8.0);
         ui::icon(c, theme, head, glyph, 16.0, color);
-        ui::label(c, theme, head, TextRole::BodyStrong, token::TEXT_PRIMARY, line);
+        ui::label(
+            c,
+            theme,
+            head,
+            TextRole::BodyStrong,
+            token::TEXT_PRIMARY,
+            line,
+        );
         if v.stale && v.has_built && !v.running {
-            ui::label(c, theme, state, TextRole::Caption, token::STATUS_WARNING, "Rust source changed since this build.");
+            ui::label(
+                c,
+                theme,
+                state,
+                TextRole::Caption,
+                token::STATUS_WARNING,
+                "Rust source changed since this build.",
+            );
         }
         if !v.command_line.is_empty() {
-            ui::label(c, theme, state, TextRole::MonoSmall, token::TEXT_TERTIARY, v.command_line.clone());
+            ui::label(
+                c,
+                theme,
+                state,
+                TextRole::MonoSmall,
+                token::TEXT_TERTIARY,
+                v.command_line.clone(),
+            );
         }
         // Diagnostics, with file:line.
         let scroll = ui::scroll_area(c, body);
         if v.diagnostics.is_empty() {
             if v.has_built && !v.running {
                 if v.outcome == Some(Outcome::Failed) {
-                    ui::label(c, theme, scroll, TextRole::Small, token::TEXT_SECONDARY, "Cargo failed without a diagnostic. Its last output:");
+                    ui::label(
+                        c,
+                        theme,
+                        scroll,
+                        TextRole::Small,
+                        token::TEXT_SECONDARY,
+                        "Cargo failed without a diagnostic. Its last output:",
+                    );
                     for l in &v.output {
-                        ui::label(c, theme, scroll, TextRole::MonoSmall, token::TEXT_SECONDARY, l.clone());
+                        ui::label(
+                            c,
+                            theme,
+                            scroll,
+                            TextRole::MonoSmall,
+                            token::TEXT_SECONDARY,
+                            l.clone(),
+                        );
                     }
                 } else {
-                    ui::label(c, theme, scroll, TextRole::Small, token::TEXT_TERTIARY, "No errors or warnings.");
+                    ui::label(
+                        c,
+                        theme,
+                        scroll,
+                        TextRole::Small,
+                        token::TEXT_TERTIARY,
+                        "No errors or warnings.",
+                    );
                 }
             }
             return;
@@ -435,10 +590,20 @@ fn build_page(world: &mut World, body: Entity) {
                 ..default()
             };
             let row = match (&d.file, d.line) {
-                (Some(file), line) => ui::clickable_row(c, theme, scroll, node, StudioCommand::OpenDocument { rel: file.clone(), line }),
+                (Some(file), line) => ui::clickable_row(
+                    c,
+                    theme,
+                    scroll,
+                    node,
+                    StudioCommand::OpenDocument {
+                        rel: file.clone(),
+                        line,
+                    },
+                ),
                 _ => c.spawn((node, ChildOf(scroll))).id(),
             };
-            c.entity(row).insert(crate::ui::tid(format!("studio.build.diag.{i}")));
+            c.entity(row)
+                .insert(crate::ui::tid(format!("studio.build.diag.{i}")));
             ui::icon(c, theme, row, g, 14.0, col);
             let text = ui::vbox(c, row, 1.0);
             c.entity(text).insert(Node {
@@ -457,14 +622,35 @@ fn build_page(world: &mut World, body: Entity) {
             ));
             let meta = ui::hbox(c, text, 8.0);
             if let Some(place) = &d.place {
-                ui::label(c, theme, meta, TextRole::MonoSmall, token::ACCENT_TOOLS, place.clone());
+                ui::label(
+                    c,
+                    theme,
+                    meta,
+                    TextRole::MonoSmall,
+                    token::ACCENT_TOOLS,
+                    place.clone(),
+                );
             }
             if let Some(code) = &d.code {
-                ui::label(c, theme, meta, TextRole::MonoSmall, token::TEXT_TERTIARY, code.clone());
+                ui::label(
+                    c,
+                    theme,
+                    meta,
+                    TextRole::MonoSmall,
+                    token::TEXT_TERTIARY,
+                    code.clone(),
+                );
             }
         }
         if v.diagnostics.len() > 200 {
-            ui::label(c, theme, scroll, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", v.diagnostics.len() - 200));
+            ui::label(
+                c,
+                theme,
+                scroll,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                format!("… and {} more", v.diagnostics.len() - 200),
+            );
         }
     });
 }

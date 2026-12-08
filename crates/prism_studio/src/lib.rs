@@ -134,18 +134,16 @@ fn ui_plugin(app: &mut App) {
 /// The app: the window, Prism without its own shell, the shell added by the Studio, the Studio.
 pub fn app(options: Options) -> App {
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Prism Studio".into(),
-                resolution: WindowResolution::new(1440, 900),
-                ..default()
-            }),
-            // The Studio decides when to close: a window with unsaved documents asks first.
-            close_when_requested: false,
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Prism Studio".into(),
+            resolution: WindowResolution::new(1440, 900),
             ..default()
         }),
-    )
+        // The Studio decides when to close: a window with unsaved documents asks first.
+        close_when_requested: false,
+        ..default()
+    }))
     // Everything of Prism but the shell, then the shell ourselves (docs/guide/inspector.md,
     // "Disabling the inspector"): the Studio owns when it exists.
     .add_plugins(PrismPlugins.build().disable::<InspectorPlugin>())
@@ -158,7 +156,11 @@ pub fn app(options: Options) -> App {
 // ---- systems ----------------------------------------------------------------------------------
 
 fn setup(mut commands: Commands) {
-    commands.spawn((Camera2d, bevy::ui::IsDefaultUiCamera, Name::new("studio camera")));
+    commands.spawn((
+        Camera2d,
+        bevy::ui::IsDefaultUiCamera,
+        Name::new("studio camera"),
+    ));
     let root = commands
         .spawn((
             Node {
@@ -175,12 +177,54 @@ fn setup(mut commands: Commands) {
         ))
         .id();
     for (region, node) in [
-        (Region::Hub, Node { flex_grow: 1.0, flex_direction: FlexDirection::Column, ..default() }),
-        (Region::Bar, Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0, ..default() }),
-        (Region::Doc, Node { flex_grow: 1.0, min_height: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }),
-        (Region::Prompt, Node { position_type: PositionType::Absolute, ..default() }),
+        (
+            Region::Hub,
+            Node {
+                flex_grow: 1.0,
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+        ),
+        (
+            Region::Bar,
+            Node {
+                flex_direction: FlexDirection::Column,
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ),
+        (
+            Region::Doc,
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+        ),
+        (
+            Region::Prompt,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                ..default()
+            },
+        ),
     ] {
-        commands.spawn((node, region, BuiltAt(u64::MAX), ChildOf(root), Name::new(format!("studio {region:?}"))));
+        let mut e = commands.spawn((
+            node,
+            region,
+            BuiltAt(u64::MAX),
+            ChildOf(root),
+            Name::new(format!("studio {region:?}")),
+        ));
+        if region == Region::Prompt {
+            // Full size, but never in the way: only the scrim of a prompt takes the pointer.
+            e.insert(Pickable::IGNORE);
+        }
     }
 }
 
@@ -232,7 +276,10 @@ fn apply_commands(
     for cmd in batch {
         let cmd = match cmd {
             StudioCommand::OpenProjectDialog => {
-                match rfd::FileDialog::new().set_title("Open a Prism project").pick_folder() {
+                match rfd::FileDialog::new()
+                    .set_title("Open a Prism project")
+                    .pick_folder()
+                {
                     Some(p) => StudioCommand::OpenProject(p),
                     None => continue,
                 }
@@ -255,7 +302,10 @@ fn apply_commands(
     }
 }
 
-fn close_requests(mut closes: MessageReader<WindowCloseRequested>, mut out: MessageWriter<StudioCommand>) {
+fn close_requests(
+    mut closes: MessageReader<WindowCloseRequested>,
+    mut out: MessageWriter<StudioCommand>,
+) {
     if closes.read().next().is_some() {
         out.write(StudioCommand::WindowCloseRequested);
     }
@@ -288,7 +338,10 @@ fn undo_keys(
         return;
     }
     // A text field undoes its own typing.
-    if focus.and_then(|f| f.get()).is_some_and(|e| editables.contains(e)) {
+    if focus
+        .and_then(|f| f.get())
+        .is_some_and(|e| editables.contains(e))
+    {
         return;
     }
     out.write(if held(KeyCode::ShiftLeft, KeyCode::ShiftRight) {
@@ -335,7 +388,10 @@ fn sync_regions(world: &mut World) {
         if built == rev {
             continue;
         }
-        let kids: Vec<Entity> = world.get::<Children>(e).map(|c| c.iter().collect()).unwrap_or_default();
+        let kids: Vec<Entity> = world
+            .get::<Children>(e)
+            .map(|c| c.iter().collect())
+            .unwrap_or_default();
         for k in kids {
             world.entity_mut(k).despawn();
         }

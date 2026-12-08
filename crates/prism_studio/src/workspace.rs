@@ -92,7 +92,27 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         ))
         .id();
     ui::icon(c, theme, bar, Icon::Folder, 16.0, token::ACCENT_TOOLS);
-    ui::label(c, theme, bar, TextRole::BodyStrong, token::TEXT_PRIMARY, s.name());
+    ui::label(
+        c,
+        theme,
+        bar,
+        TextRole::BodyStrong,
+        token::TEXT_PRIMARY,
+        s.name(),
+    );
+    // The path takes the free space and is clipped, so it never runs under the chip.
+    let path_box = c
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            ChildOf(bar),
+        ))
+        .id();
     c.spawn((
         Text::new(crate::hub::tidy(s.root())),
         theme.text(TextRole::MonoSmall),
@@ -101,20 +121,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             linebreak: LineBreak::NoWrap,
             ..default()
         },
-        Node {
-            flex_shrink: 1.0,
-            min_width: Val::Px(0.0),
-            overflow: Overflow::clip(),
-            ..default()
-        },
-        ChildOf(bar),
-    ));
-    c.spawn((
-        Node {
-            flex_grow: 1.0,
-            ..default()
-        },
-        ChildOf(bar),
+        ChildOf(path_box),
     ));
     // The build status chip: click opens the Build page.
     let (glyph, color) = build_look(s);
@@ -138,9 +145,31 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     };
     ui::chip(c, theme, chip, glyph, &format!("Build: {text}"), color);
     if s.build_running() {
-        ui::button(c, theme, bar, "studio.bar.cancel", "Cancel", Some(Icon::Close), None, ButtonKind::Secondary, StudioCommand::CancelBuild, true);
+        ui::button(
+            c,
+            theme,
+            bar,
+            "studio.bar.cancel",
+            "Cancel",
+            Some(Icon::Close),
+            None,
+            ButtonKind::Secondary,
+            StudioCommand::CancelBuild,
+            true,
+        );
     } else {
-        ui::button(c, theme, bar, "studio.bar.build", "Build", Some(Icon::Play), Some(&kbd("B")), ButtonKind::Secondary, StudioCommand::Build, true);
+        ui::button(
+            c,
+            theme,
+            bar,
+            "studio.bar.build",
+            "Build",
+            Some(Icon::Play),
+            Some(&kbd("B")),
+            ButtonKind::Secondary,
+            StudioCommand::Build,
+            true,
+        );
     }
     // The tabs.
     let docs = s.docs();
@@ -178,10 +207,18 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             },
             StudioCommand::ActivateDocument(d.rel().to_string()),
         );
-        let rest = if active { theme.color(token::SURFACE_BASE) } else { Color::NONE };
+        let rest = if active {
+            theme.color(token::SURFACE_BASE)
+        } else {
+            Color::NONE
+        };
         c.entity(tab).insert((
             BackgroundColor(rest),
-            BorderColor::all(if active { theme.color(token::ACCENT_TOOLS) } else { Color::NONE }),
+            BorderColor::all(if active {
+                theme.color(token::ACCENT_TOOLS)
+            } else {
+                Color::NONE
+            }),
             ui::Clickable {
                 command: StudioCommand::ActivateDocument(d.rel().to_string()),
                 rest,
@@ -189,13 +226,30 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             },
             ui::tid(format!("studio.tab.{}", d.rel())),
         ));
-        ui::icon(c, theme, tab, pages::file_icon(d.rel()), 13.0, token::TEXT_SECONDARY);
+        ui::icon(
+            c,
+            theme,
+            tab,
+            pages::file_icon(d.rel()),
+            13.0,
+            token::TEXT_SECONDARY,
+        );
         ui::label(
             c,
             theme,
             tab,
-            if active { TextRole::SmallStrong } else { TextRole::Small },
-            if d.is_orphaned() { token::STATUS_WARNING } else if active { token::TEXT_PRIMARY } else { token::TEXT_SECONDARY },
+            if active {
+                TextRole::SmallStrong
+            } else {
+                TextRole::Small
+            },
+            if d.is_orphaned() {
+                token::STATUS_WARNING
+            } else if active {
+                token::TEXT_PRIMARY
+            } else {
+                token::TEXT_SECONDARY
+            },
             d.title(),
         );
         let close = ui::button(
@@ -238,12 +292,46 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             ChildOf(parent),
         ))
         .id();
-    ui::button(c, theme, tool, "studio.undo", "", Some(Icon::Undo), None, ButtonKind::Ghost, StudioCommand::Undo, doc.can_undo());
-    ui::button(c, theme, tool, "studio.redo", "", Some(Icon::Redo), None, ButtonKind::Ghost, StudioCommand::Redo, doc.can_redo());
-    ui::label(
+    ui::button(
         c,
         theme,
         tool,
+        "studio.undo",
+        "",
+        Some(Icon::Undo),
+        None,
+        ButtonKind::Ghost,
+        StudioCommand::Undo,
+        doc.can_undo(),
+    );
+    ui::button(
+        c,
+        theme,
+        tool,
+        "studio.redo",
+        "",
+        Some(Icon::Redo),
+        None,
+        ButtonKind::Ghost,
+        StudioCommand::Redo,
+        doc.can_redo(),
+    );
+    let hint = c
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            ChildOf(tool),
+        ))
+        .id();
+    ui::label(
+        c,
+        theme,
+        hint,
         TextRole::Caption,
         token::TEXT_TERTIARY,
         match (doc.undo_label(), doc.redo_label()) {
@@ -252,23 +340,37 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             _ => "No changes yet".to_string(),
         },
     );
-    c.spawn((
-        Node {
-            flex_grow: 1.0,
-            ..default()
-        },
-        ChildOf(tool),
-    ));
     // State chips.
     let mode = studio.view.mode;
     if let Some(reason) = doc.read_only() {
-        ui::chip(c, theme, tool, Icon::Lock, &format!("read-only: {reason}"), token::STATUS_WARNING);
+        ui::chip(
+            c,
+            theme,
+            tool,
+            Icon::Lock,
+            &format!("read-only: {reason}"),
+            token::STATUS_WARNING,
+        );
     }
     if doc.is_orphaned() {
-        ui::chip(c, theme, tool, Icon::Warning, "deleted on disk", token::STATUS_WARNING);
+        ui::chip(
+            c,
+            theme,
+            tool,
+            Icon::Warning,
+            "deleted on disk",
+            token::STATUS_WARNING,
+        );
     }
     if matches!(doc.external(), Some(External::Changed { .. })) {
-        ui::chip(c, theme, tool, Icon::Warning, "changed on disk", token::STATUS_WARNING);
+        ui::chip(
+            c,
+            theme,
+            tool,
+            Icon::Warning,
+            "changed on disk",
+            token::STATUS_WARNING,
+        );
     }
     if doc.is_ron() {
         let seg = |c: &mut Commands, label: &str, m: ViewMode, id: &'static str| {
@@ -280,7 +382,11 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
                 label,
                 None,
                 None,
-                if mode == m { ButtonKind::Secondary } else { ButtonKind::Ghost },
+                if mode == m {
+                    ButtonKind::Secondary
+                } else {
+                    ButtonKind::Ghost
+                },
                 StudioCommand::SetViewMode(m),
                 true,
             );
@@ -288,10 +394,27 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         seg(c, "Values", ViewMode::Values, "studio.view.values");
         seg(c, "Text", ViewMode::Text, "studio.view.text");
     }
-    ui::button(c, theme, tool, "studio.save", "Save", Some(Icon::Save), Some(&kbd("S")), if doc.needs_save() { ButtonKind::Primary } else { ButtonKind::Ghost }, StudioCommand::Save, doc.needs_save());
+    ui::button(
+        c,
+        theme,
+        tool,
+        "studio.save",
+        "Save",
+        Some(Icon::Save),
+        Some(&kbd("S")),
+        if doc.needs_save() {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Ghost
+        },
+        StudioCommand::Save,
+        doc.needs_save(),
+    );
 }
 
-fn build_look(s: &prism_studio_core::session::Session) -> (Icon, bevy::feathers::theme::ThemeToken) {
+fn build_look(
+    s: &prism_studio_core::session::Session,
+) -> (Icon, bevy::feathers::theme::ThemeToken) {
     use prism_studio_core::build::Outcome;
     let b = s.build_state();
     if b.running {
@@ -332,10 +455,19 @@ pub fn build_doc(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     };
     // A notice when the disk and the document disagree.
     banner(c, theme, parent, doc);
-    let mode = if doc.is_ron() { studio.view.mode } else { ViewMode::Values };
+    let mode = if doc.is_ron() {
+        studio.view.mode
+    } else {
+        ViewMode::Values
+    };
     match mode {
         ViewMode::Text => {
-            let focus = studio.view.focus_line.as_ref().filter(|(k, _)| k == doc.rel()).map(|(_, l)| *l);
+            let focus = studio
+                .view
+                .focus_line
+                .as_ref()
+                .filter(|(k, _)| k == doc.rel())
+                .map(|(_, l)| *l);
             text_view(c, theme, parent, doc.text(), focus);
         }
         ViewMode::Values => match doc.ron() {
@@ -382,7 +514,8 @@ fn banner(c: &mut Commands, theme: &PrismTheme, parent: Entity, doc: &Document) 
         theme.text(TextRole::Small),
         TextColor(theme.color(token::TEXT_PRIMARY)),
         Node {
-            flex_shrink: 1.0,
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
             min_width: Val::Px(0.0),
             ..default()
         },
@@ -391,7 +524,13 @@ fn banner(c: &mut Commands, theme: &PrismTheme, parent: Entity, doc: &Document) 
 }
 
 /// A read-only view of the text with line numbers; `focus` is a 1-based line to mark and show.
-fn text_view(c: &mut Commands, theme: &PrismTheme, parent: Entity, text: &str, focus: Option<usize>) {
+fn text_view(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    text: &str,
+    focus: Option<usize>,
+) {
     let scroll = ui::scroll_area(c, parent);
     c.entity(scroll).insert(Node {
         flex_grow: 1.0,
@@ -403,10 +542,16 @@ fn text_view(c: &mut Commands, theme: &PrismTheme, parent: Entity, text: &str, f
         ..default()
     });
     if let Some(line) = focus {
-        c.entity(scroll).insert(ScrollPosition(Vec2::new(0.0, ((line.saturating_sub(5)) as f32) * LINE_PX)));
+        c.entity(scroll).insert(ScrollPosition(Vec2::new(
+            0.0,
+            ((line.saturating_sub(5)) as f32) * LINE_PX,
+        )));
     }
     let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
-    let numbers = (1..=lines.len().max(1)).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
+    let numbers = (1..=lines.len().max(1))
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
     let mono = || {
         let mut f = theme.text(TextRole::MonoSmall);
         f.font_size = bevy::text::FontSize::Px(12.0);
@@ -456,7 +601,10 @@ fn text_view(c: &mut Commands, theme: &PrismTheme, parent: Entity, text: &str, f
     }
     let mut shown = lines.join("\n");
     if text.lines().count() > MAX_LINES {
-        shown.push_str(&format!("\n… {} more lines not shown", text.lines().count() - MAX_LINES));
+        shown.push_str(&format!(
+            "\n… {} more lines not shown",
+            text.lines().count() - MAX_LINES
+        ));
     }
     c.spawn((
         Text::new(shown),
@@ -490,7 +638,14 @@ fn plain_text(c: &mut Commands, theme: &PrismTheme, parent: Entity, doc: &Docume
         ))
         .id();
     let lines = (doc.text().lines().count() + 2).clamp(8, 40) as f32;
-    let field = spawn_notes_field(c, theme, wrap, format!("studio.doc.notes.{}", doc.rel()), doc.text(), lines);
+    let field = spawn_notes_field(
+        c,
+        theme,
+        wrap,
+        format!("studio.doc.notes.{}", doc.rel()),
+        doc.text(),
+        lines,
+    );
     c.entity(field).insert(DocField {
         rel: doc.rel().to_string(),
         path: DocPath::root(),
@@ -509,13 +664,38 @@ fn expanded(studio: &Studio, rel: &str, path: &DocPath, depth: usize) -> bool {
         .unwrap_or(depth < 3)
 }
 
-fn tree_view(c: &mut Commands, theme: &PrismTheme, parent: Entity, doc: &Document, ron: &RonDoc, studio: &Studio) {
+fn tree_view(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    doc: &Document,
+    ron: &RonDoc,
+    studio: &Studio,
+) {
     let scroll = ui::scroll_area(c, parent);
     c.entity(scroll).insert(ui::tid("studio.doc.tree"));
     let mut rows = 0;
-    tree_rows(c, theme, scroll, doc.rel(), ron, &DocPath::root(), 0, studio, &mut rows, doc.read_only().is_some());
+    tree_rows(
+        c,
+        theme,
+        scroll,
+        doc.rel(),
+        ron,
+        &DocPath::root(),
+        0,
+        studio,
+        &mut rows,
+        doc.read_only().is_some(),
+    );
     if rows >= MAX_ROWS {
-        ui::label(c, theme, scroll, TextRole::Caption, token::TEXT_TERTIARY, "The tree stops here; the Text view shows the whole file.");
+        ui::label(
+            c,
+            theme,
+            scroll,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            "The tree stops here; the Text view shows the whole file.",
+        );
     }
 }
 
@@ -532,7 +712,9 @@ fn tree_rows(
     rows: &mut usize,
     read_only: bool,
 ) {
-    let Ok((_, entries)) = ron.entries(path) else { return };
+    let Ok((_, entries)) = ron.entries(path) else {
+        return;
+    };
     for e in entries {
         if *rows >= MAX_ROWS {
             return;
@@ -558,12 +740,49 @@ fn tree_rows(
                 },
                 StudioCommand::ToggleNode(format!("{rel}::{child}")),
             );
-            c.entity(row).insert(ui::tid(format!("studio.node.{child}")));
-            ui::icon(c, theme, row, if open { Icon::ChevronDown } else { Icon::ChevronRight }, 12.0, token::TEXT_SECONDARY);
-            ui::label(c, theme, row, TextRole::SmallStrong, token::TEXT_PRIMARY, e.label.clone());
-            ui::label(c, theme, row, TextRole::Caption, token::TEXT_TERTIARY, format!("{} · {count}", kind_name(e.kind)));
+            c.entity(row)
+                .insert(ui::tid(format!("studio.node.{child}")));
+            ui::icon(
+                c,
+                theme,
+                row,
+                if open {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                12.0,
+                token::TEXT_SECONDARY,
+            );
+            ui::label(
+                c,
+                theme,
+                row,
+                TextRole::SmallStrong,
+                token::TEXT_PRIMARY,
+                e.label.clone(),
+            );
+            ui::label(
+                c,
+                theme,
+                row,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                format!("{} · {count}", kind_name(e.kind)),
+            );
             if open {
-                tree_rows(c, theme, parent, rel, ron, &child, depth + 1, studio, rows, read_only);
+                tree_rows(
+                    c,
+                    theme,
+                    parent,
+                    rel,
+                    ron,
+                    &child,
+                    depth + 1,
+                    studio,
+                    rows,
+                    read_only,
+                );
             }
         } else {
             let row = c
@@ -611,7 +830,15 @@ fn kind_name(k: Kind) -> &'static str {
 }
 
 /// The control for one value: a number field, a switch, a text field, or its text.
-fn leaf(c: &mut Commands, theme: &PrismTheme, row: Entity, rel: &str, path: &DocPath, text: &str, read_only: bool) {
+fn leaf(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    row: Entity,
+    rel: &str,
+    path: &DocPath,
+    text: &str,
+    read_only: bool,
+) {
     let id = format!("studio.field.{rel}.{path}");
     let field = |kind| DocField {
         rel: rel.to_string(),
@@ -695,7 +922,9 @@ pub fn quote(s: &str) -> String {
 
 fn apply(studio: &mut Studio, f: &DocField, value: String, gesture_final: Option<bool>) {
     let Some(s) = &mut studio.session else { return };
-    let Some(doc) = s.docs_mut().get_mut(&f.rel) else { return };
+    let Some(doc) = s.docs_mut().get_mut(&f.rel) else {
+        return;
+    };
     let r = match (f.kind, gesture_final) {
         (FieldKind::Whole, _) => doc.type_text(&value),
         (_, Some(is_final)) => doc.set_gesture(&f.path, &value, is_final),
@@ -712,8 +941,14 @@ fn apply(studio: &mut Studio, f: &DocField, value: String, gesture_final: Option
 /// A number field changed (a scrub, a typed value).
 pub fn on_number(ev: On<ValueChange<f32>>, fields: Query<&DocField>, mut studio: ResMut<Studio>) {
     let Ok(f) = fields.get(ev.source) else { return };
-    let FieldKind::Number { integer } = f.kind else { return };
-    let text = if integer { format!("{}", ev.value.round() as i64) } else { float_text(ev.value) };
+    let FieldKind::Number { integer } = f.kind else {
+        return;
+    };
+    let text = if integer {
+        format!("{}", ev.value.round() as i64)
+    } else {
+        float_text(ev.value)
+    };
     apply(&mut studio, f, text, Some(ev.is_final));
 }
 
@@ -739,7 +974,9 @@ pub fn on_text(ev: On<NotesChanged>, fields: Query<&DocField>, mut studio: ResMu
 
 /// Builds the question on screen (a dimmed scrim and a card), if there is one.
 pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
-    let Some(p) = studio.prompts.front() else { return };
+    let Some(p) = studio.prompts.front() else {
+        return;
+    };
     let (title, text, buttons): (String, String, Vec<(&str, Answer, ButtonKind)>) = match p {
         Prompt::CloseDocument(rel) => (
             format!("Save changes to {}?", rel.rsplit('/').next().unwrap_or(rel)),
@@ -753,7 +990,10 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
         Prompt::CloseProject | Prompt::Quit => {
             let n = studio.session().map_or(0, |s| s.docs().dirty().len());
             (
-                format!("{n} document{} with unsaved changes", if n == 1 { "" } else { "s" }),
+                format!(
+                    "{n} document{} with unsaved changes",
+                    if n == 1 { "" } else { "s" }
+                ),
                 "Save them before closing, or lose the changes.".into(),
                 vec![
                     ("Save all", Answer::Save, ButtonKind::Primary),
@@ -767,11 +1007,18 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
                 .session()
                 .and_then(|s| s.docs().get(rel))
                 .and_then(Document::external_diff)
-                .map(|(mine, theirs)| format!(" Yours differs in {mine} line{}, theirs in {theirs}.", if mine == 1 { "" } else { "s" }))
+                .map(|(mine, theirs)| {
+                    format!(
+                        " Yours differs in {mine} line{}, theirs in {theirs}.",
+                        if mine == 1 { "" } else { "s" }
+                    )
+                })
                 .unwrap_or_default();
             (
                 format!("{} changed on disk", rel.rsplit('/').next().unwrap_or(rel)),
-                format!("You have unsaved edits and the file was changed by another program.{diff} Nothing is overwritten until you choose."),
+                format!(
+                    "You have unsaved edits and the file was changed by another program.{diff} Nothing is overwritten until you choose."
+                ),
                 vec![
                     ("Keep mine", Answer::KeepMine, ButtonKind::Primary),
                     ("Take theirs", Answer::TakeTheirs, ButtonKind::Secondary),
@@ -836,6 +1083,17 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
         ..default()
     });
     for (i, (label, answer, kind)) in buttons.into_iter().enumerate() {
-        ui::button(c, theme, row, format!("studio.prompt.{i}"), label, None, None, kind, StudioCommand::Answer(answer), true);
+        ui::button(
+            c,
+            theme,
+            row,
+            format!("studio.prompt.{i}"),
+            label,
+            None,
+            None,
+            kind,
+            StudioCommand::Answer(answer),
+            true,
+        );
     }
 }

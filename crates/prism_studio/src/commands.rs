@@ -12,7 +12,7 @@ use bevy_prism::inspector::InspectorUiCommand;
 use bevy_prism::inspector::shell::commands::{Command, RegisterCommand};
 use bevy_prism::inspector::shell::registry::Chord;
 use bevy_prism::inspector::widgets::kit::toast::ShowToast;
-use prism_studio_core::document::{Closed, CloseMode, DocEvent, DocumentError, Saved};
+use prism_studio_core::document::{CloseMode, Closed, DocEvent, DocumentError, Saved};
 use prism_studio_core::scaffold::{self, NewProject};
 use prism_studio_core::session::{Session, SessionEvent};
 
@@ -496,7 +496,11 @@ impl Studio {
 // ---- the palette and the keys -------------------------------------------------------------------
 
 /// `Cmd` on a Mac, `Ctrl` elsewhere.
-pub const MOD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+pub const MOD: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
 
 /// A shortcut as the keyboard prints it (`⌘B` on a Mac).
 pub fn kbd(key: &str) -> String {
@@ -547,19 +551,31 @@ pub fn keymap() -> Vec<(Chord, StudioCommand)> {
 pub fn register(app: &mut App) {
     let key = |s: &str| format!("{MOD}+{s}");
     app.register_command(
-        Command::message("studio.open_project", "Open project…", StudioCommand::OpenProjectDialog)
-            .shortcut(key("O"))
-            .keywords("folder,load"),
+        Command::message(
+            "studio.open_project",
+            "Open project…",
+            StudioCommand::OpenProjectDialog,
+        )
+        .shortcut(key("O"))
+        .keywords("folder,load"),
     )
     .register_command(
-        Command::message("studio.new_project", "New project…", StudioCommand::NewProjectDialog)
-            .shortcut(key("Shift+N"))
-            .keywords("create,scaffold"),
+        Command::message(
+            "studio.new_project",
+            "New project…",
+            StudioCommand::NewProjectDialog,
+        )
+        .shortcut(key("Shift+N"))
+        .keywords("create,scaffold"),
     )
     .register_command(
-        Command::message("studio.close_project", "Close project", StudioCommand::CloseProject)
-            .enabled_if(open)
-            .keywords("hub"),
+        Command::message(
+            "studio.close_project",
+            "Close project",
+            StudioCommand::CloseProject,
+        )
+        .enabled_if(open)
+        .keywords("hub"),
     )
     .register_command(
         Command::message("studio.save", "Save", StudioCommand::Save)
@@ -575,27 +591,43 @@ pub fn register(app: &mut App) {
             .keywords("write"),
     )
     .register_command(
-        Command::message("studio.close_document", "Close document", StudioCommand::CloseDocument(None))
-            .shortcut(key("W"))
-            .enabled_if(active_doc),
+        Command::message(
+            "studio.close_document",
+            "Close document",
+            StudioCommand::CloseDocument(None),
+        )
+        .shortcut(key("W"))
+        .enabled_if(active_doc),
     )
     .register_command(
-        Command::message("studio.build", "Build project (cargo build)", StudioCommand::Build)
-            .shortcut(key("B"))
-            .enabled_if(|w| open(w) && !building(w))
-            .keywords("cargo,compile"),
+        Command::message(
+            "studio.build",
+            "Build project (cargo build)",
+            StudioCommand::Build,
+        )
+        .shortcut(key("B"))
+        .enabled_if(|w| open(w) && !building(w))
+        .keywords("cargo,compile"),
     )
     .register_command(
-        Command::message("studio.check", "Check project (cargo check)", StudioCommand::Check)
-            .shortcut(key("Shift+B"))
-            .enabled_if(|w| open(w) && !building(w))
-            .keywords("cargo,compile"),
+        Command::message(
+            "studio.check",
+            "Check project (cargo check)",
+            StudioCommand::Check,
+        )
+        .shortcut(key("Shift+B"))
+        .enabled_if(|w| open(w) && !building(w))
+        .keywords("cargo,compile"),
     )
     .register_command(
-        Command::message("studio.cancel_build", "Cancel build", StudioCommand::CancelBuild)
-            .shortcut(key("Period"))
-            .enabled_if(building)
-            .keywords("stop,cargo"),
+        Command::message(
+            "studio.cancel_build",
+            "Cancel build",
+            StudioCommand::CancelBuild,
+        )
+        .shortcut(key("Period"))
+        .enabled_if(building)
+        .keywords("stop,cargo"),
     )
     .register_command(
         Command::message("studio.settings", "Settings", StudioCommand::Settings)
@@ -629,7 +661,11 @@ pub fn register(app: &mut App) {
 
 /// Reads the Studio's keys. The shell reads its own (palette, groups, pages) when it is open;
 /// these are the ones for projects and documents, read whether it is open or not.
-pub fn keys(keys: Option<Res<ButtonInput<KeyCode>>>, mut out: MessageWriter<StudioCommand>, map: Local<Option<Vec<(Chord, StudioCommand)>>>) {
+pub fn keys(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut out: MessageWriter<StudioCommand>,
+    map: Local<Option<Vec<(Chord, StudioCommand)>>>,
+) {
     let Some(keys) = keys else { return };
     if !keys.get_just_pressed().next().is_some() {
         return;
@@ -694,7 +730,10 @@ mod tests {
         assert!(!s.is_open() && s.recents.is_empty());
         let fx = run(&mut s, StudioCommand::OpenProject(root.clone()));
         assert!(s.is_open());
-        assert!(fx.iter().any(|e| matches!(e, Effect::Ui(InspectorUiCommand::Open(true)))));
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::Ui(InspectorUiCommand::Open(true))))
+        );
         assert_eq!(s.recents.entries()[0].name, "demo");
         // The recents are on disk, outside the project.
         assert!(dir.path().join("config/recents.ron").is_file());
@@ -731,7 +770,13 @@ mod tests {
     fn edit_save_and_the_close_question() {
         let (_d, mut s, root) = rig();
         run(&mut s, StudioCommand::OpenProject(root.clone()));
-        run(&mut s, StudioCommand::OpenDocument { rel: MAT.into(), line: None });
+        run(
+            &mut s,
+            StudioCommand::OpenDocument {
+                rel: MAT.into(),
+                line: None,
+            },
+        );
         let doc = s.session.as_mut().unwrap().docs_mut().get_mut(MAT).unwrap();
         doc.set(&p("params/moss_amount"), "0.9").unwrap();
         assert!(s.any_unsaved());
@@ -752,15 +797,41 @@ mod tests {
         assert!(s.session().unwrap().docs().is_empty());
         assert!(fs::read_to_string(root.join(MAT)).unwrap().contains("0.6"));
         // Edit again, Save from the prompt: written, then closed.
-        run(&mut s, StudioCommand::OpenDocument { rel: MAT.into(), line: None });
-        s.session.as_mut().unwrap().docs_mut().get_mut(MAT).unwrap().set(&p("params/moss_amount"), "0.2").unwrap();
+        run(
+            &mut s,
+            StudioCommand::OpenDocument {
+                rel: MAT.into(),
+                line: None,
+            },
+        );
+        s.session
+            .as_mut()
+            .unwrap()
+            .docs_mut()
+            .get_mut(MAT)
+            .unwrap()
+            .set(&p("params/moss_amount"), "0.2")
+            .unwrap();
         run(&mut s, StudioCommand::CloseDocument(None));
         run(&mut s, StudioCommand::Answer(Answer::Save));
         assert!(s.session().unwrap().docs().is_empty());
         assert!(fs::read_to_string(root.join(MAT)).unwrap().contains("0.2"));
         // Save and Save all through the commands.
-        run(&mut s, StudioCommand::OpenDocument { rel: MAT.into(), line: None });
-        s.session.as_mut().unwrap().docs_mut().get_mut(MAT).unwrap().set(&p("params/moss_amount"), "0.3").unwrap();
+        run(
+            &mut s,
+            StudioCommand::OpenDocument {
+                rel: MAT.into(),
+                line: None,
+            },
+        );
+        s.session
+            .as_mut()
+            .unwrap()
+            .docs_mut()
+            .get_mut(MAT)
+            .unwrap()
+            .set(&p("params/moss_amount"), "0.3")
+            .unwrap();
         let fx = run(&mut s, StudioCommand::SaveAll);
         assert!(fx.iter().any(|e| matches!(e, Effect::Toast(_))));
         assert!(!s.any_unsaved());
@@ -770,8 +841,21 @@ mod tests {
     fn closing_the_project_or_quitting_with_unsaved_work_asks() {
         let (_d, mut s, root) = rig();
         run(&mut s, StudioCommand::OpenProject(root.clone()));
-        run(&mut s, StudioCommand::OpenDocument { rel: MAT.into(), line: None });
-        s.session.as_mut().unwrap().docs_mut().get_mut(MAT).unwrap().set(&p("type"), "\"x\"").unwrap();
+        run(
+            &mut s,
+            StudioCommand::OpenDocument {
+                rel: MAT.into(),
+                line: None,
+            },
+        );
+        s.session
+            .as_mut()
+            .unwrap()
+            .docs_mut()
+            .get_mut(MAT)
+            .unwrap()
+            .set(&p("type"), "\"x\"")
+            .unwrap();
         run(&mut s, StudioCommand::CloseProject);
         assert_eq!(s.prompts.front(), Some(&Prompt::CloseProject));
         assert!(s.is_open());
@@ -783,7 +867,12 @@ mod tests {
         let fx = run(&mut s, StudioCommand::Answer(Answer::Discard));
         assert!(fx.iter().any(|e| matches!(e, Effect::Exit)));
         // Nothing unsaved: it exits at once.
-        s.session.as_mut().unwrap().docs_mut().close(MAT, CloseMode::Discard).unwrap();
+        s.session
+            .as_mut()
+            .unwrap()
+            .docs_mut()
+            .close(MAT, CloseMode::Discard)
+            .unwrap();
         let fx = run(&mut s, StudioCommand::Quit);
         assert!(matches!(fx[..], [Effect::Exit]));
     }
@@ -794,11 +883,32 @@ mod tests {
         // A second project.
         let other = dir.path().join("other");
         fs::create_dir_all(other.join("src")).unwrap();
-        fs::write(other.join("Prism.toml"), "format = 1\n[project]\nname = \"other\"\nprism = \"0.9\"\n").unwrap();
-        fs::write(other.join("Cargo.toml"), "[package]\nname = \"other\"\nversion = \"0.0.0\"\nedition = \"2024\"\n").unwrap();
+        fs::write(
+            other.join("Prism.toml"),
+            "format = 1\n[project]\nname = \"other\"\nprism = \"0.9\"\n",
+        )
+        .unwrap();
+        fs::write(
+            other.join("Cargo.toml"),
+            "[package]\nname = \"other\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
         run(&mut s, StudioCommand::OpenProject(root));
-        run(&mut s, StudioCommand::OpenDocument { rel: MAT.into(), line: None });
-        s.session.as_mut().unwrap().docs_mut().get_mut(MAT).unwrap().set(&p("type"), "\"x\"").unwrap();
+        run(
+            &mut s,
+            StudioCommand::OpenDocument {
+                rel: MAT.into(),
+                line: None,
+            },
+        );
+        s.session
+            .as_mut()
+            .unwrap()
+            .docs_mut()
+            .get_mut(MAT)
+            .unwrap()
+            .set(&p("type"), "\"x\"")
+            .unwrap();
         run(&mut s, StudioCommand::OpenProject(other));
         assert_eq!(s.session().unwrap().name(), "demo", "still the first one");
         assert_eq!(s.prompts.front(), Some(&Prompt::CloseProject));
@@ -812,16 +922,43 @@ mod tests {
         let (_d, mut s, root) = rig();
         run(&mut s, StudioCommand::OpenProject(root.clone()));
         std::thread::sleep(std::time::Duration::from_millis(500));
-        run(&mut s, StudioCommand::OpenDocument { rel: MAT.into(), line: None });
+        run(
+            &mut s,
+            StudioCommand::OpenDocument {
+                rel: MAT.into(),
+                line: None,
+            },
+        );
         // Clean: another program writes, the document reloads, no question.
-        fs::write(root.join(MAT), "( type: \"granite\", params: ( moss_amount: 0.1 ) )\n").unwrap();
+        fs::write(
+            root.join(MAT),
+            "( type: \"granite\", params: ( moss_amount: 0.1 ) )\n",
+        )
+        .unwrap();
         wait_poll(&mut s, |st| {
-            st.session().unwrap().docs().get(MAT).unwrap().text().contains("granite")
+            st.session()
+                .unwrap()
+                .docs()
+                .get(MAT)
+                .unwrap()
+                .text()
+                .contains("granite")
         });
         assert!(s.prompts.is_empty());
         // Dirty: it asks, and the three answers do what they say.
-        s.session.as_mut().unwrap().docs_mut().get_mut(MAT).unwrap().set(&p("params/moss_amount"), "0.9").unwrap();
-        fs::write(root.join(MAT), "( type: \"basalt\", params: ( moss_amount: 0.1 ) )\n").unwrap();
+        s.session
+            .as_mut()
+            .unwrap()
+            .docs_mut()
+            .get_mut(MAT)
+            .unwrap()
+            .set(&p("params/moss_amount"), "0.9")
+            .unwrap();
+        fs::write(
+            root.join(MAT),
+            "( type: \"basalt\", params: ( moss_amount: 0.1 ) )\n",
+        )
+        .unwrap();
         wait_poll(&mut s, |st| !st.prompts.is_empty());
         assert_eq!(s.prompts.front(), Some(&Prompt::External(MAT.into())));
         run(&mut s, StudioCommand::Answer(Answer::TakeTheirs));
@@ -830,7 +967,9 @@ mod tests {
         assert!(s.prompts.is_empty());
         // Deleted on disk: orphaned, with a toast.
         fs::remove_file(root.join(MAT)).unwrap();
-        wait_poll(&mut s, |st| st.session().unwrap().docs().get(MAT).unwrap().is_orphaned());
+        wait_poll(&mut s, |st| {
+            st.session().unwrap().docs().get(MAT).unwrap().is_orphaned()
+        });
     }
 
     fn wait_poll(s: &mut Studio, done: impl Fn(&Studio) -> bool) {
@@ -852,7 +991,11 @@ mod tests {
         s.target_dir = Some(dir.path().join("target"));
         run(&mut s, StudioCommand::OpenProject(root));
         let fx = run(&mut s, StudioCommand::Build);
-        assert!(fx.iter().any(|e| matches!(e, Effect::Ui(InspectorUiCommand::Show(p)) if *p == pages::BUILD)));
+        assert!(
+            fx.iter().any(
+                |e| matches!(e, Effect::Ui(InspectorUiCommand::Show(p)) if *p == pages::BUILD)
+            )
+        );
         assert!(s.session().unwrap().build_running());
         wait_poll(&mut s, |st| !st.session().unwrap().build_running());
         assert!(s.session().unwrap().build_state().succeeded());

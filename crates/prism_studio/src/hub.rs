@@ -53,7 +53,14 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         .id();
     // Title.
     let head = ui::vbox(c, card, 4.0);
-    ui::label(c, theme, head, TextRole::Display, token::TEXT_PRIMARY, "Prism Studio");
+    ui::label(
+        c,
+        theme,
+        head,
+        TextRole::Display,
+        token::TEXT_PRIMARY,
+        "Prism Studio",
+    );
     ui::label(
         c,
         theme,
@@ -64,8 +71,30 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
     );
     // Actions.
     let actions = ui::hbox(c, card, 8.0);
-    ui::button(c, theme, actions, "studio.hub.open", "Open…", Some(Icon::Folder), Some(&kbd("O")), ButtonKind::Primary, StudioCommand::OpenProjectDialog, true);
-    ui::button(c, theme, actions, "studio.hub.new", "New…", Some(Icon::Plus), Some(&kbd("Shift+N")), ButtonKind::Secondary, StudioCommand::NewProjectDialog, true);
+    ui::button(
+        c,
+        theme,
+        actions,
+        "studio.hub.open",
+        "Open…",
+        Some(Icon::Folder),
+        Some(&kbd("O")),
+        ButtonKind::Primary,
+        StudioCommand::OpenProjectDialog,
+        true,
+    );
+    ui::button(
+        c,
+        theme,
+        actions,
+        "studio.hub.new",
+        "New…",
+        Some(Icon::Plus),
+        Some(&kbd("Shift+N")),
+        ButtonKind::Secondary,
+        StudioCommand::NewProjectDialog,
+        true,
+    );
     // What went wrong with the last open.
     if let Some(n) = &studio.notice {
         let card_err = c
@@ -96,7 +125,14 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         ));
     }
     // Recent projects.
-    ui::label(c, theme, card, TextRole::SmallStrong, token::TEXT_SECONDARY, "Recent projects");
+    ui::label(
+        c,
+        theme,
+        card,
+        TextRole::SmallStrong,
+        token::TEXT_SECONDARY,
+        "Recent projects",
+    );
     let list = c
         .spawn((
             Node {
@@ -139,20 +175,27 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             },
             StudioCommand::OpenProject(r.path.clone()),
         );
-        c.entity(row).insert(ui::tid(format!("studio.hub.recent.{i}")));
+        c.entity(row)
+            .insert(ui::tid(format!("studio.hub.recent.{i}")));
         ui::icon(
             c,
             theme,
             row,
             Icon::Folder,
             16.0,
-            if exists { token::ACCENT_TOOLS } else { token::TEXT_TERTIARY },
+            if exists {
+                token::ACCENT_TOOLS
+            } else {
+                token::TEXT_TERTIARY
+            },
         );
         let text = ui::vbox(c, row, 1.0);
         c.entity(text).insert(Node {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
             min_width: Val::Px(0.0),
+            overflow: Overflow::clip(),
             ..default()
         });
         ui::label(
@@ -160,17 +203,32 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             theme,
             text,
             TextRole::BodyStrong,
-            if exists { token::TEXT_PRIMARY } else { token::TEXT_TERTIARY },
+            if exists {
+                token::TEXT_PRIMARY
+            } else {
+                token::TEXT_TERTIARY
+            },
             r.name.as_str(),
         );
-        ui::label(c, theme, text, TextRole::MonoSmall, token::TEXT_TERTIARY, tidy(&r.path));
+        ui::label(
+            c,
+            theme,
+            text,
+            TextRole::MonoSmall,
+            token::TEXT_TERTIARY,
+            tidy(&r.path),
+        );
         ui::label(
             c,
             theme,
             row,
             TextRole::Caption,
             token::TEXT_TERTIARY,
-            if exists { config::ago(now, r.last_opened) } else { "not found".into() },
+            if exists {
+                config::ago(now, r.last_opened)
+            } else {
+                "not found".into()
+            },
         );
     }
     ui::label(
@@ -179,6 +237,9 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         card,
         TextRole::Caption,
         token::TEXT_TERTIARY,
-        format!("{} opens the command palette: every action of the Studio is in it.", kbd("K")),
+        format!(
+            "{} opens the command palette: every action of the Studio is in it.",
+            kbd("K")
+        ),
     );
 }

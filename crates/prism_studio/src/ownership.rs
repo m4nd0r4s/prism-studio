@@ -70,7 +70,10 @@ mod tests {
         let editor = app.world().resource::<EditorAssets>();
         assert!(editor.contains(handle.id()));
         // An asset added the plain way (a game's, or a file the user opened) is not marked.
-        let game = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        let game = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(Image::default());
         assert!(!app.world().resource::<EditorAssets>().contains(game.id()));
     }
 }
