@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::project::Project;
+use crate::wake::Waker;
 
 /// How long a cancelled build gets to exit after `SIGTERM` before it is killed.
 pub const CANCEL_GRACE: Duration = Duration::from_secs(3);
@@ -66,6 +67,8 @@ pub struct CargoOptions {
     pub target_dir: Option<PathBuf>,
     /// The `cargo` to run: `$CARGO` if set, else `cargo`.
     pub cargo: Option<PathBuf>,
+    /// Called from the reader threads after every event, so a UI that sleeps between frames wakes.
+    pub wake: Option<Waker>,
 }
 
 impl CargoOptions {
@@ -82,6 +85,7 @@ impl CargoOptions {
             env: Vec::new(),
             target_dir: None,
             cargo: None,
+            wake: None,
         }
     }
 
@@ -504,6 +508,23 @@ fn compiling_crate(line: &str) -> Option<String> {
 
 // ---- The runner -----------------------------------------------------------------------------
 
+/// The sending end of a build's events: sends, then wakes the UI.
+#[derive(Clone)]
+struct Tx {
+    tx: Sender<BuildEvent>,
+    wake: Option<Waker>,
+}
+
+impl Tx {
+    fn send(&self, event: BuildEvent) -> Result<(), mpsc::SendError<BuildEvent>> {
+        let r = self.tx.send(event);
+        if let Some(w) = &self.wake {
+            w.wake();
+        }
+        r
+    }
+}
+
 struct Shared {
     cancel: AtomicBool,
     finished: AtomicBool,
@@ -600,7 +621,11 @@ impl BuildRunner {
         let stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take().expect("piped");
 
-        let (tx, rx) = mpsc::channel();
+        let (raw_tx, rx) = mpsc::channel();
+        let tx = Tx {
+            tx: raw_tx,
+            wake: options.wake.clone(),
+        };
         let shared = Arc::new(Shared {
             cancel: AtomicBool::new(false),
             finished: AtomicBool::new(false),
@@ -702,7 +727,7 @@ fn terminate(child: &mut std::process::Child, _hard: bool) {
     let _ = child.kill();
 }
 
-fn read_stdout(stdout: impl Read, tx: &Sender<BuildEvent>, shared: &Shared) {
+fn read_stdout(stdout: impl Read, tx: &Tx, shared: &Shared) {
     for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
         let line = String::from_utf8_lossy(&line)
             .trim_end_matches('\r')
@@ -738,7 +763,7 @@ fn read_stdout(stdout: impl Read, tx: &Sender<BuildEvent>, shared: &Shared) {
     }
 }
 
-fn read_stderr(stderr: impl Read, tx: &Sender<BuildEvent>, shared: &Shared) {
+fn read_stderr(stderr: impl Read, tx: &Tx, shared: &Shared) {
     for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
         let line = String::from_utf8_lossy(&line)
             .trim_end_matches('\r')

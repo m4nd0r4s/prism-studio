@@ -16,6 +16,8 @@
 //! | [`check`] | `prism check`: manifest, catalog and references, as typed problems |
 //! | [`build`] | the Cargo runner and the Build panel's data model |
 //! | [`watch`] | the debounced, classifying file watcher |
+//! | [`session`] | one open project: documents, watcher, build, polled by the UI |
+//! | [`config`] | per-user state outside any project (recent projects) |
 //! | [`document`], [`undo`] | open documents: lossless text, dirty state, per-document undo, external changes |
 //! | [`scaffold`] | `prism new` |
 //!
@@ -36,6 +38,7 @@
 pub mod build;
 pub mod catalog;
 pub mod check;
+pub mod config;
 pub mod document;
 pub mod error;
 pub mod index;
@@ -45,9 +48,11 @@ pub mod project;
 pub mod repair;
 pub mod scaffold;
 pub mod scan;
+pub mod session;
 pub mod undo;
 mod util;
 pub mod versions;
+pub mod wake;
 pub mod watch;
 
 pub use catalog::{Catalog, CatalogEntry, Guid};
@@ -57,3 +62,4 @@ pub use kind::{KindId, KindRegistry, KindSpec};
 pub use manifest::{Manifest, ManifestDoc};
 pub use project::{AssetRoot, Layout, Project};
 pub use scan::Scan;
+pub use wake::Waker;

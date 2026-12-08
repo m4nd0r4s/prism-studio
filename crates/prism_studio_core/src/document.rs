@@ -433,6 +433,11 @@ impl Document {
         Ok(())
     }
 
+    /// Closes the gesture that is open, if any: the next edit is a new undo step. Saving does it.
+    pub fn end_gesture(&mut self) {
+        self.undo.end_gesture();
+    }
+
     /// Takes one step back. `false` if there is none.
     pub fn undo(&mut self) -> bool {
         if self.writable().is_err() {
@@ -813,6 +818,7 @@ impl Documents {
         doc.saved = doc.text().to_string();
         doc.orphaned = false;
         doc.external = None;
+        doc.undo.end_gesture();
         doc.revision += 1;
         Ok(Saved::Written)
     }

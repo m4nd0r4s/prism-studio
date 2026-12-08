@@ -35,6 +35,7 @@ use crate::error::{Error, Result};
 use crate::kind::{KindId, KindRegistry};
 use crate::project::{IgnoreMatcher, Project};
 use crate::util::{normalize, slash};
+use crate::wake::Waker;
 
 #[derive(Clone, Debug)]
 pub struct WatchConfig {
@@ -42,6 +43,9 @@ pub struct WatchConfig {
     pub debounce: Duration,
     /// More project-relative directories to ignore, besides the built-in ones.
     pub ignore_dirs: Vec<String>,
+    /// Called from the watcher's thread after each batch is sent, so a UI that sleeps between
+    /// frames wakes.
+    pub wake: Option<Waker>,
 }
 
 impl Default for WatchConfig {
@@ -49,6 +53,7 @@ impl Default for WatchConfig {
         Self {
             debounce: Duration::from_millis(200),
             ignore_dirs: Vec::new(),
+            wake: None,
         }
     }
 }
@@ -453,12 +458,16 @@ impl ProjectWatcher {
         let known: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
         let callback_known = known.clone();
         let callback_classifier = classifier.clone();
+        let callback_wake = config.wake.clone();
         let mut debouncer =
             notify_debouncer_full::new_debouncer(config.debounce, None, move |result| {
                 let mut batch = callback_classifier.batch(result);
                 callback_classifier.finish(&mut callback_known.lock().unwrap(), &mut batch);
                 if !batch.is_empty() {
                     let _ = tx.send(batch);
+                    if let Some(w) = &callback_wake {
+                        w.wake();
+                    }
                 }
             })
             .map_err(|e| Error::Other(format!("cannot start the file watcher: {e}")))?;
