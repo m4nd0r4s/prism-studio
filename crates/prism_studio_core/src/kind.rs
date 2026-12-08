@@ -228,6 +228,34 @@ impl KindRegistry {
     pub fn kind_of(&self, path: &str) -> Option<KindId> {
         self.classify(path).map(|s| s.id.clone())
     }
+
+    /// A file name split into its stem and its extension: the longest pattern of a registered kind
+    /// that the name ends with (`rock.mat.ron` is `rock` and `.mat.ron`), else the text from the
+    /// last dot (`notes.txt`), else no extension. The extension keeps its dot. Renaming edits the
+    /// stem and keeps the extension, so a rename cannot turn an asset into something else.
+    pub fn split_name<'a>(&self, name: &'a str) -> (&'a str, &'a str) {
+        if let Some(spec) = self.classify(name) {
+            let mut best = "";
+            for pattern in &spec.patterns {
+                let hit = if pattern.starts_with('.') {
+                    name.len() > pattern.len() && name.ends_with(pattern.as_str())
+                } else {
+                    name == pattern
+                };
+                if hit && pattern.len() > best.len() {
+                    best = pattern;
+                }
+            }
+            if best.starts_with('.') {
+                return name.split_at(name.len() - best.len());
+            }
+            return (name, "");
+        }
+        match name.rfind('.') {
+            Some(i) if i > 0 => name.split_at(i),
+            _ => (name, ""),
+        }
+    }
 }
 
 /// Every string literal of a RON file that names a registered kind of asset (`parent`, `inherits`,

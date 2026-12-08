@@ -1,7 +1,7 @@
 //! The asset tree as the core sees it: every classified file of every asset root, with a content
 //! hash. It feeds the catalog (move detection) and the dependency index.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -32,6 +32,10 @@ pub struct Scan {
     /// Asset path (relative to its root, `/` separators) to file info. When two roots hold the
     /// same path the first root wins.
     pub files: BTreeMap<String, FileInfo>,
+    /// Every directory of every asset root, as an asset path (`textures/ui`), empty ones too (a
+    /// folder the user just made has no file yet). Filled by [`Scan::run`]; [`Scan::update_paths`]
+    /// leaves it alone.
+    pub dirs: BTreeSet<String>,
 }
 
 /// The content hash of a file's bytes, as stored in the catalog.
@@ -80,6 +84,9 @@ impl Scan {
                         continue;
                     };
                     if file_type.is_dir() {
+                        if let Ok(rel) = entry.path().strip_prefix(&root.path).map(slash) {
+                            scan.dirs.insert(rel);
+                        }
                         stack.push(entry.path());
                     } else if file_type.is_file() {
                         let Ok(rel) = entry.path().strip_prefix(&root.path).map(slash) else {
