@@ -433,6 +433,31 @@ impl Document {
         Ok(())
     }
 
+    /// Replaces the whole text as one typing session: the keystrokes between two other actions are
+    /// one undo step. For a text field bound to a plain-text document. A RON document refuses text
+    /// that does not parse (its text view is read-only; its values are edited by path).
+    pub fn type_text(&mut self, new: &str) -> Result<()> {
+        self.writable()?;
+        let edit = Edit::between(self.text(), new);
+        if edit.is_noop() {
+            return Ok(());
+        }
+        let rel = self.rel.clone();
+        self.content
+            .apply(&edit)
+            .map_err(|source| DocumentError::Doc { rel, source })?;
+        self.undo.record(
+            "Type",
+            edit,
+            Some(Gesture {
+                key: "typing",
+                is_final: false,
+            }),
+        );
+        self.revision += 1;
+        Ok(())
+    }
+
     /// Closes the gesture that is open, if any: the next edit is a new undo step. Saving does it.
     pub fn end_gesture(&mut self) {
         self.undo.end_gesture();
