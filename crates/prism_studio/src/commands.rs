@@ -260,7 +260,9 @@ impl Studio {
                 if let Some(line) = line {
                     self.view.mode = ViewMode::Text;
                     self.view.focus_line = Some((key, line));
-                } else if self.view.focus_line.as_ref().is_some_and(|(k, _)| *k != key) {
+                } else {
+                    // Opened by name (not from an error): the document's own view.
+                    self.view.mode = ViewMode::Values;
                     self.view.focus_line = None;
                 }
                 self.revs.bar += 1;
@@ -578,13 +580,13 @@ pub fn register(app: &mut App) {
             .enabled_if(active_doc),
     )
     .register_command(
-        Command::message("studio.build", "Build", StudioCommand::Build)
+        Command::message("studio.build", "Build project (cargo build)", StudioCommand::Build)
             .shortcut(key("B"))
             .enabled_if(|w| open(w) && !building(w))
             .keywords("cargo,compile"),
     )
     .register_command(
-        Command::message("studio.check", "Check (cargo check)", StudioCommand::Check)
+        Command::message("studio.check", "Check project (cargo check)", StudioCommand::Check)
             .shortcut(key("Shift+B"))
             .enabled_if(|w| open(w) && !building(w))
             .keywords("cargo,compile"),

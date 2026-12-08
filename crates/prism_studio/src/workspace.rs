@@ -506,7 +506,7 @@ fn expanded(studio: &Studio, rel: &str, path: &DocPath, depth: usize) -> bool {
         .toggled
         .get(&format!("{rel}::{path}"))
         .copied()
-        .unwrap_or(depth < 2)
+        .unwrap_or(depth < 3)
 }
 
 fn tree_view(c: &mut Commands, theme: &PrismTheme, parent: Entity, doc: &Document, ron: &RonDoc, studio: &Studio) {

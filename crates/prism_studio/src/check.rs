@@ -225,13 +225,36 @@ fn window(w: &mut World) -> Entity {
     w.query_filtered::<Entity, With<PrimaryWindow>>().single(w).unwrap_or(Entity::PLACEHOLDER)
 }
 
+/// The logical key and the text a physical key makes (what text inputs read).
+fn logical(code: KeyCode) -> (Key, Option<String>) {
+    let name = format!("{code:?}");
+    match code {
+        KeyCode::ControlLeft | KeyCode::ControlRight => (Key::Control, None),
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => (Key::Shift, None),
+        KeyCode::SuperLeft | KeyCode::SuperRight => (Key::Super, None),
+        KeyCode::AltLeft | KeyCode::AltRight => (Key::Alt, None),
+        KeyCode::Escape => (Key::Escape, None),
+        KeyCode::Enter => (Key::Enter, None),
+        _ if name.starts_with("Key") && name.len() == 4 => {
+            let c = name[3..].to_lowercase();
+            (Key::Character(c.clone().into()), Some(c))
+        }
+        _ if name.starts_with("Digit") && name.len() == 6 => {
+            let c = name[5..].to_string();
+            (Key::Character(c.clone().into()), Some(c))
+        }
+        _ => (Key::Unidentified(NativeKey::Unidentified), None),
+    }
+}
+
 fn key_event(w: &mut World, code: KeyCode, state: ButtonState) {
     let window = window(w);
+    let (logical_key, text) = logical(code);
     w.write_message(KeyboardInput {
         key_code: code,
-        logical_key: Key::Unidentified(NativeKey::Unidentified),
+        logical_key,
         state,
-        text: None,
+        text: if state == ButtonState::Pressed { text.map(Into::into) } else { None },
         repeat: false,
         window,
     });
@@ -374,8 +397,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let id: &'static str = Box::leak(format!("panel.{}", page.id()).into_boxed_str());
         let query = format!("Studio: {title}");
         p.palette(&query.clone(), id, move |w, r| {
+            let open = w.resource::<PaletteState>().is_open();
             let ui = w.resource::<InspectorUi>();
-            r.ok(ui.panel == page, format!("the palette opens {title} ({:?} shows)", ui.panel));
+            r.ok(ui.panel == page, format!("the palette opens {title} ({:?} shows, palette open: {open})", ui.panel));
             let cmd = w.resource::<CommandRegistry>().get(id).map(|c| c.title.clone());
             r.ok(cmd.as_deref() == Some(query.as_str()), format!("the palette's entry is titled \"{query}\" ({cmd:?})"));
         });
@@ -408,7 +432,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     });
 
     // ---- 5. a build that fails, then one that works ------------------------------------------
-    p.palette("Build", "studio.build", |w, r| {
+    p.palette("Build project", "studio.build", |w, r| {
         r.ok(session(w).has_built(), "the palette's Build command started Cargo");
     });
     p.until("the build to start", 20, |w| session(w).build_running() || session(w).build_state().finished.is_some());
@@ -456,7 +480,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             r.ok(!studio(w).any_unsaved(), "nothing is unsaved");
         });
     }
-    p.palette("Build", "studio.build", |_, _| {});
+    p.palette("Build project", "studio.build", |_, _| {});
     p.until("the second build to finish", 240, |w| !session(w).build_running() && session(w).build_state().finished.is_some());
     p.act(8, "success", |w, r| {
         r.ok(session(w).build_state().succeeded(), "the fixed crate builds");

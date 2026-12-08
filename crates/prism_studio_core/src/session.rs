@@ -77,6 +77,8 @@ pub struct Session {
     built: bool,
     /// Source changed after the last build started.
     source_stale: bool,
+    /// When the last build started: a file last written before that is not newer than the build.
+    build_started: Option<std::time::SystemTime>,
     wake: Option<Waker>,
     target_dir: Option<PathBuf>,
     files: Mutex<Option<Arc<Vec<String>>>>,
@@ -122,6 +124,7 @@ impl Session {
             build_state: BuildState::default(),
             built: false,
             source_stale: false,
+            build_started: None,
             wake,
             target_dir: None,
             files: Mutex::new(None),
@@ -257,6 +260,7 @@ impl Session {
         };
         self.built = true;
         self.source_stale = false;
+        self.build_started = Some(std::time::SystemTime::now());
         self.build_revision += 1;
         Ok(())
     }
@@ -304,8 +308,15 @@ impl Session {
                     // The build itself writes `Cargo.lock`: that is not an edit.
                     FileClass::Cargo if c.rel.ends_with("Cargo.lock") => {}
                     FileClass::RustSource | FileClass::Cargo => {
-                        self.source_stale = true;
-                        events.push(SessionEvent::SourceChanged);
+                        // The watcher reports a save up to a debounce window late: a file last
+                        // written before the build started is already in that build.
+                        let written = fs::metadata(&c.path).and_then(|m| m.modified()).ok();
+                        let in_build =
+                            matches!((written, self.build_started), (Some(w), Some(b)) if w <= b);
+                        if !in_build {
+                            self.source_stale = true;
+                            events.push(SessionEvent::SourceChanged);
+                        }
                     }
                     _ => {}
                 }
