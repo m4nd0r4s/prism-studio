@@ -24,6 +24,26 @@ pub fn tidy(path: &Path) -> String {
     }
 }
 
+/// What the hub says while it waits for the file dialog or for a project to open.
+pub fn busy_text(studio: &Studio) -> Option<String> {
+    if let Some(o) = &studio.opening {
+        return Some(if o.new {
+            format!("Creating {}…", o.name)
+        } else {
+            format!("Opening {}…", o.name)
+        });
+    }
+    studio.dialog.as_ref().map(|d| match d.kind {
+        crate::dialogs::DialogKind::OpenProject => {
+            "Waiting for the file dialog: choose the project's folder…".to_string()
+        }
+        crate::dialogs::DialogKind::NewProject => {
+            "Waiting for the file dialog: choose a name and a place for the new project…"
+                .to_string()
+        }
+    })
+}
+
 /// Builds the hub into `parent`.
 pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
     let now = config::now();
@@ -81,7 +101,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         Some(&kbd("O")),
         ButtonKind::Primary,
         StudioCommand::OpenProjectDialog,
-        true,
+        !studio.busy(),
     );
     ui::button(
         c,
@@ -93,8 +113,27 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         Some(&kbd("Shift+N")),
         ButtonKind::Secondary,
         StudioCommand::NewProjectDialog,
-        true,
+        !studio.busy(),
     );
+    // What the hub is waiting for: never a dead-looking window.
+    if let Some(text) = busy_text(studio) {
+        let row = c
+            .spawn((
+                Node {
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                    column_gap: Val::Px(8.0),
+                    align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(theme.color(token::SURFACE_RAISED)),
+                ui::tid("studio.hub.busy"),
+                ChildOf(card),
+            ))
+            .id();
+        ui::icon(c, theme, row, Icon::History, 14.0, token::ACCENT_TOOLS);
+        ui::label(c, theme, row, TextRole::Small, token::TEXT_PRIMARY, text);
+    }
     // What went wrong with the last open.
     if let Some(n) = &studio.notice {
         let card_err = c

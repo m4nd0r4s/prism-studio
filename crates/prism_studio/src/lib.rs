@@ -7,6 +7,7 @@
 //! |---|---|
 //! | [`model`] | [`Studio`](model::Studio): the one resource (open project, recents, prompts, view) |
 //! | [`commands`] | [`StudioCommand`](commands::StudioCommand): what the user can ask, and what each does; the palette entries and the keys |
+//! | [`dialogs`] | the native Open and New dialogs, asked without ever blocking a system |
 //! | [`hub`] | the start screen: recent projects, Open…, New… |
 //! | [`workspace`] | the project bar, the tabs, the generic document view, the prompts |
 //! | [`pages`] | the Studio's pages in the shell (Assets, Hierarchy, Build, Console) |
@@ -21,6 +22,7 @@ pub mod browser;
 pub mod budget;
 pub mod check;
 pub mod commands;
+pub mod dialogs;
 pub mod hub;
 pub mod model;
 pub mod ownership;
@@ -246,7 +248,7 @@ fn open_given(project: Option<PathBuf>) -> impl FnMut(MessageWriter<StudioComman
 
 /// Takes in what the background threads produced. A frame happens because a thread woke the loop
 /// (or the user did something); the resource is marked changed only if something changed.
-fn poll(mut studio: ResMut<Studio>, mut commands: Commands) {
+pub fn poll(mut studio: ResMut<Studio>, mut commands: Commands) {
     let mut fx = Vec::new();
     let changed = studio.bypass_change_detection().poll(&mut fx);
     if changed {
@@ -269,9 +271,9 @@ fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
     }
 }
 
-/// Applies the commands of the frame. The native dialogs are opened here (they need the window)
-/// and turned into the command that does the work.
-fn apply_commands(
+/// Applies the commands of the frame. Nothing here waits: the native dialogs run on the IO task
+/// pool and answer through [`Studio::poll`] (see [`dialogs`]).
+pub fn apply_commands(
     mut reader: MessageReader<StudioCommand>,
     mut studio: ResMut<Studio>,
     mut commands: Commands,
@@ -281,28 +283,6 @@ fn apply_commands(
         return;
     }
     for cmd in batch {
-        let cmd = match cmd {
-            StudioCommand::OpenProjectDialog => {
-                match rfd::FileDialog::new()
-                    .set_title("Open a Prism project")
-                    .pick_folder()
-                {
-                    Some(p) => StudioCommand::OpenProject(p),
-                    None => continue,
-                }
-            }
-            StudioCommand::NewProjectDialog => {
-                match rfd::FileDialog::new()
-                    .set_title("New Prism project: choose a name and a place")
-                    .set_file_name("my_game")
-                    .save_file()
-                {
-                    Some(p) => StudioCommand::NewProject(p),
-                    None => continue,
-                }
-            }
-            other => other,
-        };
         let mut fx = Vec::new();
         studio.run(cmd, &mut fx);
         run_effects(fx, &mut commands);

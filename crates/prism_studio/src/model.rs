@@ -16,6 +16,8 @@ use prism_studio_core::config::{self, Recents};
 use prism_studio_core::document::Resolution;
 use prism_studio_core::session::Session;
 
+use crate::dialogs::{DialogBackend, PendingDialog};
+
 /// What the document view shows for the active document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ViewMode {
@@ -84,6 +86,19 @@ pub struct Notice {
     pub text: String,
 }
 
+/// A project being opened or created on a background thread (the window never waits for it).
+pub struct Opening {
+    /// The project's directory.
+    pub path: PathBuf,
+    /// Its name as the hub shows it while it opens.
+    pub name: String,
+    /// A new project (scaffold first) rather than an existing one.
+    pub new: bool,
+    /// When it started.
+    pub since: std::time::Instant,
+    pub(crate) rx: std::sync::Mutex<std::sync::mpsc::Receiver<Result<Session, String>>>,
+}
+
 /// How the document view is arranged, apart from the document itself.
 #[derive(Clone, Debug, Default)]
 pub struct DocView {
@@ -133,6 +148,12 @@ pub struct Studio {
     pub target_dir: Option<PathBuf>,
     /// The asset browser (S3).
     pub browser: crate::browser::Browser,
+    /// How the native dialogs are shown (the operating system's; a fake in tests and the check).
+    pub dialogs: DialogBackend,
+    /// A dialog the user has not answered yet (the hub shows it).
+    pub dialog: Option<PendingDialog>,
+    /// A project being opened or created in the background (the hub shows it).
+    pub opening: Option<Opening>,
 }
 
 impl Studio {
@@ -165,7 +186,16 @@ impl Studio {
             deferred: HashSet::new(),
             target_dir: None,
             browser: Default::default(),
+            dialogs: DialogBackend::native(),
+            dialog: None,
+            opening: None,
         }
+    }
+
+    /// Whether the hub is waiting for something (a dialog or a project opening): Open… and New…
+    /// are off meanwhile.
+    pub fn busy(&self) -> bool {
+        self.dialog.is_some() || self.opening.is_some()
     }
 
     /// The open project.

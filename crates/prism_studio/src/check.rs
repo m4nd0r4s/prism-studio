@@ -3,6 +3,10 @@
 //! The real binary, in a real window, driven by real key messages and the palette's own input:
 //!
 //! 1. starts at the **hub** with two recent projects (one of them gone);
+//!    and drives **Open… and New… through the dialog seam** (a fake that answers after 1.5 s, asked
+//!    from the IO pool like the native one): the hub says what it waits for, the frames keep
+//!    coming, the project opens or is created in the background; a **watchdog** fails the whole
+//!    check if the loop stops for 20 s (the hub freeze);
 //! 2. opens a fixture project (a tiny Cargo crate with a `Prism.toml`, an asset and a type error);
 //! 3. opens **each Studio page by the palette and by its shortcut**;
 //! 4. runs a **build that fails**, finds the error with its file and line on the Build page and
@@ -39,10 +43,12 @@ use prism_doc::Path as DocPath;
 use prism_studio_core::build::Outcome;
 use prism_studio_core::config::Recents;
 use prism_studio_core::document::External;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::Options;
 use crate::browser::{AssetCmd, Confirm, Mode, NameAction};
 use crate::commands::StudioCommand;
+use crate::dialogs::{DialogBackend, DialogKind};
 use crate::model::{Answer, Prompt, Studio};
 use crate::ownership::OwnedAssets;
 use crate::pages;
@@ -132,6 +138,7 @@ impl Check {
 
     /// Adds the check's program to the app. The loop runs every frame while it does.
     pub fn install(self, app: &mut App) {
+        watchdog();
         let program = program(&self.root, self.shots.clone());
         app.insert_resource(WinitSettings::game())
             .insert_resource(Runner {
@@ -184,7 +191,34 @@ struct Runner {
     root: PathBuf,
 }
 
+/// Frames drawn so far (the watchdog's heartbeat).
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// Fails the check, and the process, if the frame loop stops for 20 seconds. A window that waits
+/// for something inside a system (the hub freeze) never draws again, and nothing else would say so.
+fn watchdog() {
+    let _ = std::thread::Builder::new()
+        .name("check-watchdog".into())
+        .spawn(|| {
+            let (mut last, mut since) = (u64::MAX, Instant::now());
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let now = FRAMES.load(Ordering::Relaxed);
+                if now != last {
+                    (last, since) = (now, Instant::now());
+                } else if since.elapsed() > Duration::from_secs(20) {
+                    eprintln!(
+                        "PRISM_STUDIO_CHECK FAIL: the frame loop stopped for 20 s (frame {now}): \
+                         something waits inside a system"
+                    );
+                    std::process::exit(1);
+                }
+            }
+        });
+}
+
 fn run(world: &mut World) {
+    FRAMES.fetch_add(1, Ordering::Relaxed);
     let Some(mut r) = world.remove_resource::<Runner>() else {
         return;
     };
@@ -1000,6 +1034,10 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
 
 // ---- the program ------------------------------------------------------------------------------
 
+/// The frame count when the first dialog started.
+#[derive(Resource)]
+struct FramesAtDialog(u64);
+
 fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     let mut p = Prog(Vec::new());
     let root = root.to_path_buf();
@@ -1033,6 +1071,103 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         );
     });
     p.shot(&shots, "hub");
+
+    // ---- 1b. Open… and New… from the hub, through the dialog seam ------------------------------
+    // The fake dialog is asked from the IO pool and answers after 1.5 s; meanwhile the window must
+    // keep drawing, say what it waits for, and not offer a second dialog.
+    let new_dir = root
+        .parent()
+        .map(|d| d.join("fresh_game"))
+        .unwrap_or_else(|| PathBuf::from("fresh_game"));
+    {
+        let (root, new_dir) = (root.clone(), new_dir.clone());
+        p.act(2, "hub: Open… (fake dialog)", move |w, _| {
+            let (root, new_dir) = (root.clone(), new_dir.clone());
+            w.resource_mut::<Studio>().dialogs = DialogBackend::new(move |kind| {
+                let answer = match kind {
+                    DialogKind::OpenProject => root.clone(),
+                    DialogKind::NewProject => new_dir.clone(),
+                };
+                Box::pin(async move {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    Some(answer)
+                })
+            });
+            w.write_message(StudioCommand::OpenProjectDialog);
+            w.insert_resource(FramesAtDialog(FRAMES.load(Ordering::Relaxed)));
+        });
+    }
+    p.act(12, "hub: waiting for the dialog", |w, r| {
+        let s = studio(w);
+        r.ok(
+            s.busy() && !s.is_open(),
+            "Open… starts a dialog and the hub is busy, not frozen",
+        );
+        let text = crate::hub::busy_text(s).unwrap_or_default();
+        r.ok(
+            text.contains("file dialog"),
+            format!("the hub says what it waits for: \"{text}\""),
+        );
+        let disabled = w
+            .query_filtered::<(), (
+                With<crate::ui::StudioButton>,
+                With<bevy::ui::InteractionDisabled>,
+            )>()
+            .iter(w)
+            .count();
+        r.ok(
+            disabled == 2,
+            format!("Open… and New… are off while the dialog is open ({disabled} of 2)"),
+        );
+        let since = FRAMES.load(Ordering::Relaxed) - w.resource::<FramesAtDialog>().0;
+        r.ok(
+            since >= 10,
+            format!("the window kept drawing while the dialog was open ({since} frames)"),
+        );
+    });
+    p.shot(&shots, "hub_waiting");
+    p.until("the project opens from the dialog's answer", 60, |w| {
+        studio(w).is_open() && page_ready(w, pages::ASSETS)
+    });
+    p.act(4, "hub: opened by the dialog", |w, r| {
+        let s = studio(w);
+        r.ok(
+            s.session().is_some_and(|s| s.name() == "demo") && !s.busy(),
+            "the project the dialog picked is open and the hub is free",
+        );
+        w.write_message(StudioCommand::CloseProject);
+    });
+    p.until("back at the hub", 20, |w| !studio(w).is_open());
+    {
+        let (new_dir, before) = (new_dir.clone(), new_dir.clone());
+        p.act(4, "hub: New… (fake dialog)", move |w, r| {
+            r.ok(!before.exists(), "the new project does not exist yet");
+            w.write_message(StudioCommand::NewProjectDialog);
+        });
+        p.act(8, "hub: waiting for the New dialog", |w, r| {
+            let s = studio(w);
+            r.ok(
+                s.busy() && !s.is_open(),
+                "New… starts a dialog and the hub is busy, not frozen",
+            );
+        });
+        p.until("the new project is created and open", 60, |w| {
+            studio(w).is_open() && page_ready(w, pages::ASSETS)
+        });
+        p.act(4, "hub: created by the dialog", move |w, r| {
+            let s = studio(w);
+            r.ok(
+                s.session().is_some_and(|s| s.name() == "fresh_game"),
+                "the project New… created is open",
+            );
+            r.ok(
+                new_dir.join("Prism.toml").is_file() && new_dir.join("Cargo.toml").is_file(),
+                "its Prism.toml and Cargo.toml were written",
+            );
+            w.write_message(StudioCommand::CloseProject);
+        });
+    }
+    p.until("back at the hub again", 20, |w| !studio(w).is_open());
 
     // ---- 2. open the project ------------------------------------------------------------------
     {

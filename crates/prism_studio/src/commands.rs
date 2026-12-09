@@ -16,7 +16,8 @@ use prism_studio_core::document::{CloseMode, Closed, DocEvent, DocumentError, Sa
 use prism_studio_core::scaffold::{self, NewProject};
 use prism_studio_core::session::{Session, SessionEvent};
 
-use crate::model::{After, Answer, Prompt, Studio, ViewMode, resolution_of};
+use crate::dialogs::{DialogKind, PendingDialog};
+use crate::model::{After, Answer, Opening, Prompt, Studio, ViewMode, resolution_of};
 use crate::pages;
 
 /// Something the user asked for.
@@ -95,12 +96,14 @@ pub(crate) fn toast_err(t: &str, d: impl Into<String>) -> Effect {
 }
 
 impl Studio {
-    /// Applies a command. Native dialogs are not here (they need the window): the system turns
-    /// `OpenProjectDialog` and `NewProjectDialog` into `OpenProject` and `NewProject` first.
+    /// Applies a command. The dialogs start on the IO task pool and answer later with an
+    /// `OpenProject` or `NewProject` ([`Studio::poll`]); nothing here waits for the user, a thread
+    /// or the disk (see `crate::dialogs`).
     pub fn run(&mut self, cmd: StudioCommand, fx: &mut Vec<Effect>) {
         use StudioCommand as C;
         match cmd {
-            C::OpenProjectDialog | C::NewProjectDialog => {}
+            C::OpenProjectDialog => self.start_dialog(DialogKind::OpenProject),
+            C::NewProjectDialog => self.start_dialog(DialogKind::NewProject),
             C::OpenProject(path) => self.open_project(&path, fx),
             C::NewProject(dir) => self.new_project(&dir, fx),
             C::CloseProject => self.close_project(None, fx),
@@ -166,16 +169,44 @@ impl Studio {
 
     // ---- projects ----
 
+    /// Shows a native dialog without waiting for it. One at a time, and not while a project opens.
+    fn start_dialog(&mut self, kind: DialogKind) {
+        if self.busy() {
+            return;
+        }
+        self.dialog = Some(PendingDialog::start(kind, &self.dialogs, self.wake.clone()));
+        self.revs.hub += 1;
+    }
+
     fn open_project(&mut self, path: &Path, fx: &mut Vec<Effect>) {
         if self.is_open() {
             self.close_project(Some(path.to_path_buf()), fx);
             return;
         }
-        let wake = Some(self.wake.clone());
-        match Session::open(path, wake) {
-            Ok(session) => self.adopt(session, fx),
-            Err(e) => self.open_failed(path, e.to_string(), fx),
+        if self.opening.is_some() {
+            fx.push(toast_err(
+                "Busy",
+                "A project is still opening; wait for it to finish",
+            ));
+            return;
         }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (path, wake) = (path.to_path_buf(), self.wake.clone());
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let started = {
+            let (path, wake) = (path.clone(), wake.clone());
+            std::thread::Builder::new()
+                .name("prism-open".into())
+                .spawn(move || {
+                    let r = Session::open(&path, Some(wake.clone())).map_err(|e| e.to_string());
+                    let _ = tx.send(r);
+                    wake.wake();
+                })
+        };
+        self.begin_opening(started, path, name, false, rx, fx);
     }
 
     fn new_project(&mut self, dir: &Path, fx: &mut Vec<Effect>) {
@@ -186,15 +217,100 @@ impl Studio {
                 return;
             }
         }
+        if self.opening.is_some() {
+            fx.push(toast_err(
+                "Busy",
+                "A project is still opening; wait for it to finish",
+            ));
+            return;
+        }
         let name = scaffold::name_from_dir(dir);
-        let mut new = NewProject::new(name);
+        let mut new = NewProject::new(name.clone());
         // `bevy_prism` is not published: a generated project depends on a local checkout.
         new.prism_path = std::env::var_os("PRISM_STUDIO_PRISM_PATH").map(PathBuf::from);
-        let wake = Some(self.wake.clone());
-        match Session::create(dir, &new, wake) {
-            Ok(session) => self.adopt(session, fx),
-            Err(e) => self.open_failed(dir, e.to_string(), fx),
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (dir, wake) = (dir.to_path_buf(), self.wake.clone());
+        let started = {
+            let (dir, wake) = (dir.clone(), wake.clone());
+            std::thread::Builder::new()
+                .name("prism-create".into())
+                .spawn(move || {
+                    let r =
+                        Session::create(&dir, &new, Some(wake.clone())).map_err(|e| e.to_string());
+                    let _ = tx.send(r);
+                    wake.wake();
+                })
+        };
+        self.begin_opening(started, dir, name, true, rx, fx);
+    }
+
+    /// Records the open in flight (or reports that the thread could not start).
+    fn begin_opening(
+        &mut self,
+        started: std::io::Result<std::thread::JoinHandle<()>>,
+        path: PathBuf,
+        name: String,
+        new: bool,
+        rx: std::sync::mpsc::Receiver<Result<Session, String>>,
+        fx: &mut Vec<Effect>,
+    ) {
+        match started {
+            Ok(_) => {
+                self.notice = None;
+                self.opening = Some(Opening {
+                    path,
+                    name,
+                    new,
+                    since: std::time::Instant::now(),
+                    rx: std::sync::Mutex::new(rx),
+                });
+                self.revs.hub += 1;
+            }
+            Err(e) => self.open_failed(&path, format!("could not start the open: {e}"), fx),
         }
+    }
+
+    /// Takes in what the dialog and the opening thread produced. Returns whether anything changed.
+    fn poll_hub(&mut self, fx: &mut Vec<Effect>) -> bool {
+        let mut changed = false;
+        if let Some(d) = &self.dialog
+            && let Some(answer) = d.try_answer()
+        {
+            let kind = d.kind;
+            self.dialog = None;
+            self.revs.hub += 1;
+            changed = true;
+            // A cancel is not an error: the hub just comes back.
+            if let Some(p) = answer {
+                self.run(
+                    match kind {
+                        DialogKind::OpenProject => StudioCommand::OpenProject(p),
+                        DialogKind::NewProject => StudioCommand::NewProject(p),
+                    },
+                    fx,
+                );
+            }
+        }
+        if let Some(o) = &self.opening {
+            use std::sync::mpsc::TryRecvError;
+            let result = match o.rx.lock().unwrap_or_else(|e| e.into_inner()).try_recv() {
+                Ok(r) => Some(r),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err(
+                    "the thread that opens the project ended unexpectedly".into(),
+                )),
+            };
+            if let Some(result) = result {
+                let o = self.opening.take().expect("checked above");
+                self.revs.hub += 1;
+                changed = true;
+                match result {
+                    Ok(session) => self.adopt(session, fx),
+                    Err(e) => self.open_failed(&o.path, e, fx),
+                }
+            }
+        }
+        changed
     }
 
     fn adopt(&mut self, mut session: Session, fx: &mut Vec<Effect>) {
@@ -439,12 +555,13 @@ impl Studio {
     /// Takes in what the session's threads produced (file changes, build events) and updates the
     /// regions. Returns whether anything changed (the caller marks the resource changed).
     pub fn poll(&mut self, fx: &mut Vec<Effect>) -> bool {
+        let hub = self.poll_hub(fx);
         let Some(s) = &mut self.session else {
-            return false;
+            return hub;
         };
         let events = s.poll();
         if events.is_empty() {
-            return false;
+            return hub;
         }
         for e in events {
             match e {
@@ -724,9 +841,17 @@ mod tests {
         (dir, studio, root)
     }
 
+    /// Runs a command and, if a project started opening in the background, waits for it (the app
+    /// does that over a few frames; a test has no frames).
     fn run(s: &mut Studio, c: StudioCommand) -> Vec<Effect> {
         let mut fx = Vec::new();
         s.run(c, &mut fx);
+        let start = std::time::Instant::now();
+        while s.opening.is_some() {
+            assert!(start.elapsed().as_secs() < 30, "the project never opened");
+            s.poll(&mut fx);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         fx
     }
 

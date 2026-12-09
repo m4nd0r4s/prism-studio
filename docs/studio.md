@@ -145,6 +145,26 @@ non-string keys, a comment between a key and its value, `#![enable(..)]`, nested
 named tuples and CRLF are handled and tested. A comment *above* an entry stays when it is removed;
 a tuple's length is part of its type, so only `set` edits it.
 
+## Nothing waits inside a system (the hub freeze)
+
+Open… and New… on the hub once **froze the window**: the command system called `rfd`'s blocking
+dialog; Bevy ran that system on a worker thread, and on macOS `rfd` does a `dispatch_sync` to the main
+thread, which was parked in the same schedule run waiting for that system (a deadlock; `sample` shows
+`MultiThreadedExecutor::run` on the main thread and `rfd … run_on_main` → `dispatch_sync_f_slow` on
+the worker). Now (`prism_studio::dialogs`):
+
+- the dialog runs on the IO task pool (`rfd::AsyncFileDialog`, a sheet on the window) and answers
+  through a channel that `Studio::poll` reads every frame;
+- the open or the scaffold of a project runs on a thread too (`Studio::opening`); the hub says
+  *Waiting for the file dialog…* / *Opening demo…* and turns Open… and New… off meanwhile;
+- `DialogBackend` is the seam: tests and the scripted check use a fake that answers after a delay.
+
+Tests: `crates/prism_studio/tests/hub_flow.rs` drives the real `poll` and `apply_commands` systems
+on a real multithreaded schedule with a dialog that stays open (a system that waits for it hangs the
+frame and a watchdog fails the test: checked by putting the wait back); the scripted check does
+Open… and New… through the seam and has a watchdog that fails the run if the loop stops for 20 s.
+Picture: [`img/fix_hub/hub_waiting.png`](img/fix_hub/hub_waiting.png).
+
 ## The world-ownership rule
 
 **The Studio's own `World` is the Edit World.** The v0.8 panels read its `Assets` as they are. So
