@@ -495,7 +495,9 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.act(2, "away from the page", |w, _| {
         w.write_message(InspectorUiCommand::Show(Panel::Materials));
     });
-    p.until("the Materials page", 10, |w| page_ready(w, Panel::Materials));
+    p.until("the Materials page", 10, |w| {
+        page_ready(w, Panel::Materials)
+    });
     p.keys(CS, KeyCode::KeyA, 2);
     p.until("the asset library and the page", 30, |w| {
         page_ready(w, pages::ASSETS)
@@ -545,7 +547,10 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
     p.act(4, "type in the search field", |w, r| {
         let ok = probe::set_search(w, "moss");
-        r.ok(ok, format!("the search field takes text ({})", probe::search_debug(w)));
+        r.ok(
+            ok,
+            format!("the search field takes text ({})", probe::search_debug(w)),
+        );
     });
     p.until("the search ran", 10, |w| studio(w).browser.query == "moss");
     p.act(8, "the results", |w, r| {
@@ -824,7 +829,10 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             let trash = fs::read_dir(root.join(".prism/trash"))
                 .map(|d| d.count())
                 .unwrap_or(0);
-            r.ok(trash == 1, format!("it is in .prism/trash ({trash} entries)"));
+            r.ok(
+                trash == 1,
+                format!("it is in .prism/trash ({trash} entries)"),
+            );
             r.ok(
                 session(w).with_library(|l| l.index().dangling().len()) == Some(2),
                 "the two references now dangle, and the index says so",
@@ -889,7 +897,10 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         acmd(w, AssetCmd::Reveal("textures/moss.png".into()))
     });
     p.act(10, "flip sRGB", |w, r| {
-        r.ok(probe::set_srgb(w, false), "the details have the sRGB switch");
+        r.ok(
+            probe::set_srgb(w, false),
+            "the details have the sRGB switch",
+        );
     });
     {
         let root = root.clone();
@@ -1300,32 +1311,39 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             "the window title has the dirty dot",
         );
     });
-    p.act(4, "the toolbar's undo label and the project bar's path", |w, r| {
-        let undo = w
-            .query::<&Text>()
-            .iter(w)
-            .find(|t| t.0.starts_with("Undo:"))
-            .map(|t| t.0.clone());
-        r.ok(
-            undo.as_deref().is_some_and(|t| t.len() > "Undo:".len()),
-            format!("the toolbar names the next undo step, not an empty \"Undo:\" ({undo:?})"),
-        );
-        let root = session(w).root().display().to_string();
-        let tip = w
-            .query::<&bevy_prism::inspector::widgets::kit::Tooltip>()
-            .iter(w)
-            .any(|t| t.title == root);
-        r.ok(tip, "the project bar's path has a tooltip with the whole path");
-        let path_text = w
-            .query::<(&Text, &crate::ui::MiddleEllipsis)>()
-            .iter(w)
-            .map(|(t, _)| t.0.clone())
-            .next();
-        r.ok(
-            path_text.as_deref().is_some_and(|t| t.ends_with("demo")),
-            format!("the path shown keeps its end, the folder's name ({path_text:?})"),
-        );
-    });
+    p.act(
+        4,
+        "the toolbar's undo label and the project bar's path",
+        |w, r| {
+            let undo = w
+                .query::<&Text>()
+                .iter(w)
+                .find(|t| t.0.starts_with("Undo:"))
+                .map(|t| t.0.clone());
+            r.ok(
+                undo.as_deref().is_some_and(|t| t.len() > "Undo:".len()),
+                format!("the toolbar names the next undo step, not an empty \"Undo:\" ({undo:?})"),
+            );
+            let root = session(w).root().display().to_string();
+            let tip = w
+                .query::<&bevy_prism::inspector::widgets::kit::Tooltip>()
+                .iter(w)
+                .any(|t| t.title == root);
+            r.ok(
+                tip,
+                "the project bar's path has a tooltip with the whole path",
+            );
+            let path_text = w
+                .query::<(&Text, &crate::ui::MiddleEllipsis)>()
+                .iter(w)
+                .map(|(t, _)| t.0.clone())
+                .next();
+            r.ok(
+                path_text.as_deref().is_some_and(|t| t.ends_with("demo")),
+                format!("the path shown keeps its end, the folder's name ({path_text:?})"),
+            );
+        },
+    );
     p.shot(&shots, "document_dirty");
     p.keys(&[COMMAND], KeyCode::KeyZ, 2);
     p.act(6, "undone", |w, r| {

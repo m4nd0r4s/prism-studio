@@ -15,12 +15,12 @@ use bevy::prelude::*;
 use bevy::winit::WinitSettings;
 use bevy_prism::inspector::{InspectorUi, InspectorUiCommand};
 
+use crate::Options;
 use crate::assets_ui::probe;
 use crate::browser::{AssetCmd, Mode};
 use crate::commands::StudioCommand;
 use crate::model::Studio;
 use crate::pages;
-use crate::Options;
 
 /// The budget run.
 pub struct Budget {
@@ -110,7 +110,11 @@ fn stats(v: &mut [f32]) -> (f32, f32, f32) {
     }
     v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let avg = v.iter().sum::<f32>() / v.len() as f32;
-    (avg, v[(v.len() as f32 * 0.95) as usize % v.len()], v[v.len() - 1])
+    (
+        avg,
+        v[(v.len() as f32 * 0.95) as usize % v.len()],
+        v[v.len() - 1],
+    )
 }
 
 fn say(s: String) {
@@ -171,9 +175,7 @@ fn step(world: &mut World) {
         Phase::Settle(n) => {
             if n == 0 {
                 // everything on: a flat result of every asset
-                for k in [
-                    "Material", "Texture", "Vfx", "Script", "Data",
-                ] {
+                for k in ["Material", "Texture", "Vfx", "Script", "Data"] {
                     world.write_message(StudioCommand::Assets(AssetCmd::ToggleKind(k.into())));
                 }
                 run.phase = Phase::Search;
@@ -186,10 +188,10 @@ fn step(world: &mut World) {
             // the keystrokes: each rebuilds the rows with the fuzzy ranking
             let queries = ["g", "g1", "g12", "g12 t", "g12 tex", "g12 tex 4"];
             let i = (run.frame / 6) as usize;
-            if run.frame % 6 == 1 {
-                if let Some(q) = queries.get(i) {
-                    world.write_message(StudioCommand::Assets(AssetCmd::Search((*q).into())));
-                }
+            if run.frame % 6 == 1
+                && let Some(q) = queries.get(i)
+            {
+                world.write_message(StudioCommand::Assets(AssetCmd::Search((*q).into())));
             }
             if run.frame % 6 == 4 && i < queries.len() {
                 let (rows, took) = {
@@ -225,8 +227,9 @@ fn step(world: &mut World) {
                     run.scroll_max = total.max(1.0);
                 }
                 if run.frame > 20 {
+                    // all of the content in 600 frames, ending at the bottom
                     let f = (run.frame - 20) as f32;
-                    let y = (f * 40.0).min(run.scroll_max);
+                    let y = (f / 600.0 * run.scroll_max).min(run.scroll_max);
                     if let Some(mut p) = world.get_mut::<bevy::ui::ScrollPosition>(scroll) {
                         p.0.y = y;
                     }
@@ -255,6 +258,12 @@ fn step(world: &mut World) {
             }
         }
         Phase::Done => {
+            if let Some(s) = world.resource_mut::<Studio>().session.as_mut() {
+                let (decoded, cached) = s.thumbs().counts();
+                say(format!(
+                    "thumbnails: {decoded} decoded from their source, {cached} from the cache, while scrolling every texture past"
+                ));
+            }
             say(format!("rss_mib={:.0}", crate::stats::rss_mib()));
             let _ = world.resource::<InspectorUi>();
             let _ = std::fs::remove_dir_all(run.root.parent().unwrap_or(&run.root));

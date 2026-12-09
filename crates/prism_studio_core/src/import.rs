@@ -107,13 +107,17 @@ pub enum ImportEdit {
 }
 
 fn settings(key: &str) -> DocPath {
-    format!("asset/settings/{key}").parse().expect("a valid path")
+    format!("asset/settings/{key}")
+        .parse()
+        .expect("a valid path")
 }
 
 impl Assets<'_> {
     /// Whether `asset` is a kind whose import settings the Studio edits (a texture).
     pub fn has_import_settings(&self, asset: &str) -> bool {
-        self.lib.get(asset).is_some_and(|i| i.kind == kinds::TEXTURE)
+        self.lib
+            .get(asset)
+            .is_some_and(|i| i.kind == kinds::TEXTURE)
     }
 
     /// The import settings of a texture, from its `.meta` (the defaults without one).
@@ -151,7 +155,11 @@ impl Assets<'_> {
 
     /// Edits one setting of a texture's `.meta` (creating it from [`TEXTURE_META`] if there is
     /// none). One line changes; the edit is a group on the project stack.
-    pub fn edit_texture_import(&mut self, asset: &str, edit: ImportEdit) -> Result<Applied, OpError> {
+    pub fn edit_texture_import(
+        &mut self,
+        asset: &str,
+        edit: ImportEdit,
+    ) -> Result<Applied, OpError> {
         let info = self
             .lib
             .get(asset)
@@ -170,7 +178,8 @@ impl Assets<'_> {
                 .map_err(|_| OpError::Io(format!("{asset}.meta is not text")))?,
             None => TEXTURE_META.to_string(),
         };
-        let mut doc = RonDoc::parse(&text).map_err(|e| OpError::Io(format!("{asset}.meta: {e}")))?;
+        let mut doc =
+            RonDoc::parse(&text).map_err(|e| OpError::Io(format!("{asset}.meta: {e}")))?;
         let (key, value, what) = match edit {
             ImportEdit::Srgb(on) => ("is_srgb", on.to_string(), format!("sRGB {}", on_off(on))),
             ImportEdit::Sampler(s) => {
@@ -330,6 +339,9 @@ mod tests {
         for s in Sampler::PRESETS {
             assert_eq!(Sampler::of(s.ron().unwrap()), s);
         }
-        assert_eq!(Sampler::of("Descriptor((mag_filter: Linear, min_filter: Nearest))"), Sampler::Custom);
+        assert_eq!(
+            Sampler::of("Descriptor((mag_filter: Linear, min_filter: Nearest))"),
+            Sampler::Custom
+        );
     }
 }

@@ -28,12 +28,19 @@ fn project(dir: &Path) {
     .unwrap();
     fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
     fs::write(dir.join("assets/materials/rock.mat.ron"), ROCK).unwrap();
-    fs::write(dir.join("assets/textures/moss.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    fs::write(
+        dir.join("assets/textures/moss.png"),
+        [0x89, b'P', b'N', b'G'],
+    )
+    .unwrap();
 }
 
 fn open(dir: &Path) -> Session {
     let mut s = Session::open(dir, None).unwrap();
-    assert_eq!(s.wait_library(Duration::from_secs(30)), LibraryStatus::Ready);
+    assert_eq!(
+        s.wait_library(Duration::from_secs(30)),
+        LibraryStatus::Ready
+    );
     s
 }
 
@@ -56,12 +63,12 @@ fn the_library_loads_in_the_background_and_knows_the_project() {
     let mut s = Session::open(&root, None).unwrap();
     // before it is ready, operations say so instead of blocking
     if s.library_status() == LibraryStatus::Loading {
-        assert!(matches!(
-            s.create_folder("", "x"),
-            Err(OpError::NotReady)
-        ));
+        assert!(matches!(s.create_folder("", "x"), Err(OpError::NotReady)));
     }
-    assert_eq!(s.wait_library(Duration::from_secs(30)), LibraryStatus::Ready);
+    assert_eq!(
+        s.wait_library(Duration::from_secs(30)),
+        LibraryStatus::Ready
+    );
     let n = s.with_library(|l| l.len()).unwrap();
     assert_eq!(n, 2);
     assert_eq!(
@@ -152,22 +159,21 @@ fn unsaved_edits_in_a_file_that_would_be_rewritten_block_the_operation() {
         .unwrap()
         .set(&"type".parse().unwrap(), "\"granite\"")
         .unwrap();
-    let err = s.rename_asset("textures/moss.png", "lichen.png").unwrap_err();
+    let err = s
+        .rename_asset("textures/moss.png", "lichen.png")
+        .unwrap_err();
     match err {
-        OpError::DirtyDocuments(list) => assert_eq!(list, [key.clone()]),
+        OpError::DirtyDocuments(list) => assert_eq!(list, std::slice::from_ref(&key)),
         other => panic!("{other:?}"),
     }
-    assert!(root.join("assets/textures/moss.png").is_file(), "nothing moved");
+    assert!(
+        root.join("assets/textures/moss.png").is_file(),
+        "nothing moved"
+    );
     // saved, it goes through
     s.docs_mut().save(&key).unwrap();
     s.rename_asset("textures/moss.png", "lichen.png").unwrap();
-    assert!(
-        s.docs()
-            .get(&key)
-            .unwrap()
-            .text()
-            .contains("\"granite\"")
-    );
+    assert!(s.docs().get(&key).unwrap().text().contains("\"granite\""));
 }
 
 #[test]
@@ -177,9 +183,12 @@ fn deleting_closes_clean_documents_and_undo_brings_the_file_back() {
     project(&root);
     let mut s = open(&root);
     s.docs_mut().open("assets/materials/rock.mat.ron").unwrap();
-    let plan = s.plan_delete(&["materials/rock.mat.ron".to_string()]).unwrap();
+    let plan = s
+        .plan_delete(&["materials/rock.mat.ron".to_string()])
+        .unwrap();
     assert!(!plan.is_referenced());
-    s.delete_assets(&["materials/rock.mat.ron".to_string()]).unwrap();
+    s.delete_assets(&["materials/rock.mat.ron".to_string()])
+        .unwrap();
     assert!(s.docs().get("assets/materials/rock.mat.ron").is_none());
     assert!(!root.join("assets/materials/rock.mat.ron").exists());
     s.undo_assets().unwrap();
@@ -213,5 +222,9 @@ fn a_change_from_outside_is_reported_and_read_into_the_library() {
         Some(1)
     );
     // and nothing reported as a document event
-    assert!(!events.iter().any(|e| matches!(e, SessionEvent::Doc(DocEvent::Conflict(_)))));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::Doc(DocEvent::Conflict(_))))
+    );
 }

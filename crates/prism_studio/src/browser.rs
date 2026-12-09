@@ -719,12 +719,18 @@ impl Studio {
                 self.browser.select_one(&path);
             }
             A::Open(path) => self.open_asset(&path, fx),
-            A::NewFolder => self.ask_name(NameAction::NewFolder {
-                parent: self.browser.dir.clone(),
-            }, "New folder".into()),
-            A::NewMaterial => self.ask_name(NameAction::NewMaterial {
-                parent: self.browser.dir.clone(),
-            }, "new_material".into()),
+            A::NewFolder => self.ask_name(
+                NameAction::NewFolder {
+                    parent: self.browser.dir.clone(),
+                },
+                "New folder".into(),
+            ),
+            A::NewMaterial => self.ask_name(
+                NameAction::NewMaterial {
+                    parent: self.browser.dir.clone(),
+                },
+                "new_material".into(),
+            ),
             A::Rename => {
                 let Some(path) = self.browser.single().map(str::to_string) else {
                     return;
@@ -791,7 +797,10 @@ impl Studio {
                         self.bump_assets();
                         fx.push(toast_ok(&a.label, ""));
                     }
-                    Err(e) => fx.push(toast_err("Could not change the import settings", e.to_string())),
+                    Err(e) => fx.push(toast_err(
+                        "Could not change the import settings",
+                        e.to_string(),
+                    )),
                 }
             }
             A::ShowInFinder(path) => {
@@ -826,7 +835,10 @@ impl Studio {
             this.revs.prompts += 1;
         };
         if let Err(why) = check_name(&name) {
-            return fail(self, format!("\u{201c}{name}\u{201d} is not a valid name: {why}"));
+            return fail(
+                self,
+                format!("\u{201c}{name}\u{201d} is not a valid name: {why}"),
+            );
         }
         let Some(s) = &mut self.session else { return };
         let result = match &entry.action {
@@ -849,7 +861,9 @@ impl Studio {
                         };
                         join(parent, &file)
                     }
-                    NameAction::Rename { path, ext } => join(parent_of(path), &format!("{name}{ext}")),
+                    NameAction::Rename { path, ext } => {
+                        join(parent_of(path), &format!("{name}{ext}"))
+                    }
                 };
                 self.bump_assets();
                 self.browser.select_one(&target);
@@ -903,7 +917,10 @@ impl Studio {
                 self.browser.selection.clear();
                 self.bump_assets();
                 self.browser.built_lib = 0;
-                fx.push(toast_ok(&a.label, "Moved to .prism/trash. Undo brings it back."));
+                fx.push(toast_ok(
+                    &a.label,
+                    "Moved to .prism/trash. Undo brings it back.",
+                ));
             }
             Err(e) => self.op_error(&e, Some(Retry::Delete(paths)), fx),
         }
@@ -926,13 +943,20 @@ impl Studio {
 
     fn do_history(&mut self, undo: bool, fx: &mut Vec<Effect>) {
         let Some(s) = &mut self.session else { return };
-        let r = if undo { s.undo_assets() } else { s.redo_assets() };
+        let r = if undo {
+            s.undo_assets()
+        } else {
+            s.redo_assets()
+        };
         match r {
             Ok(a) => {
                 self.bump_assets();
                 self.browser.built_lib = 0;
                 let verb = if undo { "Undid" } else { "Redid" };
-                fx.push(toast_ok(&format!("{verb} {}", a.label.to_lowercase_first()), ""));
+                fx.push(toast_ok(
+                    &format!("{verb} {}", a.label.to_lowercase_first()),
+                    "",
+                ));
             }
             Err(OpError::NothingToDo) => {}
             Err(e) => {
@@ -966,16 +990,21 @@ impl Studio {
 
     fn open_asset(&mut self, path: &str, fx: &mut Vec<Effect>) {
         let Some(s) = self.session() else { return };
-        let info = s.with_library(|l| (l.is_dir(path) && l.get(path).is_none(), l.get(path).map(|f| f.kind.clone())));
+        let info = s.with_library(|l| {
+            (
+                l.is_dir(path) && l.get(path).is_none(),
+                l.get(path).map(|f| f.kind.clone()),
+            )
+        });
         let Some((is_dir, kind)) = info else { return };
         if is_dir {
             self.run_assets(AssetCmd::GoTo(path.to_string()), fx);
             return;
         }
         // Binary assets have no document: their settings are in the details below.
-        let binary = kind.as_ref().is_some_and(|k| {
-            *k == kinds::TEXTURE || *k == kinds::MODEL || *k == kinds::AUDIO
-        });
+        let binary = kind
+            .as_ref()
+            .is_some_and(|k| *k == kinds::TEXTURE || *k == kinds::MODEL || *k == kinds::AUDIO);
         self.browser.select_one(path);
         if binary {
             return;
@@ -1008,7 +1037,10 @@ impl LowerFirst for str {
 /// Shows a file in Finder (macOS), or opens its folder.
 fn reveal(abs: &std::path::Path) {
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg("-R").arg(abs).spawn();
+    let _ = std::process::Command::new("open")
+        .arg("-R")
+        .arg(abs)
+        .spawn();
     #[cfg(not(target_os = "macos"))]
     if let Some(dir) = abs.parent() {
         let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
@@ -1040,7 +1072,11 @@ mod tests {
             "format = 1\n[project]\nname = \"p\"\nprism = \"0.9\"\nbevy = \"0.20\"\n",
         )
         .unwrap();
-        std::fs::write(root.join("Cargo.toml"), "[package]\nname=\"p\"\nversion=\"0.0.0\"\n").unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname=\"p\"\nversion=\"0.0.0\"\n",
+        )
+        .unwrap();
         for f in files {
             let p = root.join("assets").join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1073,13 +1109,23 @@ mod tests {
         let mut b = Browser::default();
         assert!(b.refresh(&lib, &reg));
         assert!(!b.flat);
-        assert_eq!(names(&b), ["materials", "scripts", "textures", "notes.vfx.ron"]);
+        assert_eq!(
+            names(&b),
+            ["materials", "scripts", "textures", "notes.vfx.ron"]
+        );
         assert_eq!(b.rows[0].items, 3);
         assert!(!b.refresh(&lib, &reg), "nothing changed, nothing rebuilt");
         b.dir = "textures".into();
         b.changed_inputs();
         b.refresh(&lib, &reg);
-        assert_eq!(names(&b), ["textures/ui", "textures/moss.png", "textures/rock_normal.png"]);
+        assert_eq!(
+            names(&b),
+            [
+                "textures/ui",
+                "textures/moss.png",
+                "textures/rock_normal.png"
+            ]
+        );
         assert_eq!(b.total, 8);
     }
 
@@ -1128,7 +1174,10 @@ mod tests {
         b.dir = "materials".into();
         b.changed_inputs();
         b.refresh(&lib, &reg);
-        assert_eq!(names(&b), ["materials/rock.mat.ron", "materials/rocky_cliff.mat.ron"]);
+        assert_eq!(
+            names(&b),
+            ["materials/rock.mat.ron", "materials/rocky_cliff.mat.ron"]
+        );
         // no match
         b.query = "zzzz".into();
         b.changed_inputs();
@@ -1142,14 +1191,24 @@ mod tests {
         let mut b = Browser::default();
         b.refresh(&lib, &reg);
         assert_eq!(
-            b.counts.iter().map(|(k, n)| (k.as_str(), *n)).collect::<Vec<_>>(),
+            b.counts
+                .iter()
+                .map(|(k, n)| (k.as_str(), *n))
+                .collect::<Vec<_>>(),
             [("Material", 3), ("Script", 1), ("Texture", 3), ("Vfx", 1)]
         );
         b.kinds.insert("Texture".into());
         b.changed_inputs();
         b.refresh(&lib, &reg);
         assert!(b.flat);
-        assert_eq!(names(&b), ["textures/moss.png", "textures/rock_normal.png", "textures/ui/rock_icon.png"]);
+        assert_eq!(
+            names(&b),
+            [
+                "textures/moss.png",
+                "textures/rock_normal.png",
+                "textures/ui/rock_icon.png"
+            ]
+        );
         // two chips are a union
         b.kinds.insert("Script".into());
         b.changed_inputs();
@@ -1169,12 +1228,19 @@ mod tests {
         let mut b = Browser::default();
         b.refresh(&lib, &reg);
         let t: Vec<(&str, usize)> = b.tree.iter().map(|r| (r.path.as_str(), r.depth)).collect();
-        assert_eq!(t, [("", 0), ("materials", 1), ("scripts", 1), ("textures", 1)]);
+        assert_eq!(
+            t,
+            [("", 0), ("materials", 1), ("scripts", 1), ("textures", 1)]
+        );
         assert!(b.tree[3].has_children && !b.tree[3].open);
         b.expanded.insert("textures".into());
         b.built_lib = 0;
         b.refresh(&lib, &reg);
-        assert!(b.tree.iter().any(|r| r.path == "textures/ui" && r.depth == 2));
+        assert!(
+            b.tree
+                .iter()
+                .any(|r| r.path == "textures/ui" && r.depth == 2)
+        );
         // selection: click, extend, range
         b.dir = "textures".into();
         b.changed_inputs();

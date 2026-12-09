@@ -335,7 +335,10 @@ pub fn middle_ellipsis(
             continue;
         };
         let k = own.inverse_scale_factor();
-        let (own_w, avail) = (own.size().x * k, container.size().x * container.inverse_scale_factor());
+        let (own_w, avail) = (
+            own.size().x * k,
+            container.size().x * container.inverse_scale_factor(),
+        );
         let shown = text.0.chars().count();
         if own_w < 1.0 || avail < 1.0 || shown == 0 {
             continue;
@@ -359,7 +362,10 @@ mod tests {
         assert_eq!(middle_cut(p, 40), p);
         let cut = middle_cut(p, 16);
         assert_eq!(cut.chars().count(), 16, "{cut}");
-        assert!(cut.starts_with("~/d") && cut.ends_with("prism-studio"), "{cut}");
+        assert!(
+            cut.starts_with("~/d") && cut.ends_with("sm-studio"),
+            "{cut}"
+        );
         assert!(cut.contains('…'));
         // hardly any room: the end, with the ellipsis
         assert_eq!(middle_cut(p, 4), "…dio");

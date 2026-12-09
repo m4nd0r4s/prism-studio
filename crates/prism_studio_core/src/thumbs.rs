@@ -87,7 +87,10 @@ pub fn render(src: &Path, cache_dir: &Path, hash: &str) -> Result<(Thumb, bool),
         .map_err(|e| format!("cannot read the file: {e}"))?
         .len();
     if size > MAX_SOURCE {
-        return Err(format!("too large to preview ({} MB)", size / (1024 * 1024)));
+        return Err(format!(
+            "too large to preview ({} MB)",
+            size / (1024 * 1024)
+        ));
     }
     let img = image::open(src).map_err(|e| format!("cannot decode the image: {e}"))?;
     // never enlarged: a 16 px icon stays 16 px

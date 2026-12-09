@@ -676,7 +676,6 @@ impl Session {
         self.with_library(|l| l.abs(&self.project, path)).flatten()
     }
 
-
     /// Folds the build's events into [`Session::build_state`].
     fn poll_build(&mut self) -> bool {
         let mut guard = self.build.lock().unwrap_or_else(|e| e.into_inner());

@@ -5127,6 +5127,7 @@ version = "0.0.0"
 dependencies = [
  "bevy",
  "bevy_prism",
+ "image",
  "prism_doc",
  "prism_inspector",
  "prism_studio_core",

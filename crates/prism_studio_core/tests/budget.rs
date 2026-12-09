@@ -41,7 +41,10 @@ fn five_thousand_assets_scan_index_and_refresh_within_budget() {
     );
     assert_eq!(lib.len(), 5000);
     assert!(lib.index().reference_count() >= made.references / 2);
-    assert!(lib.index().dangling().is_empty(), "every generated reference resolves");
+    assert!(
+        lib.index().dangling().is_empty(),
+        "every generated reference resolves"
+    );
 
     // the same again with hashes reused (size and mtime unchanged): what a restart of the scan costs
     let t = Instant::now();
@@ -71,7 +74,11 @@ fn five_thousand_assets_scan_index_and_refresh_within_budget() {
     println!("BUDGET children(): {:.3} ms each", ms(t.elapsed()) / 1000.0);
     let t = Instant::now();
     for i in 0..1000 {
-        std::hint::black_box(lib.used_by(&format!("textures/g{:02}/textures_{}.png", (i / 10) % 50, i)));
+        std::hint::black_box(lib.used_by(&format!(
+            "textures/g{:02}/textures_{}.png",
+            (i / 10) % 50,
+            i
+        )));
     }
     println!("BUDGET used_by(): {:.4} ms each", ms(t.elapsed()) / 1000.0);
 

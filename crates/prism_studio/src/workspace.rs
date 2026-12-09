@@ -20,10 +20,10 @@ use bevy::ui_widgets::ValueChange;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::theme::{Pillar, PrismTheme, TextRole, layer, token};
 use bevy_prism::inspector::widgets::kit::notes::{NotesChanged, spawn_notes_field};
-use bevy_prism::inspector::widgets::kit::{Ellipsis, Tooltip};
 use bevy_prism::inspector::widgets::kit::{
     ButtonKind, NumberSpec, spawn_empty_state, spawn_number_field, spawn_toggle_field,
 };
+use bevy_prism::inspector::widgets::kit::{Ellipsis, Tooltip};
 use prism_doc::{Kind, Path as DocPath, RonDoc};
 use prism_studio_core::document::{Document, External};
 
@@ -1030,11 +1030,9 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
                 ],
             )
         }
-        Prompt::Name | Prompt::DeleteAssets | Prompt::SaveFirst => (
-            String::new(),
-            String::new(),
-            Vec::new(),
-        ),
+        Prompt::Name | Prompt::DeleteAssets | Prompt::SaveFirst => {
+            (String::new(), String::new(), Vec::new())
+        }
         Prompt::External(rel) => {
             let diff = studio
                 .session()

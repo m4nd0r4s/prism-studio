@@ -324,7 +324,14 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
                     "Scanning the assets…",
                 );
                 for i in 0..6 {
-                    spawn_skeleton(c, theme, col, format!("studio.assets.skeleton.{i}"), Val::Percent(100.0 - 8.0 * i as f32), 22.0);
+                    spawn_skeleton(
+                        c,
+                        theme,
+                        col,
+                        format!("studio.assets.skeleton.{i}"),
+                        Val::Percent(100.0 - 8.0 * i as f32),
+                        22.0,
+                    );
                 }
             });
             return;
@@ -353,7 +360,9 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
         );
         c.entity(search).insert(BrowserSearch);
         c.queue(move |w: &mut World| {
-            if let Some(mut f) = w.get_mut::<bevy_prism::inspector::widgets::kit::SearchField>(search) {
+            if let Some(mut f) =
+                w.get_mut::<bevy_prism::inspector::widgets::kit::SearchField>(search)
+            {
                 f.slash = true;
             }
         });
@@ -639,7 +648,14 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
     let last = segs.len() - 1;
     for (i, (path, name)) in segs.into_iter().enumerate() {
         if i > 0 {
-            ui::icon(c, theme, trail, Icon::ChevronRight, 10.0, token::TEXT_TERTIARY);
+            ui::icon(
+                c,
+                theme,
+                trail,
+                Icon::ChevronRight,
+                10.0,
+                token::TEXT_TERTIARY,
+            );
         }
         let seg = ui::clickable_row(
             c,
@@ -677,17 +693,47 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             (false, _) => format!("{} found", b.rows.len()),
             _ => format!("{} shown", b.rows.len()),
         };
-        ui::label(c, theme, trail, TextRole::Caption, token::TEXT_TERTIARY, format!("· {what}"));
+        ui::label(
+            c,
+            theme,
+            trail,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            format!("· {what}"),
+        );
     }
     // The actions.
     let s = studio.session();
     let undo = s.and_then(|s| s.project_undo().undo_label().map(str::to_string));
     let redo = s.and_then(|s| s.project_undo().redo_label().map(str::to_string));
     for (icon, id, label, command, tip) in [
-        (Icon::Plus, "studio.assets.new_folder", "Folder", AssetCmd::NewFolder, "New folder here"),
-        (Icon::Materials, "studio.assets.new_material", "Material", AssetCmd::NewMaterial, "New material here"),
+        (
+            Icon::Plus,
+            "studio.assets.new_folder",
+            "Folder",
+            AssetCmd::NewFolder,
+            "New folder here",
+        ),
+        (
+            Icon::Materials,
+            "studio.assets.new_material",
+            "Material",
+            AssetCmd::NewMaterial,
+            "New material here",
+        ),
     ] {
-        let btn = ui::button(c, theme, parent, id, label, Some(icon), None, ButtonKind::Secondary, cmd(command), true);
+        let btn = ui::button(
+            c,
+            theme,
+            parent,
+            id,
+            label,
+            Some(icon),
+            None,
+            ButtonKind::Secondary,
+            cmd(command),
+            true,
+        );
         c.entity(btn).insert(Tooltip::new(tip));
     }
     for (icon, id, label, command) in [
@@ -695,7 +741,18 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
         (Icon::Redo, "studio.assets.redo", redo, AssetCmd::Redo),
     ] {
         let enabled = label.is_some();
-        let btn = ui::button(c, theme, parent, id, "", Some(icon), None, ButtonKind::Ghost, cmd(command), enabled);
+        let btn = ui::button(
+            c,
+            theme,
+            parent,
+            id,
+            "",
+            Some(icon),
+            None,
+            ButtonKind::Ghost,
+            cmd(command),
+            enabled,
+        );
         let name = if id.ends_with("undo") { "Undo" } else { "Redo" };
         c.entity(btn).insert(Tooltip::new(match &label {
             Some(l) => format!("{name} {l}"),
@@ -708,7 +765,13 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
 #[derive(Component, Clone)]
 pub struct DropDir(pub String);
 
-fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, title: &str, n: Option<usize>) -> Entity {
+fn section(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    title: &str,
+    n: Option<usize>,
+) -> Entity {
     let head = ui::hbox(c, parent, 6.0);
     c.entity(head).insert(Node {
         margin: UiRect::top(Val::Px(8.0)),
@@ -716,14 +779,28 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, title: &str, n:
         column_gap: Val::Px(6.0),
         ..default()
     });
-    ui::label(c, theme, head, TextRole::SmallStrong, token::TEXT_SECONDARY, title);
+    ui::label(
+        c,
+        theme,
+        head,
+        TextRole::SmallStrong,
+        token::TEXT_SECONDARY,
+        title,
+    );
     if let Some(n) = n {
-        ui::label(c, theme, head, TextRole::Caption, token::TEXT_TERTIARY, n.to_string());
+        ui::label(
+            c,
+            theme,
+            head,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            n.to_string(),
+        );
     }
-    let col = ui::vbox(c, parent, 1.0);
-    col
+    ui::vbox(c, parent, 1.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn link_row(
     c: &mut Commands,
     theme: &PrismTheme,
@@ -756,14 +833,22 @@ fn link_row(
         row,
         icon,
         12.0,
-        if ok { token::TEXT_SECONDARY } else { token::STATUS_ERROR },
+        if ok {
+            token::TEXT_SECONDARY
+        } else {
+            token::STATUS_ERROR
+        },
     );
     ui::label(
         c,
         theme,
         row,
         TextRole::Small,
-        if ok { token::TEXT_PRIMARY } else { token::STATUS_ERROR },
+        if ok {
+            token::TEXT_PRIMARY
+        } else {
+            token::STATUS_ERROR
+        },
         text,
     );
     if let Some(n) = note {
@@ -775,28 +860,57 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
     let b = &studio.browser;
     let scroll = ui::scroll_area(c, parent);
     c.entity(scroll).insert(ui::tid("studio.assets.detail"));
-    let Some(session) = studio.session() else { return };
+    let Some(session) = studio.session() else {
+        return;
+    };
     let hint = |c: &mut Commands, t: &str| {
         ui::label(c, theme, scroll, TextRole::Small, token::TEXT_TERTIARY, t);
     };
     match b.selection.len() {
         0 => {
             let here = b.rows.iter().filter(|r| r.is_dir).count();
-            hint(c, &format!(
-                "{} assets in the project. Select one to see what it uses and what uses it.",
-                b.total
-            ));
+            hint(
+                c,
+                &format!(
+                    "{} assets in the project. Select one to see what it uses and what uses it.",
+                    b.total
+                ),
+            );
             if here > 0 && !b.flat {
-                hint(c, "Drag assets onto a folder to move them; every file that points at them is rewritten.");
+                hint(
+                    c,
+                    "Drag assets onto a folder to move them; every file that points at them is rewritten.",
+                );
             }
             return;
         }
         1 => {}
         n => {
-            ui::label(c, theme, scroll, TextRole::BodyStrong, token::TEXT_PRIMARY, format!("{n} items selected"));
-            hint(c, "Drag them onto a folder to move them. Delete removes them to .prism/trash.");
+            ui::label(
+                c,
+                theme,
+                scroll,
+                TextRole::BodyStrong,
+                token::TEXT_PRIMARY,
+                format!("{n} items selected"),
+            );
+            hint(
+                c,
+                "Drag them onto a folder to move them. Delete removes them to .prism/trash.",
+            );
             let row = ui::hbox(c, scroll, 6.0);
-            ui::button(c, theme, row, "studio.assets.detail.delete", "Delete", Some(Icon::Trash), None, ButtonKind::Secondary, cmd(AssetCmd::Delete), true);
+            ui::button(
+                c,
+                theme,
+                row,
+                "studio.assets.detail.delete",
+                "Delete",
+                Some(Icon::Trash),
+                None,
+                ButtonKind::Secondary,
+                cmd(AssetCmd::Delete),
+                true,
+            );
             return;
         }
     }
@@ -812,7 +926,9 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             l.children(&path),
         )
     });
-    let Some((file, is_dir, uses, used_by, children)) = info else { return };
+    let Some((file, is_dir, uses, used_by, children)) = info else {
+        return;
+    };
     // header
     let head = ui::hbox(c, scroll, 10.0);
     c.entity(head).insert(Node {
@@ -826,7 +942,8 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
         None => Icon::Folder,
     };
     let thumb = file.as_ref().and_then(|f| {
-        (f.kind == kinds::TEXTURE && thumbs::supported(&path)).then(|| (f.hash.clone(), path.clone()))
+        (f.kind == kinds::TEXTURE && thumbs::supported(&path))
+            .then(|| (f.hash.clone(), path.clone()))
     });
     let tile = c
         .spawn((
@@ -857,41 +974,107 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
         Text::new(name_of(&path)),
         theme.text(TextRole::BodyStrong),
         TextColor(theme.color(token::TEXT_PRIMARY)),
-        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+        TextLayout {
+            linebreak: LineBreak::NoWrap,
+            ..default()
+        },
         Ellipsis::new(name_of(&path)),
-        Node { min_width: Val::Px(0.0), ..default() },
+        Node {
+            min_width: Val::Px(0.0),
+            ..default()
+        },
         inert(),
         ChildOf(text),
     ));
     let sub = match &file {
-        Some(f) => format!("{} · {} · {}", kind_name(&f.kind), size_text(f.size), parent_label(&path)),
-        None => format!("Folder · {} items · {}", children.dirs.len() + children.files.len(), parent_label(&path)),
+        Some(f) => format!(
+            "{} · {} · {}",
+            kind_name(&f.kind),
+            size_text(f.size),
+            parent_label(&path)
+        ),
+        None => format!(
+            "Folder · {} items · {}",
+            children.dirs.len() + children.files.len(),
+            parent_label(&path)
+        ),
     };
     c.spawn((
         Text::new(sub.clone()),
         theme.text(TextRole::Caption),
         TextColor(theme.color(token::TEXT_TERTIARY)),
-        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+        TextLayout {
+            linebreak: LineBreak::NoWrap,
+            ..default()
+        },
         Ellipsis::new(sub),
-        Node { min_width: Val::Px(0.0), ..default() },
+        Node {
+            min_width: Val::Px(0.0),
+            ..default()
+        },
         inert(),
         ChildOf(text),
     ));
     // actions
     let actions = ui::hbox(c, head, 4.0);
-    c.entity(actions).insert(Node { flex_shrink: 0.0, column_gap: Val::Px(4.0), align_items: AlignItems::Center, ..default() });
+    c.entity(actions).insert(Node {
+        flex_shrink: 0.0,
+        column_gap: Val::Px(4.0),
+        align_items: AlignItems::Center,
+        ..default()
+    });
     let openable = file.as_ref().is_some_and(|f| {
         f.kind != kinds::TEXTURE && f.kind != kinds::MODEL && f.kind != kinds::AUDIO
     });
     for (id, label, icon, command, enabled) in [
-        ("studio.assets.detail.open", "Open", Icon::File, AssetCmd::Open(path.clone()), openable || is_dir),
-        ("studio.assets.detail.rename", "Rename", Icon::Edit, AssetCmd::Rename, true),
-        ("studio.assets.detail.delete", "", Icon::Trash, AssetCmd::Delete, true),
-        ("studio.assets.detail.finder", "", Icon::ExternalLink, AssetCmd::ShowInFinder(path.clone()), true),
+        (
+            "studio.assets.detail.open",
+            "Open",
+            Icon::File,
+            AssetCmd::Open(path.clone()),
+            openable || is_dir,
+        ),
+        (
+            "studio.assets.detail.rename",
+            "Rename",
+            Icon::Edit,
+            AssetCmd::Rename,
+            true,
+        ),
+        (
+            "studio.assets.detail.delete",
+            "",
+            Icon::Trash,
+            AssetCmd::Delete,
+            true,
+        ),
+        (
+            "studio.assets.detail.finder",
+            "",
+            Icon::ExternalLink,
+            AssetCmd::ShowInFinder(path.clone()),
+            true,
+        ),
     ] {
-        let btn = ui::button(c, theme, actions, id, label, Some(icon), None, ButtonKind::Secondary, cmd(command), enabled);
+        let btn = ui::button(
+            c,
+            theme,
+            actions,
+            id,
+            label,
+            Some(icon),
+            None,
+            ButtonKind::Secondary,
+            cmd(command),
+            enabled,
+        );
         if label.is_empty() {
-            c.entity(btn).insert(Tooltip::new(if id.ends_with("delete") { "Delete" } else { "Show in Finder" }));
+            c.entity(btn)
+                .insert(Tooltip::new(if id.ends_with("delete") {
+                    "Delete"
+                } else {
+                    "Show in Finder"
+                }));
         }
     }
     // import settings of a texture
@@ -900,60 +1083,172 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
     {
         let col = section(c, theme, scroll, "Import settings", None);
         let toggles = ui::vbox(c, col, 4.0);
-        c.entity(toggles).insert(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)), ..default() });
+        c.entity(toggles).insert(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(6.0),
+            padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+            ..default()
+        });
         let row = ui::hbox(c, toggles, 10.0);
-        c.entity(row).insert(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() });
-        ui::label(c, theme, row, TextRole::Small, token::TEXT_SECONDARY, "sRGB");
-        let sw = spawn_toggle_field(c, theme, row, "studio.assets.import.srgb", t.srgb, Some(true), Pillar::Tools);
+        c.entity(row).insert(Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(10.0),
+            ..default()
+        });
+        ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Small,
+            token::TEXT_SECONDARY,
+            "sRGB",
+        );
+        let sw = spawn_toggle_field(
+            c,
+            theme,
+            row,
+            "studio.assets.import.srgb",
+            t.srgb,
+            Some(true),
+            Pillar::Tools,
+        );
         c.entity(sw).insert(SrgbToggle(path.clone()));
-        ui::label(c, theme, row, TextRole::Small, token::TEXT_SECONDARY, "Sampler");
-        let current = Sampler::PRESETS.iter().position(|s| *s == t.sampler).unwrap_or(0);
+        ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Small,
+            token::TEXT_SECONDARY,
+            "Sampler",
+        );
+        let current = Sampler::PRESETS
+            .iter()
+            .position(|s| *s == t.sampler)
+            .unwrap_or(0);
         let mut options: Vec<&'static str> = Sampler::PRESETS.iter().map(|s| s.label()).collect();
         if t.sampler == Sampler::Custom {
             options.push("Custom");
         }
-        let sel = if t.sampler == Sampler::Custom { options.len() - 1 } else { current };
-        let dd = spawn_enum_field(c, theme, row, "studio.assets.import.sampler", EnumSpec::new(options), sel);
+        let sel = if t.sampler == Sampler::Custom {
+            options.len() - 1
+        } else {
+            current
+        };
+        let dd = spawn_enum_field(
+            c,
+            theme,
+            row,
+            "studio.assets.import.sampler",
+            EnumSpec::new(options),
+            sel,
+        );
         c.entity(dd).insert(SamplerChoice(path.clone()));
         let note = match (&t.problem, t.exists) {
             (Some(p), _) => format!("{path}.meta does not read: {p}"),
-            (None, true) => format!("Written to {path}.meta, one line per change. Undo with the arrows above."),
+            (None, true) => {
+                format!("Written to {path}.meta, one line per change. Undo with the arrows above.")
+            }
             (None, false) => format!("No {path}.meta yet: the first change creates it."),
         };
-        ui::label(c, theme, toggles, TextRole::Caption, if t.problem.is_some() { token::STATUS_WARNING } else { token::TEXT_TERTIARY }, note);
+        ui::label(
+            c,
+            theme,
+            toggles,
+            TextRole::Caption,
+            if t.problem.is_some() {
+                token::STATUS_WARNING
+            } else {
+                token::TEXT_TERTIARY
+            },
+            note,
+        );
     }
     // uses and used by
     let col = section(c, theme, scroll, "Uses", Some(uses.len()));
     if uses.is_empty() {
-        ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, if file.is_some() { "Nothing referenced." } else { "" });
+        ui::label(
+            c,
+            theme,
+            col,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            if file.is_some() {
+                "Nothing referenced."
+            } else {
+                ""
+            },
+        );
     }
     for u in uses.iter().take(8) {
-        let kind = session.with_library(|l| l.get(&u.target).map(|f| f.kind.clone())).flatten();
+        let kind = session
+            .with_library(|l| l.get(&u.target).map(|f| f.kind.clone()))
+            .flatten();
         link_row(
             c,
             theme,
             col,
             kind.as_ref().map_or(Icon::Warning, kind_icon),
             &u.target,
-            Some(&if u.resolved { format!("line {}", u.line) } else { format!("missing · line {}", u.line) }),
+            Some(&if u.resolved {
+                format!("line {}", u.line)
+            } else {
+                format!("missing · line {}", u.line)
+            }),
             u.resolved,
             &u.target,
         );
     }
     if uses.len() > 8 {
-        ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", uses.len() - 8));
+        ui::label(
+            c,
+            theme,
+            col,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            format!("… and {} more", uses.len() - 8),
+        );
     }
     let col = section(c, theme, scroll, "Used by", Some(used_by.len()));
     if used_by.is_empty() {
-        ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, "Nothing uses it: safe to delete.");
+        ui::label(
+            c,
+            theme,
+            col,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            "Nothing uses it: safe to delete.",
+        );
     }
     for u in used_by.iter().take(8) {
-        let kind = session.with_library(|l| l.get(&u.path).map(|f| f.kind.clone())).flatten();
-        let lines = u.lines.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
-        link_row(c, theme, col, kind.as_ref().map_or(Icon::File, kind_icon), &u.path, Some(&format!("line {lines}")), true, &u.path);
+        let kind = session
+            .with_library(|l| l.get(&u.path).map(|f| f.kind.clone()))
+            .flatten();
+        let lines = u
+            .lines
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        link_row(
+            c,
+            theme,
+            col,
+            kind.as_ref().map_or(Icon::File, kind_icon),
+            &u.path,
+            Some(&format!("line {lines}")),
+            true,
+            &u.path,
+        );
     }
     if used_by.len() > 8 {
-        ui::label(c, theme, col, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", used_by.len() - 8));
+        ui::label(
+            c,
+            theme,
+            col,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            format!("… and {} more", used_by.len() - 8),
+        );
     }
 }
 
@@ -1171,7 +1466,9 @@ fn request_thumb(world: &mut World, hash: &str, path: &str) {
         return;
     };
     let studio = studio.bypass_change_detection();
-    let Some(s) = studio.session.as_mut() else { return };
+    let Some(s) = studio.session.as_mut() else {
+        return;
+    };
     if let Some(abs) = s.asset_abs(path) {
         s.thumbs().request(hash, abs);
     }
@@ -1267,7 +1564,10 @@ fn update_list(
     };
     if old_geom != Some(geom) {
         // a new pool: the window changed, or grid and list swapped
-        let old: Vec<Entity> = world.get::<VList>(e).map(|l| l.pool.clone()).unwrap_or_default();
+        let old: Vec<Entity> = world
+            .get::<VList>(e)
+            .map(|l| l.pool.clone())
+            .unwrap_or_default();
         for c in old {
             world.entity_mut(c).despawn();
         }
@@ -1285,6 +1585,8 @@ fn update_list(
             n.height = h;
         }
     }
+    // the scroll position is the layout's; never trust it past the end of the content
+    let scroll_y = scroll_y.clamp(0.0, (total_h - vh).max(0.0));
     let first_row = (scroll_y / stride_h).floor().max(0.0) as usize;
     let first = first_row * cols;
     let key = (first, b.revs.lists, cache.rev);
@@ -1324,7 +1626,10 @@ fn update_list(
                 pad + col as f32 * (CELL_W + GAP),
                 pad + row as f32 * stride_h,
             ),
-            _ => (if kind == ListKind::Tree { 4.0 } else { pad }, pad + row as f32 * stride_h),
+            _ => (
+                if kind == ListKind::Tree { 4.0 } else { pad },
+                pad + row as f32 * stride_h,
+            ),
         };
         if let Some(mut n) = world.get_mut::<Node>(cell) {
             n.display = Display::Flex;
@@ -1337,7 +1642,18 @@ fn update_list(
                     continue;
                 };
                 let selected = studio.browser.is_selected(&r.path);
-                fill_content(world, theme, cache, cell, i, &r, selected, mode, flat, &mut requests);
+                fill_content(
+                    world,
+                    theme,
+                    cache,
+                    cell,
+                    i,
+                    &r,
+                    selected,
+                    mode,
+                    flat,
+                    &mut requests,
+                );
                 if !r.hash.is_empty() {
                     visible.insert(r.hash.clone());
                 }
@@ -1450,7 +1766,13 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> 
             ChildOf(root),
         ))
         .id();
-    let icon_px = if grid { 28.0 } else if kind == ListKind::Tree { 14.0 } else { 16.0 };
+    let icon_px = if grid {
+        28.0
+    } else if kind == ListKind::Tree {
+        14.0
+    } else {
+        16.0
+    };
     let icon = world
         .spawn((
             Text::new(Icon::File.glyph().to_string()),
@@ -1509,7 +1831,11 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> 
         .spawn((
             Node {
                 flex_direction: FlexDirection::Column,
-                align_items: if grid { AlignItems::Center } else { AlignItems::FlexStart },
+                align_items: if grid {
+                    AlignItems::Center
+                } else {
+                    AlignItems::FlexStart
+                },
                 flex_grow: 1.0,
                 flex_basis: Val::Px(0.0),
                 min_width: Val::Px(0.0),
@@ -1522,7 +1848,16 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> 
         .id();
     let name = world
         .spawn((
-            text_bundle(theme, if kind == ListKind::Tree { TextRole::Small } else { TextRole::SmallStrong }, token::TEXT_PRIMARY, ""),
+            text_bundle(
+                theme,
+                if kind == ListKind::Tree {
+                    TextRole::Small
+                } else {
+                    TextRole::SmallStrong
+                },
+                token::TEXT_PRIMARY,
+                "",
+            ),
             Ellipsis::new(""),
             Node {
                 min_width: Val::Px(0.0),
@@ -1539,7 +1874,11 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> 
             Node {
                 min_width: Val::Px(0.0),
                 max_width: Val::Percent(100.0),
-                display: if kind == ListKind::Tree { Display::None } else { Display::Flex },
+                display: if kind == ListKind::Tree {
+                    Display::None
+                } else {
+                    Display::Flex
+                },
                 ..default()
             },
             ChildOf(col),
@@ -1614,7 +1953,11 @@ fn fill_content(
     set_bg(
         world,
         cell,
-        if selected { select_color(theme) } else { Color::NONE },
+        if selected {
+            select_color(theme)
+        } else {
+            Color::NONE
+        },
     );
     set_text(world, parts.name, &r.name);
     let sub = if r.is_dir {
@@ -1622,7 +1965,9 @@ fn fill_content(
     } else {
         let kind = r.kind.as_ref().map_or("", kind_name);
         match (mode, flat) {
-            (Mode::List, true) => format!("{} · {kind} · {}", folder_of(&r.folder), size_text(r.size)),
+            (Mode::List, true) => {
+                format!("{} · {kind} · {}", folder_of(&r.folder), size_text(r.size))
+            }
             (Mode::List, false) => format!("{kind} · {}", size_text(r.size)),
             (Mode::Grid, true) => folder_of(&r.folder).to_string(),
             (Mode::Grid, false) => kind.to_string(),
@@ -1696,7 +2041,9 @@ fn fill_content(
         Some(why) => tip.body(why),
         None => tip,
     };
-    world.entity_mut(cell).insert((tip, ContextMenu::new(menu_for(r, selected))));
+    world
+        .entity_mut(cell)
+        .insert((tip, ContextMenu::new(menu_for(r, selected))));
 }
 
 fn folder_of(f: &str) -> &str {
@@ -1709,10 +2056,18 @@ fn menu_for(r: &Row, _selected: bool) -> Vec<MenuItem> {
             .icon(Icon::File)
             .into(),
         MenuItem::Separator,
-        MenuEntry::new("rename", "Rename").icon(Icon::Edit).shortcut("F2").into(),
-        MenuEntry::new("delete", "Delete").icon(Icon::Trash).shortcut("\u{232b}").into(),
+        MenuEntry::new("rename", "Rename")
+            .icon(Icon::Edit)
+            .shortcut("F2")
+            .into(),
+        MenuEntry::new("delete", "Delete")
+            .icon(Icon::Trash)
+            .shortcut("\u{232b}")
+            .into(),
         MenuItem::Separator,
-        MenuEntry::new("finder", "Show in Finder").icon(Icon::ExternalLink).into(),
+        MenuEntry::new("finder", "Show in Finder")
+            .icon(Icon::ExternalLink)
+            .into(),
     ]
 }
 
@@ -1733,16 +2088,24 @@ fn fill_tree(
     set_bg(
         world,
         cell,
-        if selected { select_color(theme) } else { Color::NONE },
+        if selected {
+            select_color(theme)
+        } else {
+            Color::NONE
+        },
     );
     if let Some(mut n) = world.get_mut::<Node>(cell) {
         n.padding.left = Val::Px(6.0 + t.depth as f32 * 12.0);
     }
     set_text(world, parts.name, &t.name);
-    set_glyph(world, parts.icon, if t.depth == 0 { Icon::Folder } else { Icon::Folder });
+    set_glyph(world, parts.icon, Icon::Folder);
     if let Some(ch) = parts.chevron {
         let glyph = if t.has_children {
-            if t.open { Icon::ChevronDown } else { Icon::ChevronRight }
+            if t.open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            }
         } else {
             Icon::Minus
         };
@@ -1766,7 +2129,10 @@ fn modifiers(keys: &ButtonInput<KeyCode>) -> (bool, bool) {
     } else {
         keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
     };
-    (extend, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]))
+    (
+        extend,
+        keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+    )
 }
 
 /// The path a cell shows now.
@@ -1799,7 +2165,9 @@ fn on_cell_click(
         return;
     }
     let Ok(cell) = cells.get(target) else { return };
-    let Some(path) = path_of(&studio, cell) else { return };
+    let Some(path) = path_of(&studio, cell) else {
+        return;
+    };
     match cell.list {
         ListKind::Tree => {
             out.write(cmd(AssetCmd::GoTo(path)));
@@ -1809,7 +2177,11 @@ fn on_cell_click(
                 out.write(cmd(AssetCmd::Open(path)));
             } else {
                 let (extend, range) = modifiers(&keys);
-                out.write(cmd(AssetCmd::Click { path, extend, range }));
+                out.write(cmd(AssetCmd::Click {
+                    path,
+                    extend,
+                    range,
+                }));
             }
         }
     }
@@ -1826,12 +2198,18 @@ fn on_cell_press(
     if ev.button != PointerButton::Secondary {
         return;
     }
-    let Ok(cell) = cells.get(ev.event_target()) else { return };
+    let Ok(cell) = cells.get(ev.event_target()) else {
+        return;
+    };
     if cell.list != ListKind::Content || cell.selected {
         return;
     }
     if let Some(path) = path_of(&studio, cell) {
-        out.write(cmd(AssetCmd::Click { path, extend: false, range: false }));
+        out.write(cmd(AssetCmd::Click {
+            path,
+            extend: false,
+            range: false,
+        }));
     }
 }
 
@@ -1841,8 +2219,12 @@ fn on_cell_menu(
     studio: Res<Studio>,
     mut out: MessageWriter<StudioCommand>,
 ) {
-    let Ok(cell) = cells.get(ev.entity) else { return };
-    let Some(path) = path_of(&studio, cell) else { return };
+    let Ok(cell) = cells.get(ev.entity) else {
+        return;
+    };
+    let Some(path) = path_of(&studio, cell) else {
+        return;
+    };
     let command = match ev.id.as_ref() {
         "open" => AssetCmd::Open(path),
         "rename" => AssetCmd::Rename,
@@ -1864,11 +2246,15 @@ fn on_drag_start(
     if ev.button != PointerButton::Primary {
         return;
     }
-    let Ok(cell) = cells.get(ev.event_target()) else { return };
+    let Ok(cell) = cells.get(ev.event_target()) else {
+        return;
+    };
     if cell.list != ListKind::Content {
         return;
     }
-    let Some(path) = path_of(&studio, cell) else { return };
+    let Some(path) = path_of(&studio, cell) else {
+        return;
+    };
     let paths = if studio.browser.is_selected(&path) {
         studio.browser.selection.clone()
     } else {
@@ -1962,7 +2348,11 @@ fn on_drag_leave(
     }
     if let Ok(mut bg) = colors.get_mut(ev.event_target()) {
         let selected = cells.get(ev.event_target()).is_ok_and(|c| c.selected);
-        bg.0 = if selected { select_color(&theme) } else { Color::NONE };
+        bg.0 = if selected {
+            select_color(&theme)
+        } else {
+            Color::NONE
+        };
     }
 }
 
@@ -1981,7 +2371,9 @@ fn on_drop(
     studio: Res<Studio>,
     mut out: MessageWriter<StudioCommand>,
 ) {
-    let Ok(DropDir(dir)) = targets.get(ev.event_target()) else { return };
+    let Ok(DropDir(dir)) = targets.get(ev.event_target()) else {
+        return;
+    };
     if let Some(c) = drop_command(&studio, dir) {
         out.write(c);
     }
@@ -2025,7 +2417,9 @@ fn on_sampler(
     choices: Query<&SamplerChoice>,
     mut out: MessageWriter<StudioCommand>,
 ) {
-    let Ok(SamplerChoice(path)) = choices.get(ev.source) else { return };
+    let Ok(SamplerChoice(path)) = choices.get(ev.source) else {
+        return;
+    };
     if let Some(s) = Sampler::PRESETS.get(ev.value) {
         out.write(cmd(AssetCmd::SetImport {
             path: path.clone(),
@@ -2075,7 +2469,10 @@ pub fn keys(
     if !ui.open || ui.panel != pages::ASSETS || !studio.is_open() || !studio.prompts.is_empty() {
         return;
     }
-    if focus.and_then(|f| f.get()).is_some_and(|e| editables.contains(e)) {
+    if focus
+        .and_then(|f| f.get())
+        .is_some_and(|e| editables.contains(e))
+    {
         return;
     }
     if keys.just_pressed(KeyCode::F2) {
@@ -2130,15 +2527,21 @@ pub fn build_prompt(
                 NameAction::NewMaterial { parent } => (
                     "New material".to_string(),
                     "Create",
-                    format!("in {} (the .mat.ron is added)", if parent.is_empty() { "assets" } else { parent }),
+                    format!(
+                        "in {} (the .mat.ron is added)",
+                        if parent.is_empty() { "assets" } else { parent }
+                    ),
                 ),
                 NameAction::Rename { path, ext } => (
                     format!("Rename {}", name_of(path)),
                     "Rename",
                     if ext.is_empty() {
-                        "Every file inside keeps its place; their references are rewritten.".to_string()
+                        "Every file inside keeps its place; their references are rewritten."
+                            .to_string()
                     } else {
-                        format!("The extension {ext} stays. Every file that points at it is rewritten.")
+                        format!(
+                            "The extension {ext} stays. Every file that points at it is rewritten."
+                        )
                     },
                 ),
             };
@@ -2157,7 +2560,9 @@ pub fn build_prompt(
             buttons.push((go, AssetCmd::EntrySubmit, ButtonKind::Primary));
         }
         Prompt::DeleteAssets => {
-            let Some(Confirm::Delete(plan)) = &b.confirm else { return };
+            let Some(Confirm::Delete(plan)) = &b.confirm else {
+                return;
+            };
             let what = match plan.items.as_slice() {
                 [one] => name_of(&one.path).to_string(),
                 many => format!("{} items", many.len()),
@@ -2190,21 +2595,46 @@ pub fn build_prompt(
                 ))
                 .id();
             for u in users.iter().take(8) {
-                let lines = u.lines.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
-                ui::label(c, theme, list, TextRole::MonoSmall, token::TEXT_PRIMARY, format!("{}  :{lines}", u.path));
+                let lines = u
+                    .lines
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                ui::label(
+                    c,
+                    theme,
+                    list,
+                    TextRole::MonoSmall,
+                    token::TEXT_PRIMARY,
+                    format!("{}  :{lines}", u.path),
+                );
             }
             if users.len() > 8 {
-                ui::label(c, theme, list, TextRole::Caption, token::TEXT_TERTIARY, format!("… and {} more", users.len() - 8));
+                ui::label(
+                    c,
+                    theme,
+                    list,
+                    TextRole::Caption,
+                    token::TEXT_TERTIARY,
+                    format!("… and {} more", users.len() - 8),
+                );
             }
             body_text(
                 c,
                 "It goes to .prism/trash, and Undo brings it back.".into(),
                 token::TEXT_TERTIARY,
             );
-            buttons.push(("Delete anyway", AssetCmd::ConfirmDelete, ButtonKind::Primary));
+            buttons.push((
+                "Delete anyway",
+                AssetCmd::ConfirmDelete,
+                ButtonKind::Primary,
+            ));
         }
         Prompt::SaveFirst => {
-            let Some(Confirm::SaveFirst { files, .. }) = &b.confirm else { return };
+            let Some(Confirm::SaveFirst { files, .. }) = &b.confirm else {
+                return;
+            };
             title_text(
                 c,
                 format!(
@@ -2220,9 +2650,20 @@ pub fn build_prompt(
             );
             let list = ui::vbox(c, card, 2.0);
             for f in files.iter().take(8) {
-                ui::label(c, theme, list, TextRole::MonoSmall, token::TEXT_PRIMARY, f.as_str());
+                ui::label(
+                    c,
+                    theme,
+                    list,
+                    TextRole::MonoSmall,
+                    token::TEXT_PRIMARY,
+                    f.as_str(),
+                );
             }
-            buttons.push(("Save and continue", AssetCmd::SaveAndRetry, ButtonKind::Primary));
+            buttons.push((
+                "Save and continue",
+                AssetCmd::SaveAndRetry,
+                ButtonKind::Primary,
+            ));
         }
         _ => return,
     }
@@ -2236,7 +2677,18 @@ pub fn build_prompt(
         ..default()
     });
     for (i, (label, command, kind)) in buttons.into_iter().enumerate() {
-        ui::button(c, theme, row, format!("studio.prompt.{i}"), label, None, None, kind, cmd(command), true);
+        ui::button(
+            c,
+            theme,
+            row,
+            format!("studio.prompt.{i}"),
+            label,
+            None,
+            None,
+            kind,
+            cmd(command),
+            true,
+        );
     }
 }
 
@@ -2262,7 +2714,11 @@ pub mod probe {
             pool += cells.len();
             shown += cells
                 .iter()
-                .filter(|c| world.get::<Cell>(**c).is_some_and(|c| c.index != usize::MAX))
+                .filter(|c| {
+                    world
+                        .get::<Cell>(**c)
+                        .is_some_and(|c| c.index != usize::MAX)
+                })
                 .count();
         }
         (shown, pool)
@@ -2320,14 +2776,23 @@ pub mod probe {
 
     /// What the search field looks like, for a failure message.
     pub fn search_debug(world: &mut World) -> String {
-        let marked = world.query_filtered::<Entity, With<BrowserSearch>>().iter(world).count();
+        let marked = world
+            .query_filtered::<Entity, With<BrowserSearch>>()
+            .iter(world)
+            .count();
         let fields = world
             .query::<&bevy_prism::inspector::widgets::kit::SearchField>()
             .iter(world)
             .map(|f| f.input)
             .collect::<Vec<_>>();
-        let editable = fields.iter().filter(|e| world.get::<EditableText>(**e).is_some()).count();
-        format!("{marked} marked, {} search fields, {editable} with an EditableText", fields.len())
+        let editable = fields
+            .iter()
+            .filter(|e| world.get::<EditableText>(**e).is_some())
+            .count();
+        format!(
+            "{marked} marked, {} search fields, {editable} with an EditableText",
+            fields.len()
+        )
     }
 
     /// Turns a kind chip on (`None` is "All"), through the chip's own change event.

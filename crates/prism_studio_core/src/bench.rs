@@ -36,13 +36,14 @@ pub fn generate_project(root: &Path, n: usize) -> io::Result<Generated> {
     // 40% textures, 30% materials, then effects, scripts and data in equal parts
     let textures: Vec<usize> = (0..n).filter(|i| i % 10 <= 3).collect();
     let materials: Vec<usize> = (0..n).filter(|i| (4..=6).contains(&(i % 10))).collect();
-    let path_of = |kind: &str, i: usize, ext: &str| format!("{kind}/g{:02}/{kind}_{i}{ext}", (i / 10) % 50);
+    let path_of =
+        |kind: &str, i: usize, ext: &str| format!("{kind}/g{:02}/{kind}_{i}{ext}", (i / 10) % 50);
     let mut write = |rel: &str, bytes: &[u8]| -> io::Result<()> {
         let p = assets.join(rel);
-        if let Some(d) = p.parent() {
-            if dirs.insert(d.to_path_buf()) {
-                fs::create_dir_all(d)?;
-            }
+        if let Some(d) = p.parent()
+            && dirs.insert(d.to_path_buf())
+        {
+            fs::create_dir_all(d)?;
         }
         fs::write(p, bytes)
     };
