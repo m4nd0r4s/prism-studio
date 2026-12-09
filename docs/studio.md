@@ -1,6 +1,6 @@
-# Prism Studio: the window (session S2)
+# Prism Studio: the window and the asset browser (sessions S2 and S3)
 
-The guide to what S2 built: the standalone window (`prism_studio`, binary `prism-studio`), the
+The guide to what S2 built (and, from "The asset browser", S3): the standalone window (`prism_studio`, binary `prism-studio`), the
 document manager and the generic lossless RON document (`prism_doc`). The design is in
 [`studio-proposal.md`](studio-proposal.md) §2.4 (undo), §2.8 (what goes wrong), §3.1 (hub), §4.1
 (crates) and §4.2 (the v0.8 shell); what differs from it is in "Deviations (S2)" at the end of that
@@ -22,6 +22,7 @@ cargo run --release -p prism_studio -- ~/dev/halflight   # open a project at sta
 | `PRISM_STUDIO_CHECK=1` | the scripted check (below) |
 | `PRISM_STUDIO_SHOTS=<dir>` | with the check: save the pictures of the report |
 | `PRISM_STUDIO_STATS=1` | print start-up, idle-frame and memory numbers and exit |
+| `PRISM_STUDIO_BUDGET=1` | generate a project of 5,000 assets (`PRISM_STUDIO_BUDGET_ASSETS` changes it) and measure open, page, search and scroll, then exit |
 
 ## What is on screen
 
@@ -61,7 +62,7 @@ app.register_group(GroupSpec::new("studio", "Studio", Icon::Cube).pillar(Pillar:
 
 | Page | Key | State |
 |---|---|---|
-| Assets | `Ctrl+Shift+A` | placeholder for S3, with a stopgap list of the project's text files (click to open) |
+| **Assets** | `Ctrl+Shift+A` | real (S3): the asset browser, see "The asset browser" below |
 | Hierarchy | `Ctrl+Shift+H` | placeholder for S4 |
 | **Build** | `Ctrl+Shift+B` | real: Build, Check, Cancel, the state, the command line, every diagnostic with `file:line:col` (click opens the file at that line in the Text view), the last output when Cargo fails without one |
 | Console | `Ctrl+Shift+C` | placeholder for S7 |
@@ -88,7 +89,7 @@ Every command is in the palette (`Cmd+K`) and is one `StudioCommand` message:
 | Build project / Check project / Cancel build | `Cmd+B` / `Cmd+Shift+B` / `Cmd+.` |
 | Settings | `Cmd+,` (the shell's own settings: density, UI scale, zone width, theme, key map) |
 | Open file: *path* | one entry per project file, from the palette |
-| Undo / Redo | `Cmd+Z` / `Cmd+Shift+Z`, **on the document** while a Studio page is open or the shell is closed; on a page of Prism's own they stay the shell's (that page's scope) |
+| Undo / Redo | `Cmd+Z` / `Cmd+Shift+Z`, **on the document** while a Studio page other than Assets is open or the shell is closed, **on the project stack** on the Assets page; on a page of Prism's own they stay the shell's (that page's scope) |
 
 There are no Studio-only settings in S2: the shell's are reused as they are.
 
@@ -155,11 +156,125 @@ VFX and Compute pages leave marked things out; marking changes nothing about how
 scripted check asserts that the Materials model lists a material of the world and not the one made
 through it. (S5's pick proxies, gizmo meshes and viewport image must go through it.)
 
+## The asset browser (session S3)
+
+The `Studio ▸ Assets` page (`Ctrl+Shift+A`) is the project's asset browser. Core in
+`prism_studio_core` (`library`, `ops`, `import`, `thumbs`, the session), model in
+`prism_studio::browser`, page in `prism_studio::assets_ui`. What differs from the proposal is in
+"Deviations (S3)".
+
+```
+┌ search ……………………………………………………… [grid | list] ┐   the page is in the shell's zone; the regions
+│ All 5  Materials 3  Textures 2  (chips)          │   below rebuild on their own counters, so typing in
+│ assets › textures        + Folder  + Material ↶ ↷ │   the search field never rebuilds the field
+├ tree ───────┬ content: a virtual grid or list ───┤
+│ ▾ assets    │ ▢ ui   ▣ moss.png                  │
+│   materials │                                    │
+│ ▸ textures  │                                    │
+├─────────────┴────────────────────────────────────┤
+│ details of the selection: Import settings · Uses · Used by
+└───────────────────────────────────────────────────┘
+```
+
+| What | How |
+|---|---|
+| **Library** | `Library` (scan, dependency index, catalog, folders) is loaded by `Session::open` **on a background thread** (the window never waits; the page shows skeleton rows and "Scanning the assets…"). It is kept in memory and refreshed after every change; a refresh reports *what actually differed*. |
+| **Views** | A folder shows its folders first and its assets; **grid** (thumbnail, name, kind) or **list** (picture, name, `folder · kind · size`). A folder tree on the left (the chevron opens it, a click goes there). Both lists are **virtual** (below). |
+| **Search** | The command palette's matcher, `prism_inspector_core::fuzzy`: the file name is the title, the path the keywords, the kind's name the category, so `tex rock` finds `textures/ui/rock_icon.png`. With a search text or a kind chip on, the content is a **flat result** of every asset under the current folder that matches, best first. |
+| **Kind chips** | `All` and one chip per kind in the project, with counts; several on is a union; they combine with the search. |
+| **Select** | Click; `Cmd`/`Ctrl` adds or removes; `Shift` takes a range. The details show the selection. |
+| **Open** | Double click, `Enter`, or Open: a text asset opens as a document through the S2 manager; a folder is entered. Textures, models and audio have no document: their details (import settings, uses, used by) are the editor. |
+| **Create** | `+ Folder` and `+ Material` (a `.mat.ron` from a template, tracked in the catalog) in the current folder, through a name prompt (`Enter` creates, `Esc` cancels, a bad name stays in the prompt with the reason). |
+| **Rename** | `F2`, the details or the context menu. The prompt offers the **stem** and keeps the extension (`.mat.ron`), so a rename cannot change what an asset is. |
+| **Move** | Drag one or several onto a folder (the tree, a folder cell, a breadcrumb segment). |
+| **Delete** | `Delete`/`Backspace`, the details or the menu. Something nobody uses goes at once; something that is used asks first and **lists who uses it** (file and lines). Deleted files go to `.prism/trash` and Undo brings them back. |
+| **Dependency view** | The details list **Uses** and **Used by** for the selection (file, line, a dimmed `missing` for a dangling reference); a click selects that asset and goes to its folder. |
+| **Import settings** | For a texture: **sRGB** and the **sampler** (Default, Nearest, Linear) of its Bevy `.meta`. |
+| **Context menu** | Open, Rename, Delete, Show in Finder (the kit's `ContextMenu` on the cell). |
+
+### Rename and move (bead `prism-studio-nq1.40`)
+
+A rename or a move is **one group on the project stack** (`prism_studio_core::ops`). It is planned
+as file-level changes, in this order:
+
+1. the folders that do not exist yet (`MakeDir`);
+2. the renames (`Rename`): a file, its Bevy `.meta` beside it, or **a whole folder as one rename**;
+3. **every referrer rewritten** (`Write`): the index has the byte span of each reference, so the
+   path is spliced in place and **each reference is one line of the file**, comments and layout
+   untouched; a referrer that moves too is written at its new place;
+4. `catalog.ron`: the moved entries get their new path and **keep their GUID**, an untracked asset
+   is tracked now, a referrer's hash is refreshed if it was fresh.
+
+A group runs **all or nothing**: each change checks its precondition just before it is applied (a
+`Write` needs the file to still hold what it was planned on, a `Rename` needs the target free), and a
+failure inverts what was done. **Undo** runs the inverses in reverse order with the same rule and
+redo runs the group again. If someone edited a rewritten file in the meantime the undo is refused with
+that file's name, nothing is half undone, and the group is dropped from the stack. Nothing is ever
+overwritten: a target that exists is an error.
+
+| Open documents | |
+|---|---|
+| a document of a file that moved | follows it (a folder rename takes its documents along), still dirty if it was |
+| a **clean** document of a file whose references were rewritten | reloads (its undo steps are dropped, as for any change from disk) |
+| a **dirty** document of a file the operation would rewrite or delete | the operation is refused and the prompt offers **Save and continue** |
+| a clean document of a deleted file | is closed |
+
+The scripted check does this on screen: it renames a texture that two materials use, with one of
+them open, and asserts that the material's file differs by **exactly one line**, the second
+referrer, the catalog line, the open document, then undoes the whole group with `Cmd+Z`.
+
+### Moves and the watcher
+
+The Studio's own writes come back from the file watcher a debounce later. They are **not reported as
+external changes**: `Library::refresh` compares the disk with what the library holds, an operation has
+already put its result there, so the echo finds nothing different, and `Session::poll` raises no
+event. Documents follow by the same rule (`Documents::follow` has already set their text). A real
+change from outside (an editor, `git`, Finder) differs and is reported as `SessionEvent::AssetsChanged`.
+Both directions are tests (`crates/prism_studio_core/tests/assets.rs`) and checks in the scripted
+check (no prompt, no document with an external change after the whole session).
+
+### Undo: two stacks
+
+The document keeps its own stack (`DocUndo`, S2). The **project stack** (`ProjectUndo`, 100 groups)
+holds the group of every operation above and of every import setting. `Cmd+Z` / `Cmd+Shift+Z` act on
+the project stack while the Assets page is open and on the active document everywhere else; the page
+has ↶ ↷ buttons whose tooltips name the group (`Undo Rename moss.png to lichen.png`). Bead
+`prism-studio-nq1.60` tracks one key for both.
+
+### Virtual lists and thumbnails
+
+The content and the tree are scroll areas with a **spacer** as tall as every row would be and a **fixed
+pool of cells** (the rows in view plus two). Cell *i* shows the rows whose index is *i* modulo the
+pool size, so scrolling moves cells and refills their text, never creates one: the node count
+depends on the window, not on the project (320 UI entities for the whole page with 5,000 assets).
+
+A texture's cell shows its **thumbnail**: made by two worker threads, downscaled (never enlarged) to
+128 px, cached in `.prism/cache/thumbs/<content hash>-128-v1.png`, then turned into a Bevy image
+made through `EditorAssets` (the editor's, not the game's). The key is the **content hash**, so a
+rename or a move finds the same thumbnail and an edit makes a new one; changing `thumbs::VERSION`
+invalidates them all. Work that scrolled out of view is dropped and the newest request is served
+first. Anything else, a texture still waiting, and one that cannot be decoded (`.ktx2`, `.hdr`, `.exr`
+have no preview yet) show the kind's icon, with the reason in the tooltip.
+
+### Import settings
+
+`prism_studio_core::import` reads and edits the `.meta` beside a texture **through `prism_doc`**, so
+an edit changes one line and keeps the comments. A texture without a `.meta` shows the loader's
+defaults and the first edit creates the file from the loader's own defaults. The template and the
+sampler presets are checked against the real `ImageLoaderSettings` and `ImageSampler`
+(`crates/prism_studio/tests/meta_matches_bevy.rs`). Every edit is a group on the project stack.
+
+### Palette and keys
+
+`F2` rename, `Delete` delete, `Enter` open (on the page, with no text field focused); in a prompt
+`Enter` accepts and `Esc` cancels; `/` focuses the search field. `Cmd+Z` as above.
+
 ## Checks
 
 ```sh
 scripts/gate.sh                                   # fmt, clippy -D warnings, every test
-PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s2 target/release/prism-studio
+PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s3 target/release/prism-studio
+PRISM_STUDIO_BUDGET=1 target/release/prism-studio   # 5,000 assets: open, page, search, scroll
 ```
 
 The scripted check (`prism_studio::check`) is the real binary driven by real key messages and the
@@ -171,6 +286,32 @@ key, builds again; drags a `.mat.ron` value, undoes, redoes, saves (one line of 
 the comment stays); changes the file from outside (clean: reloads; dirty: asks, keep mine);
 closes a dirty document (asks; cancel; don't save); checks the ownership rule; closes the project.
 It exits 0 and prints `PRISM_STUDIO_CHECK: PASS`, or prints what failed and exits 1.
+
+The check also covers the asset browser (S3, 129 checks in all): the Assets page after the
+background load; the grid with a real thumbnail made by a worker and cached under
+`.prism/cache/thumbs`; the list; a fuzzy search and the kind chips; a new folder and a new material
+(name prompt, `Enter`, a bad name refused); a rename of a texture that two materials use, with one open
+(`F2`): the other file differs by **one line**, the catalog line follows, the open document follows,
+and no "changed on disk" prompt appears after the watcher's echo; `Cmd+Z` on the page takes the
+whole group back, `Cmd+Shift+Z` does it again; delete of a used texture asks and lists who uses it
+(Cancel, then Delete anyway, then undo); an unused asset goes without asking; the dependency view and
+a link; sRGB off writes Bevy's `.meta` and undo removes it; the drop on a folder is a move;
+double-click's `Open` opens a document; and the toolbar's undo label, the path's tooltip and its
+middle cut (S2 polish).
+
+Pictures of S3: [`docs/img/s3/`](img/s3/) (`grid.png`, `list_search.png`, `delete_prompt.png`,
+`dependency_view.png`, `import_settings.png`, and `s2_polish_toolbar_and_path.png` for the S2 fixes).
+
+![the grid with a thumbnail](img/s3/grid.png)
+
+![the list with a search](img/s3/list_search.png)
+
+![the used-by delete prompt](img/s3/delete_prompt.png)
+
+![the dependency view](img/s3/dependency_view.png)
+
+![import settings](img/s3/import_settings.png)
+
 
 Pictures: [`docs/img/s2/`](img/s2/) (`hub.png`, `shell_build_failed.png`, `shell_build_ok.png`,
 `document_dirty.png`, `document_text_focus.png`, `external_prompt.png`).
@@ -201,3 +342,25 @@ earlier series: 169 frames) the loop ran continuously for the window (350, 402 f
 second) with nothing the Studio does asking for it. The cause is not found (the Studio requests no
 redraw; candidates are the shell's toast or hover animation, or window focus events on a fresh
 launch); bead `prism-studio-nq1.51`. The default idle behaviour is the 1-2 frames above.
+
+### The asset browser with 5,000 assets (S3)
+
+A generated project of 5,000 assets in 250 folders (40% textures with real PNGs, 30% materials, and
+effects, scripts and data referencing them; 4,999 references). Release build, Apple M4 Pro, 3 runs,
+`PRISM_STUDIO_BUDGET=1 target/release/prism-studio` (the window is the display's 120 Hz).
+
+| Budget (§4.6) | Target | Measured |
+|---|---|---|
+| Open a project of 5,000 assets to a usable browser (cold, no persisted index) | under 3 s | **162 ms** from the open command to the library ready (the scan and index take 114 to 118 ms on a background thread; `Session::open` returns in about 50 ms) |
+| Show the Assets page | | **9 to 10 ms** from the command to the first filled cell |
+| Entities of the UI | per panel | **320** for the whole page, for 5,000 assets (a pool of 12 to 18 cells in view) |
+| A search keystroke (rows rebuilt, fuzzy over 5,000 names and paths) | | **2.1 to 2.3 ms** for `g` (5,000 rows), about **1.1 ms** for `g12 tex 4` |
+| Scroll through all 5,000 rows (grid and list, 600 frames each) | no stutter | frame **8.3 ms** average, 8.8 to 8.9 p95, 9.5 to 16.1 max (display-bound); the page's own system **0.054 to 0.064 ms** average, 0.08 to 0.097 p95, 0.19 max |
+| Thumbnails while all 2,000 textures scroll past | off the main thread | about 1,080 decoded (the rest scrolled away and were dropped), no frame over 16.1 ms |
+| Memory with the project open and scrolled | under 1.5 GB | **336 to 352 MiB** |
+
+The core alone (`cargo test -p prism_studio_core --test budget -- --nocapture`, debug build):
+cold scan and index 140 ms, a refresh that finds nothing 29 ms (what each watcher batch with an asset
+change costs), a refresh after one edit 29 ms, listing a folder 0.005 ms, "used by" 0.001 ms. The
+test asserts the 3 s budget. Not measured: a project of 100,000 entries (the lists are virtual, the
+library is not), Windows and Linux, a persisted warm index (bead `prism-studio-nq1.34`).
