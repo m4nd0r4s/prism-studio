@@ -5101,6 +5101,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism_scene"
+version = "0.0.0"
+dependencies = [
+ "bevy",
+ "prism_doc",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "prism_shader"
 version = "0.0.0"
 dependencies = [
@@ -5148,6 +5157,7 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "prism_doc",
+ "prism_scene",
  "ron",
  "serde",
  "serde_json",

@@ -1317,6 +1317,56 @@ mod tests {
         assert!(lib.catalog().by_path("textures/lichen.png").is_some());
     }
 
+    /// Bead `prism-studio-nq1.58`: a move or a rename rewrites the references of a scene too, one
+    /// line each, and an entity that is merely *called* like a path is left alone.
+    #[test]
+    fn a_rename_and_a_move_rewrite_a_scene_one_line_each() {
+        const SCENE: &str = "// the hall\n(\n    version: 1,\n    role: Level,\n    name: \"Hall\",\n    entities: [\n        ( id: \"rock\", name: \"textures/moss.png\",\n          components: { \"Material\": \"materials/rock.mat.ron\", \"Sprite\": ( image: \"textures/moss.png\" ) } ),\n        ( id: \"p\", name: \"P\", of: \"scenes/prefabs/p.scene.ron\" ),\n    ],\n)\n";
+        let (_g, project, mut lib, reg) = fixture();
+        fs::create_dir_all(project.root().join("assets/scenes/prefabs")).unwrap();
+        fs::write(project.root().join("assets/scenes/hall.scene.ron"), SCENE).unwrap();
+        fs::write(
+            project.root().join("assets/scenes/prefabs/p.scene.ron"),
+            "( version: 1, role: Prefab, name: \"P\", entities: [] )\n",
+        )
+        .unwrap();
+        lib.refresh(&project, &reg).unwrap();
+        assert_eq!(
+            lib.used_by("materials/rock.mat.ron").len(),
+            2,
+            "mossy and the scene"
+        );
+        assert_eq!(lib.used_by("scenes/prefabs/p.scene.ron").len(), 1);
+        let mut undo = ProjectUndo::default();
+
+        // rename the texture: one line of the scene (the Sprite's), not the entity's name
+        let done = ops!(project, reg, lib, undo)
+            .rename("textures/moss.png", "lichen.png")
+            .unwrap();
+        let scene = read(&project, "scenes/hall.scene.ron");
+        assert_eq!(changed_lines(SCENE, &scene), 1, "{scene}");
+        assert!(scene.contains("image: \"textures/lichen.png\""));
+        assert!(
+            scene.contains("name: \"textures/moss.png\""),
+            "an entity's name is not a reference"
+        );
+        assert!(scene.starts_with("// the hall\n"));
+        assert!(done.referrers >= 2, "the material and the scene");
+
+        // move the prefab: the `of` follows; the scene still reads as a scene
+        ops!(project, reg, lib, undo)
+            .move_into(&["scenes/prefabs/p.scene.ron".to_string()], "scenes")
+            .unwrap();
+        let scene = read(&project, "scenes/hall.scene.ron");
+        assert!(scene.contains("of: \"scenes/p.scene.ron\""), "{scene}");
+        prism_scene::format::read(&scene).unwrap();
+
+        // undo both: the scene is byte for byte what it was
+        ops!(project, reg, lib, undo).undo_last().unwrap();
+        ops!(project, reg, lib, undo).undo_last().unwrap();
+        assert_eq!(read(&project, "scenes/hall.scene.ron"), SCENE);
+    }
+
     #[test]
     fn a_referrer_that_moves_too_is_rewritten_at_its_new_place() {
         let (_g, project, mut lib, reg) = fixture();

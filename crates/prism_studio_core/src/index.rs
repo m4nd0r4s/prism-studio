@@ -450,7 +450,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn scenes_are_reported_as_not_scanned_until_a_reader_exists() {
+    fn scenes_are_read_and_shaders_are_still_not_scanned() {
         let (_g, project) = temp_project();
         put(
             &project,
@@ -459,10 +459,10 @@ pub(crate) mod tests {
         );
         put(&project, "graphs/nodes/dissolve.wesl", "");
         let (reg, _scan, index) = build(&project);
-        assert_eq!(index.reference_count(), 0);
+        // The scene's `of` is a reference (to a file that is not there: dangling, but read).
+        assert_eq!(index.reference_count(), 1);
         let unscanned = index.unscanned(&reg);
-        assert_eq!(unscanned[&kinds::SCENE].count, 1);
-        assert!(unscanned[&kinds::SCENE].reason.contains("S4"));
+        assert!(!unscanned.contains_key(&kinds::SCENE));
         assert_eq!(unscanned[&kinds::SHADER].count, 1);
     }
 

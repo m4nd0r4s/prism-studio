@@ -721,9 +721,9 @@ mod tests {
     }
 
     #[test]
-    fn scenes_are_an_info_until_s4_and_never_fail() {
+    fn unscanned_kinds_are_an_info_and_never_fail() {
         let (_g, project) = temp_project();
-        put(&project, "scenes/levels/hall.scene.ron", "()");
+        put(&project, "graphs/nodes/dissolve.wesl", "");
         fixed(&project);
         let report = run(&project);
         assert_eq!(codes(&report), ["refs/not-scanned"]);
@@ -731,7 +731,7 @@ mod tests {
         assert!(
             report.problems[0]
                 .message
-                .contains("1 Scene file was not scanned")
+                .contains("1 Shader file was not scanned")
         );
         assert!(report.passed(true));
     }

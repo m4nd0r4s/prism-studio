@@ -52,6 +52,7 @@ pub mod project;
 pub mod repair;
 pub mod scaffold;
 pub mod scan;
+pub mod scene;
 pub mod session;
 pub mod thumbs;
 pub mod undo;

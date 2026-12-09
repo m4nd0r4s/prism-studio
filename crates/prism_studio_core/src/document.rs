@@ -196,7 +196,7 @@ fn is_ron(rel: &str) -> bool {
 }
 
 impl Document {
-    fn new(rel: String, kind: Option<KindId>, text: String) -> Result<Self> {
+    pub(crate) fn new(rel: String, kind: Option<KindId>, text: String) -> Result<Self> {
         let content = if is_ron(&rel) {
             Content::Ron(RonDoc::parse(&text).map_err(|source| DocumentError::Doc {
                 rel: rel.clone(),
@@ -394,6 +394,24 @@ impl Document {
         })
     }
 
+    /// [`Document::set_entry`] as part of a gesture whose key is the one of [`Document::set_gesture`]
+    /// on `value_path` (the value being dragged, which may be deeper than `container/key` when the
+    /// entry adds a struct around it): the first step of a drag may add the field and the rest set
+    /// it, as one undo step.
+    pub fn set_entry_gesture(
+        &mut self,
+        container: &DocPath,
+        key: &str,
+        value_ron: &str,
+        value_path: &DocPath,
+        is_final: bool,
+    ) -> Result<()> {
+        let gkey = format!("set {value_path}");
+        self.ron_edit(format!("Set {value_path}"), Some((gkey, is_final)), |d| {
+            d.set_entry(container, key, value_ron)
+        })
+    }
+
     /// Sets a struct field or a map entry, adding a line if it is new.
     pub fn set_entry(&mut self, container: &DocPath, key: &str, value_ron: &str) -> Result<()> {
         let label = if container.is_empty() {
@@ -409,6 +427,47 @@ impl Document {
         self.ron_edit(format!("Add item to {container}"), None, |d| {
             d.push_item(container, value_ron)
         })
+    }
+
+    /// Inserts an item into a list before position `index` (at the end if it is past it).
+    pub fn insert_item(
+        &mut self,
+        container: &DocPath,
+        index: usize,
+        value_ron: &str,
+    ) -> Result<()> {
+        self.ron_edit(format!("Insert item into {container}"), None, |d| {
+            d.insert_item(container, index, value_ron)
+        })
+    }
+
+    /// Runs `f` as **one undo step** called `label`: every edit it makes joins the step. If `f`
+    /// fails, the edits it made are taken back and no step is left, so a multi-edit operation (a
+    /// reparent, a delete with its children) is all or nothing.
+    pub fn group<T>(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(&mut Document) -> Result<T>,
+    ) -> Result<T> {
+        self.writable()?;
+        self.undo.begin_group(label);
+        match f(self) {
+            Ok(v) => {
+                self.undo.end_group();
+                Ok(v)
+            }
+            Err(e) => {
+                let edits = self.undo.abort_group();
+                for edit in &edits {
+                    if self.content.apply(edit).is_err() {
+                        self.undo.clear();
+                        break;
+                    }
+                }
+                self.revision += 1;
+                Err(e)
+            }
+        }
     }
 
     /// Removes a field, an entry or an item.

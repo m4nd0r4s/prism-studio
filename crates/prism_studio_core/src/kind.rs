@@ -161,12 +161,12 @@ impl KindRegistry {
                 Refs::Pending("WESL imports are not read yet"),
             ),
             KindSpec::new(kinds::VFX, &[".vfx.ron"], reader(&ron)),
-            // Scenes arrive with the scene model (S4): `of`, `base`, mesh, material and script
-            // references are read by the SDM's serializer. Register a reader then.
+            // A scene names assets by path: `of`, `base`, `settings`, and any handle in a component
+            // (a mesh, a material, a script). Entity ids and names are not references.
             KindSpec::new(
                 kinds::SCENE,
                 &[".scene.ron"],
-                Refs::Pending("scene references arrive with the scene model (S4)"),
+                Refs::Reader(Arc::new(SceneReader)),
             ),
             KindSpec::new(kinds::DATA, &[".data.ron"], reader(&ron)),
             KindSpec::new(kinds::SCRIPT, &[".gobo"], reader(&gobo)),
@@ -281,6 +281,26 @@ impl ReferenceReader for RonPathReader {
                 });
             }
         }
+        Ok(refs)
+    }
+}
+
+/// The references of a `.scene.ron`: every string literal that names a registered kind of asset,
+/// except the values of `id`, `name` and `parent` (an entity called `"icon.png"` is not a
+/// reference). A move or a rename of an asset rewrites these in place, one line each (bead
+/// `prism-studio-nq1.58`).
+pub struct SceneReader;
+
+impl ReferenceReader for SceneReader {
+    fn references(&self, ctx: &ReadContext<'_>) -> Result<Vec<RawRef>, ReadError> {
+        let mut refs = RonPathReader.references(ctx)?;
+        refs.retain(|r| {
+            // `span` is inside the quotes: look at what comes before the opening one.
+            let before = ctx.text[..r.span.start.saturating_sub(1)].trim_end();
+            !["id:", "name:", "parent:"]
+                .iter()
+                .any(|k| before.ends_with(k))
+        });
         Ok(refs)
     }
 }

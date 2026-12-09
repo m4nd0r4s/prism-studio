@@ -1,0 +1,21 @@
+[package]
+name = "prism_scene"
+description = "Prism scenes: the scene data model (SDM), the .scene.ron serializer, and (feature `bevy`) the reflection reader, the schema and the spawner."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The SDM, the value tree and the `.scene.ron` format are pure Rust (no bevy), so the UI-less
+# `prism_studio_core` uses them. The `bevy` feature adds what needs the type registry: the schema
+# reader, the reflection bridge and the spawner. This is the crate a game links (it ships in games,
+# the Studio is only one of its users); it lives in this repo for now and moves to Prism when its
+# shape settles (see docs/studio.md, "Deviations (S4)").
+[features]
+default = ["bevy"]
+bevy = ["dep:bevy"]
+
+[dependencies]
+prism_doc = { path = "../prism_doc" }
+thiserror.workspace = true
+bevy = { workspace = true, optional = true }

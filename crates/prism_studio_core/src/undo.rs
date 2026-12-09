@@ -47,8 +47,17 @@ pub struct DocUndo {
     /// How many steps are applied; the ones past it are the redo steps.
     applied: usize,
     gesture: Option<String>,
+    /// An open group: every edit recorded while it is open joins one step.
+    group: Option<Group>,
     /// Grows with every change (a view redraws on it).
     pub generation: u64,
+}
+
+#[derive(Clone, Debug)]
+struct Group {
+    label: String,
+    /// The step exists (the first edit was recorded).
+    started: bool,
 }
 
 impl DocUndo {
@@ -56,6 +65,27 @@ impl DocUndo {
     /// the step of the gesture (and merges into its last edit if it touches the same place).
     pub fn record(&mut self, label: impl Into<String>, edit: Edit, gesture: Option<Gesture>) {
         self.generation += 1;
+        if let Some(g) = &mut self.group {
+            // A group is one step whatever happens inside it (a gesture inside it is not special).
+            if g.started
+                && let Some(step) = self.steps.last_mut()
+            {
+                step.edits.push(edit);
+                return;
+            }
+            self.steps.truncate(self.applied);
+            self.steps.push(Step {
+                label: g.label.clone(),
+                edits: vec![edit],
+            });
+            if self.steps.len() > UNDO_LIMIT {
+                self.steps.remove(0);
+            }
+            self.applied = self.steps.len();
+            g.started = true;
+            self.gesture = None;
+            return;
+        }
         if let Some(g) = gesture
             && self.gesture.as_deref() == Some(g.key)
             && self.applied == self.steps.len()
@@ -125,6 +155,35 @@ impl DocUndo {
         Some(out)
     }
 
+    /// Opens a group: the edits recorded until [`DocUndo::end_group`] are one step called `label`.
+    pub fn begin_group(&mut self, label: impl Into<String>) {
+        self.gesture = None;
+        self.group = Some(Group {
+            label: label.into(),
+            started: false,
+        });
+    }
+
+    /// Closes the group; the step stays (nothing was recorded: no step).
+    pub fn end_group(&mut self) {
+        self.group = None;
+    }
+
+    /// Closes the group and takes its step out again, returning the edits that undo it (in the
+    /// order to apply them): the group failed half way and the caller reverts the text.
+    pub fn abort_group(&mut self) -> Vec<Edit> {
+        let started = self.group.take().is_some_and(|g| g.started);
+        if !started {
+            return Vec::new();
+        }
+        let Some(step) = self.steps.pop() else {
+            return Vec::new();
+        };
+        self.applied = self.steps.len();
+        self.generation += 1;
+        step.edits.iter().rev().map(Edit::invert).collect()
+    }
+
     /// Closes the open gesture without recording anything.
     pub fn end_gesture(&mut self) {
         self.gesture = None;
@@ -155,6 +214,55 @@ impl DocUndo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_is_one_step_and_an_aborted_one_leaves_none() {
+        let mut u = DocUndo::default();
+        u.begin_group("Move");
+        u.record(
+            "x",
+            Edit {
+                at: 0,
+                old: "a".into(),
+                new: "b".into(),
+            },
+            None,
+        );
+        u.record(
+            "y",
+            Edit {
+                at: 4,
+                old: "c".into(),
+                new: "d".into(),
+            },
+            None,
+        );
+        u.end_group();
+        assert_eq!(u.view().labels, ["Move"]);
+        let (label, edits) = u.step_back().unwrap();
+        assert_eq!(label, "Move");
+        // Undone in reverse order.
+        assert_eq!(edits[0].at, 4);
+        assert_eq!(edits[1].at, 0);
+        u.step_forward();
+        u.begin_group("Bad");
+        u.record(
+            "x",
+            Edit {
+                at: 1,
+                old: "1".into(),
+                new: "2".into(),
+            },
+            None,
+        );
+        let undo = u.abort_group();
+        assert_eq!(undo.len(), 1);
+        assert_eq!(u.view().labels, ["Move"]);
+        // A group with no edit leaves no step.
+        u.begin_group("Nothing");
+        u.end_group();
+        assert_eq!(u.view().labels, ["Move"]);
+    }
 
     fn e(at: usize, old: &str, new: &str) -> Edit {
         Edit {
