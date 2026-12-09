@@ -13,9 +13,10 @@ publish.workspace = true
 # shape settles (see docs/studio.md, "Deviations (S4)").
 [features]
 default = ["bevy"]
-bevy = ["dep:bevy"]
+bevy = ["dep:bevy", "dep:ron"]
 
 [dependencies]
 prism_doc = { path = "../prism_doc" }
 thiserror.workspace = true
 bevy = { workspace = true, optional = true }
+ron = { workspace = true, optional = true }

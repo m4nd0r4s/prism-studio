@@ -12,7 +12,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "bevy_feathers"] }
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "bevy_feathers", "reflect_documentation"] }
 # TEMPORARY path: the v0.8 shell lives on Prism's `ux/v0.8` branch (a git worktree). When v0.8
 # merges to Prism's main, point this at ../prism.
 bevy_prism = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b4b5f5/crates/bevy_prism", features = ["inspector"] }
