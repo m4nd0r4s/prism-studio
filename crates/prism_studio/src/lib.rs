@@ -22,11 +22,14 @@ pub mod browser;
 pub mod budget;
 pub mod check;
 pub mod commands;
+pub mod details_ui;
 pub mod dialogs;
 pub mod hub;
 pub mod model;
 pub mod ownership;
 pub mod pages;
+pub mod scene_model;
+pub mod scene_ui;
 pub mod stats;
 pub mod ui;
 pub mod workspace;
@@ -125,6 +128,8 @@ impl Plugin for StudioPlugin {
                     ui::middle_ellipsis,
                     assets_ui::keys,
                     assets_ui::sync,
+                    scene_ui::keys,
+                    scene_ui::sync,
                     (pages::status, sync_title).run_if(resource_changed::<Studio>),
                     layout_root,
                 )
@@ -138,6 +143,7 @@ impl Plugin for StudioPlugin {
 fn ui_plugin(app: &mut App) {
     ui::plugin(app);
     assets_ui::plugin(app);
+    scene_ui::plugin(app);
 }
 
 /// The app: the window, Prism without its own shell, the shell added by the Studio, the Studio.

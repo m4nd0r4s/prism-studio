@@ -119,7 +119,7 @@ pub fn find_type<'a>(
 // ---- reflected value to Value ---------------------------------------------------------------
 
 /// A reflected value as a [`Value`] (what the scene file would write for it).
-pub fn value_of(r: &dyn PartialReflect, registry: &TypeRegistry) -> Value {
+pub fn value_of(r: &dyn PartialReflect) -> Value {
     let type_path = r
         .get_represented_type_info()
         .map(|i| i.type_path().to_string())
@@ -142,12 +142,7 @@ pub fn value_of(r: &dyn PartialReflect, registry: &TypeRegistry) -> Value {
     match r.reflect_ref() {
         ReflectRef::Struct(s) => {
             let fields: Vec<(String, Value)> = (0..s.field_len())
-                .filter_map(|i| {
-                    Some((
-                        s.name_at(i)?.to_string(),
-                        value_of(s.field_at(i)?, registry),
-                    ))
-                })
+                .filter_map(|i| Some((s.name_at(i)?.to_string(), value_of(s.field_at(i)?))))
                 .collect();
             if is_math_vector(&fields) {
                 return Value::Tuple(None, fields.into_iter().map(|(_, v)| v).collect());
@@ -156,7 +151,7 @@ pub fn value_of(r: &dyn PartialReflect, registry: &TypeRegistry) -> Value {
         }
         ReflectRef::TupleStruct(s) => {
             let items: Vec<Value> = (0..s.field_len())
-                .filter_map(|i| s.field(i).map(|f| value_of(f, registry)))
+                .filter_map(|i| s.field(i).map(value_of))
                 .collect();
             if items.len() == 1 {
                 items.into_iter().next().expect("one item")
@@ -167,22 +162,20 @@ pub fn value_of(r: &dyn PartialReflect, registry: &TypeRegistry) -> Value {
         ReflectRef::Tuple(t) => Value::Tuple(
             None,
             (0..t.field_len())
-                .filter_map(|i| t.field(i).map(|f| value_of(f, registry)))
+                .filter_map(|i| t.field(i).map(value_of))
                 .collect(),
         ),
-        ReflectRef::List(l) => Value::List(l.iter().map(|x| value_of(x, registry)).collect()),
-        ReflectRef::Array(l) => Value::List(l.iter().map(|x| value_of(x, registry)).collect()),
-        ReflectRef::Set(s) => Value::List(s.iter().map(|x| value_of(x, registry)).collect()),
-        ReflectRef::Map(m) => Value::Map(
-            m.iter()
-                .map(|(k, v)| (value_of(k, registry), value_of(v, registry)))
-                .collect(),
-        ),
+        ReflectRef::List(l) => Value::List(l.iter().map(value_of).collect()),
+        ReflectRef::Array(l) => Value::List(l.iter().map(value_of).collect()),
+        ReflectRef::Set(s) => Value::List(s.iter().map(value_of).collect()),
+        ReflectRef::Map(m) => {
+            Value::Map(m.iter().map(|(k, v)| (value_of(k), value_of(v))).collect())
+        }
         ReflectRef::Enum(e) => {
             if is_option(&type_path) {
                 return match e.variant_name() {
                     "None" => Value::Option(None),
-                    _ => Value::Option(e.field_at(0).map(|f| Box::new(value_of(f, registry)))),
+                    _ => Value::Option(e.field_at(0).map(|f| Box::new(value_of(f)))),
                 };
             }
             let name = e.variant_name().to_string();
@@ -191,18 +184,13 @@ pub fn value_of(r: &dyn PartialReflect, registry: &TypeRegistry) -> Value {
                 VariantType::Tuple => Value::Tuple(
                     Some(name),
                     (0..e.field_len())
-                        .filter_map(|i| e.field_at(i).map(|f| value_of(f, registry)))
+                        .filter_map(|i| e.field_at(i).map(value_of))
                         .collect(),
                 ),
                 VariantType::Struct => Value::Struct(
                     Some(name),
                     (0..e.field_len())
-                        .filter_map(|i| {
-                            Some((
-                                e.name_at(i)?.to_string(),
-                                value_of(e.field_at(i)?, registry),
-                            ))
-                        })
+                        .filter_map(|i| Some((e.name_at(i)?.to_string(), value_of(e.field_at(i)?))))
                         .collect(),
                 ),
             }
@@ -248,9 +236,9 @@ fn opaque_value(o: &dyn PartialReflect) -> Value {
 }
 
 /// The default value of a registered type, if it has a `Default`.
-pub fn default_value(registry: &TypeRegistry, reg: &TypeRegistration) -> Option<Value> {
+pub fn default_value(reg: &TypeRegistration) -> Option<Value> {
     let d = reg.data::<ReflectDefault>()?;
-    Some(value_of(d.default().as_partial_reflect(), registry))
+    Some(value_of(d.default().as_partial_reflect()))
 }
 
 // ---- Value to reflected value ---------------------------------------------------------------
@@ -438,11 +426,11 @@ pub fn build(
 
 /// The fields a struct value sets as `(name, value)`: a struct by name, or a tuple by position
 /// (a vector is written `(x, y, z)`).
-fn struct_fields<'v>(
-    value: &'v Value,
+fn struct_fields(
+    value: &Value,
     len: usize,
     name_at: impl Fn(usize) -> Option<&'static str>,
-) -> Result<Vec<(&'v str, &'v Value)>, BuildError> {
+) -> Result<Vec<(&str, &Value)>, BuildError> {
     match value {
         Value::Unit => Ok(Vec::new()),
         Value::Struct(_, f) => Ok(f.iter().map(|(k, v)| (k.as_str(), v)).collect()),
@@ -630,12 +618,12 @@ mod tests {
     fn a_default_is_a_value_in_the_files_own_syntax() {
         let r = registry();
         let reg = find_type(&r, "Transform").unwrap();
-        let v = default_value(&r, reg).unwrap();
+        let v = default_value(reg).unwrap();
         assert_eq!(
             v.to_ron(),
             "(translation: (0.0, 0.0, 0.0), rotation: Euler(0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0))"
         );
-        let vis = default_value(&r, find_type(&r, "Visibility").unwrap()).unwrap();
+        let vis = default_value(find_type(&r, "Visibility").unwrap()).unwrap();
         assert_eq!(vis, Value::Ident("Inherited".into()));
         // A newtype is its bare inner value.
         let name = Value::str("x");
@@ -654,11 +642,11 @@ mod tests {
     fn a_value_survives_the_round_trip_through_a_reflected_type() {
         let r = registry();
         let reg = find_type(&r, "PointLight").unwrap();
-        let original = default_value(&r, reg).unwrap();
+        let original = default_value(reg).unwrap();
         let built = build(&r, reg.type_id(), &original, &BuildCtx::default()).unwrap();
         let mut instance = PointLight::default();
         instance.apply(built.as_ref());
-        let back = value_of(&instance, &r);
+        let back = value_of(&instance);
         assert_eq!(back, original);
         // A sparse value applies over the default.
         let sparse = Value::Struct(None, vec![("intensity".into(), Value::Float(7.0))]);

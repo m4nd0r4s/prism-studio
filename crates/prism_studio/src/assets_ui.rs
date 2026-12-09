@@ -721,6 +721,13 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             AssetCmd::NewMaterial,
             "New material here",
         ),
+        (
+            Icon::Tree,
+            "studio.assets.new_scene",
+            "Scene",
+            AssetCmd::NewScene,
+            "New scene here",
+        ),
     ] {
         let btn = ui::button(
             c,
@@ -2523,6 +2530,14 @@ pub fn build_prompt(
                     "New folder".to_string(),
                     "Create",
                     format!("in {}", if parent.is_empty() { "assets" } else { parent }),
+                ),
+                NameAction::NewScene { parent } => (
+                    "New scene".to_string(),
+                    "Create",
+                    format!(
+                        "in {} (the .scene.ron is added)",
+                        if parent.is_empty() { "assets" } else { parent }
+                    ),
                 ),
                 NameAction::NewMaterial { parent } => (
                     "New material".to_string(),

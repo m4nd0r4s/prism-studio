@@ -1,0 +1,1382 @@
+//! The Hierarchy page (session S4): the scene's entities as a **virtual tree**, and below it the
+//! Details of the selected entity ([`crate::details_ui`]).
+//!
+//! ```text
+//! ┌ search ……………………………………… [+ Create ▾] [⧉] [🗑] ┐
+//! │ Hall of Prisms · Level · 14 entities · 1 problem  │
+//! ├ rows (virtual) ──────────────────────────────────┤
+//! │ ▾ ◇ Room                                  👁  🔓  │
+//! │     ◆ Lamp                                👁  🔓  │
+//! ├ Details ─────────────────────────────────────────┤
+//! │ [ Lamp ]  id: lamp                                │
+//! │ ▾ PointLight   intensity … color … range …   ✕    │
+//! └───────────────────────────────────────────────────┘
+//! ```
+//!
+//! The rows are a scroll area holding a spacer as tall as every row and a **fixed pool of cells**
+//! (the rows in view plus two; cell *i* shows the rows whose index is *i* modulo the pool), so the
+//! node count depends on the window, not on the scene. Click selects (`Cmd` adds, `Shift` takes a
+//! range), the chevron opens a row, the eye and the lock toggle, a drag onto a row makes the
+//! dragged entity its last child (onto the empty area: a root), `F2` or a double click jumps to the
+//! name field of Details, `Delete` deletes, `Cmd+D` duplicates; the context menu has the same and
+//! *Create child*. Everything is a [`SceneCmd`], so the behaviour is tested without a window.
+//!
+//! [`sync`] also keeps the **Edit World** in line with the document: when the scene document's
+//! revision moves the entities under the scene root are despawned and spawned again from the text
+//! (`prism_scene::spawn`); the world is never the truth.
+
+use bevy::feathers::theme::ThemeToken;
+use bevy::input::ButtonInput;
+use bevy::input_focus::InputFocus;
+use bevy::picking::cursor::EntityCursor;
+use bevy::picking::events::{
+    PointerClick, PointerDrag, PointerDragDrop, PointerDragEnd, PointerDragEnter, PointerDragLeave,
+    PointerDragStart, PointerPress,
+};
+use bevy::picking::pointer::PointerButton;
+use bevy::prelude::*;
+use bevy::text::EditableText;
+use bevy::ui_widgets::Activate;
+use bevy::window::SystemCursorIcon;
+use bevy_prism::inspector::InspectorUi;
+use bevy_prism::inspector::fonts::Icon;
+use bevy_prism::inspector::theme::{PrismTheme, TextRole, layer, token};
+use bevy_prism::inspector::widgets::kit::common::inert;
+use bevy_prism::inspector::widgets::kit::{
+    ButtonKind, ContextMenu, Ellipsis, MenuChosen, MenuEntry, MenuItem, SearchChanged, Tooltip,
+    spawn_empty_state, spawn_search_field,
+};
+use prism_scene::spawn::{SpawnOptions, SpawnedScene, spawn_scene};
+use prism_studio_core::kind::kinds;
+use prism_studio_core::scene::Place;
+
+use crate::commands::StudioCommand;
+use crate::details_ui::{self, MenuButton, NameFocus};
+use crate::model::Studio;
+use crate::pages;
+use crate::scene_model::{Preset, SceneCmd, SceneRevs};
+use crate::ui;
+
+/// The height of a row, px.
+const ROW_H: f32 = 24.0;
+/// The indent per depth, px.
+const INDENT: f32 = 14.0;
+
+/// The root of the page.
+#[derive(Component)]
+pub struct HierRoot {
+    /// It was built for a scene being shown.
+    has_scene: bool,
+}
+
+/// The regions of the page that are built again when their counter moves.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HRegion {
+    /// The search and the buttons.
+    Toolbar,
+    /// The scene's name and its problems.
+    Header,
+    /// The selected entity's components.
+    Details,
+}
+
+#[derive(Component, Clone, Copy)]
+struct BuiltAt(u64);
+
+/// The virtual list of rows.
+#[derive(Component)]
+pub struct HList {
+    spacer: Entity,
+    pool: Vec<Entity>,
+    /// `(width, height, pool size)` the pool was made for.
+    geom: Option<(f32, f32, usize)>,
+    /// `(first row, rows counter)` the cells were filled for.
+    filled: Option<(usize, u64)>,
+}
+
+/// A cell of the pool and the row it shows now.
+#[derive(Component)]
+pub struct HCell {
+    /// The row index, `usize::MAX` when it shows none.
+    index: usize,
+    parts: Parts,
+}
+
+#[derive(Clone, Copy)]
+struct Parts {
+    indent: Entity,
+    chevron: Entity,
+    icon: Entity,
+    name: Entity,
+    eye: Entity,
+    lock: Entity,
+}
+
+#[derive(Component)]
+struct HChevron;
+#[derive(Component)]
+struct HEye;
+#[derive(Component)]
+struct HLock;
+#[derive(Component)]
+struct HSearch;
+
+/// The drag ghost.
+#[derive(Resource, Default)]
+struct HGhost(Option<Entity>);
+
+/// The scene root in the world.
+#[derive(Resource, Default)]
+pub struct SceneRootEntity(pub Option<Entity>);
+
+/// Registers the observers and resources.
+pub fn plugin(app: &mut App) {
+    app.init_resource::<HGhost>()
+        .init_resource::<SceneRootEntity>()
+        .add_observer(on_click)
+        .add_observer(on_press)
+        .add_observer(on_menu_chosen)
+        .add_observer(on_drag_start)
+        .add_observer(on_drag)
+        .add_observer(on_drag_end)
+        .add_observer(on_drag_enter)
+        .add_observer(on_drag_leave)
+        .add_observer(on_drop)
+        .add_observer(on_search)
+        .add_observer(on_menu_button)
+        .add_observer(on_menu_button_chosen)
+        .add_observer(details_ui::on_number)
+        .add_observer(details_ui::on_toggle)
+        .add_observer(details_ui::on_vector)
+        .add_observer(details_ui::on_color)
+        .add_observer(details_ui::on_variant)
+        .add_observer(details_ui::on_text);
+}
+
+fn cmd(c: SceneCmd) -> StudioCommand {
+    StudioCommand::Scene(c)
+}
+
+// ---- the page ---------------------------------------------------------------------------------
+
+/// The page body, built when the page is shown.
+pub fn build_page(world: &mut World, body: Entity) {
+    if !world.resource::<Studio>().is_open() {
+        ui::build(world, |c, theme| {
+            spawn_empty_state(
+                c,
+                theme,
+                body,
+                "studio.hierarchy.empty",
+                Icon::Tree,
+                "No project",
+                "Open a project to edit its scenes.",
+                None,
+            );
+        });
+        return;
+    }
+    world.resource_mut::<Studio>().sync_scene();
+    let has_scene = world.resource::<Studio>().scene.current.is_some();
+    let root = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            HierRoot { has_scene },
+            ui::tid("studio.hierarchy.root"),
+            ChildOf(body),
+        ))
+        .id();
+    build_root(world, root);
+}
+
+fn scene_paths(studio: &Studio) -> Vec<String> {
+    studio
+        .session()
+        .and_then(|s| {
+            s.with_library(|l| {
+                l.files()
+                    .iter()
+                    .filter(|(_, f)| f.kind == kinds::SCENE)
+                    .map(|(p, _)| p.clone())
+                    .take(12)
+                    .collect::<Vec<_>>()
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn build_root(world: &mut World, root: Entity) {
+    let studio = world.resource::<Studio>();
+    if studio.scene.current.is_none() {
+        let paths = scene_paths(studio);
+        ui::build(world, |c, theme| {
+            spawn_empty_state(
+                c,
+                theme,
+                root,
+                "studio.hierarchy.empty",
+                Icon::Tree,
+                "No scene open",
+                "Open a .scene.ron from the Assets page (or make one with + Scene), or pick one:",
+                None,
+            );
+            let list = c
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        padding: UiRect::all(Val::Px(16.0)),
+                        ..default()
+                    },
+                    ChildOf(root),
+                ))
+                .id();
+            for (i, p) in paths.iter().enumerate() {
+                ui::button(
+                    c,
+                    theme,
+                    list,
+                    format!("studio.hierarchy.open.{i}"),
+                    p,
+                    Some(Icon::Tree),
+                    None,
+                    ButtonKind::Secondary,
+                    cmd(SceneCmd::Show(format!("assets/{p}"))),
+                    true,
+                );
+            }
+        });
+        return;
+    }
+    let revs = studio.scene.revs;
+    for region in [HRegion::Toolbar, HRegion::Header] {
+        let e = world
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                region,
+                BuiltAt(rev_of(region, revs)),
+                ChildOf(root),
+            ))
+            .id();
+        build_region(world, e, region);
+    }
+    spawn_vlist(world, root);
+    let border = world.resource::<PrismTheme>().color(token::BORDER_SUBTLE);
+    let e = world
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.4,
+                flex_basis: Val::Px(0.0),
+                min_height: Val::Px(90.0),
+                border: UiRect::top(Val::Px(1.0)),
+                ..default()
+            },
+            BorderColor::all(border),
+            HRegion::Details,
+            BuiltAt(rev_of(HRegion::Details, revs)),
+            ChildOf(root),
+        ))
+        .id();
+    build_region(world, e, HRegion::Details);
+}
+
+fn rev_of(r: HRegion, revs: SceneRevs) -> u64 {
+    match r {
+        HRegion::Toolbar => 0,
+        HRegion::Header => revs.header,
+        HRegion::Details => revs.details,
+    }
+}
+
+fn spawn_vlist(world: &mut World, parent: Entity) {
+    let body = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                min_height: Val::Px(70.0),
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
+    let scroll = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_width: Val::Px(0.0),
+                min_height: Val::Px(0.0),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            bevy::ui_widgets::ScrollArea,
+            ui::tid("studio.hierarchy.rows"),
+            ChildOf(body),
+        ))
+        .id();
+    let spacer = world
+        .spawn((
+            Node {
+                width: Val::Px(1.0),
+                height: Val::Px(1.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            inert(),
+            ChildOf(scroll),
+        ))
+        .id();
+    world.entity_mut(scroll).insert(HList {
+        spacer,
+        pool: Vec::new(),
+        geom: None,
+        filled: None,
+    });
+    ui::build(world, |c, _theme| {
+        use bevy::ecs::template::EntityTemplate;
+        use bevy::feathers::controls::FeathersScrollbar;
+        use bevy::ui_widgets::ControlOrientation;
+        c.spawn_scene(bsn! {
+            @FeathersScrollbar {
+                @target: {EntityTemplate::from(scroll)},
+                @orientation: {ControlOrientation::Vertical},
+                @auto_hide: {true},
+            }
+        })
+        .insert((
+            Node {
+                width: Val::Px(8.0),
+                border_radius: BorderRadius::all(Val::Px(3.0)),
+                ..default()
+            },
+            ChildOf(body),
+        ));
+    });
+}
+
+fn build_region(world: &mut World, holder: Entity, which: HRegion) {
+    if which == HRegion::Details {
+        let view = details_ui::view(world);
+        ui::build(world, |c, theme| {
+            let scroll = ui::scroll_area(c, holder);
+            c.entity(scroll).insert(ui::tid("studio.details.scroll"));
+            match &view {
+                Some(v) => details_ui::build(c, theme, scroll, v),
+                None => {
+                    spawn_empty_state(
+                        c,
+                        theme,
+                        scroll,
+                        "studio.details.empty",
+                        Icon::Sliders,
+                        "Nothing selected",
+                        "Select an entity to see and edit its components.",
+                        None,
+                    );
+                }
+            }
+        });
+        return;
+    }
+    world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
+        ui::build(world, |c, theme| match which {
+            HRegion::Toolbar => build_toolbar(c, theme, holder),
+            HRegion::Header => build_header(c, theme, holder, &studio),
+            HRegion::Details => {}
+        });
+    });
+}
+
+fn build_toolbar(c: &mut Commands, theme: &PrismTheme, parent: Entity) {
+    let bar = c
+        .spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                column_gap: Val::Px(6.0),
+                align_items: AlignItems::Center,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
+    let search = spawn_search_field(c, theme, bar, "studio.hierarchy.search", "Search entities…");
+    c.entity(search).insert(HSearch);
+    let create = ui::button(
+        c,
+        theme,
+        bar,
+        "studio.hierarchy.create",
+        "Create",
+        Some(Icon::Plus),
+        None,
+        ButtonKind::Primary,
+        cmd(SceneCmd::Deselect),
+        true,
+    );
+    c.entity(create)
+        .remove::<crate::ui::StudioButton>()
+        .insert((MenuButton::Create, Tooltip::new("Create an entity")));
+    for (id, icon, tip, command) in [
+        (
+            "studio.hierarchy.duplicate",
+            Icon::Copy,
+            "Duplicate (Cmd+D)",
+            SceneCmd::Duplicate,
+        ),
+        (
+            "studio.hierarchy.delete",
+            Icon::Trash,
+            "Delete (Delete)",
+            SceneCmd::Delete,
+        ),
+    ] {
+        let b = ui::button(
+            c,
+            theme,
+            bar,
+            id,
+            "",
+            Some(icon),
+            None,
+            ButtonKind::Secondary,
+            cmd(command),
+            true,
+        );
+        c.entity(b).insert(Tooltip::new(tip));
+    }
+}
+
+fn build_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
+    let st = &studio.scene;
+    let Some(scene) = &st.scene else { return };
+    let row = c
+        .spawn((
+            Node {
+                padding: UiRect::new(Val::Px(12.0), Val::Px(12.0), Val::Px(0.0), Val::Px(6.0)),
+                column_gap: Val::Px(8.0),
+                align_items: AlignItems::Center,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ui::tid("studio.hierarchy.header"),
+            ChildOf(parent),
+        ))
+        .id();
+    ui::label(
+        c,
+        theme,
+        row,
+        TextRole::BodyStrong,
+        token::TEXT_PRIMARY,
+        &scene.name,
+    );
+    ui::label(
+        c,
+        theme,
+        row,
+        TextRole::Caption,
+        token::TEXT_TERTIARY,
+        format!(
+            "{} · {} entit{}",
+            scene.role.name(),
+            scene.entities.len(),
+            if scene.entities.len() == 1 {
+                "y"
+            } else {
+                "ies"
+            }
+        ),
+    );
+    let n = scene.problems.len() + st.spawn.problems.len() + usize::from(st.error.is_some());
+    if n > 0 {
+        let why = st
+            .error
+            .clone()
+            .or_else(|| scene.problems.first().map(ToString::to_string))
+            .or_else(|| st.spawn.problems.first().map(|(e, m)| format!("{e}: {m}")))
+            .unwrap_or_default();
+        let w = ui::hbox(c, row, 4.0);
+        c.entity(w)
+            .insert((Tooltip::new(why), ui::tid("studio.hierarchy.problems")));
+        ui::icon(c, theme, w, Icon::Warning, 12.0, token::STATUS_WARNING);
+        ui::label(
+            c,
+            theme,
+            w,
+            TextRole::Caption,
+            token::STATUS_WARNING,
+            format!("{n} problem{}", if n == 1 { "" } else { "s" }),
+        );
+    }
+}
+
+// ---- keeping everything in line ---------------------------------------------------------------
+
+/// Keeps the model, the world, the regions and the rows in line with the documents. Runs every
+/// frame the Studio draws; does nothing while nothing changed.
+pub fn sync(world: &mut World) {
+    {
+        let Some(mut studio) = world.get_resource_mut::<Studio>() else {
+            return;
+        };
+        if studio.bypass_change_detection().sync_scene() {
+            studio.set_changed();
+        }
+    }
+    sync_world(world);
+    let roots: Vec<(Entity, bool)> = world
+        .query::<(Entity, &HierRoot)>()
+        .iter(world)
+        .map(|(e, r)| (e, r.has_scene))
+        .collect();
+    for (root, had) in roots {
+        let now = world.resource::<Studio>().scene.current.is_some();
+        if now != had {
+            despawn_children(world, root);
+            world.entity_mut(root).insert(HierRoot { has_scene: now });
+            build_root(world, root);
+            continue;
+        }
+        let revs = world.resource::<Studio>().scene.revs;
+        let stale: Vec<(Entity, HRegion)> = world
+            .query::<(Entity, &HRegion, &BuiltAt)>()
+            .iter(world)
+            .filter(|(_, r, b)| b.0 != rev_of(**r, revs))
+            .map(|(e, r, _)| (e, *r))
+            .collect();
+        for (e, r) in stale {
+            despawn_children(world, e);
+            world.entity_mut(e).insert(BuiltAt(rev_of(r, revs)));
+            build_region(world, e, r);
+        }
+    }
+    focus_new_name(world);
+    virtual_lists(world);
+}
+
+fn despawn_children(world: &mut World, e: Entity) {
+    let kids: Vec<Entity> = world
+        .get::<Children>(e)
+        .map(|c| c.iter().collect())
+        .unwrap_or_default();
+    for k in kids {
+        world.entity_mut(k).despawn();
+    }
+}
+
+/// The scene's entities in the world are the document's, spawned again when it changed.
+fn sync_world(world: &mut World) {
+    let (target, scene, current) = {
+        let studio = world.resource::<Studio>();
+        (
+            studio.scene.read_at().cloned(),
+            studio.scene.scene.clone(),
+            studio.scene.spawned_at.clone(),
+        )
+    };
+    let root = world
+        .resource::<SceneRootEntity>()
+        .0
+        .filter(|r| world.get_entity(*r).is_ok());
+    let (Some(target), Some(scene)) = (target, scene) else {
+        // No scene: nothing of one in the world.
+        if let Some(r) = root {
+            world.entity_mut(r).despawn();
+            world.resource_mut::<SceneRootEntity>().0 = None;
+            world
+                .resource_mut::<Studio>()
+                .bypass_change_detection()
+                .scene
+                .spawned_at = None;
+        }
+        return;
+    };
+    if current.as_ref() == Some(&target) && root.is_some() {
+        return;
+    }
+    let root = match root {
+        Some(r) => r,
+        None => {
+            let r = world
+                .spawn((
+                    SpawnedScene {
+                        rel: target.0.clone(),
+                    },
+                    Name::new("scene root"),
+                    Transform::default(),
+                    Visibility::default(),
+                ))
+                .id();
+            world.resource_mut::<SceneRootEntity>().0 = Some(r);
+            r
+        }
+    };
+    world.entity_mut(root).insert(SpawnedScene {
+        rel: target.0.clone(),
+    });
+    let report = spawn_scene(world, &scene, root, &SpawnOptions::default());
+    let mut studio = world.resource_mut::<Studio>();
+    let studio = studio.bypass_change_detection();
+    let changed = studio.scene.spawn != report;
+    studio.scene.spawn = report;
+    studio.scene.spawned_at = Some(target);
+    if changed {
+        // The header and the details show the spawn problems.
+        studio.scene.revs.header += 1;
+        studio.scene.revs.details += 1;
+    }
+}
+
+/// A rename was asked for: the name field of the freshly built Details takes the focus.
+fn focus_new_name(world: &mut World) {
+    let target: Option<Entity> = world
+        .query::<(Entity, &NameFocus)>()
+        .iter(world)
+        .find(|(_, f)| f.0)
+        .map(|(e, _)| e);
+    if let Some(e) = target {
+        world.entity_mut(e).insert(NameFocus(false));
+        if let Some(mut f) = world.get_resource_mut::<InputFocus>() {
+            f.set(e, bevy::input_focus::FocusCause::Navigated);
+        }
+        world
+            .resource_mut::<Studio>()
+            .bypass_change_detection()
+            .scene
+            .renaming = None;
+    }
+}
+
+// ---- the virtual list -------------------------------------------------------------------------
+
+fn virtual_lists(world: &mut World) {
+    let lists: Vec<Entity> = world
+        .query_filtered::<Entity, With<HList>>()
+        .iter(world)
+        .collect();
+    if lists.is_empty() {
+        return;
+    }
+    let theme = world.resource::<PrismTheme>().clone();
+    for e in lists {
+        update_list(world, &theme, e);
+    }
+}
+
+fn update_list(world: &mut World, theme: &PrismTheme, e: Entity) {
+    let Some(node) = world.get::<ComputedNode>(e) else {
+        return;
+    };
+    let k = node.inverse_scale_factor();
+    let (vw, vh) = (node.size().x * k, node.size().y * k);
+    if vw < 8.0 || vh < 8.0 {
+        return;
+    }
+    let scroll_y = world.get::<ScrollPosition>(e).map_or(0.0, |s| s.y);
+    let (spacer, old_geom, filled) = {
+        let l = world.get::<HList>(e).expect("a list");
+        (l.spacer, l.geom, l.filled)
+    };
+    let (total, rows_rev) = {
+        let s = &world.resource::<Studio>().scene;
+        (s.rows.len(), s.revs.rows)
+    };
+    let pool_size = (vh / ROW_H).ceil() as usize + 2;
+    let geom = (vw.round(), vh.round(), pool_size);
+    if old_geom != Some(geom) {
+        let old: Vec<Entity> = world
+            .get::<HList>(e)
+            .map(|l| l.pool.clone())
+            .unwrap_or_default();
+        for c in old {
+            world.entity_mut(c).despawn();
+        }
+        let pool: Vec<Entity> = (0..pool_size)
+            .map(|_| spawn_cell(world, theme, e, vw))
+            .collect();
+        let mut l = world.get_mut::<HList>(e).expect("a list");
+        l.pool = pool;
+        l.geom = Some(geom);
+        l.filled = None;
+    }
+    let total_h = total as f32 * ROW_H + 4.0;
+    if let Some(mut n) = world.get_mut::<Node>(spacer) {
+        let h = Val::Px(total_h.max(1.0));
+        if n.height != h {
+            n.height = h;
+        }
+    }
+    let scroll_y = scroll_y.clamp(0.0, (total_h - vh).max(0.0));
+    let first = (scroll_y / ROW_H).floor().max(0.0) as usize;
+    let key = (first, rows_rev);
+    let pool = world.get::<HList>(e).expect("a list").pool.clone();
+    if filled == Some(key) && old_geom == Some(geom) {
+        return;
+    }
+    for (slot, &cell) in pool.iter().enumerate() {
+        let base = first - first % pool.len().max(1);
+        let mut i = base + slot;
+        if i < first {
+            i += pool.len();
+        }
+        if i >= total {
+            if let Some(mut n) = world.get_mut::<Node>(cell) {
+                n.display = Display::None;
+            }
+            if let Some(mut c) = world.get_mut::<HCell>(cell) {
+                c.index = usize::MAX;
+            }
+            continue;
+        }
+        if let Some(mut n) = world.get_mut::<Node>(cell) {
+            n.display = Display::Flex;
+            n.top = Val::Px(2.0 + i as f32 * ROW_H);
+        }
+        fill_cell(world, theme, cell, i);
+    }
+    if let Some(mut l) = world.get_mut::<HList>(e) {
+        l.filled = Some(key);
+    }
+}
+
+fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, width: f32) -> Entity {
+    let root = world
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(2.0),
+                width: Val::Px((width - 12.0).max(40.0)),
+                height: Val::Px(ROW_H - 2.0),
+                display: Display::None,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(4.0), Val::Px(0.0)),
+                column_gap: Val::Px(4.0),
+                border_radius: BorderRadius::all(Val::Px(5.0)),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            EntityCursor::System(SystemCursorIcon::Pointer),
+            ChildOf(list),
+        ))
+        .id();
+    let indent = world
+        .spawn((
+            Node {
+                width: Val::Px(0.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            inert(),
+            ChildOf(root),
+        ))
+        .id();
+    let glyph = |world: &mut World, icon: Icon, px: f32, marker: u8| {
+        let e = world
+            .spawn((
+                Text::new(icon.glyph().to_string()),
+                theme.icon(px),
+                bevy_prism::inspector::fonts::ICON_LINE_HEIGHT,
+                TextColor(theme.color(token::TEXT_SECONDARY)),
+                Node {
+                    width: Val::Px(px + 4.0),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                ChildOf(root),
+            ))
+            .id();
+        match marker {
+            0 => world.entity_mut(e).insert(HChevron),
+            1 => world.entity_mut(e).insert(HEye),
+            2 => world.entity_mut(e).insert(HLock),
+            _ => world.entity_mut(e).insert(inert()),
+        };
+        e
+    };
+    let chevron = glyph(world, Icon::ChevronRight, 12.0, 0);
+    let icon = glyph(world, Icon::Group, 14.0, 9);
+    let name = world
+        .spawn((
+            Text::new(""),
+            theme.text(TextRole::Small),
+            TextColor(theme.color(token::TEXT_PRIMARY)),
+            TextLayout {
+                linebreak: LineBreak::NoWrap,
+                ..default()
+            },
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            Ellipsis::new(""),
+            inert(),
+            ChildOf(root),
+        ))
+        .id();
+    let eye = glyph(world, Icon::Eye, 13.0, 1);
+    let lock = glyph(world, Icon::Unlock, 13.0, 2);
+    world.entity_mut(root).insert(HCell {
+        index: usize::MAX,
+        parts: Parts {
+            indent,
+            chevron,
+            icon,
+            name,
+            eye,
+            lock,
+        },
+    });
+    root
+}
+
+fn row_icon(e: &prism_scene::SceneEntity) -> Icon {
+    let has = |t: &str| e.components.iter().any(|c| c.ty.contains(t));
+    if e.instance.is_some() {
+        Icon::Link
+    } else if has("Light") {
+        Icon::Bolt
+    } else if has("Camera") {
+        Icon::Frame
+    } else if has("PrimitiveMesh") || has("Mesh") {
+        Icon::Cube
+    } else if has("VfxPlayer") || has("ParticleEmitter") {
+        Icon::Flame
+    } else {
+        Icon::Group
+    }
+}
+
+fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
+    let (parts, row, entity, selected) = {
+        let studio = world.resource::<Studio>();
+        let st = &studio.scene;
+        let Some(scene) = &st.scene else { return };
+        let Some(row) = st.rows.get(i).cloned() else {
+            return;
+        };
+        let e = scene.entities[row.index].clone();
+        let sel = st.is_selected(&e.id);
+        let parts = world.get::<HCell>(cell).expect("a cell").parts;
+        (parts, row, e, sel)
+    };
+    if let Some(mut c) = world.get_mut::<HCell>(cell) {
+        c.index = i;
+    }
+    if let Some(mut n) = world.get_mut::<Node>(parts.indent) {
+        n.width = Val::Px(row.depth as f32 * INDENT);
+    }
+    let hidden = entity.is_hidden();
+    set_icon(
+        world,
+        theme,
+        parts.chevron,
+        if row.expanded {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
+        token::TEXT_SECONDARY,
+    );
+    // A row with nothing under it has no chevron: transparent, not a colour of the surface (it
+    // would show through the selection's).
+    if !row.has_children
+        && let Some(mut c) = world.get_mut::<TextColor>(parts.chevron)
+    {
+        c.0 = Color::NONE;
+    }
+    set_icon(
+        world,
+        theme,
+        parts.icon,
+        row_icon(&entity),
+        if hidden {
+            token::TEXT_DISABLED
+        } else {
+            token::ACCENT_TOOLS
+        },
+    );
+    set_text(world, parts.name, &entity.name);
+    if let Some(mut c) = world.get_mut::<TextColor>(parts.name) {
+        c.0 = theme.color(if hidden {
+            token::TEXT_DISABLED
+        } else {
+            token::TEXT_PRIMARY
+        });
+    }
+    set_icon(
+        world,
+        theme,
+        parts.eye,
+        if hidden { Icon::EyeOff } else { Icon::Eye },
+        if hidden {
+            token::TEXT_PRIMARY
+        } else {
+            token::TEXT_TERTIARY
+        },
+    );
+    set_icon(
+        world,
+        theme,
+        parts.lock,
+        if entity.locked {
+            Icon::Lock
+        } else {
+            Icon::Unlock
+        },
+        if entity.locked {
+            token::ACCENT_TOOLS
+        } else {
+            token::TEXT_DISABLED
+        },
+    );
+    if let Some(mut b) = world.get_mut::<BackgroundColor>(cell) {
+        b.0 = if selected {
+            theme.color_a(token::ACCENT_TOOLS, 0.22)
+        } else {
+            Color::NONE
+        };
+    }
+    world.entity_mut(cell).insert((
+        ContextMenu::new(menu_for()),
+        ui::tid(format!("studio.hierarchy.row.{i}")),
+    ));
+}
+
+fn menu_for() -> Vec<MenuItem> {
+    let create: Vec<MenuItem> = Preset::ALL
+        .iter()
+        .map(|p| MenuEntry::new(format!("new.{}", p.id()), p.label()).into())
+        .collect();
+    vec![
+        MenuEntry::new("rename", "Rename")
+            .icon(Icon::Edit)
+            .shortcut("F2")
+            .into(),
+        MenuEntry::new("duplicate", "Duplicate")
+            .icon(Icon::Copy)
+            .shortcut("\u{2318}D")
+            .into(),
+        MenuEntry::new("delete", "Delete")
+            .icon(Icon::Trash)
+            .shortcut("\u{232b}")
+            .into(),
+        MenuItem::Separator,
+        MenuEntry::new("create", "Create child")
+            .icon(Icon::Plus)
+            .submenu(create)
+            .into(),
+    ]
+}
+
+fn set_text(world: &mut World, e: Entity, s: &str) {
+    if let Some(mut t) = world.get_mut::<Text>(e)
+        && t.0 != s
+    {
+        t.0 = s.to_string();
+    }
+    if let Some(mut el) = world.get_mut::<Ellipsis>(e) {
+        el.set(s);
+    }
+}
+
+fn set_icon(world: &mut World, theme: &PrismTheme, e: Entity, icon: Icon, color: ThemeToken) {
+    if let Some(mut t) = world.get_mut::<Text>(e) {
+        let g = icon.glyph().to_string();
+        if t.0 != g {
+            t.0 = g;
+        }
+    }
+    if let Some(mut c) = world.get_mut::<TextColor>(e) {
+        c.0 = theme.color(color);
+    }
+}
+
+// ---- pointer ----------------------------------------------------------------------------------
+
+fn id_of(studio: &Studio, cell: &HCell) -> Option<String> {
+    let st = &studio.scene;
+    let row = st.rows.get(cell.index)?;
+    Some(st.scene.as_ref()?.entities.get(row.index)?.id.clone())
+}
+
+fn modifiers(keys: &ButtonInput<KeyCode>) -> (bool, bool) {
+    let extend = if cfg!(target_os = "macos") {
+        keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+    } else {
+        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+    };
+    (
+        extend,
+        keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+    )
+}
+
+type PartQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static ChildOf,
+        Option<&'static HChevron>,
+        Option<&'static HEye>,
+        Option<&'static HLock>,
+    ),
+>;
+
+fn on_click(
+    ev: On<PointerClick>,
+    cells: Query<&HCell>,
+    parts: PartQuery,
+    studio: Res<Studio>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    let target = ev.event_target();
+    if let Ok((parent, chevron, eye, lock)) = parts.get(target)
+        && let Ok(cell) = cells.get(parent.parent())
+        && let Some(id) = id_of(&studio, cell)
+    {
+        let entity = studio.scene.scene.as_ref().and_then(|s| s.get(&id));
+        if chevron.is_some() {
+            out.write(cmd(SceneCmd::Toggle(id)));
+        } else if eye.is_some() {
+            let hidden = entity.is_some_and(|e| e.is_hidden());
+            out.write(cmd(SceneCmd::SetHidden {
+                id,
+                hidden: !hidden,
+            }));
+        } else if lock.is_some() {
+            let locked = entity.is_some_and(|e| e.locked);
+            out.write(cmd(SceneCmd::SetLocked {
+                id,
+                locked: !locked,
+            }));
+        }
+        return;
+    }
+    let Ok(cell) = cells.get(target) else { return };
+    let Some(id) = id_of(&studio, cell) else {
+        return;
+    };
+    if ev.count >= 2 {
+        out.write(cmd(SceneCmd::BeginRename(id)));
+    } else {
+        let (extend, range) = modifiers(&keys);
+        out.write(cmd(SceneCmd::Select { id, extend, range }));
+    }
+}
+
+/// A secondary press selects the row it is on, so the context menu acts on it.
+fn on_press(
+    ev: On<PointerPress>,
+    cells: Query<&HCell>,
+    studio: Res<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if ev.button != PointerButton::Secondary {
+        return;
+    }
+    let Ok(cell) = cells.get(ev.event_target()) else {
+        return;
+    };
+    if let Some(id) = id_of(&studio, cell)
+        && !studio.scene.is_selected(&id)
+    {
+        out.write(cmd(SceneCmd::Select {
+            id,
+            extend: false,
+            range: false,
+        }));
+    }
+}
+
+fn on_menu_chosen(
+    ev: On<MenuChosen>,
+    cells: Query<&HCell>,
+    studio: Res<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let Ok(cell) = cells.get(ev.entity) else {
+        return;
+    };
+    let Some(id) = id_of(&studio, cell) else {
+        return;
+    };
+    let command = match ev.id.as_ref() {
+        "rename" => SceneCmd::BeginRename(id),
+        "duplicate" => SceneCmd::Duplicate,
+        "delete" => SceneCmd::Delete,
+        other => match other.strip_prefix("new.").and_then(Preset::from_id) {
+            Some(preset) => SceneCmd::Create {
+                preset,
+                parent: Some(id),
+            },
+            None => return,
+        },
+    };
+    out.write(cmd(command));
+}
+
+fn on_drag_start(
+    ev: On<PointerDragStart>,
+    cells: Query<&HCell>,
+    mut studio: ResMut<Studio>,
+    mut ghost: ResMut<HGhost>,
+    theme: Res<PrismTheme>,
+    mut commands: Commands,
+) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(cell) = cells.get(ev.event_target()) else {
+        return;
+    };
+    let Some(id) = id_of(&studio, cell) else {
+        return;
+    };
+    let label = studio
+        .scene
+        .scene
+        .as_ref()
+        .and_then(|s| s.get(&id))
+        .map(|e| e.name.clone())
+        .unwrap_or_default();
+    studio.bypass_change_detection().scene.drag = Some(id);
+    let e = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(ev.pointer.position.x + 12.0),
+                top: Val::Px(ev.pointer.position.y + 12.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(theme.color(token::SURFACE_FLOAT)),
+            BorderColor::all(theme.color(token::ACCENT_TOOLS)),
+            GlobalZIndex(layer::DIALOG),
+            inert(),
+            ui::tid("studio.hierarchy.ghost"),
+        ))
+        .id();
+    commands.spawn((
+        Text::new(label),
+        theme.text(TextRole::Small),
+        TextColor(theme.color(token::TEXT_PRIMARY)),
+        inert(),
+        ChildOf(e),
+    ));
+    ghost.0 = Some(e);
+}
+
+fn on_drag(
+    ev: On<PointerDrag>,
+    ghost: Res<HGhost>,
+    scale: Res<UiScale>,
+    mut nodes: Query<&mut Node>,
+) {
+    let Some(g) = ghost.0 else { return };
+    if let Ok(mut n) = nodes.get_mut(g) {
+        let k = scale.0.max(0.01);
+        n.left = Val::Px(ev.pointer.position.x / k + 12.0);
+        n.top = Val::Px(ev.pointer.position.y / k + 12.0);
+    }
+}
+
+fn on_drag_end(
+    _ev: On<PointerDragEnd>,
+    mut studio: ResMut<Studio>,
+    mut ghost: ResMut<HGhost>,
+    mut commands: Commands,
+) {
+    if studio.scene.drag.is_some() {
+        studio.bypass_change_detection().scene.drag = None;
+    }
+    if let Some(g) = ghost.0.take() {
+        commands.entity(g).despawn();
+    }
+}
+
+fn on_drag_enter(
+    ev: On<PointerDragEnter>,
+    cells: Query<&HCell>,
+    mut colors: Query<&mut BackgroundColor>,
+    studio: Res<Studio>,
+    theme: Res<PrismTheme>,
+) {
+    if studio.scene.drag.is_none() || cells.get(ev.event_target()).is_err() {
+        return;
+    }
+    if let Ok(mut bg) = colors.get_mut(ev.event_target()) {
+        bg.0 = theme.color_a(token::ACCENT_TOOLS, 0.4);
+    }
+}
+
+fn on_drag_leave(
+    ev: On<PointerDragLeave>,
+    cells: Query<&HCell>,
+    mut lists: Query<&mut HList>,
+    mut colors: Query<&mut BackgroundColor>,
+) {
+    if cells.get(ev.event_target()).is_err() {
+        return;
+    }
+    if let Ok(mut bg) = colors.get_mut(ev.event_target()) {
+        bg.0 = Color::NONE;
+    }
+    // The cells fill again, so the selection colour comes back.
+    for mut l in &mut lists {
+        l.filled = None;
+    }
+}
+
+/// What dropping the dragged entity on `target` (a row, or `None` for the empty area) does.
+pub fn drop_commands(studio: &Studio, target: Option<&str>) -> Vec<StudioCommand> {
+    let Some(dragged) = studio.scene.drag.clone() else {
+        return vec![];
+    };
+    let ids = if studio.scene.is_selected(&dragged) {
+        studio.scene.selection.clone()
+    } else {
+        vec![dragged]
+    };
+    ids.into_iter()
+        .filter(|id| Some(id.as_str()) != target)
+        .map(|id| {
+            cmd(SceneCmd::Reparent {
+                id,
+                parent: target.map(String::from),
+                place: Place::Last,
+            })
+        })
+        .collect()
+}
+
+fn on_drop(
+    ev: On<PointerDragDrop>,
+    cells: Query<&HCell>,
+    lists: Query<(), With<HList>>,
+    studio: Res<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let target = ev.event_target();
+    let id = if let Ok(cell) = cells.get(target) {
+        match id_of(&studio, cell) {
+            Some(id) => Some(id),
+            None => return,
+        }
+    } else if lists.get(target).is_ok() {
+        None
+    } else {
+        return;
+    };
+    for c in drop_commands(&studio, id.as_deref()) {
+        out.write(c);
+    }
+}
+
+fn on_search(
+    ev: On<SearchChanged>,
+    fields: Query<(), With<HSearch>>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if fields.get(ev.entity).is_ok() {
+        out.write(cmd(SceneCmd::Search(ev.text.clone())));
+    }
+}
+
+// ---- the menu buttons -------------------------------------------------------------------------
+
+fn on_menu_button(ev: On<Activate>, buttons: Query<&MenuButton>, mut commands: Commands) {
+    let Ok(kind) = buttons.get(ev.entity).copied() else {
+        return;
+    };
+    let target = ev.entity;
+    commands.queue(move |w: &mut World| {
+        let (items, search) = match kind {
+            MenuButton::Add => (details_ui::add_menu(w), true),
+            MenuButton::Create => (
+                Preset::ALL
+                    .iter()
+                    .map(|p| MenuEntry::new(p.id(), p.label()).into())
+                    .collect(),
+                false,
+            ),
+        };
+        details_ui::open_below(w, target, items, search);
+    });
+}
+
+fn on_menu_button_chosen(ev: On<MenuChosen>, buttons: Query<&MenuButton>, mut commands: Commands) {
+    let Ok(kind) = buttons.get(ev.entity).copied() else {
+        return;
+    };
+    let id = ev.id.to_string();
+    commands.queue(move |w: &mut World| match kind {
+        MenuButton::Create => {
+            if let Some(preset) = Preset::from_id(&id) {
+                w.write_message(cmd(SceneCmd::Create {
+                    preset,
+                    parent: None,
+                }));
+            }
+        }
+        MenuButton::Add => {
+            if let Some((ty, value)) = details_ui::add_choice(w, &id) {
+                w.write_message(cmd(SceneCmd::AddComponent { ty, value }));
+            }
+        }
+    });
+}
+
+// ---- keys -------------------------------------------------------------------------------------
+
+/// `F2`, `Delete` and `Cmd+D` on the Hierarchy page, when no text field has the focus.
+pub fn keys(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    ui: Res<InspectorUi>,
+    studio: Res<Studio>,
+    focus: Option<Res<InputFocus>>,
+    editables: Query<(), With<EditableText>>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let Some(keys) = keys else { return };
+    if !ui.open || ui.panel != pages::HIERARCHY || studio.scene.scene.is_none() {
+        return;
+    }
+    if focus
+        .and_then(|f| f.get())
+        .is_some_and(|e| editables.contains(e))
+    {
+        return;
+    }
+    let (command, _) = modifiers(&keys);
+    if keys.just_pressed(KeyCode::F2) {
+        if let Some(id) = studio.scene.primary() {
+            out.write(cmd(SceneCmd::BeginRename(id.to_string())));
+        }
+    } else if keys.any_just_pressed([KeyCode::Delete, KeyCode::Backspace]) && !command {
+        out.write(cmd(SceneCmd::Delete));
+    } else if command && keys.just_pressed(KeyCode::KeyD) {
+        out.write(cmd(SceneCmd::Duplicate));
+    }
+}

@@ -554,6 +554,15 @@ impl Session {
         self.asset_op(|a, _| a.create_material(parent, name))
     }
 
+    /// A new empty scene.
+    pub fn create_scene(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_scene(parent, name))
+    }
+
     /// What renaming would do (nothing changes).
     pub fn plan_rename(
         &self,

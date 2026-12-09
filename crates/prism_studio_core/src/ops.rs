@@ -622,10 +622,42 @@ impl Assets<'_> {
     /// A new material `name` (`.mat.ron` is added if missing) in `parent`, from
     /// [`MATERIAL_TEMPLATE`], tracked in the catalog.
     pub fn create_material(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
-        let file = if name.ends_with(".mat.ron") {
+        self.create_from_template(
+            parent,
+            name,
+            ".mat.ron",
+            crate::kind::kinds::MATERIAL,
+            "material",
+            |_| MATERIAL_TEMPLATE.to_string(),
+        )
+    }
+
+    /// A new empty level `name` (`.scene.ron` is added if missing) in `parent`, tracked in the
+    /// catalog. Its display name is the file's stem.
+    pub fn create_scene(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".scene.ron",
+            crate::kind::kinds::SCENE,
+            "scene",
+            |stem| prism_scene::format::template(prism_scene::Role::Level, stem),
+        )
+    }
+
+    fn create_from_template(
+        &mut self,
+        parent: &str,
+        name: &str,
+        ext: &str,
+        kind: crate::kind::KindId,
+        what: &str,
+        template: impl FnOnce(&str) -> String,
+    ) -> Result<Applied, OpError> {
+        let file = if name.ends_with(ext) {
             name.to_string()
         } else {
-            format!("{name}.mat.ron")
+            format!("{name}{ext}")
         };
         check_name(&file).map_err(|reason| OpError::BadName {
             name: name.into(),
@@ -636,21 +668,22 @@ impl Assets<'_> {
         if self.lib.get(&path).is_some() || root.join(&path).exists() {
             return Err(OpError::Exists(path));
         }
+        let text = template(file.strip_suffix(ext).unwrap_or(&file));
         let mut changes = self.make_dirs(&root, parent);
         changes.push(Change::Write {
             path: root.join(&path),
             before: None,
-            after: Some(MATERIAL_TEMPLATE.as_bytes().to_vec()),
+            after: Some(text.clone().into_bytes()),
         });
         let mut catalog = self.lib.catalog.clone();
         catalog.insert_new(CatalogEntry {
             path: path.clone(),
-            kind: crate::kind::kinds::MATERIAL,
-            hash: hash_bytes(MATERIAL_TEMPLATE.as_bytes()),
+            kind,
+            hash: hash_bytes(text.as_bytes()),
         });
         changes.extend(self.catalog_change(&catalog));
         let group = Group {
-            label: format!("New material {file}"),
+            label: format!("New {what} {file}"),
             changes,
         };
         self.commit(group, None)

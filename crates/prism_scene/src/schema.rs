@@ -227,6 +227,8 @@ fn read(registry: &TypeRegistry, type_id: TypeId, depth: usize) -> Ty {
         "glam::Quat" => return Ty::Rotation,
         "bevy_color::color::Color" => return Ty::Color,
         "bevy_ecs::entity::Entity" => return Ty::Entity,
+        // A name is a string (it wraps a hashed one that has no fields to show).
+        "bevy_ecs::name::Name" => return Ty::Str,
         _ => {}
     }
     match info {

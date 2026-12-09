@@ -5140,6 +5140,7 @@ dependencies = [
  "image",
  "prism_doc",
  "prism_inspector",
+ "prism_scene",
  "prism_studio_core",
  "prism_test",
  "rfd",

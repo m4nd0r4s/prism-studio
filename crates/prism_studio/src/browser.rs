@@ -70,6 +70,8 @@ pub enum AssetCmd {
     NewFolder,
     /// Ask for the name of a new material.
     NewMaterial,
+    /// Ask for the name of a new scene.
+    NewScene,
     /// Ask for the new name of the selected asset.
     Rename,
     /// The name being typed in the name prompt.
@@ -116,6 +118,11 @@ pub enum NameAction {
     },
     /// A new material in `parent`.
     NewMaterial {
+        /// The folder it goes in.
+        parent: String,
+    },
+    /// A new scene in `parent`.
+    NewScene {
         /// The folder it goes in.
         parent: String,
     },
@@ -731,6 +738,12 @@ impl Studio {
                 },
                 "new_material".into(),
             ),
+            A::NewScene => self.ask_name(
+                NameAction::NewScene {
+                    parent: self.browser.dir.clone(),
+                },
+                "new_scene".into(),
+            ),
             A::Rename => {
                 let Some(path) = self.browser.single().map(str::to_string) else {
                     return;
@@ -844,6 +857,7 @@ impl Studio {
         let result = match &entry.action {
             NameAction::NewFolder { parent } => s.create_folder(parent, &name),
             NameAction::NewMaterial { parent } => s.create_material(parent, &name),
+            NameAction::NewScene { parent } => s.create_scene(parent, &name),
             NameAction::Rename { path, ext } => s.rename_asset(path, &format!("{name}{ext}")),
         };
         match result {
@@ -858,6 +872,14 @@ impl Studio {
                             name.clone()
                         } else {
                             format!("{name}.mat.ron")
+                        };
+                        join(parent, &file)
+                    }
+                    NameAction::NewScene { parent } => {
+                        let file = if name.ends_with(".scene.ron") {
+                            name.clone()
+                        } else {
+                            format!("{name}.scene.ron")
                         };
                         join(parent, &file)
                     }

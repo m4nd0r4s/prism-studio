@@ -74,6 +74,8 @@ pub enum StudioCommand {
     Quit,
     /// Something on the asset browser (S3).
     Assets(crate::browser::AssetCmd),
+    /// Something on the Hierarchy or the Details (S4).
+    Scene(crate::scene_model::SceneCmd),
 }
 
 /// What a command needs from outside the model.
@@ -156,6 +158,7 @@ impl Studio {
             }
             C::Answer(a) => self.answer(a, fx),
             C::Assets(a) => self.run_assets(a, fx),
+            C::Scene(c) => self.run_scene(c, fx),
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {
                     self.after = Some(After::Quit);

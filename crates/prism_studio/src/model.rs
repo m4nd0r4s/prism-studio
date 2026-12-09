@@ -154,6 +154,8 @@ pub struct Studio {
     pub dialog: Option<PendingDialog>,
     /// A project being opened or created in the background (the hub shows it).
     pub opening: Option<Opening>,
+    /// The scene the Hierarchy shows, and its selection (S4).
+    pub scene: crate::scene_model::SceneState,
 }
 
 impl Studio {
@@ -189,6 +191,7 @@ impl Studio {
             dialogs: DialogBackend::native(),
             dialog: None,
             opening: None,
+            scene: Default::default(),
         }
     }
 

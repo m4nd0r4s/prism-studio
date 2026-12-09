@@ -1032,6 +1032,364 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
 }
 
+fn scmd(w: &mut World, c: crate::scene_model::SceneCmd) {
+    w.write_message(StudioCommand::Scene(c));
+}
+
+fn scene_text(w: &World) -> String {
+    let rel = studio(w).scene.current.clone().unwrap_or_default();
+    doc_text(w, &rel)
+}
+
+fn spawned(w: &mut World) -> usize {
+    w.query::<&prism_scene::spawn::SceneEntityId>()
+        .iter(w)
+        .count()
+}
+
+#[derive(Resource)]
+struct UndoSteps(usize);
+
+fn select(w: &mut World, id: &str) {
+    scmd(
+        w,
+        crate::scene_model::SceneCmd::Select {
+            id: id.into(),
+            extend: false,
+            range: false,
+        },
+    );
+}
+
+fn create(w: &mut World, preset: crate::scene_model::Preset, parent: Option<&str>) {
+    scmd(
+        w,
+        crate::scene_model::SceneCmd::Create {
+            preset,
+            parent: parent.map(Into::into),
+        },
+    );
+}
+
+/// The scene model: a new scene from the browser, entities made, renamed, moved, hidden and locked,
+/// components added, edited and removed in Details, all undone from the document's own stack, and
+/// the world spawned from the text.
+fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
+    use crate::scene_model::{Preset, SceneCmd};
+    const CS: &[KeyCode] = &[KeyCode::ControlLeft, KeyCode::ShiftLeft];
+    let root = root.to_path_buf();
+
+    // A new scene from the asset browser (bead .57).
+    p.act(2, "away from the page", |w, _| {
+        w.write_message(InspectorUiCommand::Show(Panel::Materials));
+    });
+    p.until("the Materials page", 10, |w| {
+        page_ready(w, Panel::Materials)
+    });
+    p.keys(CS, KeyCode::KeyA, 2);
+    p.until("the Assets page", 10, |w| page_ready(w, pages::ASSETS));
+    p.act(2, "New scene", |w, _| {
+        acmd(w, AssetCmd::GoTo(String::new()));
+        acmd(w, AssetCmd::NewScene);
+    });
+    name_prompt(p, "hall");
+    p.keys(&[], KeyCode::Enter, 2);
+    {
+        let root = root.clone();
+        p.act(8, "the scene file", move |_, r| {
+            let text = disk(&root, "assets/hall.scene.ron");
+            r.ok(
+                prism_scene::format::read(&text)
+                    .is_ok_and(|s| s.name == "hall" && s.entities.is_empty()),
+                "+ Scene writes an empty level named after the file",
+            );
+            let cat = disk(&root, "assets/catalog.ron");
+            r.ok(
+                cat.contains("hall.scene.ron") && cat.contains("kind: Scene"),
+                "and tracks it in the catalog",
+            );
+        });
+    }
+    p.act(2, "open it", |w, _| {
+        acmd(w, AssetCmd::Open("hall.scene.ron".into()));
+    });
+    p.keys(CS, KeyCode::KeyH, 2);
+    p.until("the Hierarchy page", 10, |w| {
+        page_ready(w, pages::HIERARCHY)
+            && studio(w).scene.current.as_deref() == Some("assets/hall.scene.ron")
+    });
+    p.act(4, "the Hierarchy shows the scene", |w, r| {
+        r.ok(
+            studio(w)
+                .scene
+                .scene
+                .as_ref()
+                .is_some_and(|s| s.entities.is_empty()),
+            "the Hierarchy shows the open scene (empty)",
+        );
+        create(w, Preset::Empty, None);
+    });
+    // A small scene with commands: a room with a cube and a lamp; a sun; a camera.
+    p.act(3, "rename the room", |w, _| {
+        scmd(
+            w,
+            SceneCmd::Rename {
+                id: "empty".into(),
+                name: "Room".into(),
+            },
+        );
+    });
+    p.act(3, "a cube under the room", |w, _| {
+        create(w, Preset::Cube, Some("empty"));
+    });
+    p.act(3, "a lamp under the room", |w, _| {
+        create(w, Preset::PointLight, Some("empty"));
+    });
+    p.act(3, "a sun", |w, _| create(w, Preset::DirectionalLight, None));
+    p.act(3, "a camera", |w, _| create(w, Preset::Camera, None));
+    p.act(6, "the tree", |w, r| {
+        let n = spawned(w);
+        let cams: Vec<bool> = w
+            .query::<(&prism_scene::spawn::SceneEntityId, &Camera)>()
+            .iter(w)
+            .map(|(_, c)| c.is_active)
+            .collect();
+        let s = studio(w);
+        let sc = s.scene.scene.as_ref().expect("a scene");
+        r.ok(
+            sc.entities.len() == 5,
+            format!("five entities were made ({})", sc.entities.len()),
+        );
+        r.ok(
+            sc.get("cube")
+                .is_some_and(|e| e.parent.as_deref() == Some("empty"))
+                && sc
+                    .get("lamp")
+                    .is_some_and(|e| e.parent.as_deref() == Some("empty")),
+            "the cube and the lamp are the room's children",
+        );
+        r.ok(
+            sc.get("empty").is_some_and(|e| e.name == "Room"),
+            "a rename changes the name and never the id",
+        );
+        r.ok(s.scene.rows.len() == 5, "the tree has a row per entity");
+        r.ok(
+            s.scene.spawn.problems.is_empty()
+                && s.scene
+                    .scene
+                    .as_ref()
+                    .is_some_and(|x| x.problems.is_empty()),
+            format!(
+                "the scene has no problem ({:?} {:?})",
+                s.scene.spawn.problems,
+                s.scene.scene.as_ref().map(|x| &x.problems)
+            ),
+        );
+        r.ok(
+            n == 5,
+            format!("the world has the five entities spawned from the document ({n})"),
+        );
+        r.ok(
+            cams == [false],
+            format!("the scene's camera is inactive in the Edit World ({cams:?})"),
+        );
+    });
+    // Select the lamp: Details shows its components from the registry's schema.
+    p.act(3, "select the lamp", |w, _| select(w, "lamp"));
+    p.act(8, "Details of the lamp", |w, r| {
+        let fields = w.query::<&crate::details_ui::SceneField>().iter(w).count();
+        r.ok(
+            fields > 4,
+            format!("Details has controls for the lamp's PointLight ({fields})"),
+        );
+        let labels: Vec<String> = w.query::<&Text>().iter(w).map(|t| t.0.clone()).collect();
+        let at = |n: &str| labels.iter().position(|l| l == n);
+        r.ok(
+            at("color") < at("intensity") && at("intensity") < at("range"),
+            "the fields come in declaration order, with Bevy's own names",
+        );
+    });
+    p.shot(shots, "hierarchy_details");
+    // Edit a field: one line of the file.
+    p.act(3, "edit the lamp's intensity", |w, _| {
+        scmd(
+            w,
+            SceneCmd::SetField {
+                id: "lamp".into(),
+                ty: "PointLight".into(),
+                path: vec!["intensity".into()],
+                value: prism_scene::Value::Float(1234.0),
+                gesture: None,
+            },
+        );
+    });
+    p.act(6, "the edit", |w, r| {
+        let t = scene_text(w);
+        r.ok(
+            t.contains("intensity: 1234.0"),
+            "the edit is one line: `intensity: 1234.0`",
+        );
+        let lamp = w
+            .query::<(&prism_scene::spawn::SceneEntityId, &bevy::light::PointLight)>()
+            .iter(w)
+            .find(|(i, _)| i.0 == "lamp")
+            .map(|(_, l)| l.intensity);
+        r.ok(
+            lamp == Some(1234.0),
+            format!("and the spawned light follows the document ({lamp:?})"),
+        );
+    });
+    // Hide, lock, reparent, add and remove a component.
+    p.act(3, "hide and lock", |w, _| {
+        scmd(
+            w,
+            SceneCmd::SetHidden {
+                id: "cube".into(),
+                hidden: true,
+            },
+        );
+        scmd(
+            w,
+            SceneCmd::SetLocked {
+                id: "cube".into(),
+                locked: true,
+            },
+        );
+    });
+    p.act(3, "reparent by a drop", |w, _| {
+        // What a drag of the sun onto the room does (a real pointer drag cannot be synthesised).
+        w.resource_mut::<Studio>().scene.drag = Some("sun".into());
+        let cmds = crate::scene_ui::drop_commands(w.resource::<Studio>(), Some("empty"));
+        for c in cmds {
+            w.write_message(c);
+        }
+        w.resource_mut::<Studio>().scene.drag = None;
+    });
+    p.act(3, "add and remove components", |w, _| {
+        select(w, "cube");
+        scmd(
+            w,
+            SceneCmd::AddComponent {
+                ty: "Name".into(),
+                value: prism_scene::Value::str("crate"),
+            },
+        );
+        scmd(w, SceneCmd::RemoveComponent("PrimitiveMesh".into()));
+    });
+    p.act(6, "the structure", |w, r| {
+        let n_addable = crate::details_ui::addable(w, &[]).len();
+        let s = studio(w);
+        let sc = s.scene.scene.as_ref().expect("a scene");
+        let cube = sc.get("cube").expect("the cube");
+        r.ok(
+            cube.is_hidden() && cube.locked,
+            "hidden and locked are in the document",
+        );
+        r.ok(
+            sc.get("sun")
+                .is_some_and(|e| e.parent.as_deref() == Some("empty")),
+            "a drop made the sun a child of the room",
+        );
+        r.ok(
+            cube.component("Name").is_some() && cube.component("PrimitiveMesh").is_none(),
+            "a component was added and another removed",
+        );
+        r.ok(
+            n_addable > 20,
+            format!("the Add menu offers the components of the registry ({n_addable})"),
+        );
+    });
+    p.shot(shots, "hierarchy_tree");
+    // Everything is on the document's undo stack: undo each step back to the empty scene.
+    p.act(3, "undo everything", |w, _| {
+        let rel = studio(w).scene.current.clone().expect("a scene");
+        let mut steps = 0;
+        {
+            let mut studio = w.resource_mut::<Studio>();
+            let s = studio
+                .bypass_change_detection()
+                .session
+                .as_mut()
+                .expect("a session");
+            let doc = s.docs_mut().get_mut(&rel).expect("the document");
+            while doc.undo() {
+                steps += 1;
+            }
+        }
+        w.insert_resource(UndoSteps(steps));
+        w.resource_mut::<Studio>().set_changed();
+    });
+    p.act(6, "back to empty", |w, r| {
+        let steps = w.resource::<UndoSteps>().0;
+        let n = spawned(w);
+        r.ok(
+            steps >= 10,
+            format!("every operation was an undo step ({steps})"),
+        );
+        let sc = studio(w).scene.scene.as_ref().expect("a scene");
+        r.ok(
+            sc.entities.is_empty(),
+            "undoing them all gives the empty scene back",
+        );
+        r.ok(
+            n == 0,
+            format!("and the world follows: nothing spawned ({n})"),
+        );
+    });
+    // Redo one step with the key, on a Studio page.
+    p.keys(&[KeyCode::ShiftLeft, COMMAND], KeyCode::KeyZ, 3);
+    p.act(6, "redo with the key", |w, r| {
+        let n = studio(w)
+            .scene
+            .scene
+            .as_ref()
+            .map_or(0, |s| s.entities.len());
+        r.ok(
+            n == 1,
+            format!("Cmd+Shift+Z redoes the first step ({n} entity)"),
+        );
+    });
+    // A delete takes the children, and one undo brings the subtree back.
+    p.act(3, "build a tree", |w, _| {
+        select(w, "empty");
+        create(w, Preset::Cube, None);
+        create(w, Preset::Sphere, Some("cube"));
+    });
+    p.act(3, "delete the cube and its child", |w, _| {
+        select(w, "cube");
+        scmd(w, SceneCmd::Delete);
+    });
+    p.act(5, "deleted with its children", |w, r| {
+        let sc = studio(w).scene.scene.as_ref().expect("a scene");
+        r.ok(
+            sc.entities.len() == 1,
+            "Delete takes the entity and what is under it",
+        );
+    });
+    p.keys(&[COMMAND], KeyCode::KeyZ, 3);
+    p.act(6, "one undo", |w, r| {
+        let sc = studio(w).scene.scene.as_ref().expect("a scene");
+        r.ok(
+            sc.entities.len() == 3,
+            "one Cmd+Z brings both back (one undo step)",
+        );
+    });
+    // Save: the file is a valid scene, with the comment of the template.
+    p.keys(&[COMMAND], KeyCode::KeyS, 3);
+    {
+        let root = root.clone();
+        p.act(8, "saved", move |_, r| {
+            let text = disk(&root, "assets/hall.scene.ron");
+            r.ok(
+                text.starts_with("// A scene:") && prism_scene::format::read(&text).is_ok(),
+                "Save writes a scene the format reads back, with the template's comment kept",
+            );
+        });
+    }
+    p.act(2, "the final picture", |w, _| select(w, "empty"));
+    p.shot(shots, "hierarchy_final");
+}
+
 // ---- the program ------------------------------------------------------------------------------
 
 /// The frame count when the first dialog started.
@@ -1654,6 +2012,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9b. the asset browser (S3) -----------------------------------------------------------
     s3(&mut p, &shots, &root);
+
+    // ---- 9c. the scene model (S4) -------------------------------------------------------------
+    s4(&mut p, &shots, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {

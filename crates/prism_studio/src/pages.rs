@@ -84,13 +84,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
     world.entity_mut(body).insert(BuiltAt(rev));
     match p {
         ASSETS => crate::assets_ui::build_page(world, body),
-        HIERARCHY => placeholder(
-            world,
-            body,
-            Icon::Tree,
-            "Hierarchy",
-            "The scene tree arrives with the scene model (S4).",
-        ),
+        HIERARCHY => crate::scene_ui::build_page(world, body),
         BUILD => build_page(world, body),
         _ => placeholder(
             world,
@@ -108,7 +102,9 @@ pub fn refresh(world: &mut World) {
     let stale: Vec<(Entity, Panel)> = world
         .query::<(Entity, &HostPageBody, &BuiltAt)>()
         .iter(world)
-        .filter(|(_, p, built)| is_studio_page(p.0) && p.0 != ASSETS && built.0 != rev)
+        .filter(|(_, p, built)| {
+            is_studio_page(p.0) && p.0 != ASSETS && p.0 != HIERARCHY && built.0 != rev
+        })
         .map(|(e, p, _)| (e, p.0))
         .collect();
     for (e, p) in stale {
