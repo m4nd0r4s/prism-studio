@@ -352,10 +352,12 @@ The right dock's width is no longer the shell's `ui.ron`: after stage 2 it is a 
 
 | Capability | Today | Designed |
 |---|---|---|
-| Layout | the window is a page-swapping centre + the shell's right zone (S2); a project bar, tabs, toolbar | dock tree, three docks + bottom, **New** |
-| Resize, hide, maximise | the zone's splitter and `Maximize` only | every split, every dock, any panel **New** |
-| Persistence | the shell's `ui.ron` (zone width, sub-tabs); camera per scene not saved (bead `9td`) | `layout.ron` + `session.ron` **New** |
-| Presets | the shell's presets (density, width) | tree presets **New** |
+| Layout | **SH1 built**: dock tree (`prism_studio::dock`), left (Hierarchy over Assets), centre (project bar, tabs, viewport) over the bottom dock (Console, Build output, Problems and Profiler stubs), the shell's zone as the right dock (Details, Document, Live, Prism's pages); thin top bar with the dock toggles and *Layout ▾* | full top bar and menus (SH2), Game tab (SH3), Prism panels in docks (SH4) |
+| Resize, hide, maximise | **SH1 built**: every splitter, hide/show (`⌥⌘1/2/3`), focus mode (`⌥⌘0`), bottom collapse, `Shift+Space` maximise, tab reorder by drag | redock by drag (SH5) |
+| Persistence | **SH1 built**: `layout.ron` (tree, preset, hidden, sizes; bad file → `.bad`) and `.prism/session.ron` (open documents, active, folded rows); camera per scene still not saved (`9td`) | per-project layout, window size |
+| Presets | **SH1 built**: Default, Tall viewport, Assets bottom, Debug, Focus, Reset | *Save layout as…* (SH5) |
+
+**SH1 Deviations.** (1) The right dock is the shell's zone, **reparented and working** (`ShellEntities.row` into the right slot, `Node` overridden, `GlobalZIndex` removed; the fallback was not needed). Its tree leaf is the single panel `studio.zone`, not Details/Material/History tabs; Details, Document and Live are pages inside it. The zone's own splitter stays the right dock's splitter; its Maximize is disabled; width min is the shell's 360 (spec 300). (2) Problems and Profiler are stub panels (empty states) until SH4/SH2. (3) Hidden docks are `Display::None`, not unspawned. (4) The top bar is a thin Studio bar (toggles, Layout menu); the project bar stays in the centre until SH2. (5) `Shift+Space` maximises the last-pressed panel; window size/position and Live-tab removal are not in SH1. (6) Page keys `Ctrl+Shift+A/H/B/C/E/F` are focus keys; `Show(<Studio panel>)` is turned into `dock.open`. (7) Toasts still use Prism's placement.
 
 **Prism asks:** none for stage 1; the contract of §2.3 for stage 2.
 
