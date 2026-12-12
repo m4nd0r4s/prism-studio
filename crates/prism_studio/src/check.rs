@@ -73,6 +73,7 @@ const BROKEN: &str =
     "fn main() {\n    let answer: i32 = \"forty-two\";\n    println!(\"{answer}\");\n}\n";
 const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{answer}\");\n}\n";
 
+mod data;
 mod hosted;
 mod instances;
 mod play;
@@ -162,6 +163,7 @@ impl Check {
     /// Adds the check's program to the app. The loop runs every frame while it does.
     pub fn install(self, app: &mut App) {
         watchdog();
+        data::register(app);
         let program = if self.budget {
             viewport::budget(&self.root)
         } else {
@@ -2066,6 +2068,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9f. Instances, variants and Apply to prefab (S8): the Studio 0.2 gate scenario ----------
     instances::s8(&mut p, &shots, &root);
+
+    // ---- 9f2. Data assets (S9) ----------------------------------------------------------------
+    data::s9(&mut p, &shots, &root);
 
     // ---- 9g. Play and the link (S7) -----------------------------------------------------------
     play::s7(&mut p, &shots, &root);
