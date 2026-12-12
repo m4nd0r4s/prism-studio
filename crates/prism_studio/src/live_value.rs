@@ -99,7 +99,11 @@ pub fn json_to_value(j: &Json, ty: &Ty) -> Value {
                 let (a, b, c) = q.to_euler(EulerRot::XYZ);
                 Value::Tuple(
                     Some("Euler".into()),
-                    [a, b, c].iter().map(|v| Value::Float(*v as f64)).collect(),
+                    // `+ 0.0`: a negative zero would read "-0.0" in the panel
+                    [a, b, c]
+                        .iter()
+                        .map(|v| Value::Float((*v + 0.0) as f64))
+                        .collect(),
                 )
             } else {
                 infer_value(j)
