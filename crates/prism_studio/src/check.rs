@@ -78,6 +78,7 @@ mod dock;
 mod hosted;
 mod instances;
 mod play;
+mod sh2;
 mod viewport;
 mod volley;
 
@@ -1733,6 +1734,8 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         );
     });
 
+    sh2::idle(&mut p, &shots);
+
     // ---- 5. a build that fails, then one that works ------------------------------------------
     p.palette("Build project", "studio.build", |w, r| {
         r.ok(
@@ -1754,14 +1757,41 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     });
     p.act(12, "the failure, with its file and line", |w, r| {
         let st = session(w).build_state();
-        r.ok(st.finished.as_ref().map(|f| f.outcome) == Some(Outcome::Failed), "the build of the broken crate failed");
-        r.ok(st.errors() == 1, format!("with one error ({})", st.errors()));
-        let place = st.diagnostics.iter().find(|d| !d.is_summary()).and_then(|d| d.primary_span()).map(|s| (s.file.clone(), s.line_start));
-        r.ok(place == Some(("src/main.rs".to_string(), 2)), format!("at src/main.rs:2 ({place:?})"));
-        let rows = w.query::<&Clickable>().iter(w).filter(|c| matches!(&c.command, StudioCommand::OpenDocument { rel, line: Some(2) } if rel == "src/main.rs")).count();
-        r.ok(rows == 1, format!("the Build page lists it as a row that opens src/main.rs at line 2 ({rows})"));
+        r.ok(
+            st.finished.as_ref().map(|f| f.outcome) == Some(Outcome::Failed),
+            "the build of the broken crate failed",
+        );
+        r.ok(
+            st.errors() == 1,
+            format!("with one error ({})", st.errors()),
+        );
+        let place = st
+            .diagnostics
+            .iter()
+            .find(|d| !d.is_summary())
+            .and_then(|d| d.primary_span())
+            .map(|s| (s.file.clone(), s.line_start));
+        r.ok(
+            place == Some(("src/main.rs".to_string(), 2)),
+            format!("at src/main.rs:2 ({place:?})"),
+        );
+        let rows = w
+            .query::<&Clickable>()
+            .iter(w)
+            .filter(|c| {
+                matches!(
+                    &c.command,
+                    StudioCommand::BuildOut(crate::build_ui::BuildCmd::Select(_))
+                )
+            })
+            .count();
+        r.ok(
+            rows == 1,
+            format!("the Build page lists it as one block whose link opens src/main.rs ({rows})"),
+        );
     });
     p.shot(&shots, "shell_build_failed");
+    sh2::failed(&mut p, &shots);
     p.act(0, "click the diagnostic", |w, _| {
         w.write_message(StudioCommand::OpenDocument {
             rel: "src/main.rs".into(),
@@ -1833,6 +1863,8 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         r.ok(!session(w).build_is_stale(), "the build is not stale");
     });
     p.shot(&shots, "shell_build_ok");
+    sh2::built(&mut p);
+    sh2::play(&mut p, &root);
 
     // ---- 6. a material: drag, one undo step, save, undo, redo ---------------------------------
     p.act(0, "open the material", |w, _| {

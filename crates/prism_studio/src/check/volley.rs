@@ -241,17 +241,16 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             format!("the view bar stays a single bar ({view:?})"),
         );
         r.ok(
-            same_row(
-                w,
-                "studio.project_bar.identity",
-                "studio.project_bar.controls",
-            ) == Some(true),
-            "the project bar's name and its Play/Build controls share a line",
+            same_row(w, "studio.top.play", "studio.top.chip") == Some(true),
+            "the top bar's Play and its state chip share a line",
         );
-        let controls = laid_out(w, "studio.project_bar.controls");
+        let (group, bar) = (
+            laid_out(w, "studio.top.play_group"),
+            laid_out(w, "studio.topbar"),
+        );
         r.ok(
-            controls.is_some_and(|c| c.1.x >= 150.0),
-            format!("the Build controls keep their width ({controls:?})"),
+            matches!((group, bar), (Some(g), Some(b)) if (g.0.x - b.0.x).abs() < 40.0),
+            format!("the Play group is centred on the window ({group:?} in {bar:?})"),
         );
     });
     p.shot(shots, "volley_arena");
