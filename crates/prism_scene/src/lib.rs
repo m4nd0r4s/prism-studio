@@ -11,6 +11,7 @@
 //! | [`value`] | [`Value`]: a component's value as data (the RON subset of a reflected value), with a parser and a printer | no |
 //! | [`patch`] | the **patch algebra**: [`Address`], [`Patch`], exposed parameters, setting a field inside a [`Value`] | no |
 //! | [`resolve`] | the **chain**: a prefab, its variants and an instance resolved to a flat scene, with the source of every field | no |
+//! | [`data`] | **data assets** (S9): `.data.ron`, a typed sparse struct with a `parent:` chain, merged and tagged with the same layers an instance uses | no |
 //! | [`sdm`] | the **scene data model**: [`Scene`], [`SceneEntity`], [`ComponentData`], the hierarchy, ids, problems | no |
 //! | [`format`] | the `.scene.ron` **serializer**: reading a file into the SDM and writing entities and values as text | no |
 //! | `reflect` | the bridge between [`Value`] and reflected values (defaults, apply) | yes |
@@ -21,6 +22,7 @@
 //! `.scene.ron` file and derives the SDM from it, never the other way round. The SDM carries no
 //! format-specific logic (decision of 2026-12-07), so a `.bsn` serializer can sit beside the RON one.
 
+pub mod data;
 pub mod format;
 pub mod patch;
 pub mod resolve;

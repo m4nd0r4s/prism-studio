@@ -16,6 +16,7 @@
 //!   crystal:Glow                    a whole component (added when the parent has none)
 //!   sparkles                        an entity (a `removed` entry)
 //!   $tint                           an exposed parameter of the prefab
+//!   :.damage                        the asset itself (an empty entity path): a data asset's field
 //! ```
 
 use std::fmt;
@@ -67,6 +68,21 @@ impl Address {
         Address::field(entity, component, &[])
     }
 
+    /// An address of a field of the asset itself (an empty entity path and component): what a data
+    /// asset's `values:` and its `parent:` chain are written in (`:.damage`).
+    pub fn asset_field(field: &[String]) -> Address {
+        Address::Path {
+            entity: Vec::new(),
+            component: Some(String::new()),
+            field: field.to_vec(),
+        }
+    }
+
+    /// Whether the address is of the asset itself (`:.damage`), not of an entity in a scene.
+    pub fn is_asset(&self) -> bool {
+        matches!(self, Address::Path { entity, component: Some(c), .. } if entity.is_empty() && c.is_empty())
+    }
+
     /// An address of an entity.
     pub fn entity(entity: &[String]) -> Address {
         Address::Path {
@@ -92,6 +108,20 @@ impl Address {
             Some((a, b)) => (a, Some(b)),
             None => (text, None),
         };
+        if ent.is_empty() && text.starts_with(':') {
+            // `:.damage`: a field of the asset itself.
+            let fields: Vec<String> = text[1..]
+                .strip_prefix('.')
+                .map(|r| r.split('.').map(str::to_string).collect())
+                .unwrap_or_default();
+            if text.len() > 1 && !text[1..].starts_with('.') {
+                return Err(bad("an asset address is `:.field`"));
+            }
+            if fields.iter().any(String::is_empty) {
+                return Err(bad("an empty field name"));
+            }
+            return Ok(Address::asset_field(&fields));
+        }
         if ent.is_empty() {
             return Err(bad("no entity"));
         }
@@ -419,6 +449,9 @@ mod tests {
             "sparkles",
             "$tint",
             "crystal:bevy_light::PointLight.color",
+            ":.damage",
+            ":.drop.chance",
+            ":",
         ] {
             assert_eq!(a(text).to_string(), text, "{text}");
         }
@@ -430,6 +463,10 @@ mod tests {
         assert!(Address::parse("a:").is_err());
         assert!(Address::parse("a..b:C").is_err());
         assert!(Address::parse("$").is_err());
+        assert!(a(":.drop.chance").is_asset() && !a("a:C.x").is_asset());
+        assert_eq!(a(":.drop.chance").field_path(), ["drop", "chance"]);
+        assert!(a(":.drop.chance").is_within(&a(":.drop")) && a(":.drop").is_within(&a(":")));
+        assert!(Address::parse(":damage").is_err() && Address::parse(":.").is_err());
         assert!(a("root:Transform.rotation").is_placement());
         assert!(!a("root:Light.x").is_placement() && !a("a:Transform.x").is_placement());
     }
