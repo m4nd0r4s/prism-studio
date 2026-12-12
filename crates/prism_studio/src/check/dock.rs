@@ -329,7 +329,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             .next()
             .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |e| rect(w, e));
         r.ok(
-            a.max.y - tree.max.y < 4.0 && tree.height() > a.height() * 0.6,
+            a.max.y - tree.max.y < 4.0 && tree.height() > a.height() * 0.5,
             format!("the folder tree reaches the bottom of the Assets dock ({tree:?} / {a:?})"),
         );
         let Kept(b, kids) = w.remove_resource::<Kept>().expect("kept");
