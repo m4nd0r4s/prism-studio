@@ -50,6 +50,7 @@ use crate::browser::{AssetCmd, Confirm, Mode, NameAction};
 use crate::commands::StudioCommand;
 use crate::dialogs::{DialogBackend, DialogKind};
 use crate::model::{Answer, Prompt, Studio};
+use crate::ownership::EditorOwned;
 use crate::ownership::OwnedAssets;
 use crate::pages;
 use crate::ui::Clickable;
@@ -63,6 +64,8 @@ const ROCK: &str = "// A rock for the check.\n(\n    type: \"rock\",\n    params
 const BROKEN: &str =
     "fn main() {\n    let answer: i32 = \"forty-two\";\n    println!(\"{answer}\");\n}\n";
 const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{answer}\");\n}\n";
+
+mod viewport;
 
 /// The scripted check.
 pub struct Check {
@@ -2018,6 +2021,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9c. the scene model (S4) -------------------------------------------------------------
     s4(&mut p, &shots, &root);
+
+    // ---- 9d. the viewport (S5) ----------------------------------------------------------------
+    viewport::s5(&mut p, &shots, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {

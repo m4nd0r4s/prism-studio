@@ -158,9 +158,18 @@ pub struct View {
     per_px_at_1: f32,
     orthographic: bool,
     forward: Vec3,
+    /// Image pixels per logical pixel: sizes given in logical pixels (a handle's length) are
+    /// multiplied by it.
+    pub dpi: f32,
 }
 
 impl View {
+    /// The same view with a pixel density.
+    pub fn with_dpi(mut self, dpi: f32) -> View {
+        self.dpi = dpi.max(1.0);
+        self
+    }
+
     #[allow(deprecated)]
     fn new(cam: &EditorCamera, size: Vec2) -> View {
         let size = size.max(Vec2::ONE);
@@ -196,6 +205,7 @@ impl View {
             per_px_at_1,
             orthographic: cam.orthographic,
             forward: cam.forward(),
+            dpi: 1.0,
         }
     }
 

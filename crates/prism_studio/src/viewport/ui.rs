@@ -194,12 +194,13 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
     let bar = c
         .spawn((
             Node {
-                height: Val::Px(38.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
+                min_height: Val::Px(38.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(3.0)),
                 align_items: AlignItems::Center,
+                flex_wrap: FlexWrap::Wrap,
                 column_gap: Val::Px(4.0),
+                row_gap: Val::Px(2.0),
                 flex_shrink: 0.0,
-                overflow: Overflow::clip(),
                 border: UiRect::bottom(Val::Px(1.0)),
                 ..default()
             },
@@ -305,9 +306,13 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
                 position_type: PositionType::Absolute,
                 right: Val::Px(10.0),
                 top: Val::Px(10.0),
+                max_width: Val::Percent(96.0),
                 padding: UiRect::all(Val::Px(3.0)),
                 column_gap: Val::Px(2.0),
+                row_gap: Val::Px(2.0),
                 align_items: AlignItems::Center,
+                justify_content: JustifyContent::FlexEnd,
+                flex_wrap: FlexWrap::Wrap,
                 border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
@@ -370,23 +375,20 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         ViewportCmd::Frame(FrameWhat::Selection),
         Some(("Frame the selection (everything with none selected)", "F")),
     );
-    let hint = c
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(12.0),
-                bottom: Val::Px(8.0),
-                ..default()
-            },
-            ChildOf(stage),
-        ))
-        .id();
-    ui::label(
-        c,
-        theme,
-        hint,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        "Right mouse: look, WASD fly · Middle: pan · Alt+Left: orbit · Scroll: zoom · F: frame",
-    );
+    c.spawn((
+        Text::new(
+            "Right mouse: look, WASD fly · Middle: pan · Alt+Left: orbit · Scroll: zoom · F: frame",
+        ),
+        theme.text(TextRole::Caption),
+        TextColor(theme.color(token::TEXT_TERTIARY)),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(12.0),
+            bottom: Val::Px(8.0),
+            max_width: Val::Percent(70.0),
+            ..default()
+        },
+        bevy_prism::inspector::widgets::kit::common::inert(),
+        ChildOf(stage),
+    ));
 }

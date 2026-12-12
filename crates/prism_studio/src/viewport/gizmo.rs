@@ -129,7 +129,7 @@ impl Frame {
         Frame {
             origin,
             basis,
-            len: view.world_per_px(origin) * ARM_PX,
+            len: view.world_per_px(origin) * ARM_PX * view.dpi,
             world,
         }
     }
@@ -209,6 +209,7 @@ pub fn faces_camera(f: &Frame, view: &View, p: Vec3) -> bool {
 /// The handle under the mouse (the nearest), if any.
 pub fn hit(tool: Tool, f: &Frame, view: &View, mouse: Vec2) -> Option<Handle> {
     let o = view.project(f.origin)?;
+    let k = view.dpi;
     let mut best: Option<(f32, Handle)> = None;
     let mut offer = |key: f32, h: Handle| {
         if best.is_none_or(|(k, _)| key < k) {
@@ -223,7 +224,7 @@ pub fn hit(tool: Tool, f: &Frame, view: &View, mouse: Vec2) -> Option<Handle> {
                     continue;
                 };
                 // An arm that points at the camera has no length on screen: not a handle.
-                if (tip - o).length() < 12.0 {
+                if (tip - o).length() < 12.0 * k {
                     continue;
                 }
                 // The scale arms leave a gap around the centre cube, so the centre is its own handle.
@@ -233,24 +234,26 @@ pub fn hit(tool: Tool, f: &Frame, view: &View, mouse: Vec2) -> Option<Handle> {
                     o
                 };
                 let d = dist_to_segment(mouse, from, tip);
-                if d <= PICK_PX {
+                if d <= PICK_PX * k {
                     offer(d, Handle::Axis(i));
                 }
             }
             if tool == Tool::Translate {
+                let k_dpi = k;
                 for k in 0..3 {
                     let q = plane_quad(f, k).map(|p| view.project(p));
                     if let [Some(a), Some(b), Some(c), Some(d)] = q
                         && inside_quad(mouse, [a, b, c, d])
                     {
-                        offer(PICK_PX * 0.7, Handle::Plane(k));
+                        offer(PICK_PX * 0.7 * k_dpi, Handle::Plane(k));
                     }
                 }
-            } else if mouse.distance(o) <= 13.0 {
+            } else if mouse.distance(o) <= 13.0 * k {
                 offer(mouse.distance(o) * 0.4, Handle::Uniform);
             }
         }
         Tool::Rotate => {
+            let dpi = k;
             for k in 0..3 {
                 let pts = ring_points(f, k);
                 let px: Vec<Option<Vec2>> = pts.iter().map(|p| view.project(*p)).collect();
@@ -262,7 +265,7 @@ pub fn hit(tool: Tool, f: &Frame, view: &View, mouse: Vec2) -> Option<Handle> {
                         continue;
                     }
                     let d = dist_to_segment(mouse, a, b);
-                    if d <= PICK_PX {
+                    if d <= PICK_PX * dpi {
                         offer(d, Handle::Ring(k));
                     }
                 }

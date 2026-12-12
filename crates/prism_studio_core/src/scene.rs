@@ -482,7 +482,7 @@ pub fn set_transforms(doc: &mut Document, label: &str, edits: &[TransformEdit]) 
             let fields = [
                 (
                     "translation",
-                    e.translation.map(|v| Value::Tuple(None, vec3_items(v, 5))),
+                    e.translation.map(|v| Value::Tuple(None, vec3_items(v, 4))),
                 ),
                 (
                     "rotation",
@@ -491,7 +491,7 @@ pub fn set_transforms(doc: &mut Document, label: &str, edits: &[TransformEdit]) 
                 ),
                 (
                     "scale",
-                    e.scale.map(|v| Value::Tuple(None, vec3_items(v, 5))),
+                    e.scale.map(|v| Value::Tuple(None, vec3_items(v, 4))),
                 ),
             ];
             for (field, value) in fields {

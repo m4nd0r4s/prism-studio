@@ -34,31 +34,12 @@ use prism_scene::spawn::{EditorLocked, SceneEntityId};
 
 use super::{LAYER_EDITOR, LAYER_PICK, Rt};
 use crate::model::Studio;
-use crate::ownership::EditorOwned;
+use crate::ownership::{EditorAssets, EditorOwned};
 
 /// The pick image is this many pixels square (the click's neighbourhood).
 pub const PICK_SIDE: u32 = 5;
-
-/// One shared material draws every pick proxy: its colour is the proxy's `MeshTag`.
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
-pub struct PickMaterial {
-    #[uniform(0)]
-    _unused: LinearRgba,
-}
-
-impl Material for PickMaterial {
-    fn fragment_shader() -> ShaderRef {
-        ShaderRef::Path(AssetPath::from(
-            "embedded://prism_studio/viewport/pick.wesl",
-        ))
-    }
-    fn enable_prepass() -> bool {
-        false
-    }
-    fn enable_shadows() -> bool {
-        false
-    }
-}
+/// A pick that finds its pass not rendered asks again for this many frames before it says sky.
+const RETRY_FRAMES: u32 = 3_600;
 
 /// The selection outline's material: a hull with its front faces culled.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
@@ -95,6 +76,17 @@ impl Material for HullMaterial {
     }
 }
 
+/// The material of a pick proxy and of the sky: flat colour, both sides, no fog.
+pub fn pick_standard(color: LinearRgba) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::LinearRgba(color),
+        unlit: true,
+        cull_mode: None,
+        fog_enabled: false,
+        ..default()
+    }
+}
+
 /// A pick proxy.
 #[derive(Component)]
 pub struct PickProxy;
@@ -117,7 +109,7 @@ pub struct PickState {
     pub request: Option<PickRequest>,
     phase: Phase,
     /// What the readback of the last pass said.
-    pub readback: Option<Option<u32>>,
+    pub readback: Option<PickRead>,
     /// Frames the camera still draws to compile its pipeline before the first click.
     pub warm: u32,
     /// Milliseconds from the click to the answer, the last time.
@@ -138,6 +130,18 @@ enum Phase {
     Armed(PickRequest),
     /// The readback is on its way.
     Reading(PickRequest),
+}
+
+/// What the 5 by 5 image says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickRead {
+    /// The tag of the nearest object under the click.
+    Tag(u32),
+    /// The pass ran and nothing is there: the sky.
+    Sky,
+    /// The pass did not run (its pipeline is still compiling): every pixel, alpha included, is 0,
+    /// where a pass that ran leaves alpha at 255 (the sky proxy is always drawn).
+    NotRendered,
 }
 
 /// A click that wants to know what is under it.
@@ -223,32 +227,42 @@ pub fn index_scene(world: &mut World) {
         .iter(world)
         .map(|(e, id, m, locked)| (e, id.0.clone(), m.map(|m| m.0.clone()), locked))
         .collect();
-    let (pick_mat, marker) = {
-        let rt = world.resource::<Rt>();
-        (rt.pick_material.clone(), rt.marker_mesh.clone())
-    };
+    let marker = world.resource::<Rt>().marker_mesh.clone();
+    let layers = RenderLayers::layer(LAYER_PICK);
     let mut table = Vec::with_capacity(items.len());
     let mut by_id = std::collections::HashMap::with_capacity(items.len());
-    for (e, id, mesh, locked) in items {
-        by_id.insert(id.clone(), e);
-        if locked {
-            continue;
-        }
-        table.push(id);
-        let tag = table.len() as u32;
-        let mesh = mesh.unwrap_or_else(|| marker.clone());
-        world.spawn((
-            EditorOwned,
-            PickProxy,
-            Mesh3d(mesh),
-            MeshMaterial3d(pick_mat.clone()),
-            MeshTag::new(tag),
-            RenderLayers::layer(LAYER_PICK),
-            NotShadowCaster,
-            NoWireframe,
-            ChildOf(e),
-        ));
-    }
+    world.resource_scope(|world, mut editor: Mut<EditorAssets>| {
+        world.resource_scope(|world, mut mats: Mut<Assets<StandardMaterial>>| {
+            for (e, id, mesh, locked) in items {
+                by_id.insert(id.clone(), e);
+                if locked {
+                    continue;
+                }
+                table.push(id);
+                let tag = table.len() as u32;
+                let mesh = mesh.unwrap_or_else(|| marker.clone());
+                // The tag is the colour: an unlit material whose linear colour holds its three
+                // bytes (the pick camera is HDR and does not tone map, so they come back exact).
+                let color = LinearRgba::new(
+                    (tag & 255) as f32 / 255.0,
+                    ((tag >> 8) & 255) as f32 / 255.0,
+                    ((tag >> 16) & 255) as f32 / 255.0,
+                    1.0,
+                );
+                let mat = editor.add(&mut mats, pick_standard(color));
+                world.spawn((
+                    EditorOwned,
+                    PickProxy,
+                    Mesh3d(mesh),
+                    MeshMaterial3d(mat),
+                    layers.clone(),
+                    NotShadowCaster,
+                    NoWireframe,
+                    ChildOf(e),
+                ));
+            }
+        })
+    });
     let mut rt = world.resource_mut::<Rt>();
     rt.table = table;
     rt.by_id = by_id;
@@ -265,6 +279,7 @@ pub fn index_scene(world: &mut World) {
 pub fn run_pass(world: &mut World) -> Option<(PickRequest, Option<String>)> {
     world.resource_mut::<Rt>().pick.frame += 1;
     let size = world.resource::<Rt>().size;
+    let frame = world.resource::<Rt>().pick.frame;
     let mut finished = None;
     let phase = std::mem::take(&mut world.resource_mut::<Rt>().pick.phase);
     let readback = world.resource_mut::<Rt>().pick.readback.take();
@@ -291,6 +306,7 @@ pub fn run_pass(world: &mut World) -> Option<(PickRequest, Option<String>)> {
                 (p.request.take(), p.warm)
             };
             if let Some(req) = req {
+                info!("viewport pick: armed at {:?} (view {size})", req.pos);
                 let half = (PICK_SIDE / 2) as f32;
                 set_view(world, true, Some(req.pos.floor() - Vec2::splat(half)));
                 Phase::Armed(req)
@@ -310,18 +326,26 @@ pub fn run_pass(world: &mut World) -> Option<(PickRequest, Option<String>)> {
                     rt.pick.readback = Some(decode(&e.image));
                 },
             );
-            set_view(world, false, None);
+            // Still on: it draws the same picture again while the copy is made (as spike (b) did).
             Phase::Reading(req)
         }
         Phase::Reading(req) => match readback {
-            Some(tag) => {
-                let id = tag.and_then(|t| {
-                    world
+            Some(PickRead::NotRendered) if req.frame + RETRY_FRAMES > frame => {
+                // The pass has not run yet (its shader is still compiling, which takes long in a
+                // cold start): ask again, the click keeps its time.
+                world.resource_mut::<Rt>().pick.request = Some(req);
+                Phase::Idle
+            }
+            Some(read) => {
+                info!("viewport pick: read {read:?}");
+                let id = match read {
+                    PickRead::Tag(t) => world
                         .resource::<Rt>()
                         .table
                         .get((t as usize).wrapping_sub(1))
-                        .cloned()
-                });
+                        .cloned(),
+                    _ => None,
+                };
                 let p = &mut world.resource_mut::<Rt>().pick;
                 p.last_ms = req.at.elapsed().as_secs_f32() * 1000.0;
                 p.last_frames = p.frame - req.frame;
@@ -337,21 +361,28 @@ pub fn run_pass(world: &mut World) -> Option<(PickRequest, Option<String>)> {
 }
 
 /// The tag under the click: the centre pixel, or the nearest non-empty one around it.
-pub fn decode(image: &Image) -> Option<u32> {
-    let data = image.data.as_ref()?;
+pub fn decode(image: &Image) -> PickRead {
+    let Some(data) = image.data.as_ref() else {
+        return PickRead::NotRendered;
+    };
     let (w, h) = (image.width() as i32, image.height() as i32);
-    let at = |x: i32, y: i32| -> u32 {
+    let at = |x: i32, y: i32| -> (u32, u8) {
         let o = ((y * w + x) * 4) as usize;
-        match data.get(o..o + 3) {
-            Some(p) => u32::from(p[0]) | (u32::from(p[1]) << 8) | (u32::from(p[2]) << 16),
-            None => 0,
+        match data.get(o..o + 4) {
+            Some(p) => (
+                u32::from(p[0]) | (u32::from(p[1]) << 8) | (u32::from(p[2]) << 16),
+                p[3],
+            ),
+            None => (0, 0),
         }
     };
     let (cx, cy) = (w / 2, h / 2);
     let mut best: Option<(i32, u32)> = None;
+    let mut drawn = false;
     for y in 0..h {
         for x in 0..w {
-            let tag = at(x, y);
+            let (tag, alpha) = at(x, y);
+            drawn |= alpha != 0;
             if tag == 0 {
                 continue;
             }
@@ -361,7 +392,11 @@ pub fn decode(image: &Image) -> Option<u32> {
             }
         }
     }
-    best.map(|(_, t)| t)
+    match best {
+        Some((_, t)) => PickRead::Tag(t),
+        None if drawn => PickRead::Sky,
+        None => PickRead::NotRendered,
+    }
 }
 
 /// Keeps one outline hull on each selected mesh (and none elsewhere). Runs when the selection or
@@ -449,15 +484,22 @@ mod tests {
 
     #[test]
     fn the_centre_pixel_wins_then_the_nearest_around_it() {
-        assert_eq!(decode(&image(&[(2, 2, 7), (0, 0, 9)])), Some(7));
+        assert_eq!(decode(&image(&[(2, 2, 7), (0, 0, 9)])), PickRead::Tag(7));
         // The sky in the middle: the nearest object pixel.
-        assert_eq!(decode(&image(&[(3, 2, 4), (0, 0, 9)])), Some(4));
-        assert_eq!(decode(&image(&[])), None);
+        assert_eq!(decode(&image(&[(3, 2, 4), (0, 0, 9)])), PickRead::Tag(4));
+    }
+
+    #[test]
+    fn a_pass_that_ran_with_nothing_there_is_sky_and_one_that_did_not_run_is_not() {
+        // A pixel the sky proxy drew: tag 0, alpha 255.
+        assert_eq!(decode(&image(&[(0, 0, 0)])), PickRead::Sky);
+        // Nothing written at all: the pass did not run.
+        assert_eq!(decode(&image(&[])), PickRead::NotRendered);
     }
 
     #[test]
     fn a_tag_uses_all_three_bytes() {
-        assert_eq!(decode(&image(&[(2, 2, 70_000)])), Some(70_000));
-        assert_eq!(decode(&image(&[(2, 2, 300)])), Some(300));
+        assert_eq!(decode(&image(&[(2, 2, 70_000)])), PickRead::Tag(70_000));
+        assert_eq!(decode(&image(&[(2, 2, 300)])), PickRead::Tag(300));
     }
 }

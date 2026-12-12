@@ -65,12 +65,12 @@ use prism_studio_core::scene::TransformEdit;
 
 use crate::commands::StudioCommand;
 use crate::model::Studio;
-use crate::ownership::{EditorOwned, OwnedAssets};
+use crate::ownership::{EditorAssets, EditorOwned};
 use crate::scene_model::SceneCmd;
 use camera::{EditorCamera, View};
 use gizmo::{Frame, Handle as GHandle, Tool};
 use model::{FrameWhat, Shading, ViewportCmd};
-use pick::{HullMaterial, PickMaterial};
+use pick::HullMaterial;
 
 /// Editor-only things the edit camera must occlude correctly: the grid, the outline hulls.
 pub const LAYER_EDITOR: usize = 1;
@@ -218,7 +218,6 @@ pub struct Rt {
     pub targets: Targets,
     /// The pick camera.
     pub pick_cam: Entity,
-    pub(crate) pick_material: Handle<PickMaterial>,
     pub(crate) hull_material: Handle<HullMaterial>,
     pub(crate) marker_mesh: Handle<Mesh>,
     /// Scene id to entity, for the spawned scene.
@@ -245,7 +244,7 @@ pub struct Rt {
 impl Rt {
     /// The projection the camera has now.
     pub fn view(&self) -> View {
-        self.cam.view(self.size.as_vec2())
+        self.cam.view(self.size.as_vec2()).with_dpi(self.scale)
     }
 }
 
@@ -259,10 +258,8 @@ pub fn to_image_px(window: Vec2, center: Vec2, size: Vec2, inverse_scale: f32) -
 
 /// Registers the viewport.
 pub fn plugin(app: &mut App) {
-    embedded_asset!(app, "pick.wesl");
     embedded_asset!(app, "hull.wesl");
     app.add_plugins((
-        MaterialPlugin::<PickMaterial>::default(),
         MaterialPlugin::<HullMaterial>::default(),
         WireframePlugin::default(),
     ))
@@ -305,18 +302,21 @@ pub fn plugin(app: &mut App) {
 #[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
-    mut images: OwnedAssets<Image>,
-    mut meshes: OwnedAssets<Mesh>,
-    mut pick_mats: OwnedAssets<PickMaterial>,
-    mut hull_mats: OwnedAssets<HullMaterial>,
+    mut editor: ResMut<EditorAssets>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut std_mats: ResMut<Assets<StandardMaterial>>,
+    mut hull_mats: ResMut<Assets<HullMaterial>>,
     mut gizmo_cfg: ResMut<GizmoConfigStore>,
     mut studio: ResMut<Studio>,
 ) {
+    // Everything the viewport makes is the editor's (the world-ownership rule): one handle at a
+    // time through `EditorAssets`, which marks it.
     let mut color = Image::new_target_texture(640, 400, TextureFormat::Rgba8UnormSrgb, None);
     color.asset_usage = bevy::asset::RenderAssetUsages::default();
     color.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-    let color = images.add(color);
-    let pick_img = images.add(pick::pick_image());
+    let color = editor.add(&mut images, color);
+    let pick_img = editor.add(&mut images, pick::pick_image());
     studio.bypass_change_detection().viewport.image = Some(color.clone());
 
     let (g, _) = gizmo_cfg.config_mut::<GridGizmos>();
@@ -371,8 +371,27 @@ fn setup(
         Msaa::Sample4,
         Tonemapping::None,
     ));
+    let sky_material = editor.add(
+        &mut std_mats,
+        pick::pick_standard(LinearRgba::new(0.0, 0.0, 0.0, 1.0)),
+    );
     let pick_cam = commands.spawn(pick::pick_camera(pick_img.clone())).id();
-    let marker_mesh = meshes.add(Sphere::new(0.22).mesh().ico(2).unwrap());
+    // The sky: a sphere around the pick camera that is always drawn with tag 0, so a pass that
+    // runs always leaves alpha at 255 and a pass that did not run (its pipeline is still compiling)
+    // reads as all zeros.
+    let sky = editor.add(&mut meshes, Sphere::new(1.0).mesh().ico(2).unwrap());
+    commands.spawn((
+        EditorOwned,
+        Name::new("viewport pick sky"),
+        Mesh3d(sky),
+        MeshMaterial3d(sky_material),
+        RenderLayers::layer(LAYER_PICK),
+        bevy::light::NotShadowCaster,
+        bevy::pbr::wireframe::NoWireframe,
+        Transform::from_scale(Vec3::splat(50_000.0)),
+        ChildOf(pick_cam),
+    ));
+    let marker_mesh = editor.add(&mut meshes, Sphere::new(0.22).mesh().ico(2).unwrap());
     commands.insert_resource(Rt {
         cam: EditorCamera::default(),
         cams: HashMap::new(),
@@ -390,8 +409,7 @@ fn setup(
             pick: pick_img,
         },
         pick_cam,
-        pick_material: pick_mats.add(PickMaterial::default()),
-        hull_material: hull_mats.add(HullMaterial::default()),
+        hull_material: editor.add(&mut hull_mats, HullMaterial::default()),
         marker_mesh,
         by_id: HashMap::new(),
         table: Vec::new(),
@@ -693,6 +711,11 @@ fn gizmo_setup(world: &World, rt: &Rt) -> Option<(Frame, Targets3)> {
         _ => Quat::IDENTITY,
     };
     Some((Frame::new(pivot, basis, !local_space, &rt.view()), targets))
+}
+
+/// The gizmo's frame for the selection, for the scripted check.
+pub fn selection_frame_for_check(world: &World) -> Option<Frame> {
+    gizmo_setup(world, world.resource::<Rt>()).map(|(f, _)| f)
 }
 
 fn input(world: &mut World) {
@@ -1146,7 +1169,7 @@ fn draw(
         studio.scene.selection.iter().map(String::as_str).collect();
     for (e, gt, id, point, sun, spot, camera) in &icons {
         let p = gt.translation();
-        let k = view.world_per_px(p);
+        let k = view.world_per_px(p) * view.dpi;
         let on = selected.contains(id.0.as_str());
         let color = if on {
             SELECTED

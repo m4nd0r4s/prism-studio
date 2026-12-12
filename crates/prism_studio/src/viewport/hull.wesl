@@ -9,7 +9,7 @@ import bevy_pbr::render::{
     view_transformations::position_world_to_clip,
 };
 
-const OUTLINE_PX: f32 = 2.4;
+const OUTLINE_PX: f32 = 4.0;
 
 struct HullOut {
     @builtin(position) position: vec4<f32>,
@@ -39,7 +39,7 @@ fn vertex(vertex_in: Vertex) -> HullOut {
 @fragment
 fn fragment(in: HullOut) -> @location(0) vec4<f32> {
     if in.tag == 1u {
-        return vec4<f32>(1.0, 0.62, 0.12, 1.0);
+        return vec4<f32>(1.0, 0.42, 0.0, 1.0);
     }
-    return vec4<f32>(0.9, 0.42, 0.08, 1.0);
+    return vec4<f32>(0.85, 0.3, 0.0, 1.0);
 }
