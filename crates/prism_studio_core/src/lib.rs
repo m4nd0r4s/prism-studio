@@ -43,6 +43,7 @@ pub mod check;
 pub mod config;
 pub mod console;
 pub mod data;
+pub mod dock;
 pub mod document;
 pub mod error;
 pub mod import;
