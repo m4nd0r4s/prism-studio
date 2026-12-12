@@ -1,0 +1,423 @@
+//! The scripted check of **Volley as a Studio project**: the real Studio window opens a copy of the
+//! Volley game's content (its `Prism.toml`, `assets/` and `scripts/`, found next to this repository
+//! or at `PRISM_STUDIO_VOLLEY`) and does what the demo walk does.
+//!
+//! What it shows: `prism check` on the project is clean; the arena scene (a camera, a backdrop, the
+//! ship and forty enemies, all instances of prefabs and their variants) resolves without a problem
+//! and **spawns in the viewport with its gems and materials**; the game's own components (`Enemy`,
+//! `Pad`) are kept and counted, not reported as problems, and **Details shows them by the values
+//! they have**; an instance's **override** is one line and one undo step; a data asset of a type
+//! only the game knows (`Difficulty`) edits with its **parent's** values inherited; a Prism
+//! material opens in the **hosted** Materials panel; the demo scene's **variant**, its **override
+//! of a material** and its group are what they should be.
+//!
+//! Skipped (one note) when no Volley is found. `PRISM_STUDIO_CHECK_ONLY=volley` runs it alone.
+
+use prism_scene::Value;
+use prism_scene::resolve::{Source, source_of};
+use prism_studio_core::check::check_path;
+
+use super::viewport::{entity, rt, view_shot};
+use super::*;
+use crate::data_model::DataCmd;
+use crate::details_ui;
+use crate::hosted::Hosted;
+use crate::scene_model::SceneCmd;
+
+const ARENA: &str = "assets/levels/arena.scene.ron";
+const GALLERY: &str = "assets/demo/gallery.scene.ron";
+const AMBER: &str = "assets/prefabs/enemy_amber.scene.ron";
+const PRACTICE: &str = "assets/demo/practice.data.ron";
+const CRYSTAL: &str = "assets/demo/crystal.mat.ron";
+
+/// Where Volley is: `PRISM_STUDIO_VOLLEY`, or the sibling checkout.
+pub fn find() -> Option<PathBuf> {
+    let dir = std::env::var_os("PRISM_STUDIO_VOLLEY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../volley"));
+    dir.join("Prism.toml").is_file().then_some(dir)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    let _ = fs::create_dir_all(to);
+    for e in fs::read_dir(from).into_iter().flatten().flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if src.is_dir() {
+            copy_dir(&src, &dst);
+        } else {
+            let _ = fs::copy(&src, &dst);
+        }
+    }
+}
+
+fn path(p: &str) -> Vec<String> {
+    p.split('.').map(str::to_string).collect()
+}
+
+fn st(w: &World) -> &crate::scene_model::SceneState {
+    &studio(w).scene
+}
+
+fn built(w: &World, rel: &str, probe: &str) -> bool {
+    let r = rt(w);
+    r.surface && r.built_for.as_ref().is_some_and(|b| b.0 == rel) && r.by_id.contains_key(probe)
+}
+
+fn look(w: &mut World) -> (usize, usize) {
+    let mut q = w.query::<(
+        &prism_scene::spawn::SceneEntityId,
+        Option<&Mesh3d>,
+        Option<&bevy_prism::asset::DynamicMaterial3d>,
+    )>();
+    let (mut meshes, mut materials) = (0, 0);
+    for (_, m, d) in q.iter(w) {
+        meshes += usize::from(m.is_some());
+        materials += usize::from(d.is_some());
+    }
+    (meshes, materials)
+}
+
+fn scene_set(w: &mut World, id: &str, ty: &str, field: &str, v: Value) {
+    w.write_message(StudioCommand::Scene(SceneCmd::SetField {
+        id: id.into(),
+        ty: ty.into(),
+        path: path(field),
+        value: v,
+        gesture: None,
+    }));
+}
+
+fn open(w: &mut World, rel: &str) {
+    w.write_message(StudioCommand::OpenDocument {
+        rel: rel.into(),
+        line: None,
+    });
+}
+
+fn select(w: &mut World, id: &str) {
+    w.write_message(StudioCommand::Scene(SceneCmd::Select {
+        id: id.into(),
+        extend: false,
+        range: false,
+    }));
+}
+
+/// Where a widget with this `Name` is: its centre and its size, in the window's pixels.
+fn laid_out(w: &mut World, id: &str) -> Option<(Vec2, Vec2)> {
+    // by `Name` (the widgets' `TestId`s exist only in the harness build)
+    let mut q = w.query::<(&Name, &ComputedNode, &UiGlobalTransform)>();
+    q.iter(w)
+        .find(|(n, ..)| n.as_str() == id)
+        .map(|(_, n, t)| (t.translation, n.size()))
+}
+
+/// A text remembered between two steps.
+#[derive(Resource)]
+struct Before(String);
+
+/// The steps. `tmp` is the check's temporary directory (removed at the end).
+pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
+    let Some(src) = find() else {
+        p.act(1, "no Volley next to the Studio", |_, r| {
+            r.ok(true, "Volley not found: its scenario is skipped");
+        });
+        return;
+    };
+    let dir = tmp.join("volley");
+    {
+        let dir = dir.clone();
+        p.act(2, "copy Volley's content", move |w, r| {
+            copy_dir(&src.join("assets"), &dir.join("assets"));
+            copy_dir(&src.join("scripts"), &dir.join("scripts"));
+            let _ = fs::copy(src.join("Prism.toml"), dir.join("Prism.toml"));
+            // a project is a Cargo package; the copy needs no code, only the manifest's name
+            let _ = fs::write(
+                dir.join("Cargo.toml"),
+                "[package]\nname = \"volley\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            );
+            let report = check_path(&dir, &prism_studio_core::kind::KindRegistry::builtin());
+            r.ok(
+                report.errors() == 0 && report.warnings() == 0 && report.problems.len() <= 1,
+                format!(
+                    "`prism check` on Volley is clean ({:?})",
+                    report
+                        .problems
+                        .iter()
+                        .map(|p| (&p.code, &p.message))
+                        .collect::<Vec<_>>()
+                ),
+            );
+            w.write_message(StudioCommand::OpenProject(dir.clone()));
+        });
+    }
+    p.until("Volley and the Assets page", 60, |w| {
+        studio(w).is_open() && page_ready(w, crate::pages::ASSETS)
+    });
+    p.act(6, "the project", |w, r| {
+        r.ok(
+            studio(w).session().is_some_and(|s| s.name() == "volley"),
+            "the project that opened is Volley",
+        );
+        let rows = rows(w);
+        let shown = format!("{} rows, the first {:?}", rows.len(), &rows[..rows.len().min(6)]);
+        let has = |end: &str| rows.iter().any(|r| r.ends_with(end));
+        r.ok(
+            ["levels", "prefabs", "data", "materials", "demo"].iter().all(|d| has(d)),
+            format!("the asset browser lists the folders: levels, prefabs, data, materials, demo ({shown})"),
+        );
+    });
+    p.shot(shots, "volley_assets");
+
+    // ---- the arena ----------------------------------------------------------------------------
+    p.act(2, "open the arena", |w, _| open(w, ARENA));
+    p.keys(
+        &[KeyCode::ControlLeft, KeyCode::ShiftLeft],
+        KeyCode::KeyH,
+        4,
+    );
+    p.until("the arena in the viewport", 400, |w| {
+        built(w, ARENA, "enemy_4_7")
+    });
+    p.act(12, "the arena is what the game loads", |w, r| {
+        let s = st(w);
+        let n = s.scene.as_ref().map_or(0, |x| x.entities.len());
+        r.ok(
+            n == 44,
+            format!("the arena resolves to {n} entities (camera, backdrop, ship, group, 40 enemies)"),
+        );
+        r.ok(
+            s.resolution.problems.is_empty(),
+            format!("no problem in the arena ({:?})", s.resolution.problems),
+        );
+        r.ok(
+            s.spawn.problems.is_empty(),
+            format!("nothing failed to spawn ({:?})", s.spawn.problems),
+        );
+        r.ok(
+            s.spawn.foreign.len() == 41,
+            format!(
+                "the game's own components (40 Enemy and the ship's Pad) are kept and counted, not reported ({})",
+                s.spawn.foreign.len()
+            ),
+        );
+        r.ok(
+            s.resolution.chains.get("enemy_2_5").map(|c| c.len()) == Some(2),
+            "an enemy is of a row variant of the enemy prefab (a chain of two)",
+        );
+        let (meshes, materials) = look(w);
+        r.ok(
+            meshes >= 42 && materials >= 42,
+            format!("the gems, the ship and the backdrop have a mesh and a material ({meshes}, {materials})"),
+        );
+    });
+    p.act(6, "the bars and the toolbar keep to their lines", |w, r| {
+        // the visual nits of the first Volley session: the snap steps on a loose line, the view
+        // bar's Frame on a second line, the project bar's Build cut short
+        let same_row = |w: &mut World, a: &str, b: &str| match (laid_out(w, a), laid_out(w, b)) {
+            (Some(a), Some(b)) => Some((a.0.y - b.0.y).abs() < 2.0),
+            _ => None,
+        };
+        r.ok(
+            same_row(
+                w,
+                "studio.viewport.shading_group",
+                "studio.viewport.switch_group",
+            ) == Some(true),
+            "the view bar's shading and view switches are on one line (Frame does not wrap)",
+        );
+        let snap = laid_out(w, "studio.viewport.snap_group");
+        let view = laid_out(w, "studio.viewport.view_bar");
+        r.ok(
+            snap.is_some_and(|s| s.1.x > 0.0 && s.1.y > 0.0),
+            format!("the snap toggle and its three steps are one group ({snap:?})"),
+        );
+        r.ok(
+            view.is_some_and(|v| v.1.y < 80.0 * 2.0),
+            format!("the view bar stays a single bar ({view:?})"),
+        );
+        r.ok(
+            same_row(
+                w,
+                "studio.project_bar.identity",
+                "studio.project_bar.controls",
+            ) == Some(true),
+            "the project bar's name and its Play/Build controls share a line",
+        );
+        let controls = laid_out(w, "studio.project_bar.controls");
+        r.ok(
+            controls.is_some_and(|c| c.1.x >= 150.0),
+            format!("the Build controls keep their width ({controls:?})"),
+        );
+    });
+    p.shot(shots, "volley_arena");
+    view_shot(p, shots, "volley_arena");
+
+    // ---- an instance: Details and an override ---------------------------------------------------
+    p.act(2, "select an enemy", |w, _| select(w, "enemy_0_3"));
+    p.act(
+        8,
+        "Details shows a component the Studio does not know",
+        |w, r| {
+            let v = details_ui::view(w).expect("Details has an entity");
+            let enemy = v.comps.iter().find(|c| c.short == "Enemy");
+            r.ok(
+                enemy.is_some_and(|c| c.ty.is_ok()),
+                "the game's `Enemy` is shown by the values it has, not as an error",
+            );
+            if let Some(c) = enemy {
+                r.ok(
+                    source_of(&c.layers, &path("col")) == Source::Overridden,
+                    "the column is this instance's own override",
+                );
+                r.ok(
+                    source_of(&c.layers, &path("row"))
+                        == Source::Inherited("prefabs/enemy_cyan.scene.ron".into()),
+                    "the row comes from the variant",
+                );
+            }
+            let before = doc_text(w, ARENA);
+            w.insert_resource(Before(before));
+            scene_set(w, "enemy_0_3", "Enemy", "col", Value::Int(5));
+        },
+    );
+    p.act(8, "the override is one line", |w, r| {
+        let before = w.resource::<Before>().0.clone();
+        let now = doc_text(w, ARENA);
+        r.ok(
+            prism_doc::diff_lines(&before, &now) == (1, 1) && now.contains("\"root:Enemy.col\": 5"),
+            "changing the column of one instance is one line of the arena",
+        );
+        w.write_message(StudioCommand::Undo);
+    });
+    p.act(8, "undone", |w, r| {
+        let before = w.resource::<Before>().0.clone();
+        r.ok(
+            doc_text(w, ARENA) == before,
+            "one undo takes the override back",
+        );
+    });
+    p.shot(shots, "volley_overrides");
+
+    // ---- a variant by itself -----------------------------------------------------------------
+    p.act(2, "open a variant", |w, _| open(w, AMBER));
+    p.until("the variant", 400, |w| {
+        rt(w).built_for.as_ref().is_some_and(|b| b.0 == AMBER)
+    });
+    p.act(8, "the variant is a base and a patch", |w, r| {
+        let s = st(w);
+        r.ok(
+            s.resolution.problems.is_empty(),
+            format!("the variant resolves ({:?})", s.resolution.problems),
+        );
+        let text = doc_text(w, AMBER);
+        r.ok(
+            text.contains("base: \"prefabs/enemy.scene.ron\"")
+                && text.contains("\"root:ShapeMesh.shape\""),
+            "it names its base and overrides the gem and the material only",
+        );
+    });
+
+    // ---- a data asset with a parent -----------------------------------------------------------
+    p.act(2, "open the practice data asset", |w, _| open(w, PRACTICE));
+    p.until("the data asset", 200, |w| {
+        let registry = w.resource::<AppTypeRegistry>().read();
+        studio(w).data_view(&registry).is_some()
+    });
+    p.act(8, "a child lists what it changes", |w, r| {
+        let registry = w.resource::<AppTypeRegistry>().read();
+        let v = studio(w).data_view(&registry).expect("a data view");
+        let comp = v.comp.as_ref().expect("fields");
+        r.ok(
+            source_of(&comp.layers, &path("lives")) == Source::Overridden,
+            "`lives` is this file's own",
+        );
+        r.ok(
+            source_of(&comp.layers, &path("points_per_row"))
+                == Source::Inherited("data/difficulty/normal.data.ron".into()),
+            "`points_per_row` is inherited from normal",
+        );
+        r.ok(
+            comp.value.at(&path("speed_mult")) == Some(&Value::Float(1.0)),
+            "and the effective value of what the child leaves out is the parent's",
+        );
+    });
+    p.act(2, "edit the number of lives", |w, _| {
+        let before = doc_text(w, PRACTICE);
+        w.insert_resource(Before(before));
+        w.write_message(StudioCommand::Data(DataCmd::SetField {
+            path: path("lives"),
+            value: Value::Int(5),
+            gesture: None,
+        }));
+    });
+    p.act(8, "one line", |w, r| {
+        let before = w.resource::<Before>().0.clone();
+        let now = doc_text(w, PRACTICE);
+        r.ok(
+            prism_doc::diff_lines(&before, &now) == (1, 1) && now.contains("lives: 5"),
+            "the edit is one line of the data asset",
+        );
+        w.write_message(StudioCommand::Undo);
+    });
+    p.shot(shots, "volley_data");
+
+    // ---- a material in the hosted panel --------------------------------------------------------
+    p.act(2, "open the crystal material", |w, _| open(w, CRYSTAL));
+    p.until("the material loads in the Edit World", 400, |w| {
+        w.resource::<Hosted>()
+            .info(CRYSTAL)
+            .is_some_and(|i| i.loaded)
+            && w.resource::<Hosted>().material_id(CRYSTAL).is_some()
+    });
+    p.act(8, "the Materials panel edits it", |w, r| {
+        let id = w.resource::<Hosted>().material_id(CRYSTAL);
+        let model = w.resource::<bevy_prism::inspector_core::InspectorModel>();
+        let entry = id.and_then(|id| model.materials.iter().find(|m| m.id == id));
+        r.ok(
+            entry.is_some_and(|m| m.params.iter().any(|p| p.name == "glow")),
+            "the demo material is a variant of the game's shard, and the panel lists its glow",
+        );
+    });
+    p.shot(shots, "volley_material");
+
+    // ---- the demo scene ----------------------------------------------------------------------
+    p.act(2, "open the gallery", |w, _| open(w, GALLERY));
+    p.until("the gallery in the viewport", 400, |w| {
+        built(w, GALLERY, "boss")
+    });
+    p.act(12, "the demo scene", |w, r| {
+        let s = st(w);
+        let n = s.scene.as_ref().map_or(0, |x| x.entities.len());
+        r.ok(
+            n == 11 && s.resolution.problems.is_empty() && s.spawn.problems.is_empty(),
+            format!("the gallery resolves and spawns: {n} entities, no problem"),
+        );
+        let scale = w
+            .get::<Transform>(entity(w, "boss"))
+            .map(|t| t.scale.x)
+            .unwrap_or(0.0);
+        r.ok(
+            (scale - 2.2).abs() < 1e-4,
+            format!("the boss variant is bigger than an enemy ({scale})"),
+        );
+        let parent = w.get::<ChildOf>(entity(w, "gem_cyan")).map(|c| c.parent());
+        r.ok(
+            parent == Some(entity(w, "gallery")),
+            "the gems are children of the group: move the group and they follow",
+        );
+        r.ok(
+            s.resolution.chains.get("boss").map(|c| c.len()) == Some(2),
+            "the boss is an instance of a variant of the enemy prefab",
+        );
+    });
+    p.act(2, "select the group", |w, _| select(w, "gallery"));
+    p.act(8, "the group in the viewport", |_, _| {});
+    p.shot(shots, "volley_gallery");
+    view_shot(p, shots, "volley_gallery");
+
+    // ---- close ---------------------------------------------------------------------------------
+    p.act(2, "close the project", |w, _| {
+        w.write_message(StudioCommand::CloseProject);
+    });
+    p.until("back at the hub", 40, |w| !studio(w).is_open());
+}
