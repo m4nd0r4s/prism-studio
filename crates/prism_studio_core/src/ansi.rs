@@ -89,7 +89,7 @@ pub fn parse(s: &str) -> Vec<Span> {
         let mut params = String::new();
         let mut last = ' ';
         for c in it.by_ref() {
-            if c.is_ascii_digit() || c == ';' {
+            if ('\u{20}'..='\u{3f}').contains(&c) {
                 params.push(c);
             } else {
                 last = c;
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn other_escapes_are_dropped_and_text_is_kept() {
-        assert_eq!(strip("a\u{1b}[2Kb\u{1b}]x c"), "abx c");
+        assert_eq!(strip("a\u{1b}[2Kb\u{1b}[?25lx c"), "abx c");
         assert_eq!(strip("plain"), "plain");
     }
 }
