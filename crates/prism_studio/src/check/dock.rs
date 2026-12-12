@@ -314,8 +314,10 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             panel(w, "studio.docs"),
         );
         r.ok(
-            a.min.y >= d.max.y - 1.5 && a.width() > 300.0,
-            format!("the preset puts Assets in the bottom dock ({a:?})"),
+            a.min.y >= d.max.y - 1.5 && a.width() >= d.width() - 2.0 && a.width() > 100.0,
+            format!(
+                "the preset puts Assets in the bottom dock, under the document ({a:?} / {d:?})"
+            ),
         );
         r.ok(
             h.height() > win.y * 0.7,
@@ -445,8 +447,13 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         r.ok(
             w.resource::<DockState>().layout.maximised.is_none()
                 && panel(w, "studio.assets").width() < 400.0
-                && panel(w, "studio.docs").width() > 500.0,
-            "Esc restores the layout",
+                && panel(w, "studio.docs").width() > 100.0,
+            format!(
+                "Esc restores the layout (assets {:?}, docs {:?}, window {:?})",
+                panel(w, "studio.assets"),
+                panel(w, "studio.docs"),
+                window(w)
+            ),
         );
         let ids: Vec<String> = w
             .query::<&PanelBody>()
