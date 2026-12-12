@@ -264,6 +264,37 @@ impl Session {
         &self.project
     }
 
+    /// The main scene: `project.startup_scene` (an asset path). Studio opens it when a project
+    /// opens with no session to restore, and the game starts there.
+    pub fn main_scene(&self) -> Option<&str> {
+        self.project.manifest().project.startup_scene.as_deref()
+    }
+
+    /// Makes the scene `asset` the main scene (`None` clears it): one line of `Prism.toml`,
+    /// written at once (the manifest is not part of the undo stack). Refuses a file that is not a
+    /// scene of the library.
+    pub fn set_main_scene(&mut self, asset: Option<&str>) -> std::result::Result<bool, String> {
+        if let Some(a) = asset {
+            let is_scene = self
+                .with_library(|l| {
+                    l.get(a)
+                        .is_some_and(|f| f.kind == crate::kind::kinds::SCENE)
+                })
+                .unwrap_or(false);
+            if !is_scene {
+                return Err(format!("`{a}` is not a scene"));
+            }
+        }
+        if self.main_scene() == asset {
+            return Ok(false);
+        }
+        let doc = self.project.manifest_doc_mut();
+        doc.set_startup_scene(asset).map_err(|e| e.to_string())?;
+        let wrote = self.project.save_manifest().map_err(|e| e.to_string())?;
+        self.assets_revision += 1;
+        Ok(wrote)
+    }
+
     /// Its name (`Prism.toml`).
     pub fn name(&self) -> &str {
         &self.project.manifest().project.name
@@ -617,6 +648,8 @@ impl Session {
                 match c.class {
                     FileClass::Manifest => {
                         let r = self.project.reload_manifest().map_err(|e| e.to_string());
+                        // the badge on the main scene follows an edit made outside
+                        self.assets_revision += 1;
                         events.push(SessionEvent::ManifestReloaded(r));
                     }
                     // The build itself writes `Cargo.lock`: that is not an edit.

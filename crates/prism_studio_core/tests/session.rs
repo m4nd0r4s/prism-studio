@@ -242,3 +242,35 @@ fn a_build_can_be_cancelled() {
         Outcome::Cancelled
     );
 }
+
+#[test]
+fn the_main_scene_is_set_cleared_and_only_a_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("g");
+    let mut s = Session::create(&target, &NewProject::new("g").with_main_scene(), None).unwrap();
+    assert_eq!(s.main_scene(), Some("scenes/levels/main.scene.ron"));
+    // not ready yet: the library is scanned in the background
+    let start = std::time::Instant::now();
+    while s.with_library(|_| ()).is_none() && start.elapsed().as_secs() < 20 {
+        s.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    s.create_scene("scenes/levels", "arena").unwrap();
+    assert!(
+        s.set_main_scene(Some("scenes/levels/arena.scene.ron"))
+            .unwrap()
+    );
+    assert!(
+        std::fs::read_to_string(target.join("Prism.toml"))
+            .unwrap()
+            .contains("startup_scene = \"scenes/levels/arena.scene.ron\"")
+    );
+    // the same again writes nothing; a file that is not a scene is refused
+    assert!(
+        !s.set_main_scene(Some("scenes/levels/arena.scene.ron"))
+            .unwrap()
+    );
+    assert!(s.set_main_scene(Some("catalog.ron")).is_err());
+    assert!(s.set_main_scene(None).unwrap());
+    assert_eq!(s.main_scene(), None);
+}
