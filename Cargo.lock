@@ -5119,6 +5119,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism_slp"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "prism_std"
 version = "0.0.0"
 dependencies = [

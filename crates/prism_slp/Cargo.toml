@@ -1,0 +1,13 @@
+[package]
+name = "prism_slp"
+description = "SLP, the Studio Link Protocol: the hub, the loopback server and the client. std and serde_json only."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Pure Rust and tiny on purpose: no bevy, no serde derive. The game side (`prism_studio_link`) and the
+# Studio side (`prism_studio_core`) both use it, and so does the fixture game of the tests, which has
+# to build in seconds.
+[dependencies]
+serde_json.workspace = true
