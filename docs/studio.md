@@ -899,6 +899,245 @@ The strip above a hosted document says which panel edits it, whether the asset l
 and has *Show in Materials*. Toasts now sit **inside the zone's bottom right**
 (`ToastPlacement::InsideZone`), no longer over the document area (bead `.52`).
 
+## Editor layout (proposal)
+
+**Status: proposal, phase 1 (2026-12-12). Nothing of this is built.** The mockup is
+[`mockups/editor_layout.html`](mockups/editor_layout.html) (open it: the state buttons and the three dock
+toggles work). Pictures: [`img/layout/mockup.png`](img/layout/mockup.png) (Play pressed, building),
+[`mockup_running.png`](img/layout/mockup_running.png), [`mockup_failed.png`](img/layout/mockup_failed.png),
+[`mockup_material.png`](img/layout/mockup_material.png), [`mockup_graph.png`](img/layout/mockup_graph.png).
+
+![Play pressed: the viewport stays, Build output shows Cargo, the status bar shows the progress](img/layout/mockup.png)
+
+### The problem
+
+The window S2 built is a **page-swapping central zone beside one right zone** (see "What is on screen"). Three
+things follow from it, and they are what makes it feel unlike Unity, Godot or Unreal:
+
+1. The **viewport is a view of a document** (S5: Viewport, Values, Text). Open a material and the scene is gone.
+2. Everything else is one **column of pages** (Assets, Hierarchy, Console, Live, Build…): you cannot see the
+   Hierarchy and the Assets, or the Console and the viewport, at once.
+3. **Build and Play are mute.** Play shows "compiling"; Cargo's output is a page you have to go and open, and the
+   status bar has no build item (the build status is in the project bar, `nq1.41`).
+
+### The layout
+
+```
+┌ top bar: menus · project · branch ········ ▶ ■ ↻  [state chip] ········ Lit|Unlit|Wire · ▯ ▭ ▯ · Layout ▾ · ⌘K ┐
+├ left dock ──────┬ centre ─────────────────────────────────────────────────┬ right dock ──────────┤
+│ Hierarchy       │ document tabs: arena.scene.ron • | gallery | boss        │ Details | Material • │
+│ ─────────────── │ ┌ viewport (always here for scenes) ───────────────────┐ │   | History         │
+│ Assets          │ └──────────────────────────────────────────────────────┘ │ (the shell's zone)   │
+│                 │ bottom dock: Console | Build output | Problems | Live    │                      │
+├─────────────────┴──────────────────────────────────────────────────────────┴──────────────────────┤
+│ status: ⟳ Compiling bevy_pbr 312/540 ▓▓▓░░ · game link · selection · unsaved · ✖ 0 ⚠ 3 · 🔔 ⚙         │
+└────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Left dock**: Hierarchy over Assets (two panels, each with its own tab strip, so one can later be dragged).
+  312 px by default; the asset grid becomes a list with small thumbnails at that width.
+- **Centre**: document tabs, then the stage. A scene, prefab or variant **is** the viewport and each tab keeps its
+  camera and selection (S5, unchanged). The bottom dock sits under the centre only (the side docks run full height).
+- **Right dock**: Details of the selection (today's Details, taken out of the Hierarchy page). A material or a data
+  asset opens as one more tab.
+- **Bottom dock**: Console (S7), **Build output (new)**, Problems, Live (S7). Collapses to its 31 px tab bar.
+- **Status bar**: build progress, game link, selection, unsaved count, error and warning counts.
+- **Top bar**: menus, project, **Play / Stop / Restart centred** with a state chip, view modes, dock toggles, Layout
+  menu (presets, reset), the palette.
+
+### Where each editor opens
+
+| Opens | In | Why |
+|---|---|---|
+| Scene, prefab, variant | centre tab = the viewport | it is the viewport; S4, S5 and S8 stay as they are |
+| Material (`.mat.ron`) | right dock, tab *Material* | Prism's Materials panel is built for a 360 to 520 px column, and you tune a material **looking at the scene** |
+| Data asset (`.data.ron`) | right dock, tab *Data* | a tree of values like Details |
+| Shader graph, VFX | centre tab, **viewport pinned at its left** (shown) | a canvas needs width; **needs a Prism change** (below). Until then: the right dock with *Maximize* (the shell has it) |
+| Script, text, a RON file in Text view | centre tab replacing the viewport | no scene to show; the first tab brings it back |
+
+The rule is one sentence: *the viewport is never covered by something you only need a column for.* A document that
+needs the width gets the centre, with the viewport pinned beside it (a toggle on the tab strip, on by default for
+graphs and effects, off for text).
+
+### What Prism's shell offers (read from the source, not changed)
+
+Read in `ux/v0.8` (worktree `3534d03`), `crates/prism_inspector/src/{shell,widgets/kit,panels/nodes}`:
+
+| Piece | What it is | Consequence for the layout |
+|---|---|---|
+| The zone | one absolute row anchored to the **right edge, from y = 0 to the status bar**: a split handle and the zone; width 360 to 960 (default 520), `maximized` fills the window (`ShellLayout`, `build.rs::build_tree`) | it is the **right dock**, and its **top is the window's top**: a Studio top bar cannot run over it |
+| The zone's chrome | accent stripe 3, header 40 (breadcrumb, palette pill), group tabs 38, sub-tabs 36, then the page | 114 px of chrome above a page. The mockup's right dock has one 36 px strip: that needs a Prism option (below) |
+| The drawer | at the bottom **of the zone**, a **closed enum** `DrawerTab { Problems, Code, History }` | not the bottom dock: the Studio builds its own and leaves the shell's closed (`drawer_open = false`) |
+| The status bar | window-wide, 24 px: fixed items (view mode, selection, pixel, NaN, compile, unsaved, GPU, errors, frame ms, drawer toggle, bell, gear) and **`HostStatus`** in the middle: `id`, icon, text, tone (`Busy` shows a spinner), tooltip, click = `Page` / `Command` / `Message`, order | the build item and the game item fit today; **no progress bar** and no left or right placement; several fixed items are about Prism's game viewport and mean nothing here |
+| `ShellLayout` / `UiPrefs` | `width`, `maximized`, `drawer_*`, `inset_viewport`, per-group `sub_tabs`; written to `ui.ron` (`PRISM_UI_PREFS`) only when a field differs | the right dock's width and tab are persisted by the shell already; the Studio does not copy them |
+| Kit widgets | `SplitHandle` / `spawn_split_view` (`SplitChanged`, 4 px handle, double click resets, arrows resize), `TabBar`, virtual table, tree, `ContextMenu`, `Tooltip`, `ToastPlacement` | enough for fixed docks with splitters and tab strips |
+| Free docking | the **dock tree is U13, "optional, only if still wanted", not built** (3 sessions, `docs/ux-overhaul-proposal.md` §3.1) | no dragging a tab to another dock in the first version |
+| The graph workspace | "a root of its own, **left of the shell's zone**": it opens over the whole area left of the zone, with its own blackboard and drawer; Overlay mode keeps it over the scene | it would cover the left dock and the viewport; a centre tab needs it to take a host rectangle |
+
+The Studio already owns what is left of the zone: `StudioRoot` fills the window left of it (`layout_root`: `right =
+ShellLayout.width`, `bottom = STATUS_H`), and the toasts follow `ShellMetrics.zone_width`.
+
+### How it maps (recommended)
+
+**The Studio owns the left dock, the centre and the bottom dock; the shell's zone is the right dock.**
+
+| Dock | Built by | From |
+|---|---|---|
+| Left | `prism_studio::dock` (new): `Dock` node + `SplitHandle`s + a panel with a tab strip | the **bodies** of the Hierarchy (S4) and Assets (S3) pages: the builders already take `(world, body)`; `assets_ui` needs a width-responsive layout (it was made for 520 px) |
+| Centre | `dock` + today's `workspace.rs` | the document tabs, the viewport node (S5) or the document view (Values, Text, data, hosted strip) |
+| Bottom | `dock` | Console and Live bodies (S7), Problems (the Studio's own list: build diagnostics, S9 asset problems, the shell's `ErrorLog`), **Build output (new)** |
+| Right | the shell's zone, unchanged | the Studio group keeps **Details** and **Document**; Hierarchy, Assets, Build, Console and Live leave it. Prism's own pages (Materials, Nodes, VFX, Compute, Problems) stay as its groups |
+
+The model is one resource, `DockLayout` (below), and the pages' shortcuts (`Ctrl+Shift+A/H/C/L/B`) **focus the
+panel** instead of switching a page. `revs.pages` keeps driving rebuilds; a hidden panel is not built (the shell's
+own rule, "closed means free").
+
+**The top bar.** It can only span what is **left of the zone** today (the zone runs from y = 0), so the Studio's
+bar sits over the left dock and the centre and the shell's 40 px header (breadcrumb, palette) is its right end:
+visually one bar. Centring Play then centres it on the Studio part (1228 px of 1600): menus and the project chip
+(about 560 px) plus the 270 px group fit with a little room at 1600 px; below about 1400 the menus fold into one
+button and the project chip into its icon. The mockup shows the bar across the whole window, which needs the Prism
+change **inset** below.
+
+**Phase 2 order (proposed).** E1: `DockLayout`, the docks and splitters, persistence, toggles, Hierarchy and Assets
+into the left dock, Details out of Hierarchy. E2: the bottom dock with Console, Live, Problems and **Build output**,
+the status items, Play focusing the right tab. E3: the top bar (menus, centred Play, view modes) and the Layout
+menu. E4: the centre stage rules (pin the viewport beside a document), after the Prism changes that it needs.
+Each step keeps the scripted check green (it opens pages by id today) and adds layout checks (sizes, hide/show,
+persistence round trip).
+
+### What Prism would have to change (asks, none needed for E1 to E3)
+
+1. **Insets.** `ShellInsets { top, bottom, left }` (a host reserves a strip): the zone starts below the Studio's
+   bar and the status bar spans between insets. One change that gives the full-width top bar, and a rectangle
+   for the next item.
+2. **Graph workspace in a host rectangle** (`WorkspaceRect` or a root the host places) so it fits a centre tab
+   beside the pinned viewport instead of covering everything left of the zone.
+3. **Compact zone chrome**: hide the header and the group strip (the palette stays on `⌘K` and the top bar), so
+   the right dock is a tab strip and a page.
+4. **Host drawer tabs** (`DrawerTab` as an open set) *or* nothing: the Studio does not need it.
+5. **Status items**: `StatusItem::progress(f32)` (a thin bar), and a profile that **hides Prism's viewport items**
+   (view mode, pixel, NaN, GPU) in a host.
+6. **Hide the zone** without closing the shell (`ShellLayout.zone_visible`): today only `open` (all of it) and
+   `maximized` exist. A Studio-side `Display::None` on the zone row would work until it is rebuilt by a layout
+   change; E1 starts by checking that, and falls back to width 0 if the shell insists.
+
+### Persistence
+
+Two files, because two things are saved:
+
+| File | What | Where |
+|---|---|---|
+| **`layout.ron`** | the arrangement: which docks show, sizes, the active tab of each panel, the split of the left dock, the preset name | per user, next to `recents.ron` (`PRISM_STUDIO_CONFIG_DIR`) |
+| `.prism/session.ron` | what is open: document tabs, the active one, each scene's camera (bead `prism-studio-9td`) | per project, like the shell's `.prism/ui.ron` idea |
+
+```ron
+// ~/.config/prism-studio/layout.ron
+Layout(
+    version: 1,
+    preset: "Default",
+    left:   Dock(open: true,  size: 312, split: 0.41, tabs: [["hierarchy"], ["assets"]]),
+    bottom: Dock(open: true,  size: 272, tab: "console"),
+    right:  Dock(open: true),             // width and tab are the shell's (ui.ron): not copied
+    pin_viewport: Some(true),
+)
+```
+
+The right dock's width, its active group and sub-tab stay in the shell's `ui.ron`, so there is one source of truth
+for them. Writes are debounced (500 ms after the last drag), atomic, and only when a field changed (the shell's own
+rule for its prefs). Reading is forgiving: unknown fields are ignored, a size is clamped to its limits, and a window
+smaller than the docks' minimums collapses the bottom dock first, then the left. A project can bring a layout of
+its own (`.prism/layout.ron` wins over the user's), for a team that wants everyone on the same arrangement; not
+needed for the first version.
+
+**Presets** (the Layout menu): *Default*, *Tall viewport* (bottom collapsed, left 260), *Assets* (left 480, Assets
+taller), *Debug* (bottom 420 with Console and Live), and **Reset layout**. Saving your own preset is later.
+
+### Hide and show
+
+| | |
+|---|---|
+| Each dock | has a visible flag; **a hidden dock takes 0 px** (no rail), and showing it restores its last size and tab. The left dock's panels each fold to their header |
+| Toggles | the three icons in the top bar, the Window menu, palette commands (*Toggle left / bottom / right dock*), and keys: proposed `Cmd+Alt+1`, `Cmd+Alt+2`, `Cmd+Alt+3` (left, bottom, right; `Cmd+B` is Build here, so VS Code's key is not used) |
+| Bottom dock | collapses to its tab bar (the chevron, or a double click on the bar); a click on a tab opens it again; Play and a failed build open it on the right tab by rule |
+| Maximise | `Shift+Space` over a panel (Unity's key) makes it fill the stage; again or `Esc` brings it back. The shell's zone already has *Maximize* |
+| Focus mode | hide all three docks: the viewport and the status bar only |
+| Cost | a hidden panel is **not spawned**; hiding is free, showing rebuilds the panel's body (the page-builder rule of S2) |
+
+### Build progress
+
+**What exists.** `prism_studio_core::build` runs `cargo build --message-format=json-diagnostic-rendered-ansi`
+and already sends typed events: `Progress { completed, current }` (the number of `compiler-artifact` messages and
+the crate Cargo says it is compiling), `Diagnostic` (with spans), `Output` (Cargo's stderr lines and the program's)
+and `Finished`. `BuildState` keeps them. What is missing is a **total**, and a place to see any of it while Play
+runs.
+
+**The format.** The request mentioned `json-render-diagnostics`. That mode makes Cargo print the diagnostics itself
+(human text on stderr) and leaves only other messages as JSON, so the Studio would lose the spans it uses for
+errors, the count and click-to-source. **Keep `json-diagnostic-rendered-ansi`**: each diagnostic arrives as JSON
+*and* carries its `rendered` text with ANSI colours, which is what Build output prints.
+
+**The total.** Measured here (Cargo 1.99, stable):
+
+| Way | Result |
+|---|---|
+| `cargo build --unit-graph` | **refused on stable** ("only available on the nightly channel") |
+| `RUSTC_BOOTSTRAP=1 cargo build --unit-graph -Z unstable-options` | **works on stable**: for `prism_studio` **511 units** (422 packages, 39 build-script runs) in about **0.2 s** (offline, warm). Used **only for this query**, never for the real build |
+| count against it | on a small build: 12 units in the graph = **9 `compiler-artifact` + 3 `build-script-executed`**: they match exactly. Every artifact carries `"fresh": true/false`, so a no-op build reaches 100 % at once |
+
+So: **`done = compiler-artifact + build-script-executed`, `total = units in the unit graph`**, taken just before
+the build starts (the same command line plus `--unit-graph`). The status reads `Compiling bevy_pbr 312/540`.
+
+Fallbacks, in order (the bar is never wrong, it is only less precise): (1) the unit graph; (2) the **previous
+build's total** for the same key (profile, features, `Cargo.lock` hash), kept in the Studio's per-project state
+(`target/` is the user's, so it goes in `.prism/`); (3) no total: an animated bar and just the count (`312 done`).
+`RUSTC_BOOTSTRAP` is a hack Cargo may one day close; that is why (2) and (3) exist and why the real build never
+sets it.
+
+**Time left.** Units are not equal (`bevy_pbr` is minutes, `itoa` is a blink), so a percentage by units is not a
+time. Show **elapsed** always and **"about 50 s left"** only when a previous build of the same key exists, from
+its duration scaled by the unit fraction, with a `~`. Without one, no estimate.
+
+**Build output (the bottom tab).**
+
+- One list for Cargo's two streams and the diagnostics, in order. A **diagnostic prints its `rendered` text**; the
+  ANSI is parsed to styled spans (SGR 0, 1, 4, 30 to 37, 90 to 97; the 24-bit forms are ignored), in the shell's
+  tokens so it follows the theme: Compiling green, warning yellow, error red, `-->` and line numbers blue.
+- **Clickable `file:line:col`**: a diagnostic's primary span gives the place exactly (it is structured); in plain
+  lines the `--> path:l:c` pattern is found by the same function the Console uses for "Click to source" (a
+  project file opens in the Text view at the line; `/rustc/…` and registry paths are not links).
+- The row model and the virtual drawing are **the Console's** (last 20,000 lines kept, the last 250 that pass the
+  filter drawn, rebuilt at most five times a second): Build output is a second source for the same list, so it
+  costs no new widget.
+- Header: the progress (count, bar, percent, elapsed, left), filter *All / Warnings / Errors*, **Cancel** while it
+  runs (`Cmd+.`), *Build*, *Clear*, *Copy all*. A scroll that is not at the end stops following (the Console's
+  Pause rule).
+
+**Status bar and the top bar chip.** One `HostStatus` item `studio.build` (tone `Busy` for the spinner while it
+runs, `Ok` or `Error` after; text `Compiling bevy_pbr 312/540`, with `58%` until the shell can draw a bar);
+**a click runs a command that shows Build output**, expanding the dock. The top bar's chip says the same short text.
+The UI is refreshed at 10 Hz at most (artifacts arrive in bursts of tens). The Cargo side costs nothing: about 540
+small JSON lines per full build.
+
+**What Play does with the tab.** Play pressed: if the build takes longer than 1.5 s the bottom dock shows **Build
+output**; when the game links, it goes back to what the user was on **unless they chose another tab meanwhile**
+(a Play never steals a tab you clicked). A failed build opens Build output and Problems shows the count, and Play
+becomes *Play last good build* (§4.5). The game's window opens beside the Studio, as today.
+
+### Open questions (also in the mockup)
+
+1. Hierarchy and Assets **split on the left** (shown) or Assets along the **bottom** like Unity's Project window
+   (wider grid, but it takes the Console's place)?
+2. **View modes in the top bar** (as asked, shown) or in the viewport's own toolbar (Unity, Godot)? They are the
+   viewport's, so the second is where one looks for them.
+3. Material and data in the **right dock** (shown, cheapest and what Prism's panels are built for) or always a
+   centre tab?
+4. Bottom dock under the **centre only** (shown) or the **full width** (Unreal)?
+5. The full-width top bar needs a Prism **inset**; until then the bar ends at the shell's header. Wait for Prism,
+   or ship the bar as it fits today?
+6. Is a **dock tree** (drag a panel to another dock) wanted at all, or are fixed docks enough? It is Prism's U13,
+   three sessions.
+
 ## Checks
 
 `crates/prism_studio_core/tests/play.rs` (the fixture game as a real process: hello, logs, stop, crash, signal,
