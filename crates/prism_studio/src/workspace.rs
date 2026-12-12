@@ -74,14 +74,18 @@ pub enum FieldKind {
 /// Builds the project bar, the tabs and the toolbar into `parent`.
 pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
     let Some(s) = studio.session() else { return };
-    // The project bar.
+    // The project bar: two groups that do not break inside, the project (icon, name, path) and the
+    // controls (Play, the build chip, Build). A zone wide enough puts them on one line; a narrow
+    // document area puts the controls under the project, never a button cut in half.
     let bar = c
         .spawn((
             Node {
-                height: Val::Px(44.0),
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(0.0)),
+                min_height: Val::Px(44.0),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
                 align_items: AlignItems::Center,
+                flex_wrap: FlexWrap::Wrap,
                 column_gap: Val::Px(10.0),
+                row_gap: Val::Px(4.0),
                 flex_shrink: 0.0,
                 border: UiRect::bottom(Val::Px(1.0)),
                 ..default()
@@ -92,11 +96,26 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             ChildOf(parent),
         ))
         .id();
-    ui::icon(c, theme, bar, Icon::Folder, 16.0, token::ACCENT_TOOLS);
+    let identity = c
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(150.0),
+                min_width: Val::Px(0.0),
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(10.0),
+                ..default()
+            },
+            ui::tid("studio.project_bar.identity"),
+            Name::new("studio.project_bar.identity"),
+            ChildOf(bar),
+        ))
+        .id();
+    ui::icon(c, theme, identity, Icon::Folder, 16.0, token::ACCENT_TOOLS);
     ui::label(
         c,
         theme,
-        bar,
+        identity,
         TextRole::BodyStrong,
         token::TEXT_PRIMARY,
         s.name(),
@@ -114,7 +133,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
                 ..default()
             },
             Tooltip::new(s.root().display().to_string()),
-            ChildOf(bar),
+            ChildOf(identity),
         ))
         .id();
     c.spawn((
@@ -128,14 +147,27 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         ui::MiddleEllipsis { full },
         ChildOf(path_box),
     ));
+    let controls = c
+        .spawn((
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(10.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ui::tid("studio.project_bar.controls"),
+            Name::new("studio.project_bar.controls"),
+            ChildOf(bar),
+        ))
+        .id();
     // Play: its state and the Play, Stop and Restart buttons.
-    crate::play_ui::bar_controls(c, theme, bar, s);
+    crate::play_ui::bar_controls(c, theme, controls, s);
     // The build status chip: click opens the Build page.
     let (glyph, color) = build_look(s);
     let chip = ui::clickable_row(
         c,
         theme,
-        bar,
+        controls,
         Node {
             align_items: AlignItems::Center,
             border_radius: BorderRadius::all(Val::Px(11.0)),
@@ -155,7 +187,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         ui::button(
             c,
             theme,
-            bar,
+            controls,
             "studio.bar.cancel",
             "Cancel",
             Some(Icon::Close),
@@ -168,7 +200,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         ui::button(
             c,
             theme,
-            bar,
+            controls,
             "studio.bar.build",
             "Build",
             Some(Icon::Play),
@@ -184,12 +216,14 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     let tabs = c
         .spawn((
             Node {
-                height: Val::Px(34.0),
+                min_height: Val::Px(34.0),
                 align_items: AlignItems::FlexEnd,
+                // many documents in a narrow area wrap onto a second row: every name stays visible
+                flex_wrap: FlexWrap::Wrap,
                 column_gap: Val::Px(1.0),
+                row_gap: Val::Px(1.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
                 flex_shrink: 0.0,
-                overflow: Overflow::clip_x(),
                 ..default()
             },
             BackgroundColor(theme.color(token::SURFACE_STATUS)),
@@ -210,7 +244,11 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
                 column_gap: Val::Px(7.0),
                 border: UiRect::bottom(Val::Px(2.0)),
                 border_radius: BorderRadius::top(Val::Px(6.0)),
-                flex_shrink: 0.0,
+                // a tab is as wide as its name up to a limit, and shrinks (the name is cut in the
+                // middle) before the strip wraps
+                max_width: Val::Px(220.0),
+                min_width: Val::Px(0.0),
+                flex_shrink: 1.0,
                 ..default()
             },
             StudioCommand::ActivateDocument(d.rel().to_string()),
@@ -242,24 +280,43 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             13.0,
             token::TEXT_SECONDARY,
         );
-        ui::label(
-            c,
-            theme,
-            tab,
-            if active {
+        // The name sits in a box that may shrink and clips, and is cut in the middle when it does.
+        let name_box = c
+            .spawn((
+                Node {
+                    flex_shrink: 1.0,
+                    min_width: Val::Px(0.0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                bevy_prism::inspector::widgets::kit::common::inert(),
+                ChildOf(tab),
+            ))
+            .id();
+        c.spawn((
+            Text::new(d.title()),
+            theme.text(if active {
                 TextRole::SmallStrong
             } else {
                 TextRole::Small
-            },
-            if d.is_orphaned() {
+            }),
+            TextColor(theme.color(if d.is_orphaned() {
                 token::STATUS_WARNING
             } else if active {
                 token::TEXT_PRIMARY
             } else {
                 token::TEXT_SECONDARY
+            })),
+            TextLayout {
+                linebreak: LineBreak::NoWrap,
+                ..default()
             },
-            d.title(),
-        );
+            ui::MiddleEllipsis {
+                full: d.title().to_string(),
+            },
+            bevy_prism::inspector::widgets::kit::common::inert(),
+            ChildOf(name_box),
+        ));
         let close = ui::button(
             c,
             theme,

@@ -166,6 +166,11 @@ fn step_field(
     };
     let f = spawn_number_field(c, theme, parent, id, spec, value);
     c.entity(f).insert((
+        Tooltip::new(match kind {
+            StepKind::Translate => "Move step, in metres",
+            StepKind::Rotate => "Rotate step, in degrees",
+            StepKind::Scale => "Scale step, as a factor",
+        }),
         VpStep(kind),
         Node {
             width: Val::Px(78.0),
@@ -245,10 +250,25 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         );
     }
     divider(c, theme, bar);
+    // The snap toggle and its three steps are one unit: when the toolbar wraps, they move together
+    // (a step on a line of its own, without its toggle, read as a stray number).
+    let snap = c
+        .spawn((
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(4.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ui::tid("studio.viewport.snap_group"),
+            Name::new("studio.viewport.snap_group"),
+            ChildOf(bar),
+        ))
+        .id();
     seg(
         c,
         theme,
-        bar,
+        snap,
         "studio.viewport.snap".into(),
         "Snap",
         None,
@@ -259,16 +279,16 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             "Ctrl",
         )),
     );
-    step_field(c, theme, bar, StepKind::Translate, s.snap.translate, "m");
+    step_field(c, theme, snap, StepKind::Translate, s.snap.translate, "m");
     step_field(
         c,
         theme,
-        bar,
+        snap,
         StepKind::Rotate,
         s.snap.rotate.to_degrees(),
         "°",
     );
-    step_field(c, theme, bar, StepKind::Scale, s.snap.scale, "×");
+    step_field(c, theme, snap, StepKind::Scale, s.snap.scale, "×");
 
     // The stage: the image fills it; the view bar and the hint float over it.
     let stage = c
@@ -300,6 +320,9 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             ChildOf(stage),
         ));
     }
+    // Two groups, each one that does not break: the shading modes, and the view's three switches
+    // (icons: the names are in the tooltips). Together they are narrower than a narrow document
+    // area, so the box has no empty corner and no button on a line of its own.
     let view_bar = c
         .spawn((
             Node {
@@ -318,14 +341,30 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             },
             BackgroundColor(theme.color(token::SURFACE_RAISED).with_alpha(0.92)),
             ui::tid("studio.viewport.view_bar"),
+            Name::new("studio.viewport.view_bar"),
             ChildOf(stage),
         ))
         .id();
+    let group = |c: &mut Commands, id: &'static str| {
+        c.spawn((
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(2.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ui::tid(id),
+            Name::new(id),
+            ChildOf(view_bar),
+        ))
+        .id()
+    };
+    let shading = group(c, "studio.viewport.shading_group");
     for m in Shading::ALL {
         seg(
             c,
             theme,
-            view_bar,
+            shading,
             format!("studio.viewport.shading.{}", m.label().to_lowercase()),
             m.label(),
             None,
@@ -341,11 +380,11 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             )),
         );
     }
-    divider(c, theme, view_bar);
+    let switches = group(c, "studio.viewport.switch_group");
     seg(
         c,
         theme,
-        view_bar,
+        switches,
         "studio.viewport.projection".into(),
         if s.orthographic { "Ortho" } else { "Persp" },
         None,
@@ -356,9 +395,9 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
     seg(
         c,
         theme,
-        view_bar,
+        switches,
         "studio.viewport.grid".into(),
-        "Grid",
+        "",
         Some(Icon::Grid),
         s.grid,
         ViewportCmd::ToggleGrid,
@@ -367,9 +406,9 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
     seg(
         c,
         theme,
-        view_bar,
+        switches,
         "studio.viewport.frame".into(),
-        "Frame",
+        "",
         Some(Icon::Frame),
         false,
         ViewportCmd::Frame(FrameWhat::Selection),
