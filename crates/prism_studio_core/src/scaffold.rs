@@ -4,10 +4,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, CatalogEntry};
 use crate::error::{Error, Result};
 use crate::manifest::{MANIFEST_FILE, ManifestDoc};
 use crate::project::Project;
+use crate::scan::hash_bytes;
 use crate::versions;
 
 #[derive(Clone, Debug)]
@@ -17,6 +18,9 @@ pub struct NewProject {
     /// A local checkout of `bevy_prism` to depend on by path. Without it the generated
     /// `Cargo.toml` names the version this Studio targets (not published yet at the time of S1).
     pub prism_path: Option<PathBuf>,
+    /// Also write an empty main scene and name it as `project.startup_scene`. Off by default (the
+    /// library's tests want an empty project); `prism new` and the Studio's New project turn it on.
+    pub main_scene: bool,
 }
 
 impl NewProject {
@@ -24,7 +28,14 @@ impl NewProject {
         Self {
             name: name.into(),
             prism_path: None,
+            main_scene: false,
         }
+    }
+
+    /// With the main scene (see [`NewProject::main_scene`]).
+    pub fn with_main_scene(mut self) -> Self {
+        self.main_scene = true;
+        self
     }
 }
 
@@ -87,7 +98,15 @@ pub fn name_from_dir(dir: &Path) -> String {
     name
 }
 
-fn manifest_text(name: &str) -> String {
+/// The scene `prism new` writes and names as `project.startup_scene` (the project's main scene).
+pub const MAIN_SCENE: &str = "scenes/levels/main.scene.ron";
+
+fn manifest_text(name: &str, main_scene: bool) -> String {
+    let startup = if main_scene {
+        format!("startup_scene = \"{MAIN_SCENE}\"")
+    } else {
+        format!("# startup_scene = \"{MAIN_SCENE}\"")
+    };
     format!(
         r#"# Prism.toml: the Prism Studio manifest (see docs/project.md). Hand-editable; the Studio
 # edits it in place and keeps your comments.
@@ -97,7 +116,7 @@ format = 1
 name = "{name}"
 prism = "{prism}"
 bevy = "{bevy}"
-# startup_scene = "scenes/levels/main.scene.ron"
+{startup}
 
 [assets]
 roots = ["assets"]
@@ -154,12 +173,28 @@ fn main() {
 /// `.gitignore` only gets the missing lines.
 pub fn create_project(dir: &Path, new: &NewProject) -> Result<Created> {
     validate_name(&new.name)?;
-    let files: [(&str, String); 4] = [
-        (MANIFEST_FILE, manifest_text(&new.name)),
-        ("Cargo.toml", cargo_text(new)),
-        ("src/main.rs", MAIN_RS.to_string()),
-        ("assets/catalog.ron", Catalog::default().to_ron()),
+    let mut catalog = Catalog::default();
+    let mut files: Vec<(String, String)> = Vec::new();
+    if new.main_scene {
+        let scene = prism_scene::format::template(prism_scene::Role::Level, "main");
+        catalog.insert_new(CatalogEntry {
+            path: MAIN_SCENE.to_string(),
+            kind: crate::kind::kinds::SCENE,
+            hash: hash_bytes(scene.as_bytes()),
+        });
+        files.push((format!("assets/{MAIN_SCENE}"), scene));
+    }
+    let mut all = vec![
+        (
+            MANIFEST_FILE.to_string(),
+            manifest_text(&new.name, new.main_scene),
+        ),
+        ("Cargo.toml".to_string(), cargo_text(new)),
+        ("src/main.rs".to_string(), MAIN_RS.to_string()),
+        ("assets/catalog.ron".to_string(), catalog.to_ron()),
     ];
+    all.append(&mut files);
+    let files = all;
     for (rel, _) in &files {
         let path = dir.join(rel);
         if path.exists() {
@@ -168,11 +203,15 @@ pub fn create_project(dir: &Path, new: &NewProject) -> Result<Created> {
     }
     fs::create_dir_all(dir.join("assets")).map_err(|e| Error::io(dir, e))?;
     fs::create_dir_all(dir.join("src")).map_err(|e| Error::io(dir, e))?;
+    if new.main_scene {
+        let levels = dir.join("assets/scenes/levels");
+        fs::create_dir_all(&levels).map_err(|e| Error::io(&levels, e))?;
+    }
     let mut written = Vec::new();
     for (rel, text) in &files {
         let path = dir.join(rel);
         fs::write(&path, text).map_err(|e| Error::io(&path, e))?;
-        written.push((*rel).to_string());
+        written.push(rel.clone());
     }
     let root = fs::canonicalize(dir).map_err(|e| Error::io(dir, e))?;
     let doc = ManifestDoc::load(root.join(MANIFEST_FILE))?;
@@ -220,6 +259,21 @@ mod tests {
         );
         let ignore = fs::read_to_string(root.join(".gitignore")).unwrap();
         assert!(ignore.contains(".prism/") && ignore.contains("target/"));
+    }
+
+    #[test]
+    fn the_main_scene_is_written_tracked_and_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("g");
+        let created = create_project(&root, &NewProject::new("g").with_main_scene()).unwrap();
+        assert!(created.files.contains(&format!("assets/{MAIN_SCENE}")));
+        let project = Project::open(&root).unwrap();
+        assert_eq!(
+            project.manifest().project.startup_scene.as_deref(),
+            Some(MAIN_SCENE)
+        );
+        assert!(root.join("assets").join(MAIN_SCENE).is_file());
+        assert_eq!(Catalog::load(&project.catalog_path()).unwrap().len(), 1);
     }
 
     #[test]

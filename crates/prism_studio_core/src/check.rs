@@ -326,15 +326,24 @@ fn check_startup_scene(project: &Project, scan: &Scan, report: &mut CheckReport)
     let Some(scene) = &project.manifest().project.startup_scene else {
         return;
     };
-    if !scan.files.contains_key(scene) {
-        report.problems.push(
+    match scan.files.get(scene) {
+        None => report.problems.push(
             Problem::new(
                 Severity::Error,
                 "manifest/startup-scene-missing",
                 format!("project.startup_scene `{scene}` does not exist in any asset root"),
             )
             .at(MANIFEST_FILE, None, None),
-        );
+        ),
+        Some(f) if f.kind != crate::kind::kinds::SCENE => report.problems.push(
+            Problem::new(
+                Severity::Error,
+                "manifest/startup-scene-invalid",
+                format!("project.startup_scene `{scene}` is not a scene (a `.scene.ron` file)"),
+            )
+            .at(MANIFEST_FILE, None, None),
+        ),
+        Some(_) => {}
     }
 }
 

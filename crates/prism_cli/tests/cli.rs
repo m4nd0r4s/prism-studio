@@ -170,7 +170,7 @@ fn a_project_made_by_new_passes_check() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "prism check: ok, 0 assets, 0 references",
+            "prism check: ok, 1 asset, 0 references",
         ));
 }
 
@@ -208,7 +208,7 @@ fn check_json_has_the_report_and_the_verdict() {
     let json: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(json["ok"], false);
     assert_eq!(json["errors"], 1);
-    assert_eq!(json["stats"]["assets"], 1);
+    assert_eq!(json["stats"]["assets"], 2);
     assert!(json["fixed"].is_null());
     let codes: Vec<_> = json["problems"]
         .as_array()
@@ -370,4 +370,30 @@ fn version_and_help() {
         .stdout(predicate::str::contains("new"))
         .stdout(predicate::str::contains("check"));
     prism().assert().failure();
+}
+
+#[test]
+fn check_flags_a_main_scene_that_is_missing_or_not_a_scene() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = new_project(tmp.path(), "p");
+    put(&dir, "m.mat.ron", "(t: 1)");
+    let manifest = dir.join("Prism.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let start = "startup_scene = \"scenes/levels/main.scene.ron\"";
+    assert!(text.contains(start), "prism new names the main scene");
+    for (value, code) in [
+        ("m.mat.ron", "manifest/startup-scene-invalid"),
+        ("scenes/gone.scene.ron", "manifest/startup-scene-missing"),
+    ] {
+        std::fs::write(
+            &manifest,
+            text.replace(start, &format!("startup_scene = \"{value}\"")),
+        )
+        .unwrap();
+        prism()
+            .args(["check", dir.to_str().unwrap()])
+            .assert()
+            .code(1)
+            .stdout(predicate::str::contains(code));
+    }
 }

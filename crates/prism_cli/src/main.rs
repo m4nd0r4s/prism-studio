@@ -89,7 +89,7 @@ fn run_new(dir: &Path, name: Option<String>, prism_path: Option<PathBuf>, json: 
             .unwrap_or_else(|_| dir.to_path_buf());
         name_from_dir(&abs)
     });
-    let mut new = NewProject::new(&name);
+    let mut new = NewProject::new(&name).with_main_scene();
     if let Some(path) = prism_path {
         match std::fs::canonicalize(&path) {
             Ok(abs) if abs.is_dir() => new.prism_path = Some(abs),
