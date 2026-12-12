@@ -1,6 +1,6 @@
-# Prism Studio: the window and the asset browser (sessions S2 and S3)
+# Prism Studio: the window, the asset browser and the scene model (sessions S2, S3 and S4)
 
-The guide to what S2 built (and, from "The asset browser", S3): the standalone window (`prism_studio`, binary `prism-studio`), the
+The guide to what S2 built (and, from "The asset browser", S3, and from "The scene model", S4): the standalone window (`prism_studio`, binary `prism-studio`), the
 document manager and the generic lossless RON document (`prism_doc`). The design is in
 [`studio-proposal.md`](studio-proposal.md) §2.4 (undo), §2.8 (what goes wrong), §3.1 (hub), §4.1
 (crates) and §4.2 (the v0.8 shell); what differs from it is in "Deviations (S2)" at the end of that
@@ -63,7 +63,7 @@ app.register_group(GroupSpec::new("studio", "Studio", Icon::Cube).pillar(Pillar:
 | Page | Key | State |
 |---|---|---|
 | **Assets** | `Ctrl+Shift+A` | real (S3): the asset browser, see "The asset browser" below |
-| Hierarchy | `Ctrl+Shift+H` | placeholder for S4 |
+| **Hierarchy** | `Ctrl+Shift+H` | real (S4): the open scene's entities as a virtual tree, and Details of the selection below it, see "The scene model" below |
 | **Build** | `Ctrl+Shift+B` | real: Build, Check, Cancel, the state, the command line, every diagnostic with `file:line:col` (click opens the file at that line in the Text view), the last output when Cargo fails without one |
 | Console | `Ctrl+Shift+C` | placeholder for S7 |
 
@@ -289,11 +289,165 @@ sampler presets are checked against the real `ImageLoaderSettings` and `ImageSam
 `F2` rename, `Delete` delete, `Enter` open (on the page, with no text field focused); in a prompt
 `Enter` accepts and `Esc` cancels; `/` focuses the search field. `Cmd+Z` as above.
 
+## The scene model (session S4)
+
+Core in `prism_scene` (the data model, the file format, the reflection bridge, the schema reader and
+the spawner) and `prism_studio_core::scene` (the operations); page in `prism_studio::scene_ui` and
+`details_ui`, state and commands in `scene_model`. What differs from the proposal is in "Deviations
+(S4)".
+
+```
+.scene.ron text ──read──▶ SDM: Scene { entities: [SceneEntity { id, name, parent, locked, components }] }
+     ▲ (the lossless document, the truth)        │                │
+     └── scene operations: a few splices ◀───────┘                └──spawn──▶ entities under a scene root
+         of the text, one undo step each                             (despawned and spawned again on a change)
+```
+
+**The document is the truth.** The Studio edits the lossless text of the `.scene.ron` (`prism_doc`, so
+one edit is one line and the comments stay) and *reads* the scene from it; the SDM has no setters and
+the world is never read back. A text that does not read as a scene keeps the last good scene on screen
+and says why (a half-typed edit never empties the Hierarchy).
+
+### The file
+
+```ron
+// assets/hall.scene.ron
+(
+    version: 1,
+    role: Level,                       // Level | Prefab | Variant
+    name: "Hall of Prisms",
+    entities: [
+        ( id: "room", name: "Room", components: { "Transform": ( translation: (4.0, 0.0, -2.0), rotation: Euler(0.0, 1.57, 0.0) ) } ),
+        ( id: "lamp", name: "Lamp", parent: "room", locked: true,
+          components: { "PointLight": ( intensity: 1234.0 ), "Visibility": Hidden } ),
+    ],
+)
+```
+
+- The hierarchy is a **flat list with `parent: "<id>"`**; the order of the list is the order among
+  siblings. A reparent is one line (`Place::Keep`) or that line plus moving the entity's text
+  (`Place::Last`, `Place::Before`).
+- A component's key is its type path, short (`PointLight`) when unambiguous; its value is **sparse**,
+  only what differs from the type's `Default`. The value syntax is Bevy's reflection RON, with a vector
+  as a tuple (`(4.0, 0.0, -2.0)`) and a rotation as `Euler(x, y, z)` (radians, XYZ).
+- `id` is a slug of the name made once and never changed (renaming changes `name`), unique in the scene
+  (`_2`, `_3`, a duplicate from a merge is reported). `locked: true` is an editor flag. Hidden is the
+  `Visibility` component.
+- An entity with `of:` is an instance of another scene: it is read, shown (with a link icon) and kept as
+  written; resolving it, overrides and Apply are S8.
+- A scene file that does not read gives the position (`3:6: expected ...`) or says what is not a scene.
+
+### The operations (`prism_studio_core::scene`)
+
+Each is a function on a `Document`, so each works in a unit test with no window, and each is **one undo
+step** (`Document::group`: all the splices or none, and one `Cmd+Z`).
+
+| Operation | What changes in the file |
+|---|---|
+| `create_entity` | one entity appended to `entities` (with its components); a unique id |
+| `rename` | the `name` line |
+| `reparent(id, parent, Keep \| Last \| Before(x))` | the `parent` line (+ the entity's text moved); a cycle is refused |
+| `delete(ids)` | the entities and everything under them, **removed with one parse** (`RonDoc::remove_many`) |
+| `duplicate` | the subtree copied after the original with new ids, parents remapped |
+| `set_hidden`, `set_locked` | the `Visibility` component, the `locked` line |
+| `add_component`, `remove_component` | one entry of `components` |
+| `set_field(id, type, path, value)` | one value; a field the file does not mention is **added** (with any struct around it that is missing); a drag is one step even when its first tick adds the field |
+
+### The Hierarchy page
+
+```
+┌ search ………………………………………… [+ Create ▾] [⧉] [🗑] ┐   regions rebuild on their own counters
+│ hall  Level · 5 entities  ⚠ 1 problem               │
+├ rows: a virtual tree ───────────────────────────────┤   a fixed pool of cells: the node count
+│ ▾ ◇ Room                                    👁  🔓  │   depends on the window, not on the scene
+│     ◆ Lamp                                  👁  🔓  │
+├ Details of the selection ───────────────────────────┤
+│ [ Lamp ]  id: lamp                                   │
+│ ▾ PointLight  color …  intensity …  range …       ✕  │
+│ [+ Add component]                                    │
+└──────────────────────────────────────────────────────┘
+```
+
+| What | How |
+|---|---|
+| **Which scene** | the active document if it is a scene, else the last one shown while it is open (opening a material does not empty the page). With none, the page lists the project's scenes. `+ Scene` in the asset browser makes one. |
+| **Select** | click; `Cmd`/`Ctrl` adds or removes; `Shift` takes a range; the last is the primary (Details shows it). |
+| **Open or close** | the chevron. A search shows a flat list of the matches (name, id or a component's type). |
+| **Create** | `+ Create`: empty, cube, sphere, sun, lamp, camera, at the root; *Create child* in the context menu. The new entity is selected. |
+| **Reparent** | drag a row onto another (it becomes its last child) or onto the empty area (a root), with the selection if the dragged row is selected. |
+| **Rename** | the name field of Details; `F2` and a double click jump to it. Typing is one undo step. |
+| **Hide, lock** | the eye and the lock of the row. |
+| **Duplicate, delete** | `Cmd+D`, `Delete`, the buttons, the context menu. |
+| **Undo** | `Cmd+Z` and `Cmd+Shift+Z` on the document, as on every Studio page but Assets; the toolbar's label names the step. |
+
+### Details: from the registry's own schema (bead `prism-studio-nq1.29`)
+
+`prism_scene::schema` reads the process's `TypeRegistry` itself, not `registry.schema`'s JSON: a
+struct's fields in **declaration order**, each with its **doc comment** (Bevy's `reflect_documentation`
+is on, so Bevy's own types have them) and its **range** (a `#[reflect(@RangeInclusive::<f32>::new(0.0,
+1.0))]` attribute), a `Handle<T>` as an **asset path**, `Vec2/3/4`, `Quat`, `Color`, `Option`, enums with
+their payloads, lists, maps. A field the file does not set shows the type's default (tag *Default*), one
+it sets is tagged *From file*; the reset arrow writes the default.
+
+| Type | Control |
+|---|---|
+| number | the kit's `NumberField` (scrub, type an expression, reset), with the range as its fill |
+| `bool`, `Option<T>` | a switch (an option's switch makes `Some(default)` or `None`; the inner value is a control below) |
+| `Vec2/3/4` | a vector field; a `Quat` three angles in degrees |
+| `Color` | the colour field (`Srgba((red: …, green: …, blue: …, alpha: …))` in the file) |
+| enum | segmented control (up to 4) or a dropdown; the fields of the chosen variant below it |
+| `String`, `Handle<T>` | a text field (a handle: its asset path) |
+| anything else | its RON text, parsed when it is valid |
+
+Every control writes to the document (`SceneCmd::SetField`) and keeps showing what was typed: Details is
+not built again after an edit of its own, only after something else changed the document (an undo,
+another selection, a reload). **Add component** lists every component of the registry that has a
+`Default` (plus the adapters), searchable, grouped by crate; **remove** is the ✕ of the section. A
+component the registry does not know is kept as written and shown as text.
+
+### Spawning, and what is not `Reflect`
+
+`prism_scene::spawn` makes the entities under one scene root in the Studio's own world (the Edit World
+of spike (b)): each gets a `Name`, a `SceneEntityId` (the id: a pick in the viewport maps back to the
+document) and a `Transform`; each component is the type's `Default` with the file's fields applied over
+it and inserted through `ReflectComponent`. When the document changes the entities under the root are
+despawned and spawned again (2,000 entities with 4,000 components: **5.5 ms**). A component that does
+not fit its type is **reported and skipped** (the header says "1 problem", the entity's Details says
+which) and the rest of the scene spawns. A scene's cameras are made inactive (they would draw into
+the Studio's window). `Handle` fields load through the asset server by path.
+
+Prism's `VfxPlayer` and `ParticleEmitter` are `Reflect` now (they were not in S0), so they are in the Add
+menu with the schema. What is still not reflectable (the typed material wrappers) goes through an
+**adapter** (`prism_scene::spawn::Adapter`: a name, a hand-written schema, a function that inserts the
+real components). The one built in is `PrimitiveMesh` (a shape and a colour), which is also what the
+cube and sphere of the Create menu use; bead `prism-studio-nq1.66` is the Prism side.
+
+### What a scene costs
+
+Release build, Apple M4 Pro, `cargo test -p prism_studio_core --test scene_budget --release --
+--nocapture` (2,000 entities in a tree, two components each, 318 KiB) and `cargo test -p prism_scene
+--release two_thousand -- --nocapture`:
+
+| | |
+|---|---|
+| read the scene from the text (the SDM, after every edit) | 5 ms |
+| the rows of the whole tree / a search | 0.3 ms / 0.7 ms |
+| one field edit (read, splice, parse) | 61 ms |
+| a rename / a reparent | 60 ms / 106 ms |
+| delete a subtree of 975 entities | 127 ms (was **50 s** with a parse per entity) |
+| undo of that delete | 8 ms (was 5.4 s) |
+| spawn the scene into the world | 5.5 ms |
+
+An edit costs a parse of the whole document, so a drag in a 2,000-entity scene runs at about 16 ticks a
+second; a scene of a few hundred entities is a few ms (bead `prism-studio-nq1.62`). The two things that
+made it pathological are fixed in `prism_doc`: an item is found by its `id` without parsing it, and a
+step of many edits is applied (undone, redone) with one parse.
+
 ## Checks
 
 ```sh
 scripts/gate.sh                                   # fmt, clippy -D warnings, every test
-PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s3 target/release/prism-studio
+PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s4 target/release/prism-studio
 PRISM_STUDIO_BUDGET=1 target/release/prism-studio   # 5,000 assets: open, page, search, scroll
 ```
 
@@ -318,6 +472,24 @@ whole group back, `Cmd+Shift+Z` does it again; delete of a used texture asks and
 a link; sRGB off writes Bevy's `.meta` and undo removes it; the drop on a folder is a move;
 double-click's `Open` opens a document; and the toolbar's undo label, the path's tooltip and its
 middle cut (S2 polish).
+
+The check also covers the scene model (S4, 163 checks in all, 34 of them new): the hub's **Open… and New…
+through the dialog seam** (the fake answers after 1.5 s; the hub says what it waits for, the buttons are
+off, the frames keep coming, the project opens or is created) with a watchdog that fails the run if the
+loop stops for 20 s; `+ Scene` in the browser (an empty level named after the file, tracked in the
+catalog); a scene built with commands (a room, a cube, a lamp, a sun, a camera), the entities **spawned
+into the world** (5, the camera inactive) and the lamp's Details from the registry's schema (the fields in
+declaration order); a field edit is one line and the spawned light follows; hide, lock, a reparent by a
+drop, a component added and one removed; **every operation undone** one step at a time back to the empty
+scene (12 steps) and the world follows; redo with the key; a delete takes the subtree and one `Cmd+Z` brings
+it back; Save writes a scene the format reads back with the template's comment kept.
+
+Pictures of S4: [`docs/img/s4/`](img/s4/) (`hierarchy_details.png`, `hierarchy_tree.png`,
+`hierarchy_final.png`); of the hub fix: [`docs/img/fix_hub/`](img/fix_hub/).
+
+![the Hierarchy and the Details of a lamp](img/s4/hierarchy_details.png)
+
+![a hidden and locked cube, its components](img/s4/hierarchy_tree.png)
 
 Pictures of S3: [`docs/img/s3/`](img/s3/) (`grid.png`, `list_search.png`, `delete_prompt.png`,
 `dependency_view.png`, `import_settings.png`, and `s2_polish_toolbar_and_path.png` for the S2 fixes).
