@@ -681,6 +681,28 @@ impl Assets<'_> {
         )
     }
 
+    /// A new data asset `name` (`.data.ron` is added if missing) of the type `ty` in `parent`,
+    /// tracked in the catalog; with `inherits` it is a child of that data asset (S9).
+    pub fn create_data(
+        &mut self,
+        parent: &str,
+        name: &str,
+        ty: &str,
+        inherits: Option<&str>,
+    ) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".data.ron",
+            crate::kind::kinds::DATA,
+            "data asset",
+            |_| match inherits {
+                Some(p) => prism_scene::data::child_template(ty, p),
+                None => prism_scene::data::template(ty),
+            },
+        )
+    }
+
     fn create_from_template(
         &mut self,
         parent: &str,

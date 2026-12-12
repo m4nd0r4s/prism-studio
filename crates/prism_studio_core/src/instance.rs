@@ -993,6 +993,27 @@ fn write_down(doc: &mut Document, addr: &Address, value: &Value) -> Result<()> {
 
 // ---- reading scenes for the resolver ---------------------------------------------------------
 
+/// The stamp of the asset `asset` now: the open document's revision, else the file's mtime and
+/// length (shared by the scene cache and the data cache).
+pub(crate) fn stamp_of(
+    docs: &Documents,
+    resolve_abs: &dyn Fn(&str) -> Option<PathBuf>,
+    asset: &str,
+) -> Stamp {
+    let Some(abs) = resolve_abs(asset) else {
+        return Stamp::Missing;
+    };
+    if let Ok(rel) = docs.rel_of(&abs)
+        && let Some(d) = docs.get(&rel)
+    {
+        return Stamp::Doc(d.revision());
+    }
+    match std::fs::metadata(&abs) {
+        Ok(m) => Stamp::Disk(m.modified().ok(), m.len()),
+        Err(_) => Stamp::Missing,
+    }
+}
+
 /// What a cached scene was read from, to tell whether it is stale.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stamp {
@@ -1045,18 +1066,7 @@ pub struct CachedLoader<'a> {
 impl CachedLoader<'_> {
     /// The stamp of `asset` now.
     pub fn stamp(&self, asset: &str) -> Stamp {
-        let Some(abs) = (self.resolve_abs)(asset) else {
-            return Stamp::Missing;
-        };
-        if let Ok(rel) = self.docs.rel_of(&abs)
-            && let Some(d) = self.docs.get(&rel)
-        {
-            return Stamp::Doc(d.revision());
-        }
-        match std::fs::metadata(&abs) {
-            Ok(m) => Stamp::Disk(m.modified().ok(), m.len()),
-            Err(_) => Stamp::Missing,
-        }
+        stamp_of(self.docs, self.resolve_abs, asset)
     }
 
     /// Whether every scene in `stamps` is as it was when they were taken.

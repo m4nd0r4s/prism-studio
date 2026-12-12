@@ -749,6 +749,17 @@ impl Session {
         self.asset_op(|a, _| a.create_scene(parent, name))
     }
 
+    /// A new data asset of the type `ty` (S9), or a child of the data asset `inherits`.
+    pub fn create_data(
+        &mut self,
+        parent: &str,
+        name: &str,
+        ty: &str,
+        inherits: Option<&str>,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_data(parent, name, ty, inherits))
+    }
+
     /// What renaming would do (nothing changes).
     pub fn plan_rename(
         &self,

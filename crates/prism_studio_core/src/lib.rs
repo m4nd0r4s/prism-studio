@@ -19,6 +19,7 @@
 //! | [`session`] | one open project: documents, watcher, build, polled by the UI |
 //! | [`config`] | per-user state outside any project (recent projects) |
 //! | [`document`], [`undo`] | open documents: lossless text, dirty state, per-document undo, external changes |
+//! | [`data`] | data assets (S9): edits of a `.data.ron` document, the cached loader, its problems |
 //! | [`scaffold`] | `prism new` |
 //!
 //! ```ignore
@@ -41,6 +42,7 @@ pub mod catalog;
 pub mod check;
 pub mod config;
 pub mod console;
+pub mod data;
 pub mod document;
 pub mod error;
 pub mod import;

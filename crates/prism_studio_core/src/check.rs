@@ -46,7 +46,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(severity: Severity, code: &str, message: impl Into<String>) -> Self {
+    pub fn new(severity: Severity, code: &str, message: impl Into<String>) -> Self {
         Self {
             severity,
             code: code.to_string(),
@@ -57,7 +57,12 @@ impl Problem {
         }
     }
 
-    fn at(mut self, file: impl Into<String>, line: Option<usize>, column: Option<usize>) -> Self {
+    pub fn at(
+        mut self,
+        file: impl Into<String>,
+        line: Option<usize>,
+        column: Option<usize>,
+    ) -> Self {
         self.file = Some(file.into());
         self.line = line;
         self.column = column;
@@ -442,6 +447,42 @@ fn check_catalog(
     Some(rec)
 }
 
+/// The data assets (S9): each must read, its chain must hold (a parent that is there, no loop, one
+/// type) and it must say a type. What the type's schema says about the values needs the game's
+/// types, which the Studio has and this pure check does not: the Studio's Problems page has those.
+fn check_data_assets(
+    project: &Project,
+    scan: &Scan,
+    index: &Index,
+    report: &mut CheckReport,
+    file_of: &dyn Fn(&str) -> String,
+) {
+    let loader = crate::data::FsDataLoader { project };
+    let dangling = index.dangling();
+    for (path, f) in &scan.files {
+        if f.kind != crate::kind::kinds::DATA {
+            continue;
+        }
+        let Some(abs) = project.resolve_asset(path) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&abs) else {
+            continue;
+        };
+        for p in crate::data::problems_of(path, &file_of(path), &text, &loader, None, &[]) {
+            // a parent that does not exist is already `refs/dangling` on the same line
+            if p.code == "data/parent-missing"
+                && dangling
+                    .iter()
+                    .any(|d| &d.from == path && Some(d.reference.line) == p.line)
+            {
+                continue;
+            }
+            report.problems.push(p);
+        }
+    }
+}
+
 fn check_references(
     project: &Project,
     registry: &KindRegistry,
@@ -480,6 +521,7 @@ fn check_references(
             ),
         );
     }
+    check_data_assets(project, scan, index, report, &file_of);
     for (path, message) in index.unreadable() {
         report.problems.push(
             Problem::new(

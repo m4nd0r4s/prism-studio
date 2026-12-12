@@ -190,6 +190,8 @@ pub enum DataProblem {
         parent: String,
         /// Why.
         why: String,
+        /// The file that names it (`None`: the asset itself).
+        in_file: Option<String>,
     },
     /// The parents loop back.
     Cycle {
@@ -218,9 +220,17 @@ impl std::fmt::Display for DataProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DataProblem::NoType => write!(f, "no `type:` (neither here nor in a parent)"),
-            DataProblem::ParentMissing { parent, why } => {
-                write!(f, "the parent `{parent}` cannot be used: {why}")
-            }
+            DataProblem::ParentMissing {
+                parent,
+                why,
+                in_file,
+            } => match in_file {
+                None => write!(f, "the parent `{parent}` cannot be used: {why}"),
+                Some(file) => write!(
+                    f,
+                    "{file} inherits from `{parent}`, which cannot be used: {why}"
+                ),
+            },
             DataProblem::Cycle { chain } => {
                 write!(f, "the parents loop: {}", chain.join(" \u{2192} "))
             }
@@ -325,6 +335,7 @@ pub fn resolve(host: &DataAsset, host_path: &str, loader: &dyn DataLoader) -> Re
     let mut ancestors: Vec<(String, Arc<DataAsset>)> = Vec::new();
     let mut seen = vec![host_path.to_string()];
     let mut next = host.parent.clone();
+    let mut named_by: Option<String> = None;
     while let Some(p) = next.take() {
         if seen.contains(&p) {
             let mut chain = seen.clone();
@@ -336,10 +347,15 @@ pub fn resolve(host: &DataAsset, host_path: &str, loader: &dyn DataLoader) -> Re
             Ok(a) => {
                 seen.push(p.clone());
                 next = a.parent.clone();
+                named_by = Some(p.clone());
                 ancestors.push((p, a));
             }
             Err(why) => {
-                problems.push(DataProblem::ParentMissing { parent: p, why });
+                problems.push(DataProblem::ParentMissing {
+                    parent: p,
+                    why,
+                    in_file: named_by.clone(),
+                });
                 break;
             }
         }
@@ -585,7 +601,7 @@ mod tests {
         let lone = l.load("data/lone.data.ron").unwrap();
         let r = resolve(&lone, "data/lone.data.ron", &l);
         assert!(
-            matches!(&r.problems[0], DataProblem::ParentMissing { parent, .. } if parent == "data/gone.data.ron")
+            matches!(&r.problems[0], DataProblem::ParentMissing { parent, in_file: None, .. } if parent == "data/gone.data.ron")
         );
         assert!(r.problems.contains(&DataProblem::NoType));
         assert_eq!(
