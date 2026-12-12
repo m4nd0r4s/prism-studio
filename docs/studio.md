@@ -820,12 +820,24 @@ at all when no Studio watches), a game that logs thousands of lines a second, a 
 
 ### Volley as a Studio project
 
-`~/dev/.personal/volley` is a Prism Studio project (commits `c884a04` and `6f35730` in that repository):
-`Prism.toml` (name, `scripts.root = "scripts"`, the asset root), `assets/catalog.ron` (written by `prism check
---fix`; `prism check ~/dev/.personal/volley` says `ok, 3 assets, 0 references`), and in `Cargo.toml` the
-optional `prism_studio_link` dependency behind the `studio` feature, used by `src/main.rs`. A normal `cargo
-run` is unchanged (`cargo check` without the feature builds in 2 s; the plugin and the layer are
-`#[cfg(feature = "studio")]`).
+`~/dev/.personal/volley` is a Prism Studio project (`Prism.toml`, `assets/catalog.ron` from `prism check --fix`, the
+optional `prism_studio_link` dependency behind the `studio` feature). Since the *Volley 100% Studio* session its
+**content is Studio assets** and the game loads them:
+
+| What | Where | Format |
+|---|---|---|
+| the arena: camera, backdrop, ship, a `formation` group, 40 enemies | `assets/levels/arena.scene.ron` | scene (S4), instances with `at:` and one override each (`root:Enemy.col`) |
+| the enemy, its five row variants (gem, colour, row), the ship, the bullet and its two variants | `assets/prefabs/*.scene.ron` | prefabs and variants (S8) |
+| the look: the shard (unlit, emissive) and one variant per row, the ship and the shots; the backdrop | `assets/materials/*.mat.ron` | Prism dynamic materials (`shader:`, `parent:`), edited in the hosted Materials panel (S6) |
+| speeds, march, fire gaps, lives, points, the field | `assets/data/{difficulty,waves}/*.data.ron`, `ship.data.ron`, `arena.data.ron` | data assets (S9): `hard` is a child of `normal`, `wave_2` of `wave_1` |
+| what stays in code | the rules (`scripts/*.gobo`), the glue (`src/logic.rs`), the load (`src/level.rs`) | Rust and Gobo |
+
+`src/level.rs` spawns the arena with **the Studio's own spawner** (`prism_scene::spawn`, the game links the crate), so
+what the Studio's viewport shows is what the game spawns. It reads the data assets at start and again whenever one
+changes (polled twice a second: save a `.data.ron` while Volley plays and the numbers change; the ship's own
+numbers apply when it spawns). `VOLLEY_LEVEL`, `VOLLEY_DIFFICULTY` and `VOLLEY_WAVE` pick another scene, difficulty
+or wave. The game plays as before (the same scores under autoplay, the same picture): `cargo run` in Volley, or Play
+(Cmd+R) from the Studio:
 
 ```sh
 cd ~/dev/.personal/prism-studio
@@ -834,11 +846,24 @@ cargo run --release -p prism_studio -- ~/dev/.personal/volley   # or Open… in 
 ```
 
 What it shows for Volley: the Console has Bevy's start-up lines (`bevy_render`, `bevy_winit`…), Gobo's
-`loaded the scripts under …` and, for each `log::*` call of a script, a line with the script's place
-(`[scripts/game.gobo:78]`, a click opens it); the strip has 60 fps and about 80 entities; Live lists those
-entities (Volley's enemies, bullets, ship and camera are unnamed, so rows read `Entity 4v0`); saving a `.gobo` file
+`loaded the scripts under …`, Volley's own `data: normal / wave_1 (4 files)`, `level: …`, `formation: …`, and, for each
+`log::*` call of a script, a line with the script's place (`[scripts/game.gobo:78]`, a click opens it); Live lists the
+entities (the scene's entities carry their names: `Enemy 1.1`, `Ship`, `Formation`…); saving a `.gobo` file
 prints `✓ scripts/<file>.gobo reloaded in the game (… ms)` and a toast. Volley's WESL assets do not hot
 reload (no `file_watcher` feature in the game, and Prism's asset types are not reported yet, bead `nq1.75`).
+
+The **demo** is `assets/demo/` in Volley, with its own walk (`assets/demo/README.md`): a scene (`gallery`) with a
+group, instances with overrides, a variant (`boss`) and a material override; a material variant (`crystal.mat.ron`,
+`parent:`); a data asset with a parent (`practice.data.ron`). `VOLLEY_LEVEL=demo/gallery.scene.ron cargo run` plays
+the gallery as a round of seven.
+
+Checked by `check/volley.rs` (the scripted check opens a copy of Volley's content: `prism check` is clean, the arena
+resolves to 44 entities with 42 meshes and 42 materials spawned, 41 game components kept and counted, an
+override is one line and one undo step, the practice asset inherits from `normal`, the crystal opens in the
+Materials panel, the gallery is what it says, and the toolbars keep to their lines; skipped, with a note, when
+no Volley is next to the Studio; `PRISM_STUDIO_VOLLEY` points elsewhere, `PRISM_STUDIO_CHECK_ONLY=volley` runs it
+alone) and by six tests in Volley (`cargo test`). Pictures: `docs/img/volley/` (`viewport_arena.png` and `viewport_gallery.png`, the viewport's own read-back with the gem
+look, the group's gizmo and the boss; `game_playing.png`, Volley itself).
 
 The same run without a window, for the record: `PRISM_STUDIO_VOLLEY=~/dev/.personal/volley cargo test -p
 prism_studio_core --test volley -- --ignored --nocapture` opens Volley as a `Session`, plays it, reads the
@@ -1228,3 +1253,59 @@ change in the view, apply-to-parent, severity and removal in Prism's Problems, a
 data assets, an enum of data assets (`Handle<WeaponStats>` as a typed field in other assets and scenes). **Not
 seen**: the window pictures are only as good as the screen was; the menus (type picker, parent picker) were
 exercised through the model and their commands, **not by a pointer**.
+
+## Deviations (Volley as a project)
+
+Session *Volley 100% Studio* (2026-12-12): Volley's content moved into Studio formats (above) and the Studio was
+fixed where Volley hit it. Tests added: `prism_scene` (a `Projection` that cannot be filled is an error, not a
+panic; a gem and a quad; a shape mesh has no material; foreign components are reported apart; a group is
+visible), `hosted` (a variant of a dynamic material is hosted), `toasts` (two); the scripted check gained
+`check/volley.rs` (see the check count in the gate section).
+
+### Bugs found by using it, and fixed
+
+| Found | Where | Fix |
+|---|---|---|
+| a scene file whose enum variant carries a **partial struct** of a type without `Default` (an orthographic `Projection`) **panicked** inside Bevy's `apply` | `prism_scene::reflect::insert_component` | `try_apply`/`from_reflect`: it is a reported problem ("write all its fields"), never a panic; test |
+| a **variant** of a dynamic material (`( parent: "materials/shard.mat.ron", params: (..) )`) was refused as "a Rust type the Studio does not have" and never opened in the Materials panel | `hosted::host_kind` | a `.mat.ron` with `parent:` and no `type:` is hosted; the message names the variant; test |
+| the game's own components (`Enemy`, `Pad`) were **problems** ("unknown component") and Details showed *Kept as written* | `prism_scene::spawn`, `details_ui`, `scene_ui` | a type the registry does not know is **foreign**: kept in the file, counted in the Hierarchy's header ("41 game components"), shown in Details by the values it has (types inferred), never a problem |
+| the viewport could not draw Volley's look: no gem, no quad | `prism_scene::spawn` | the `ShapeMesh` adapter (a mesh from `Gem(..)`, `Quad(..)`; the material is the scene's own `DynamicMaterial3d`) and the two shapes in `PrimitiveMesh`; tests |
+| a group (an entity with no component) **warned (B0004) once per child**: it could not pass visibility down | `prism_scene::spawn` | every spawned entity has a `Visibility`; test |
+| a **new project kept the last one's browser folder, search and selection** (found when Volley opened after the fixture project in the full check: it showed `data/` instead of the root) | `Browser::for_a_new_project`, called by `adopt` | resets them, keeps grid/list and the region counters; unit test and a check step |
+| the **toasts** stacked three at once over Details (360 px wide, bottom-right of the zone) | `toasts.rs` (new) | routine news shares one key and replaces itself, the text is cut to a line, the host is 300 px at the bottom-left of the document area, away from Details; info and success are gone after 4 s; unit tests |
+| the project bar clipped "Build" to "Bui" and a tab's name in the narrow zone | `workspace.rs` | the bar wraps in two groups (identity, controls); the controls never shrink; a tab shrinks, cuts its name in the middle with a tooltip, and the strip wraps; checked by layout |
+| the viewport toolbar: snap steps on a loose line, Lit/Unlit/Wire with empty space, Frame on a second line | `viewport/ui.rs` | the snap toggle and its steps are one no-shrink group; the view bar is two nowrap groups; Grid and Frame are icon buttons with tooltips; checked by layout |
+
+### What differed from the plan
+
+| Where | Plan | What was built or found | Consequence |
+|---|---|---|---|
+| materials as assets | "Prism material assets editable in the hosted panels" | Yes (`.mat.ron` with `parent:`), but scenes name them with **`DynamicMaterial3d`**, not the S8 `Material` component (per-instance fields, *Make unique*): the spawner does not render that one | the S8 per-instance material path is not used by Volley; bead |
+| Prism main vs `ux/v0.8` | one Prism | Volley links Prism **main**, where `DynamicMaterial3d` is **not `Reflect`** (it is on `ux/v0.8`, the Studio's base): the Studio spawns it natively, the game attaches it from the scene's text (`level.rs::spawn_scene` wraps the spawner) | Prism ask 1 |
+| game types in the Studio | validated | **not validated**: `Enemy`, `Pad` and the data types (`Difficulty`, `Wave`, `ShipStats`, `ArenaLimits`) are not in the Studio's registry, so they edit by what the values are and are never checked (bead `.97`; the schema dump `.67`/`.71` is not built). Registering them in the Studio would only be a copy of the game's structs | typos in a game type's field name are caught by the game (a warning in its log), not by the Studio |
+| the gem and the backdrop | Prism typed materials in code | a `ShapeMesh` component (a **game-side convention the Studio's spawner knows**: `Gem(sides, rx, ry, depth, phase)`, `Quad(w, h)`) and dynamic materials; the typed `Shard`/`Backdrop` of the old `look.rs` are gone | the look is the same (checked in the picture); a different mesh shape is a code change in `prism_scene::spawn` until the schema dump exists |
+| bullets | prefabs | the bullets are **spawned by Gobo** (`spawn`), so the game dresses each new `Bullet` with the mesh and material of `bullet_player`/`bullet_enemy` (`level.rs::dress_bullets`); the prefab is the source of the look, not the thing spawned | a Gobo `spawn` of a prefab is a follow-up |
+| restart (R) | the script respawned the formation | Gobo (paused, unchanged) sends a `RestartRound` message; Rust respawns the round from the scene. The ship is spawned once | the ship's data numbers apply when it spawns |
+| data assets and hot reload | read by the game | read at start and **polled twice a second** (by mtime); Prism's asset types still do not hot reload (WESL) | save a `.data.ron` while Volley plays and the log says `data reloaded` |
+| the Studio's viewport camera | frames the level | the scene's own camera is an entity (a gizmo in the viewport); the edit camera looks at the origin and the arena is one unit thick: press **F** to frame | |
+| window pictures | the Studio with Volley open, Play live | the screen was **locked**: the window pictures come out black (the same note as S9). The committed pictures are the viewport's own read-back (`*_view.png`: the arena, the gallery with a gizmo) and Volley's own screenshot; the scripted check takes the window ones: `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=volley PRISM_STUDIO_SHOTS=<dir>` on an unlocked screen | bead |
+
+### What Prism must change
+
+1. `DynamicMaterial3d`: `#[derive(Reflect)] #[reflect(Component, Default)]` on Prism **main** too (it is on `ux/v0.8`), so a scene
+   can carry it without a workaround in every game.
+2. `OrthographicProjection` (Bevy): reflects `FromWorld`, not `Default`, so a scene must write the whole struct;
+   not Prism's, noted for the Studio's docs.
+3. The asks of S8 and S9 stand: the schema dump with the game's types, an `AssetServer`-backed loader for
+   `prism_scene::{resolve, data}`, `ErrorLog` removal and severity, hot-reload signals for Prism's asset types.
+4. A way for a scene to say **"the shape of this mesh"** (a mesh asset kind with parameters) instead of the game-side
+   `ShapeMesh` convention.
+
+### What remains
+
+Beads under `prism-studio-nq1` (see `bd list`): the window pictures on an unlocked screen; the S8 `Material`
+component in the spawner; the schema dump so that game types validate; a Gobo `spawn` of a prefab; the ship
+respawn on data change; the Play check of Volley in the scripted check (it needs a four-minute first build of Volley
+with `--features studio`, so it stays a manual step). **Not seen**: Play from the Studio after this session's
+changes was checked by Volley's own headless and window runs and by the link's existing check on the fixture game,
+not by a scripted Play of Volley.
