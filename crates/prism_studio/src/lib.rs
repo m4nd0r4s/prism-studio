@@ -38,6 +38,7 @@ pub mod project_assets;
 pub mod scene_model;
 pub mod scene_ui;
 pub mod stats;
+pub mod toasts;
 pub mod ui;
 pub mod viewport;
 pub mod workspace;
@@ -135,6 +136,7 @@ impl Plugin for StudioPlugin {
                     sync_regions,
                     pages::refresh,
                     ui::middle_ellipsis,
+                    toasts::place_host,
                     assets_ui::keys,
                     assets_ui::sync,
                     scene_ui::keys,
@@ -292,7 +294,7 @@ pub fn poll(mut studio: ResMut<Studio>, mut commands: Commands) {
 fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
     for e in fx {
         match e {
-            Effect::Toast(t) => commands.trigger(t),
+            Effect::Toast(t) => commands.queue(move |w: &mut World| toasts::show(w, t)),
             Effect::Ui(c) => commands.queue(move |w: &mut World| {
                 w.write_message(c);
             }),
