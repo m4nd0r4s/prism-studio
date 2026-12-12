@@ -307,7 +307,7 @@ pub fn run_pass(world: &mut World) -> Option<(PickRequest, Option<String>)> {
                 (p.request.take(), p.warm)
             };
             if let Some(req) = req {
-                info!("viewport pick: armed at {:?} (view {size})", req.pos);
+                debug!("viewport pick: armed at {:?} (view {size})", req.pos);
                 let half = (PICK_SIDE / 2) as f32;
                 set_view(world, true, Some(req.pos.floor() - Vec2::splat(half)));
                 Phase::Armed(req)
@@ -338,7 +338,7 @@ pub fn run_pass(world: &mut World) -> Option<(PickRequest, Option<String>)> {
                 Phase::Idle
             }
             Some(read) => {
-                info!("viewport pick: read {read:?}");
+                debug!("viewport pick: read {read:?}");
                 let id = match read {
                     PickRead::Tag(t) => world
                         .resource::<Rt>()

@@ -1,4 +1,4 @@
-# Prism Studio: the window, the asset browser and the scene model (sessions S2, S3 and S4)
+# Prism Studio: the window, the asset browser, the scene model and the viewport (sessions S2 to S5)
 
 The guide to what S2 built (and, from "The asset browser", S3, and from "The scene model", S4): the standalone window (`prism_studio`, binary `prism-studio`), the
 document manager and the generic lossless RON document (`prism_doc`). The design is in
@@ -443,11 +443,61 @@ second; a scene of a few hundred entities is a few ms (bead `prism-studio-nq1.62
 made it pathological are fixed in `prism_doc`: an item is found by its `id` without parsing it, and a
 step of many edits is applied (undone, redone) with one parse.
 
+## The viewport (session S5)
+
+`prism_studio::viewport`. A scene opens in its **Viewport** (the first of three views of a scene document:
+Viewport, Values, Text); any other document has no viewport. What differs from the proposal is in
+"Deviations (S5)".
+
+```
+Studio world = the Edit World          layer 0  the scene (the game's layer: nothing of the editor is on it)
+                                       layer 1  grid, outline hulls (depth tested by the edit camera)
+ edit camera (layers 0+1) ─┐           layer 2  pick proxies (only the pick camera sees them)
+ overlay camera (layer 3) ─┴─▶ image   layer 3  gizmo handles, light and camera icons (always on top)
+ pick camera (layer 2, off)  ─▶ 5×5 image, on for the frame after a click
+```
+
+| | |
+|---|---|
+| **Camera** | right mouse looks around (`WASD` fly while it is down, `Q`/`E` down and up, `Shift` faster, scroll changes the speed); middle mouse pans; `Alt` + left mouse orbits; scroll zooms **toward the cursor**; `F` frames the selection (the whole scene with none), `Shift+F` the whole scene; perspective or orthographic. A scene shown for the first time is framed. |
+| **Pick** | a click is an ID-buffer pick: every unlocked entity has a proxy child on layer 2 with its own unlit colour (its place in the table, 24 bits); the pick camera renders **only the 5×5 pixels around the click** (a `SubCameraView`) and the next frame reads them back with one `Screenshot` (25 pixels). The centre pixel wins, else the nearest of the 24. A locked entity has no proxy (the click goes through it), a hidden one hides its proxy. `Ctrl`/`Shift` adds to the selection, the sky deselects. |
+| **Selection** | the Studio's: `studio.scene.selection`, the list the Hierarchy and Details use. A click here sends `SceneCmd::Select`; a click in the Hierarchy is drawn here (outline, gizmo) the same frame. |
+| **Outline** | a selected mesh gets a child on layer 1 with a hull material (`hull.wesl`: front faces culled, vertices pushed 4 px out along the normal on screen). The primary selection is brighter. Lights, cameras and empties have icons that turn orange when selected. |
+| **Gizmos** | `Q` select, `W` move, `E` rotate, `R` scale. Move: three arrows and three plane squares. Rotate: three rings (the far half is faint and cannot be grabbed). Scale: three cubes and the centre (uniform). World or Local axes (Local follows the primary selection). A selection moves, turns and scales about its **centre**; a child of a selected entity follows its parent and is not moved twice. A parent's transform is taken into account (a world move of a child of a rotated, scaled parent lands where the mouse says). Handles keep one size on screen at any DPI. |
+| **Snapping** | the *Snap* button turns it on; **`Ctrl` flips it for the drag in progress**. Steps are number fields in the toolbar (move in metres, turn in degrees, scale as a factor; defaults 0.5, 15, 0.1). In world space a move snaps to the world grid itself, in local space the amount snaps. |
+| **One undo step** | during a drag the entities' `Transform`s move directly (a live preview that costs nothing, the document is **not** touched); the release writes `SceneCmd::SetTransforms`: every entity of the selection, one step named *Move Cube A* or *Rotate 3 entities*, one line changed per entity, comments kept. `Esc` puts the preview back and writes nothing. |
+| **Grid** | two levels (×10) that fade into each other with the camera's distance, fading with the distance from the focus, plus the world axes; drawn depth tested so objects hide it. |
+| **View modes** | *Lit* (the scene's lights; an ambient light only when it has none), *Unlit* (the scene's lights off, even ambient), *Wire* (Bevy's wireframe over the shading). Switching back from Unlit spawns the scene again so the lights are as the document says. |
+| **Scene tabs** | the document tabs are the scene tabs; each scene keeps **its own camera and its own selection** while another is shown, and gets them back. Only the shown scene is in the world (it is spawned again on a tab switch, 5.5 ms per 2,000 entities). |
+
+**Everything the viewport makes is the editor's:** images, meshes, materials, cameras, proxies and hulls
+are made through `EditorAssets` / `EditorOwned` and none is on layer 0 (checked by the scripted check).
+The viewport renders only while a surface is on screen and a scene is shown; the Studio's loop is on
+demand, so an idle viewport draws no frame (a pick, a drag, a fly or a camera key keeps it running).
+
+Tests: the camera, the gizmos (hit, drag, snap, apply under a parent), the settings, the pick read-back
+and the pointer mapping are plain-Rust unit tests; the pick pass, the outline, the drags and the tabs
+are in the scripted check (below).
+
+### What the viewport costs
+
+Release build, Apple M4 Pro (a display at 2×: the image is 1840 × 1440 pixels), a scene of 2,000 boxes
+and a sun (every box has its own mesh and material), `PRISM_STUDIO_VIEWPORT_BUDGET=1
+target/release/prism-studio`:
+
+| | |
+|---|---|
+| frame time, camera still / orbiting | mean **16.7 ms**, p95 17.8 / 18.0, max 19.1 (the display's 60 Hz presentation: the proposal's 16.6 ms budget for the viewport holds at 2,000 entities; 10,000 is not measured) |
+| frame time while a gizmo drag runs (the preview only) | mean 11.2 ms, p95 11.8 |
+| **click to select** (click to the pick answered) | median **44 ms**, mean 48, max 89 (three to five frames) |
+| a drag of a box, release to the document written / the scene spawned again | 146 ms / 191 ms (the parse of the whole text, bead `.62`; paid once, on release) |
+
 ## Checks
 
 ```sh
 scripts/gate.sh                                   # fmt, clippy -D warnings, every test
-PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s4 target/release/prism-studio
+PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s5 target/release/prism-studio
+PRISM_STUDIO_VIEWPORT_BUDGET=1 target/release/prism-studio   # 2,000 entities: frame time, click to select, drag
 PRISM_STUDIO_BUDGET=1 target/release/prism-studio   # 5,000 assets: open, page, search, scroll
 ```
 
@@ -484,6 +534,18 @@ drop, a component added and one removed; **every operation undone** one step at 
 scene (12 steps) and the world follows; redo with the key; a delete takes the subtree and one `Cmd+Z` brings
 it back; Save writes a scene the format reads back with the template's comment kept.
 
+The check also covers the viewport (S5, 223 checks in all, 60 of them new): a scene opens in its viewport;
+every proxy and outline is `EditorOwned` and off the game layer; the pick table; **clicks** (the nearest
+box wins over the one behind it, the sky deselects, a locked box is not picked, `Ctrl` adds, the Hierarchy
+and the viewport share one selection); the outline is **in the picture** (read back from the image); the
+**translate gizmo** (the preview moves along one axis, the document does not change during the drag, one
+release is one line and one undo step named after the entity, one `Cmd+Z` takes it back byte for byte);
+`Ctrl` snaps to the grid and the step is configurable; `Esc` cancels and writes nothing; two entities move
+in one step with the child of one untouched; **rotate** and **scale** (centre) write their lines and undo;
+the Local frame; orbit, pan, fly, zoom and frame; Unlit, Wire and back to Lit (and the entity table
+following the respawn); **two scenes in tabs** keep their cameras and selections. The viewport's own
+image is saved as `docs/img/s5/*_view.png` (the window shots need the screen to be on).
+
 Pictures of S4: [`docs/img/s4/`](img/s4/) (`hierarchy_details.png`, `hierarchy_tree.png`,
 `hierarchy_final.png`); of the hub fix: [`docs/img/fix_hub/`](img/fix_hub/).
 
@@ -513,6 +575,16 @@ Pictures: [`docs/img/s2/`](img/s2/) (`hub.png`, `shell_build_failed.png`, `shell
 ![the Build page after a failing build](img/s2/shell_build_failed.png)
 
 ![a dirty document](img/s2/document_dirty.png)
+
+Pictures of S5: [`docs/img/s5/`](img/s5/) (`viewport_*_view.png`: the viewport's image as the cameras draw it).
+
+![a box selected with the move gizmo](img/s5/viewport_translate_view.png)
+
+![the rotate gizmo on the ball](img/s5/viewport_rotate_view.png)
+
+![wireframe over the shading](img/s5/viewport_wire_view.png)
+
+![unlit](img/s5/viewport_unlit_view.png)
 
 ## Budgets (§4.6), measured
 
@@ -556,3 +628,33 @@ cold scan and index 140 ms, a refresh that finds nothing 29 ms (what each watche
 change costs), a refresh after one edit 29 ms, listing a folder 0.005 ms, "used by" 0.001 ms. The
 test asserts the 3 s budget. Not measured: a project of 100,000 entries (the lists are virtual, the
 library is not), Windows and Linux, a persisted warm index (bead `prism-studio-nq1.34`).
+
+## Deviations (S5)
+
+Session S5 (bead `prism-studio-nq1.10`, with `.26` and `.68`, 2026-12-12). The viewport: `prism_studio::viewport` (camera, gizmo, pick, ui, model, the runtime in `mod.rs`), `SceneCmd::SetTransforms` and `scene::set_transforms` for a drag's commit, the scripted check in `check/viewport.rs`. How to use it is in "The viewport (session S5)". Tests: 30 unit tests in the viewport (camera 8, gizmo 14, settings 3, pick 3, grid and pointer 2), 1 in `scene_model` (tabs and the viewport mode), 1 in `prism_studio_core` (a many-entity commit is one step); the scripted check is 223 checks (was 163).
+
+### What differed from the plan
+
+| Where | Plan | What S5 found or chose | Consequence |
+|---|---|---|---|
+| §4.3 / S0(b) pick pass | one shared pick material with the id in `MeshTag`, one-texel readback (bead `.26`) | The **readback is 25 pixels, not one** (a `SubCameraView` makes the pick camera render only the 5 × 5 around the click into a 5 × 5 image; the centre wins, else the nearest, so a thin object is not missed). The **shared `MeshTag` material was written and did not draw** on this machine (a custom WESL fragment shader; the pass stayed empty for minutes and no error was logged) while the same pass with **one unlit `StandardMaterial` per proxy** works; the cause is not found. The pick uses the per-proxy materials (one asset per unlocked entity, made through `EditorAssets`) | Bead `prism-studio-b0s` (the shared material). The outline hull *does* use a custom WESL shader with `MeshTag` and works, so the machinery is not the problem |
+| §4.3 pick | the pass is on demand | It is, with two details found by running it: a **sky sphere** is always drawn by the pick camera (tag 0), so a pass that ran leaves alpha 255 and a pass that did **not** run (its pipeline is still compiling: a cold start takes long) reads as all zeros and **asks again** instead of answering "sky"; and the pick camera stays on until the readback arrives, as spike (b) did (turning it off in the frame the copy is requested gave an empty image) | The first click after a cold start can take as long as the shaders do |
+| §3.4 view modes | Lit, Unlit, Wireframe, Normals, Base colour, Roughness, Overdraw, Pipelines, NaN | **Lit, Unlit and Wire**. Unlit is the scene's lights switched off (and an even ambient light), not unlit materials; Wire is Bevy's `WireframePlugin` over the shading. The others are Prism's debug views (`F5`..`F7`), which are not hosted | Bead `prism-studio-aea` |
+| §3.4 view and picking | click and marquee, view cube, collider and bounds overlays, camera bookmarks | **Click only** (no marquee); no view cube, bounds or collider overlays, no bookmarks; icons for lights, cameras and empties (a sphere proxy picks them) | Bead `prism-studio-aea` |
+| §3.4 gizmos | translate, rotate, scale; local and world; snapping (grid, angle, surface, vertex); pivot modes | All three gizmos, both spaces, **grid/step snapping with `Ctrl` as a modifier and configurable steps** (not surface or vertex snapping); one pivot mode, the selection's **centre** (a selection turns and scales about it). Scale in world space scales each entity's own axes (as Unity does) | Bead `prism-studio-aea` |
+| §1.4 / §2.4 a drag | "applied to the Edit World directly, nothing written until the drag ends" | As the proposal says, and one more detail: the **release writes every moved entity in one `Document::group`** (`scene::set_transforms`; `Document::group` is now generic over its error so scene operations can run inside it). Details does not show the live value during a drag (it is built again from the document on release) | Bead `prism-studio-sk2` |
+| the Studio's loop | draws on demand | The viewport asks for frames only while something happens (a pick in flight, a drag, a camera drag or fly key, a resize). **Particles and animated materials do not advance while the loop sleeps**: a "realtime" switch is not built | Bead `prism-studio-juo` |
+| §3.5 drop assets in the viewport | typed drop targets | **Not done** (the browser's drag state is not read by the viewport) | Bead `prism-studio-yiv` |
+| S4 `own_edit` / `spawned_at` | the world is spawned again when the revision moves | A respawn of the *same* revision (leaving Unlit) kept the viewport's tables stale; there is now `SceneState::spawn_gen`, and the pick table, the outline and the shading key on it | |
+| `Studio.view.mode` | Values or Text | a third mode, **Viewport**, set when a scene is opened or activated; other documents fall back to Values | |
+
+### Sessions affected
+
+- **S6**: the shared preview and rendered thumbnails (bead `.53`) can render through the same edit camera rig; panels hosted in the shell see the viewport's cameras, images and materials marked `EditorOwned`.
+- **S7**: play-in-viewport and the embedded game view reuse the surface node and the image (`Studio.viewport.image`).
+- **S8**: instances (`of:`) have a proxy and an icon like any entity; picking an instance selects the instance, entering it is S8.
+- **S10**: a gizmo drag is one history step named *Move/Rotate/Scale …*.
+
+### What remains
+
+Beads under `prism-studio-nq1`: `prism-studio-b0s` (the shared `MeshTag` pick material), `prism-studio-aea` (view modes beyond three, marquee, view cube, bounds and collider overlays, surface and vertex snapping, pivot modes, bookmarks), `prism-studio-sk2` (Details shows live values during a drag), `prism-studio-juo` (realtime redraw for particles and animations), `prism-studio-yiv` (drop assets into the viewport), `prism-studio-9td` (viewport settings per project, and the camera of each scene saved in `.prism/ui.ron`). Not tested in S5: a real pointer (the check writes the messages the observers write; the window-to-image mapping is a unit test), a window shot of the toolbar after its wrap fix (the screen was locked during the last runs; the viewport's own image is checked and saved), 10,000 entities, Windows and Linux, a scene with a game's own materials.

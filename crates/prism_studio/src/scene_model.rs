@@ -640,6 +640,82 @@ mod tests {
         (dir, s)
     }
 
+    #[test]
+    fn scene_tabs_keep_their_selection_and_a_scene_opens_in_its_viewport() {
+        use crate::model::ViewMode;
+        let (dir, mut s) = rig();
+        let root = dir.path().join("demo");
+        assert_eq!(
+            s.view.mode,
+            ViewMode::Viewport,
+            "a scene opens in its viewport"
+        );
+        go(
+            &mut s,
+            SceneCmd::Select {
+                id: "lamp".into(),
+                extend: false,
+                range: false,
+            },
+        );
+        fs::write(
+            root.join("assets/scenes/yard.scene.ron"),
+            "( version: 1, role: Level, name: \"Yard\", entities: [ ( id: \"tower\", name: \"Tower\" ) ] )",
+        )
+        .unwrap();
+        let mut fx = Vec::new();
+        s.run(
+            StudioCommand::OpenDocument {
+                rel: "assets/scenes/yard.scene.ron".into(),
+                line: None,
+            },
+            &mut fx,
+        );
+        s.sync_scene();
+        assert_eq!(
+            s.scene.current.as_deref(),
+            Some("assets/scenes/yard.scene.ron")
+        );
+        assert!(
+            s.scene.selection.is_empty(),
+            "the other scene starts with none"
+        );
+        go(
+            &mut s,
+            SceneCmd::Select {
+                id: "tower".into(),
+                extend: false,
+                range: false,
+            },
+        );
+        s.run(
+            StudioCommand::ActivateDocument("assets/scenes/hall.scene.ron".into()),
+            &mut fx,
+        );
+        s.sync_scene();
+        assert_eq!(
+            s.scene.selection,
+            ["lamp"],
+            "back on the first tab, its selection is back"
+        );
+        s.run(
+            StudioCommand::ActivateDocument("assets/scenes/yard.scene.ron".into()),
+            &mut fx,
+        );
+        s.sync_scene();
+        assert_eq!(s.scene.selection, ["tower"]);
+        // A document that is not a scene has no viewport.
+        fs::write(root.join("assets/notes.txt"), "hi").unwrap();
+        s.run(
+            StudioCommand::OpenDocument {
+                rel: "assets/notes.txt".into(),
+                line: None,
+            },
+            &mut fx,
+        );
+        assert_ne!(s.view.mode, ViewMode::Viewport);
+    }
+
     fn go(s: &mut Studio, c: SceneCmd) -> Vec<Effect> {
         let mut fx = Vec::new();
         s.run_scene(c, &mut fx);
