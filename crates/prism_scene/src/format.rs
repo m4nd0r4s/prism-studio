@@ -7,6 +7,7 @@
 //! siblings), so moving an entity under another is one line, and a patch addresses an entity by
 //! the chain of ids (§1.4).
 
+use crate::patch::{Address, Param, Patch, ROOT};
 use crate::sdm::{ComponentData, Instance, Problem, Role, Scene, SceneEntity};
 use crate::value::{ParseError, Value, quote};
 
@@ -24,20 +25,6 @@ pub enum SceneError {
     Shape(String),
 }
 
-const SCENE_FIELDS: &[&str] = &["version", "role", "name", "base", "settings", "entities"];
-const ENTITY_FIELDS: &[&str] = &[
-    "id",
-    "name",
-    "parent",
-    "locked",
-    "components",
-    "of",
-    "at",
-    "overrides",
-    "added",
-    "removed",
-];
-
 /// Reads a scene from the text of a `.scene.ron` file.
 pub fn read(text: &str) -> Result<Scene, SceneError> {
     let root = Value::parse(text).map_err(SceneError::Syntax)?;
@@ -48,6 +35,7 @@ pub fn read(text: &str) -> Result<Scene, SceneError> {
         version: VERSION,
         ..Scene::default()
     };
+    let (mut overrides, mut added, mut removed) = (None, None, None);
     for (k, v) in fields {
         match k.as_str() {
             "version" => {
@@ -72,6 +60,13 @@ pub fn read(text: &str) -> Result<Scene, SceneError> {
             "name" => scene.name = v.as_str().unwrap_or_default().to_string(),
             "base" => scene.base = v.as_str().map(Into::into),
             "settings" => scene.settings = Some(v.clone()),
+            "overrides" => overrides = Some(v),
+            "added" => added = Some(v),
+            "removed" => removed = Some(v),
+            "expose" => scene.expose = read_params(v, &mut scene.problems),
+            "sealed" => {
+                scene.sealed = read_addresses(v, None, &mut scene.problems);
+            }
             "entities" => {
                 let Value::List(list) = v else {
                     return Err(SceneError::Shape("`entities` is not a list".into()));
@@ -86,7 +81,7 @@ pub fn read(text: &str) -> Result<Scene, SceneError> {
             }),
         }
     }
-    let _ = SCENE_FIELDS;
+    scene.patch = read_patch(overrides, None, added, removed, None, &mut scene.problems)?;
     check(&mut scene);
     Ok(scene)
 }
@@ -103,7 +98,7 @@ fn entity(v: &Value, problems: &mut Vec<Problem>) -> Result<SceneEntity, SceneEr
         components: Vec::new(),
         instance: None,
     };
-    let (mut of, mut overrides) = (None, 0);
+    let (mut of, mut overrides, mut at, mut added, mut removed) = (None, None, None, None, None);
     for (k, val) in fields {
         match k.as_str() {
             "id" => e.id = val.as_str().unwrap_or_default().to_string(),
@@ -127,19 +122,16 @@ fn entity(v: &Value, problems: &mut Vec<Problem>) -> Result<SceneEntity, SceneEr
                 _ => return Err(SceneError::Shape("`components` is not a map".into())),
             },
             "of" => of = val.as_str().map(String::from),
-            "overrides" => {
-                if let Value::Map(m) = val {
-                    overrides += m.len();
-                }
-            }
-            "at" | "added" | "removed" => overrides += 1,
+            "overrides" => overrides = Some(val),
+            "at" => at = Some(val),
+            "added" => added = Some(val),
+            "removed" => removed = Some(val),
             other => problems.push(Problem::UnknownField {
                 entity: Some(e.id.clone()),
                 field: other.to_string(),
             }),
         }
     }
-    let _ = ENTITY_FIELDS;
     if e.id.is_empty() {
         return Err(SceneError::Shape("an entity has no `id`".into()));
     }
@@ -147,9 +139,123 @@ fn entity(v: &Value, problems: &mut Vec<Problem>) -> Result<SceneEntity, SceneEr
         e.name = e.id.clone();
     }
     if let Some(of) = of {
-        e.instance = Some(Instance { of, overrides });
+        let patch = read_patch(overrides, at, added, removed, Some(&e.id), problems)?;
+        e.instance = Some(Instance { of, patch });
     }
     Ok(e)
+}
+
+/// `at:`, `overrides:`, `added:` and `removed:` as a [`Patch`]. `at` is sugar for the root's
+/// `Transform` fields and is read first.
+fn read_patch(
+    overrides: Option<&Value>,
+    at: Option<&Value>,
+    added: Option<&Value>,
+    removed: Option<&Value>,
+    host: Option<&str>,
+    problems: &mut Vec<Problem>,
+) -> Result<Patch, SceneError> {
+    let mut patch = Patch::default();
+    let root = [ROOT.to_string()];
+    match at {
+        Some(Value::Struct(_, fields)) => {
+            for (k, v) in fields {
+                patch.sets.push((
+                    Address::field(&root, "Transform", std::slice::from_ref(k)),
+                    v.clone(),
+                ));
+            }
+        }
+        Some(Value::Unit) | None => {}
+        Some(_) => {
+            return Err(SceneError::Shape(
+                "`at` is not a struct of Transform fields".into(),
+            ));
+        }
+    }
+    match overrides {
+        Some(Value::Map(m)) => {
+            for (k, v) in m {
+                let Some(text) = k.as_str() else {
+                    return Err(SceneError::Shape(
+                        "a key of `overrides` is not a string".into(),
+                    ));
+                };
+                match Address::parse(text) {
+                    Ok(a) => patch.sets.push((a, v.clone())),
+                    Err(e) => problems.push(Problem::BadAddress {
+                        entity: host.map(String::from),
+                        text: text.to_string(),
+                        why: e.why.to_string(),
+                    }),
+                }
+            }
+        }
+        Some(_) => return Err(SceneError::Shape("`overrides` is not a map".into())),
+        None => {}
+    }
+    match added {
+        Some(Value::List(items)) => {
+            for item in items {
+                patch.added.push(entity(item, problems)?);
+            }
+        }
+        Some(_) => return Err(SceneError::Shape("`added` is not a list".into())),
+        None => {}
+    }
+    if let Some(r) = removed {
+        match r {
+            Value::List(_) => patch.removed = read_addresses(r, host, problems),
+            _ => return Err(SceneError::Shape("`removed` is not a list".into())),
+        }
+    }
+    Ok(patch)
+}
+
+fn read_addresses(v: &Value, entity: Option<&str>, problems: &mut Vec<Problem>) -> Vec<Address> {
+    let mut out = Vec::new();
+    for item in v.items().unwrap_or_default() {
+        let Some(text) = item.as_str() else { continue };
+        match Address::parse(text) {
+            Ok(a) => out.push(a),
+            Err(e) => problems.push(Problem::BadAddress {
+                entity: entity.map(String::from),
+                text: text.to_string(),
+                why: e.why.to_string(),
+            }),
+        }
+    }
+    out
+}
+
+fn read_params(v: &Value, problems: &mut Vec<Problem>) -> Vec<Param> {
+    let mut out = Vec::new();
+    for item in v.items().unwrap_or_default() {
+        let Some(name) = item.field("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let ty = match item.field("ty") {
+            Some(Value::Ident(i)) => i.clone(),
+            Some(Value::Str(s)) => s.clone(),
+            _ => String::new(),
+        };
+        let range = item
+            .field("range")
+            .and_then(Value::items)
+            .and_then(|r| Some((r.first()?.as_f64()?, r.get(1)?.as_f64()?)));
+        out.push(Param {
+            name: name.to_string(),
+            ty,
+            doc: item.field("doc").and_then(Value::as_str).map(String::from),
+            range,
+            unit: item.field("unit").and_then(Value::as_str).map(String::from),
+            binds: item
+                .field("binds")
+                .map(|b| read_addresses(b, None, problems))
+                .unwrap_or_default(),
+        });
+    }
+    out
 }
 
 fn check(scene: &mut Scene) {
@@ -189,7 +295,8 @@ pub fn template(role: Role, name: &str) -> String {
 }
 
 /// An entity as the text that goes into the `entities` list at `indent` spaces: the id, name and
-/// parent on one line, each component on its own.
+/// parent on one line, then (for an instance) `of`, `at`, `overrides`, `added` and `removed`, then
+/// each component on its own.
 pub fn entity_text(e: &SceneEntity, indent: usize) -> String {
     let pad = " ".repeat(indent);
     let mut head = format!("( id: {}, name: {}", quote(&e.id), quote(&e.name));
@@ -199,22 +306,91 @@ pub fn entity_text(e: &SceneEntity, indent: usize) -> String {
     if e.locked {
         head.push_str(", locked: true");
     }
-    if e.components.is_empty() {
-        head.push_str(", components: {} )");
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(i) = &e.instance {
+        head.push_str(&format!(", of: {}", quote(&i.of)));
+        lines.extend(patch_lines(&i.patch, indent + 2));
+    }
+    if !e.components.is_empty() {
+        let mut text = format!("components: {{\n");
+        for c in &e.components {
+            text.push_str(&format!(
+                "{pad}      {}: {},\n",
+                quote(&c.ty),
+                c.value.to_ron_pretty(indent + 6, 100)
+            ));
+        }
+        text.push_str(&format!("{pad}  }}"));
+        lines.push(text);
+    } else if e.instance.is_none() {
+        head.push_str(", components: {}");
+    }
+    if lines.is_empty() {
+        head.push_str(" )");
         return head;
     }
     let mut out = head;
     out.push_str(",\n");
-    out.push_str(&format!("{pad}  components: {{\n"));
-    for c in &e.components {
-        out.push_str(&format!(
-            "{pad}      {}: {},\n",
-            quote(&c.ty),
-            c.value.to_ron_pretty(indent + 6, 100)
-        ));
+    let last = lines.len() - 1;
+    for (n, l) in lines.iter().enumerate() {
+        out.push_str(&format!("{pad}  {l}"));
+        out.push_str(if n == last { " )" } else { ",\n" });
     }
-    out.push_str(&format!("{pad}  }} )"));
     out
+}
+
+/// The fields of a patch as the lines of an entity (`at`, `overrides`, `added`, `removed`), each
+/// override on a line of its own.
+fn patch_lines(patch: &Patch, indent: usize) -> Vec<String> {
+    let pad = " ".repeat(indent);
+    let mut lines = Vec::new();
+    let (at, rest): (Vec<_>, Vec<_>) = patch.sets.iter().partition(|(a, _)| a.is_placement());
+    if !at.is_empty() {
+        let fields: Vec<String> = at
+            .iter()
+            .filter_map(|(a, v)| Some(format!("{}: {}", a.field_path().first()?, v.to_ron())))
+            .collect();
+        lines.push(format!("at: ( {} )", fields.join(", ")));
+    }
+    if !rest.is_empty() {
+        let mut text = String::from("overrides: {\n");
+        for (a, v) in rest {
+            text.push_str(&format!(
+                "{pad}    {}: {},\n",
+                quote(&a.to_string()),
+                v.to_ron_pretty(indent + 4, 100)
+            ));
+        }
+        text.push_str(&format!("{pad}}}"));
+        lines.push(text);
+    }
+    if !patch.added.is_empty() {
+        let items: Vec<String> = patch
+            .added
+            .iter()
+            .map(|a| entity_text(a, indent + 4))
+            .collect();
+        lines.push(format!("added: [ {} ]", items.join(", ")));
+    }
+    if !patch.removed.is_empty() {
+        let items: Vec<String> = patch
+            .removed
+            .iter()
+            .map(|a| quote(&a.to_string()))
+            .collect();
+        lines.push(format!("removed: [ {} ]", items.join(", ")));
+    }
+    lines
+}
+
+/// A new variant of the prefab at `base`: a base and an empty patch (§1.8).
+pub fn variant_template(name: &str, base: &str) -> String {
+    format!(
+        "// A variant: the prefab `base` and a patch over it (one line per override).\n\
+         (\n    version: {VERSION},\n    role: Variant,\n    name: {},\n    base: {},\n    overrides: {{\n    }},\n)\n",
+        quote(name),
+        quote(base)
+    )
 }
 
 #[cfg(test)]
@@ -265,7 +441,7 @@ mod tests {
         assert_eq!(ped.parent.as_deref(), Some("sun"));
         let inst = ped.instance.as_ref().unwrap();
         assert!(inst.of.ends_with("crystal_pedestal_red.scene.ron"));
-        assert_eq!(inst.overrides, 2 + 1 + 1);
+        assert_eq!(inst.overrides(), 1 + 2 + 1);
         let lamp = s.get("lamp").unwrap();
         assert!(lamp.locked && lamp.is_hidden());
         assert!(s.problems.is_empty(), "{:?}", s.problems);
@@ -348,5 +524,52 @@ mod tests {
             ..e
         };
         assert!(!entity_text(&bare, 8).contains('\n'));
+    }
+
+    #[test]
+    fn an_instance_prints_one_line_per_override_and_reads_back() {
+        let mut patch = Patch::default();
+        patch.sets.push((
+            Address::parse("root:Transform.translation").unwrap(),
+            Value::Tuple(
+                None,
+                vec![Value::Float(4.0), Value::Float(0.0), Value::Float(-2.0)],
+            ),
+        ));
+        patch
+            .sets
+            .push((Address::parse("$tint").unwrap(), Value::Float(0.5)));
+        patch.sets.push((
+            Address::parse("glow:PointLight.intensity").unwrap(),
+            Value::Float(9.0),
+        ));
+        patch.removed.push(Address::parse("sparkles").unwrap());
+        let e = SceneEntity {
+            id: "ped".into(),
+            name: "Ped".into(),
+            parent: Some("sun".into()),
+            locked: false,
+            components: vec![],
+            instance: Some(Instance {
+                of: "prefabs/p.scene.ron".into(),
+                patch,
+            }),
+        };
+        let text = entity_text(&e, 8);
+        assert_eq!(
+            text.lines()
+                .filter(|l| l.contains("$tint") || l.contains("intensity"))
+                .count(),
+            2
+        );
+        let back = read(&format!("( entities: [\n        {text},\n    ] )")).unwrap();
+        assert_eq!(back.entities[0], e);
+        // A variant template reads as a variant with an empty patch.
+        let v = read(&variant_template("Red", "prefabs/p.scene.ron")).unwrap();
+        assert_eq!(
+            (v.role, v.base.as_deref()),
+            (Role::Variant, Some("prefabs/p.scene.ron"))
+        );
+        assert!(v.patch.is_empty());
     }
 }

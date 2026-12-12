@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::patch::{Address, Param, Patch};
 use crate::value::Value;
 
 /// What a scene is for (§1.5).
@@ -44,14 +45,29 @@ pub struct ComponentData {
     pub value: Value,
 }
 
-/// An entity that is an instance of another scene (`of:`). Read, shown and kept by the Studio in
-/// S4; resolving the chain, overrides and Apply are S8.
+/// An entity that is an instance of another scene (`of:`): a reference and the patch over it
+/// (§1.4, resolved by [`crate::resolve`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Instance {
     /// The scene it instances (an asset path).
     pub of: String,
-    /// How many overrides it has.
-    pub overrides: usize,
+    /// What the instance changes: `at:` and `overrides:` as sets, `added`, `removed`.
+    pub patch: Patch,
+}
+
+impl Instance {
+    /// An instance with no changes.
+    pub fn new(of: impl Into<String>) -> Self {
+        Self {
+            of: of.into(),
+            patch: Patch::default(),
+        }
+    }
+
+    /// How many overrides (lines of the patch) it has.
+    pub fn overrides(&self) -> usize {
+        self.patch.len()
+    }
 }
 
 /// One entity of a scene.
@@ -105,6 +121,16 @@ pub enum Problem {
     },
     /// Entities are each other's ancestors; they are shown at the root.
     Cycle(String),
+    /// An address (a key of `overrides`, an entry of `removed`, `binds`, `sealed`) that does not
+    /// parse.
+    BadAddress {
+        /// The entity it is on (none: the scene's own patch).
+        entity: Option<String>,
+        /// What it says.
+        text: String,
+        /// Why it does not read.
+        why: String,
+    },
     /// A field the format does not know.
     UnknownField {
         /// The entity (none for the scene itself).
@@ -125,6 +151,16 @@ impl std::fmt::Display for Problem {
                 )
             }
             Problem::Cycle(id) => write!(f, "`{id}` is its own ancestor"),
+            Problem::BadAddress { entity, text, why } => match entity {
+                Some(e) => write!(
+                    f,
+                    "`{e}` has an override `{text}` that does not read: {why}"
+                ),
+                None => write!(
+                    f,
+                    "the scene has an address `{text}` that does not read: {why}"
+                ),
+            },
             Problem::UnknownField { entity, field } => match entity {
                 Some(e) => write!(f, "`{e}` has a field `{field}` this Studio does not know"),
                 None => write!(
@@ -160,6 +196,12 @@ pub struct Scene {
     pub name: String,
     /// For a variant: the scene it patches.
     pub base: Option<String>,
+    /// For a variant: its patch (`overrides:`, `added:`, `removed:` at the top of the file).
+    pub patch: Patch,
+    /// The parameters a prefab exposes (`expose:`), §1.8.
+    pub expose: Vec<Param>,
+    /// The fields the prefab locks for what is above it (`sealed:`), §1.4.
+    pub sealed: Vec<Address>,
     /// The `settings:` block, as written.
     pub settings: Option<Value>,
     /// The entities in file order (which is the order among siblings).

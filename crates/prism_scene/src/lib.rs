@@ -9,6 +9,8 @@
 //! | Module | What | Needs Bevy |
 //! |---|---|---|
 //! | [`value`] | [`Value`]: a component's value as data (the RON subset of a reflected value), with a parser and a printer | no |
+//! | [`patch`] | the **patch algebra**: [`Address`], [`Patch`], exposed parameters, setting a field inside a [`Value`] | no |
+//! | [`resolve`] | the **chain**: a prefab, its variants and an instance resolved to a flat scene, with the source of every field | no |
 //! | [`sdm`] | the **scene data model**: [`Scene`], [`SceneEntity`], [`ComponentData`], the hierarchy, ids, problems | no |
 //! | [`format`] | the `.scene.ron` **serializer**: reading a file into the SDM and writing entities and values as text | no |
 //! | `reflect` | the bridge between [`Value`] and reflected values (defaults, apply) | yes |
@@ -20,6 +22,8 @@
 //! format-specific logic (decision of 2026-12-07), so a `.bsn` serializer can sit beside the RON one.
 
 pub mod format;
+pub mod patch;
+pub mod resolve;
 pub mod sdm;
 pub mod value;
 
@@ -30,5 +34,6 @@ pub mod schema;
 #[cfg(feature = "bevy")]
 pub mod spawn;
 
-pub use sdm::{ComponentData, Problem, Role, Row, Scene, SceneEntity};
+pub use patch::{Address, Param, Patch};
+pub use sdm::{ComponentData, Instance, Problem, Role, Row, Scene, SceneEntity};
 pub use value::Value;
