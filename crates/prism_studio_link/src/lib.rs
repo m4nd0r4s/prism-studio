@@ -43,7 +43,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use bevy::ecs::component::ComponentId;
-use bevy::ecs::entity::Entities;
 use bevy::ecs::system::If;
 use bevy::log::BoxedLayer;
 use bevy::log::tracing::field::{Field, Visit};
@@ -192,15 +191,40 @@ fn report_reloads<A: Asset>(
 
 // ---- the profiler ------------------------------------------------------------------------------
 
-fn sample_frames(time: Res<Time<Real>>, mut frames: ResMut<Frames>, entities: &Entities) {
-    // (the `&Entities` parameter is only read when a sample is made)
+/// The components that mark an entity as the world's own bookkeeping (resources and observers are
+/// entities in Bevy 0.20): they are not the game's, so the Live page and the profiler leave them out.
+const BOOKKEEPING: [&str; 4] = ["IsResource", "Observer", "ObserverState", "Resource"];
+
+fn game_entities(world: &World) -> u64 {
+    let skip: Vec<ComponentId> = world
+        .components()
+        .iter_registered()
+        .filter(|(_, i)| BOOKKEEPING.contains(&i.name().shortname().to_string().as_str()))
+        .map(|(id, _)| id)
+        .collect();
+    world
+        .archetypes()
+        .iter()
+        .filter(|a| !skip.iter().any(|c| a.contains(*c)))
+        .map(|a| a.len() as u64)
+        .sum()
+}
+
+fn sample_frames(world: &mut World) {
     let h = hub();
+    let mut frames = world.remove_resource::<Frames>().unwrap_or_default();
+    let delta = world.resource::<Time<Real>>().delta_secs();
+    sample(world, &mut frames, delta, h);
+    world.insert_resource(frames);
+}
+
+fn sample(world: &World, frames: &mut Frames, delta_secs: f32, h: &prism_slp::Hub) {
     frames.count += 1;
     if h.watchers() == 0 {
         frames.ms.clear();
         return;
     }
-    let ms = time.delta_secs() * 1000.0;
+    let ms = delta_secs * 1000.0;
     if frames.ms.len() == 120 {
         frames.ms.pop_front();
     }
@@ -223,7 +247,7 @@ fn sample_frames(time: Res<Time<Real>>, mut frames: ResMut<Frames>, entities: &E
         mean_ms: mean,
         p95_ms: p95,
         max_ms: *sorted.last().unwrap_or(&0.0),
-        entities: entities.count_spawned() as u64,
+        entities: game_entities(world),
     });
 }
 
@@ -397,7 +421,19 @@ impl<S: Subscriber> Layer<S> for HubLayer {
         let mut e = LogEvent::new(level, meta.target(), f.message);
         e.file = meta.file().map(str::to_string);
         e.line = meta.line();
-        e.fields = f.rest;
+        // a record that came through the `log` crate (wgpu, naga, most dependencies) carries its
+        // own place as `log.*` fields: that is the real target and place, not "log"
+        let mut rest = Vec::new();
+        for (k, v) in f.rest {
+            match k.as_str() {
+                "log.target" => e.target = v,
+                "log.file" => e.file = Some(v),
+                "log.line" => e.line = v.parse().ok(),
+                "log.module_path" => {}
+                _ => rest.push((k, v)),
+            }
+        }
+        e.fields = rest;
         hub().log(e);
     }
 }

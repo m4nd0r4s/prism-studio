@@ -485,6 +485,12 @@ impl ProjectWatcher {
         let mut deep: Vec<PathBuf> = project.asset_roots().into_iter().map(|r| r.path).collect();
         deep.push(project.root().join("src"));
         deep.extend(project.layout().extension_roots);
+        // the Gobo scripts' root: a game's scripts reload while it plays, and the Studio says so
+        // (S7). Often outside the asset roots (`scripts/` beside `src/`), so it is watched itself.
+        let scripts = project.root().join(&project.manifest().scripts.root);
+        if scripts.is_dir() && !deep.iter().any(|d| scripts.starts_with(d)) {
+            deep.push(scripts);
+        }
         for dir in deep {
             if dir.is_dir() && dir != project.root() {
                 watch(&mut debouncer, &dir, RecursiveMode::Recursive)?;

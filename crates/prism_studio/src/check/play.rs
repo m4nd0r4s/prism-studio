@@ -267,7 +267,7 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     p.until("the search applies", 15, |w| {
-        studio(w).play_view.filter.search == "low fuel"
+        studio(w).play_view.filter.search == "low fuel" && support::console_rows(w) == 1
     });
     p.act(12, "one match", |w, r| {
         let (v, total) = session(w)

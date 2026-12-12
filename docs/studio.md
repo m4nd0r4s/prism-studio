@@ -1,4 +1,4 @@
-# Prism Studio: the window, the asset browser, the scene model and the viewport (sessions S2 to S5)
+# Prism Studio: the window, the asset browser, the scene model, the viewport, Play and the link (sessions S2 to S7)
 
 The guide to what S2 built (and, from "The asset browser", S3, and from "The scene model", S4): the standalone window (`prism_studio`, binary `prism-studio`), the
 document manager and the generic lossless RON document (`prism_doc`). The design is in
@@ -22,6 +22,8 @@ cargo run --release -p prism_studio -- ~/dev/halflight   # open a project at sta
 | `PRISM_STUDIO_CHECK=1` | the scripted check (below) |
 | `PRISM_STUDIO_SHOTS=<dir>` | with the check: save the pictures of the report |
 | `PRISM_STUDIO_STATS=1` | print start-up, idle-frame and memory numbers and exit |
+| `PRISM_STUDIO_VOLLEY` | with `cargo test -p prism_studio_core --test volley -- --ignored`: the path of a game (Volley) to open, play, watch and stop |
+| `RUST_LOG` | passes through to the game Play launches (`RUST_LOG=debug` shows its debug events in the Console) |
 | `PRISM_STUDIO_BUDGET=1` | generate a project of 5,000 assets (`PRISM_STUDIO_BUDGET_ASSETS` changes it) and measure open, page, search and scroll, then exit |
 
 ## What is on screen
@@ -65,7 +67,8 @@ app.register_group(GroupSpec::new("studio", "Studio", Icon::Cube).pillar(Pillar:
 | **Assets** | `Ctrl+Shift+A` | real (S3): the asset browser, see "The asset browser" below |
 | **Hierarchy** | `Ctrl+Shift+H` | real (S4): the open scene's entities as a virtual tree, and Details of the selection below it, see "The scene model" below |
 | **Build** | `Ctrl+Shift+B` | real: Build, Check, Cancel, the state, the command line, every diagnostic with `file:line:col` (click opens the file at that line in the Text view), the last output when Cargo fails without one |
-| Console | `Ctrl+Shift+C` | placeholder for S7 |
+| **Console** | `Ctrl+Shift+C` | real (S7): the game's output, filters, the profiler strip, see "Play and link" below |
+| **Live** | `Ctrl+Shift+L` | real (S7): the running game's entities, read-only, see "Play and link" below |
 
 The group is the seventh tab (`Ctrl+7`). Its badge is the number of build errors (a dot while a
 build runs); the Build breadcrumb shows `ok in 3.2 s`, `2 errors`, `cancelled`. A page's body is
@@ -87,6 +90,8 @@ Every command is in the palette (`Cmd+K`) and is one `StudioCommand` message:
 | Save / Save all | `Cmd+S` / `Cmd+Alt+S` |
 | Close document | `Cmd+W` |
 | Build project / Check project / Cancel build | `Cmd+B` / `Cmd+Shift+B` / `Cmd+.` |
+| Play the game / Stop it | `Cmd+R` (one key: Play when nothing runs, Stop otherwise) |
+| Restart the game | `Cmd+Shift+R` |
 | Settings | `Cmd+,` (the shell's own settings: density, UI scale, zone width, theme, key map) |
 | Open file: *path* | one entry per project file, from the palette |
 | Undo / Redo | `Cmd+Z` / `Cmd+Shift+Z`, **on the document** while a Studio page other than Assets is open or the shell is closed, **on the project stack** on the Assets page; on a page of Prism's own they stay the shell's (that page's scope) |
@@ -492,6 +497,180 @@ target/release/prism-studio`:
 | **click to select** (click to the pick answered) | median **44 ms**, mean 48, max 89 (three to five frames) |
 | a drag of a box, release to the document written / the scene spawned again | 146 ms / 191 ms (the parse of the whole text, bead `.62`; paid once, on release) |
 
+## Play and link (session S7)
+
+Play builds the game with Cargo, starts it **as its own process** (its own window, its own process group)
+and talks to it over SLP. The Studio never shares a world with the game: a game that panics, hangs or
+loses its GPU device cannot take the editor down, and Stop is a kill.
+
+```
+Studio (one process)                                   the game (a second process, cargo build --features studio)
+ BuildRunner ─ cargo build [--features studio] ─▶ exe
+ Play ── spawn, PRISM_LINK_PORT/TOKEN/PARENT in the env ─────────▶ StudioLink (prism_studio_link)
+   │  stdout, stderr (two threads) ◀────────────────────────────── println!, panics, Bevy's fmt logs
+   │  prism.hello, then GET /watch (SSE) ◀──────────────────────── tracing layer, profiler, asset reloads
+   │  prism.world.snapshot / .entity (only while Live is open) ───▶ answered on the game's main thread
+   └─ world.*, registry.* (BRP) ──── through the token ──────────▶ BRP on a private port
+```
+
+| Crate | What |
+|---|---|
+| `prism_slp` | the protocol: the hub (rings of events), the loopback server with the token and SSE, the client. std and `serde_json` only (builds in a second; the test fixture game links it) |
+| `prism_studio_link` | the Bevy plugin `StudioLink` and `log_layer`. Bevy only: **no `bevy_prism`**, so a game links it beside its own Prism checkout |
+| `prism_studio_core::play`, `::console` | `Play` (the state machine, the threads, the hot-reload tracking) and `Console` (entries, filters, places). No UI |
+| `prism_studio::play_ui` | the project bar's controls, the Console and Live pages, the profiler strip, the status item |
+
+### Adding the link to a game
+
+```toml
+# Cargo.toml: off by default, so `cargo run` and a shipped build do not have it
+[features]
+studio = ["dep:prism_studio_link"]
+[dependencies]
+prism_studio_link = { path = "../prism-studio/crates/prism_studio_link", optional = true }
+```
+
+```rust
+// DefaultPlugins.set(LogPlugin { custom_layer: prism_studio_link::log_layer, ..default() })   // structured logs
+app.add_plugins(prism_studio_link::StudioLink::default().prism_version("0.9"));
+```
+
+Play adds `--features studio` when the project's `Cargo.toml` has a feature of that name. Without one the
+game still runs and the Console shows its stdout and stderr, but there is no hello, profiler, Live world or
+reload confirmation, and the Studio says so. **With no Studio**, the plugin does nothing at all: it only
+acts when `PRISM_LINK_PORT` and `PRISM_LINK_TOKEN` are in the environment.
+
+### Play, Stop, Restart, a crash
+
+| | |
+|---|---|
+| **Play** (`Cmd+R`) | `Building` (the Build page has Cargo's output) → `Starting` (the process runs, hello pending) → `Running`. A failed build is `BuildFailed` with its error count and **nothing starts**. Play does not save: documents are saved with `Cmd+S` and the game reads the disk |
+| **Stop** | cancels a build, or sends `SIGTERM` to the game's process group and `SIGKILL` after 2 s; the state is `Stopped`, never a crash |
+| **Restart** (`Cmd+Shift+R`) | Stop, then Play again (a build of Rust that changed runs first) |
+| **The game ends on its own** | exit 0 is `Stopped`; any other code or a signal is **`Crashed`**: an error toast, an error entry in the Console with the panic's message and a click to its place, the exit code or signal in the bar, the status bar and the tab badge. No editor state is lost |
+| **The Studio goes away** | the game ends itself within 2 s (`PRISM_LINK_PARENT`: its parent is not the Studio any more) |
+| **The link goes away** | a refused connection is "the game ended" and the process supervisor says how; a stream that goes quiet for 7 s is reconnected |
+
+The state is in the project bar (a chip, and Play / Stop / Restart), in the shell's **status bar** (an item
+through Prism's `HostStatus`; a click opens the Console) and as the tab badge.
+
+### The protocol, as built (`slp/1`)
+
+`POST /` is JSON-RPC 2.0, `GET /watch?topics=log,profile,asset` is server-sent events, and every request
+carries the session token (`Authorization: Bearer …`): a wrong token is `401` and nothing is answered, on
+BRP too. The server listens on `127.0.0.1` only.
+
+| Method | |
+|---|---|
+| `prism.hello` | `{slp, game, pid, bevy, prism, project_path, capabilities, schema_hash, started_ms}`; answered by the server's own thread, so it answers while the game still loads |
+| `prism.ping`, `prism.log.recent {n}` | liveness; the last events (also what is left of a crashed game's last words) |
+| `prism.world.snapshot {limit}` | the entities (id, name, parent, component names), capped, with the total; resources and observers are left out |
+| `prism.world.entity {id}` | one entity's components as the reflection serialises them (`value: null` for a component that is not reflected) |
+| anything else | BRP (`world.query`, `registry.schema`, `rpc.discover`…), forwarded to the game's BRP server on a private port |
+
+Events: `log` (level, target, message, the Rust file and line, the other fields: a Gobo log carries
+`script=scripts/game.gobo:17`), `profile` (latest sample only: fps, mean, p95 and max frame ms over the last
+120 frames, entity count; **made only while a Studio watches**) and `asset` (an `AssetEvent::Modified`:
+`Image`, `Mesh`, `Shader`, and whatever the game adds with `app.studio_watch_asset::<A>()`). The hub keeps the
+last 5,000 logs and 256 asset events, so a Studio that attaches late still gets what the game said first.
+
+### The Console
+
+```
+[search ……………] [▶ Play | ■ Stop ↻ Restart] [Debug 0] [Info 31] [Warn 2] [Error 0] [Game] [Studio] [Pause] [Clear]
+ 142 fps   7.0 ms  p95 8.1  max 12.4    312 entities    ▁▂▁▁▃▁▁▂▁▁▁▁   (the profiler strip: 60 samples)
+   +0.412 I  volley::logic  spawned 40 enemies                                       logic.rs:88
+   +1.019 W  gobo  slow frame in on_hit                                              game.gobo:17
+```
+
+| What | How |
+|---|---|
+| **Lines** | the game's **structured events** (level, target, place), its **raw stdout and stderr** (`println!`, a panic's lines; stderr is a warning, a `panicked at` line is an error) and the **Studio's own notes** (started, linked, stopped, crashed, reloaded). When structured events arrive, a raw line in Bevy's log format is dropped (it is the same line) and the ones already shown are removed |
+| **Filters** | a chip per level (Trace is off by default), **Game** and **Studio**, a search (every word must be in the target or the message, any case), **Pause** (the rows stop following; a filter change shows the newest again), **Clear** |
+| **Click to source** | a line that names a project file (`src/logic.rs:12:5`, `script=game.gobo:17`, a structured event's file and line) is a row that opens the file at that line in the Text view. A path outside the project (`/rustc/…`) is not a link |
+| **Time** | seconds into the run (`+12.345`) |
+| **Size** | the last 20,000 lines are kept, the last 250 that pass the filter are drawn (rebuilt at most five times a second) |
+
+### The Live page (the hierarchy mirror)
+
+The game's entities as a tree from `ChildOf`, in entity order, with a fold per parent, and below it the
+selected entity's **components' values** (read-only): vectors and small structs on one line, a component
+that is not reflected says so. The game is asked for the world **only while the page is on screen** (once a
+second; the selection twice a second), so a game with nobody looking pays nothing. At most 3,000 entities are
+asked for and 500 rows drawn.
+
+### Hot reload, confirmed
+
+A file that changes under the project while the game runs is expected to be reloaded; the Studio says what
+happened to it (a toast and a Console entry):
+
+| | |
+|---|---|
+| `✓ assets/hot.txt reloaded in the game (112 ms after the save)` | the game's `asset` event for the path (the time is from the file's own modification time, so a slow watcher does not inflate it); for a script, Gobo's `reloaded:` log |
+| `✗ the game rejected scripts/ship.gobo: …` | Gobo's `reload rejected` (the old script keeps running) |
+| `… saved but the game has not reloaded it` | nothing came back in 6 s (is the game's file watcher on?) |
+| `src/main.rs changed: restart the game` | Rust source: only Restart helps (said once per run) |
+
+The game's watcher is often faster than the Studio's, so a confirmation may arrive before the save is
+noticed: it is kept for 15 s and claimed when the save shows up. A reload nobody claims is reported after
+1.5 s ("The game reloaded X").
+
+### What Play costs
+
+Apple M4 Pro, 48 GB, a **debug** build of the game (Volley: `opt-level = 1`, dependencies 2), the machine
+under load from other agents, so each figure is good to a few tens of ms.
+
+| | Fixture game (the scripted check) | Volley (Bevy, Prism, Gobo) |
+|---|---|---|
+| Play pressed to `prism.hello` answered, **warm** (nothing to compile, or the link crate) | **2.1 s** (build 1.9 s, spawn to hello 0.2 s) | **2.8 s** (Cargo's no-op build 0.4 s, spawn to hello 2.3 s: the game creating its window and loading its scripts; the server answers from its own thread as soon as the plugin is built) |
+| after a change to `prism_studio_link` | | 9.8 s (a 5.9 s rebuild of Volley) |
+| the very first build of Volley with `--features studio` | | 3 min 48 s (the whole of Bevy and Prism, once) |
+| a game log event to the Console (game clock to receipt, same machine) | 3 ms mean | 5 to 18 ms mean, 9 to 30 ms worst (2 to 3 events measured per run: Volley says little) |
+| a saved script to its confirmation | | the game reloaded it **394 ms after the write**; the Studio's watcher told us 1.1 s after the write |
+| Stop to the process gone | | 530 ms (`SIGTERM` to the group) |
+
+Not measured: the cost of the link in the game per frame (the proposal's budget is 0.2 ms with a profiler
+subscription: the sampler is one pass over the archetypes and a sort of 120 numbers every 250 ms, and nothing
+at all when no Studio watches), a game that logs thousands of lines a second, a world of 100,000 entities in
+`prism.world.snapshot` (it is capped at 3,000 rows).
+
+### Volley as a Studio project
+
+`~/dev/.personal/volley` is a Prism Studio project (commits `c884a04` and `6f35730` in that repository):
+`Prism.toml` (name, `scripts.root = "scripts"`, the asset root), `assets/catalog.ron` (written by `prism check
+--fix`; `prism check ~/dev/.personal/volley` says `ok, 3 assets, 0 references`), and in `Cargo.toml` the
+optional `prism_studio_link` dependency behind the `studio` feature, used by `src/main.rs`. A normal `cargo
+run` is unchanged (`cargo check` without the feature builds in 2 s; the plugin and the layer are
+`#[cfg(feature = "studio")]`).
+
+```sh
+cd ~/dev/.personal/prism-studio
+cargo run --release -p prism_studio -- ~/dev/.personal/volley   # or Open… in the hub
+# press Play (Cmd+R) in the project bar; Volley's window opens beside the Studio
+```
+
+What it shows for Volley: the Console has Bevy's start-up lines (`bevy_render`, `bevy_winit`…), Gobo's
+`loaded the scripts under …` and, for each `log::*` call of a script, a line with the script's place
+(`[scripts/game.gobo:78]`, a click opens it); the strip has 60 fps and about 80 entities; Live lists those
+entities (Volley's enemies, bullets, ship and camera are unnamed, so rows read `Entity 4v0`); saving a `.gobo` file
+prints `✓ scripts/<file>.gobo reloaded in the game (… ms)` and a toast. Volley's WESL assets do not hot
+reload (no `file_watcher` feature in the game, and Prism's asset types are not reported yet, bead `nq1.75`).
+
+The same run without a window, for the record: `PRISM_STUDIO_VOLLEY=~/dev/.personal/volley cargo test -p
+prism_studio_core --test volley -- --ignored --nocapture` opens Volley as a `Session`, plays it, reads the
+console, the profiler and the world, writes a probe script (and removes it), checks the confirmation and stops it.
+It is not in the gate (it needs the sibling repositories and a window).
+
+### Checks
+
+`crates/prism_studio_core/tests/play.rs` (the fixture game as a real process: hello, logs, stop, crash, signal,
+no link, hot reload, the Live questions, an orphan), `tests/play_session.rs` (real `cargo build`s: the feature,
+restart, a failed build, a cancelled one, the session's tracking of saves), `prism_slp/tests/link.rs` (the
+server and client over sockets: token, stream, BRP through the token), `prism_studio_link/tests/` (a real
+headless Bevy app: hello, structured logs with file and line, a profiler sample, the world and an entity's
+values, BRP behind the token; and that the plugin adds nothing without the environment). The scripted check
+(below) plays the same fixture game from the window.
+
 ## Checks
 
 ```sh
@@ -658,3 +837,48 @@ Session S5 (bead `prism-studio-nq1.10`, with `.26` and `.68`, 2026-12-12). The v
 ### What remains
 
 Beads under `prism-studio-nq1`: `prism-studio-b0s` (the shared `MeshTag` pick material), `prism-studio-aea` (view modes beyond three, marquee, view cube, bounds and collider overlays, surface and vertex snapping, pivot modes, bookmarks), `prism-studio-sk2` (Details shows live values during a drag), `prism-studio-juo` (realtime redraw for particles and animations), `prism-studio-yiv` (drop assets into the viewport), `prism-studio-9td` (viewport settings per project, and the camera of each scene saved in `.prism/ui.ron`). Not tested in S5: a real pointer (the check writes the messages the observers write; the window-to-image mapping is a unit test), a window shot of the toolbar after its wrap fix (the screen was locked during the last runs; the viewport's own image is checked and saved), 10,000 entities, Windows and Linux, a scene with a game's own materials.
+
+## Deviations (S7)
+
+Session S7 (bead `prism-studio-nq1.12`, with `.27`, 2026-12-12). New crates `prism_slp` and `prism_studio_link`,
+`prism_studio_core::{play, console}`, `Session::{start_play, stop_play, restart_play}`, `prism_studio::play_ui`
+(the project bar's controls, the Console and Live pages, the profiler strip, the status item), the scripted check in
+`check/play.rs`, and a fixture game (`prism_studio_core/tests/support/fixture_game.rs`) that the core's tests and
+the check both launch. Tests: 10 + 8 in `prism_slp`, 6 + 4 + 1 in the core's play tests, 6 for the console, 3 for
+`Play`'s reload logic, 3 in `play_ui`, 2 for the plugin in a headless Bevy app; the scripted check is **274 checks**
+(was 223), 51 of them new. How to use it is in "Play and link (session S7)".
+
+### What differed from the plan
+
+| Where | Plan | What S7 found or chose | Consequence |
+|---|---|---|---|
+| §2.3 the token | BRP provides it | It does not (S0). `prism_slp`'s server is the only listener on the port the Studio picked; BRP runs on **a private port** the plugin picks and the server forwards `world.*`, `registry.*`, `rpc.*` to it, **after** the token check. A wrong token is `401` on BRP too (tested) | Any BRP tool can attach, with the token in `Authorization: Bearer …` |
+| §2.3 the control plane | JSON-RPC over loopback HTTP "(a Unix socket where available)"; a shared-memory data plane | Loopback HTTP and SSE only. No Unix socket, no data plane (no frames to carry yet) | S13 builds the data plane |
+| §2.3 `prism.*` methods | twelve of them | `prism.hello`, `ping`, `log.recent`, `world.snapshot`, `world.entity`, and three event streams (`log`, `profile`, `asset`). `prism.log` is the `log` stream (the game never pushes: the Studio watches). **Not built**: `asset.reload`, `asset.patch`, `scene.apply`, `script.reload`, `script.eval`, `play.control`, `profile.subscribe` (the stream is on while a Studio watches), `frame.subscribe`, `pick`, `test.run` | Bead `nq1.70` |
+| §4.1 `prism_studio_link` | the `StudioLink` plugin, a runtime crate | A Bevy plugin on **Bevy only** (and `prism_slp`): it must not depend on `bevy_prism`, because a game links it beside its own Prism checkout (Volley uses `../prism`, the Studio builds on a worktree: two copies would be two sets of types). So it cannot report Prism's own asset types; the game adds them with `app.studio_watch_asset::<A>()` | Bead `nq1.75` |
+| §2.3 `prism.hello` | game to Studio | A Studio request (S0). It is answered by the **server thread**, not the game's main thread, so it answers while the game still loads: 195 ms after the spawn for the fixture, 2.3 s for Volley (the plugin is built when `App` is built, after the window and the scripts) | A game that hangs before building its plugins has no link, and the Studio says so after two minutes |
+| the log stream | "structured log events with source" | A `tracing` layer the game passes as `LogPlugin::custom_layer = prism_studio_link::log_layer` (`LogPlugin` is the only place a layer can be added). Without it the game's output is still read from stdout and stderr and parsed (Bevy's default format), minus the file and line and a script's place. When both exist the raw copy of a Bevy line is dropped. Records that came through the `log` crate (wgpu, naga) carry `log.target`, `log.file` and `log.line` fields, which become the target and place | `RUST_LOG` of the Studio reaches the game: the level a game logs at is the game's |
+| §3.4 "Play from here", "Play scene", "Play project" | `prism.play.control` | **Play** (the project), **Stop**, **Restart**. Nothing starts at a camera, an entity or a scene | Bead `nq1.70` |
+| §2.2 the toolbar | a play toolbar docked in the Studio | Play, Stop and Restart are in the **project bar** (with a state chip) and at the top of the Console; `Cmd+R` and `Cmd+Shift+R`. The game is in its own window, as the MVP says | The embedded game view is S13 |
+| §4.2 the hierarchy mirror | the Hierarchy page shows the running world | A separate **Live** page (`Ctrl+Shift+L`): a tree from `ChildOf` and the selected entity's values, read-only, asked for only while the page is on screen. The Hierarchy page is the scene document's. Resources and observers (entities in 0.20) are left out, and the profiler's entity count leaves them out too | Bead `nq1.73` |
+| live values | read-only, then editable as a live patch | Read-only; reflection's own serialisation, one line per small struct. A component that is not reflected says so | Edits and Keep/Discard are the patch algebra (S8) |
+| §1.9 the status bar | the build and play state in the status bar | **`HostStatus`** (Prism's U8t landed since S2): one item, `studio.play` (state and fps, tone by state, a click opens the Console). The build status is still in the project bar (bead `nq1.41` has the news) | |
+| §2.8 "the game crashes or hangs" | the exit status, the last log lines, the backtrace | A crash is told from a stop (a Stop is `Stopped`, an exit with a code or a signal is `Crashed`): an error toast, an error entry with the panic's message and a click to its place, the exit code or the signal in the bar, the status bar and the tab badge. The last lines are the Console. `RUST_BACKTRACE=1` is set for the game, so the backtrace is in the console. **A hang is not detected** (a game that does not answer a frame is not told apart from a slow one) | |
+| §2.3 "a dead Studio is a closed socket, not a hung frame" | | Also the other way: a game whose parent is not the Studio any more ends itself within 2 s (`PRISM_LINK_PARENT`, unix) | tested with a fake parent |
+| hot-reload confirmation | the game reports the reload | `AssetEvent::Modified` of `Image`, `Mesh`, `Shader` and the types the game adds, and **Gobo's `reloaded:` log** (the scripts plugin polls the directory, no asset event exists). The game's watcher is often **faster than the Studio's**: a confirmation is kept 15 s and claimed when the save is noticed, and the latency is measured from the file's own modification time | The Studio's watcher did not watch the **Gobo scripts root** unless it was inside an asset root (Volley's is `scripts/`): it is watched now (`watch.rs`) |
+| Play and unsaved documents | | Play does not save: the game reads the disk. A dirty document is not in the game | Bead `nq1.76` |
+| `PRISM_DUMP_SCHEMA` | the Studio reads the dump | The hook is in `StudioLink` (writes BRP's `registry.schema` and exits; 8 to 25 ms in S0) and the Studio does not call it | Beads `nq1.67`, `.71` |
+| the picture | window shots of the Console, Live and the crash | **Not seen.** The screen was locked: the three shots of the check (`play_console`, `play_live`, `play_crashed`) were black and were deleted. The pages' content is checked by the model and by what is on screen (text and rows), not by eye | Bead `nq1.79` |
+| `scripts/gate.sh` | | formats and tests `prism_slp` too, and formats `prism_studio_link` (its tests build Bevy, so `--core` leaves it out) | |
+
+### Sessions affected
+
+- **S6** was not done (the user went from S5 to S7): hosted panels are still the shell's own. S6's remote backend (`InspectorBackend::Remote`) would ride this link.
+- **S8**: live patches (`prism.asset.patch`, `prism.scene.apply`), the Keep/Discard change set and Play from an entity need the protocol methods of `nq1.70`.
+- **S13**: the data plane and the embedded game view reuse the port, the token and the supervisor of `Play`.
+- **S14**: the build for export is Play's build without `--features studio`.
+- **S16**: the profiler's remote views come over `profile` events; today only the frame time and the entity count.
+
+### What remains
+
+Beads under `prism-studio-nq1`: `.69` (Play settings in `Prism.toml`), `.70` (the other `prism.*` methods), `.71` (render-app BRP port, schema hash, the Studio reading the schema dump), `.72` (Console follow-ups), `.73` (Live page follow-ups), `.74` (profiler beyond frame time), `.75` (**Prism**: hot-reload signals for its asset types; Volley's WESL), `.76` (Play and unsaved documents), `.77` (Play off unix), `.78` (the loop wakes while a game plays), `.79` (the pictures). Not tested in S7: Windows and Linux, a game with thousands of log lines a second, a world of 100,000 entities, a Studio killed with `kill -9` while a game runs (the orphan watch is tested with a fake parent), a game that hangs.
