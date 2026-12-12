@@ -281,6 +281,8 @@ pub fn plugin(app: &mut App) {
     .add_observer(on_out)
     .add_observer(on_scroll)
     .add_observer(ui::on_step)
+    .add_observer(ui::on_menu_button)
+    .add_observer(ui::on_menu_chosen)
     .add_systems(Startup, setup)
     .add_systems(
         Update,
@@ -545,9 +547,9 @@ fn frame_state(world: &mut World) {
         .next()
         .map(|n| (n.size(), 1.0 / n.inverse_scale_factor().max(1e-6)));
     let current = world.resource::<Studio>().scene.current.clone();
-    let (ortho, image) = {
+    let (ortho, fov, speed, image) = {
         let s = &world.resource::<Studio>().viewport;
-        (s.orthographic, s.image.clone())
+        (s.orthographic, s.fov_deg, s.fly_speed, s.image.clone())
     };
     let mut resize = None;
     {
@@ -584,6 +586,17 @@ fn frame_state(world: &mut World) {
             rt.hot = None;
         }
         rt.cam.orthographic = ortho;
+        rt.cam.fov_y = fov.to_radians();
+        rt.cam.fly_speed = speed;
+    }
+    // New entities spawn where the camera looks: the Studio is told without being marked changed.
+    let focus = world.resource::<Rt>().cam.focus;
+    if world.resource::<Studio>().viewport.focus != focus {
+        world
+            .resource_mut::<Studio>()
+            .bypass_change_detection()
+            .viewport
+            .focus = focus;
     }
     if let (Some(want), Some(image)) = (resize, image) {
         let mut images = world.resource_mut::<Assets<Image>>();

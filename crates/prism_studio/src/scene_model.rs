@@ -220,6 +220,29 @@ impl Preset {
         }
     }
 
+    /// The components it starts with, placed at `at` (a point further than a centimetre from the
+    /// origin) with a `Transform`.
+    pub fn components_at(self, at: Option<Vec3>) -> Vec<prism_scene::ComponentData> {
+        let mut comps = self.components();
+        if let Some(p) = at.filter(|p| p.length() > 0.01) {
+            let r = |x: f32| Value::Float(f64::from((x * 100.0).round() / 100.0) as _);
+            comps.insert(
+                0,
+                prism_scene::ComponentData {
+                    ty: "Transform".into(),
+                    value: Value::Struct(
+                        None,
+                        vec![(
+                            "translation".into(),
+                            Value::Tuple(None, vec![r(p.x), r(p.y), r(p.z)]),
+                        )],
+                    ),
+                },
+            );
+        }
+        comps
+    }
+
     /// The components it starts with.
     pub fn components(self) -> Vec<prism_scene::ComponentData> {
         use prism_scene::ComponentData;
@@ -661,6 +684,7 @@ impl Studio {
                 .collect(),
             _ => Vec::new(),
         };
+        let focus = self.viewport.focus;
         let Some(s) = &mut self.session else { return };
         let Some(doc) = s.docs_mut().get_mut(&rel) else {
             return;
@@ -693,15 +717,21 @@ impl Studio {
                     })
                 }
                 _ => {
-                    ops::create_entity(doc, preset.label(), parent.as_deref(), preset.components())
-                        .map(|id| {
-                            select_after = Some(vec![id.clone()]);
-                            // The parent must be open to show the new row.
-                            if let Some(p) = &parent {
-                                self.scene.collapsed.remove(p);
-                            }
-                            self.scene.renaming = Some(id);
-                        })
+                    // A new root entity spawns where the edit camera looks.
+                    ops::create_entity(
+                        doc,
+                        preset.label(),
+                        parent.as_deref(),
+                        preset.components_at(parent.is_none().then_some(focus)),
+                    )
+                    .map(|id| {
+                        select_after = Some(vec![id.clone()]);
+                        // The parent must be open to show the new row.
+                        if let Some(p) = &parent {
+                            self.scene.collapsed.remove(p);
+                        }
+                        self.scene.renaming = Some(id);
+                    })
                 }
             },
             C::Rename { id, name } => {

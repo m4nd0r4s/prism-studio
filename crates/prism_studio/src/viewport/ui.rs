@@ -1,16 +1,16 @@
-//! The viewport's view in the document area: a toolbar (tools, space, snapping with its steps), the
-//! surface that shows the image, and a small bar over the image for the view (shading, projection,
-//! grid, frame).
+//! The viewport's view in the document area (SH3): the surface that shows the image fills the
+//! stage, and the toolbar floats over it at the top left.
 //!
 //! ```text
-//! ┌ [Select][Move][Rotate][Scale] │ [World][Local] │ [Snap] 0.5 m  15 °  0.1 × ┐
-//! │ ┌─────────────────────────────────────────────────────────────────────────┐ │
-//! │ │                                          [Lit][Unlit][Wire] [Persp] [#] [F]│ │
-//! │ │            the image of the edit and overlay cameras                       │ │
-//! │ │ RMB look · MMB pan · Alt+LMB orbit · scroll zoom · F frame                 │ │
-//! │ └─────────────────────────────────────────────────────────────────────────┘ │
-//! └─────────────────────────────────────────────────────────────────────────────┘
+//! ┌ [Select][Move][Rotate][Scale] │ [World][Local] │ [Snap] 0.5 m 15 ° 0.1 × │ ┐
+//! │ [Camera ▾] [Lit ▾] [Overlays ▾] [Frame]        (banner: Edit scene · …)    │
+//! │                                                                            │
+//! │            the image of the edit and overlay cameras                       │
+//! │ Edit World · Lit · 12 entities     RMB look · MMB pan · Alt+LMB orbit … │
+//! └────────────────────────────────────────────────────────────────────────────┘
 //! ```
+//!
+//! `Camera ▾`, `Lit ▾` and `Overlays ▾` open menus ([`VpMenu`]); a choice is a [`ViewportCmd`].
 //!
 //! Built from [`crate::model::Studio::viewport`]; a button sends a [`ViewportCmd`] and the region is
 //! built again when the toolbar's look changes. A number field of a snap step does not rebuild it.
@@ -19,7 +19,9 @@ use bevy::prelude::*;
 use bevy::ui_widgets::ValueChange;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::theme::{Pillar, PrismTheme, TextRole, token};
-use bevy_prism::inspector::widgets::kit::{ButtonKind, NumberSpec, Tooltip, spawn_number_field};
+use bevy_prism::inspector::widgets::kit::{
+    ButtonKind, MenuChosen, MenuEntry, MenuItem, NumberSpec, Tooltip, spawn_number_field,
+};
 
 use super::ViewportSurface;
 use super::gizmo::{Space, Tool};
@@ -37,6 +39,17 @@ pub enum StepKind {
     Rotate,
     /// A factor.
     Scale,
+}
+
+/// The three menu buttons of the toolbar.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VpMenu {
+    /// Projection, field of view, fly speed.
+    Camera,
+    /// Lit, Unlit, Wire.
+    Shading,
+    /// Grid, stats.
+    Overlays,
 }
 
 /// A number field of a snap step.
@@ -180,6 +193,132 @@ fn step_field(
     ));
 }
 
+/// The items of a toolbar menu, from the settings. A tick marks what is on.
+pub fn menu_items(which: VpMenu, s: &super::model::ViewportSettings) -> Vec<MenuItem> {
+    let entry = |id: String, label: String, on: bool| -> MenuItem {
+        let e = MenuEntry::new(id, label);
+        if on { e.icon(Icon::Check) } else { e }.into()
+    };
+    match which {
+        VpMenu::Shading => Shading::ALL
+            .into_iter()
+            .map(|m| {
+                entry(
+                    format!("shading:{}", m.label()),
+                    m.label().into(),
+                    s.shading == m,
+                )
+            })
+            .collect(),
+        VpMenu::Overlays => vec![
+            entry("grid".into(), "Grid".into(), s.grid),
+            entry("stats".into(), "Stats".into(), s.stats),
+        ],
+        VpMenu::Camera => {
+            let mut v = vec![
+                entry("persp".into(), "Perspective".into(), !s.orthographic),
+                entry("ortho".into(), "Orthographic".into(), s.orthographic),
+                MenuItem::Separator,
+            ];
+            for f in [35.0, 50.0, 70.0, 90.0] {
+                v.push(entry(
+                    format!("fov:{f}"),
+                    format!("Field of view {f:.0}\u{b0}"),
+                    (s.fov_deg - f).abs() < 0.5,
+                ));
+            }
+            v.push(MenuItem::Separator);
+            for f in [2.0, 6.0, 12.0, 24.0] {
+                v.push(entry(
+                    format!("speed:{f}"),
+                    format!("Fly speed {f:.0} m/s"),
+                    (s.fly_speed - f).abs() < 0.5,
+                ));
+            }
+            v
+        }
+    }
+}
+
+/// What a toolbar menu choice does, from its id.
+pub fn menu_command(which: VpMenu, id: &str) -> Option<ViewportCmd> {
+    let num = |p: &str| id.strip_prefix(p).and_then(|n| n.parse::<f32>().ok());
+    Some(match (which, id) {
+        (VpMenu::Shading, _) => {
+            let m = Shading::ALL
+                .into_iter()
+                .find(|m| id.strip_prefix("shading:") == Some(m.label()))?;
+            ViewportCmd::SetShading(m)
+        }
+        (VpMenu::Overlays, "grid") => ViewportCmd::ToggleGrid,
+        (VpMenu::Overlays, "stats") => ViewportCmd::ToggleStats,
+        (VpMenu::Camera, "persp") => ViewportCmd::SetOrthographic(false),
+        (VpMenu::Camera, "ortho") => ViewportCmd::SetOrthographic(true),
+        (VpMenu::Camera, _) => match (num("fov:"), num("speed:")) {
+            (Some(f), _) => ViewportCmd::SetFov(f),
+            (_, Some(v)) => ViewportCmd::SetFlySpeed(v),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// A menu button was pressed: its menu opens below it.
+pub fn on_menu_button(
+    ev: On<bevy::ui_widgets::Activate>,
+    buttons: Query<&VpMenu>,
+    mut commands: Commands,
+) {
+    let Ok(&which) = buttons.get(ev.entity) else {
+        return;
+    };
+    let target = ev.entity;
+    commands.queue(move |w: &mut World| {
+        let items = menu_items(which, &w.resource::<Studio>().viewport);
+        crate::details_ui::open_below(w, target, items, false);
+    });
+}
+
+/// A choice in a toolbar menu.
+pub fn on_menu_chosen(
+    ev: On<MenuChosen>,
+    buttons: Query<&VpMenu>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    let Ok(&which) = buttons.get(ev.entity) else {
+        return;
+    };
+    if let Some(cmd) = menu_command(which, &ev.id) {
+        out.write(StudioCommand::Viewport(cmd));
+    }
+}
+
+fn menu_button(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    which: VpMenu,
+    id: &'static str,
+    label: &str,
+    tip: &str,
+) {
+    let b = ui::button(
+        c,
+        theme,
+        parent,
+        id,
+        label,
+        Some(Icon::ChevronDown),
+        None,
+        ButtonKind::Ghost,
+        StudioCommand::Viewport(ViewportCmd::Frame(FrameWhat::Selection)),
+        true,
+    );
+    c.entity(b)
+        .remove::<ui::StudioButton>()
+        .insert((which, Tooltip::new(tip.to_string())));
+}
+
 /// Builds the viewport into `parent` (the document region).
 pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
     let s = &studio.viewport;
@@ -195,24 +334,57 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             ChildOf(parent),
         ))
         .id();
-    // The toolbar.
+    // The stage: the image fills it; the toolbar, the banner and the chips float over it.
+    let stage = c
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.1, 0.11, 0.13)),
+            ui::tid("studio.viewport.stage"),
+            Name::new("studio.viewport.stage"),
+            ChildOf(host),
+        ))
+        .id();
+    if let Some(image) = &s.image {
+        c.spawn((
+            ViewportSurface,
+            ImageNode::new(image.clone()),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            ui::tid("studio.viewport.surface"),
+            ChildOf(stage),
+        ));
+    }
+    // The toolbar, an overlay at the top left. It wraps below the stage's width.
     let bar = c
         .spawn((
             Node {
-                min_height: Val::Px(38.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(3.0)),
+                position_type: PositionType::Absolute,
+                left: Val::Px(10.0),
+                top: Val::Px(10.0),
+                max_width: Val::Percent(96.0),
+                padding: UiRect::all(Val::Px(3.0)),
                 align_items: AlignItems::Center,
                 flex_wrap: FlexWrap::Wrap,
                 column_gap: Val::Px(4.0),
                 row_gap: Val::Px(2.0),
-                flex_shrink: 0.0,
-                border: UiRect::bottom(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
-            BackgroundColor(theme.color(token::SURFACE_RAISED)),
-            BorderColor::all(theme.color(token::BORDER_SUBTLE)),
+            BackgroundColor(theme.color(token::SURFACE_RAISED).with_alpha(0.92)),
             ui::tid("studio.viewport.toolbar"),
-            ChildOf(host),
+            Name::new("studio.viewport.toolbar"),
+            ChildOf(stage),
         ))
         .id();
     for t in Tool::ALL {
@@ -289,124 +461,52 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         "°",
     );
     step_field(c, theme, snap, StepKind::Scale, s.snap.scale, "×");
-
-    // The stage: the image fills it; the view bar and the hint float over it.
-    let stage = c
+    divider(c, theme, bar);
+    // The view's own menus and the frame button: one group that does not break.
+    let view = c
         .spawn((
-            Node {
-                flex_grow: 1.0,
-                min_height: Val::Px(0.0),
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.1, 0.11, 0.13)),
-            ui::tid("studio.viewport.stage"),
-            ChildOf(host),
-        ))
-        .id();
-    if let Some(image) = &s.image {
-        c.spawn((
-            ViewportSurface,
-            ImageNode::new(image.clone()),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            ui::tid("studio.viewport.surface"),
-            ChildOf(stage),
-        ));
-    }
-    // Two groups, each one that does not break: the shading modes, and the view's three switches
-    // (icons: the names are in the tooltips). Together they are narrower than a narrow document
-    // area, so the box has no empty corner and no button on a line of its own.
-    let view_bar = c
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                right: Val::Px(10.0),
-                top: Val::Px(10.0),
-                max_width: Val::Percent(96.0),
-                padding: UiRect::all(Val::Px(3.0)),
-                column_gap: Val::Px(2.0),
-                row_gap: Val::Px(2.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::FlexEnd,
-                flex_wrap: FlexWrap::Wrap,
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                ..default()
-            },
-            BackgroundColor(theme.color(token::SURFACE_RAISED).with_alpha(0.92)),
-            ui::tid("studio.viewport.view_bar"),
-            Name::new("studio.viewport.view_bar"),
-            ChildOf(stage),
-        ))
-        .id();
-    let group = |c: &mut Commands, id: &'static str| {
-        c.spawn((
             Node {
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(2.0),
                 flex_shrink: 0.0,
                 ..default()
             },
-            ui::tid(id),
-            Name::new(id),
-            ChildOf(view_bar),
+            ui::tid("studio.viewport.view_group"),
+            Name::new("studio.viewport.view_group"),
+            ChildOf(bar),
         ))
-        .id()
-    };
-    let shading = group(c, "studio.viewport.shading_group");
-    for m in Shading::ALL {
-        seg(
-            c,
-            theme,
-            shading,
-            format!("studio.viewport.shading.{}", m.label().to_lowercase()),
-            m.label(),
-            None,
-            s.shading == m,
-            ViewportCmd::SetShading(m),
-            Some((
-                match m {
-                    Shading::Lit => "Shade with the scene's lights",
-                    Shading::Unlit => "Flat: the scene's lights are off",
-                    Shading::Wireframe => "Triangle edges over the shading",
-                },
-                "",
-            )),
-        );
-    }
-    let switches = group(c, "studio.viewport.switch_group");
-    seg(
+        .id();
+    menu_button(
         c,
         theme,
-        switches,
-        "studio.viewport.projection".into(),
+        view,
+        VpMenu::Camera,
+        "studio.viewport.camera_menu",
         if s.orthographic { "Ortho" } else { "Persp" },
-        None,
-        false,
-        ViewportCmd::ToggleProjection,
-        Some(("Perspective or orthographic camera", "")),
+        "Camera: projection, field of view, fly speed",
+    );
+    menu_button(
+        c,
+        theme,
+        view,
+        VpMenu::Shading,
+        "studio.viewport.shading_menu",
+        s.shading.label(),
+        "View mode: Lit, Unlit, Wire",
+    );
+    menu_button(
+        c,
+        theme,
+        view,
+        VpMenu::Overlays,
+        "studio.viewport.overlays_menu",
+        "Overlays",
+        "Overlays: grid, stats",
     );
     seg(
         c,
         theme,
-        switches,
-        "studio.viewport.grid".into(),
-        "",
-        Some(Icon::Grid),
-        s.grid,
-        ViewportCmd::ToggleGrid,
-        Some(("Show the ground grid", "")),
-    );
-    seg(
-        c,
-        theme,
-        switches,
+        view,
         "studio.viewport.frame".into(),
         "",
         Some(Icon::Frame),
@@ -414,17 +514,68 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         ViewportCmd::Frame(FrameWhat::Selection),
         Some(("Frame the selection (everything with none selected)", "F")),
     );
+    // While the game runs the Edit World is still the document (§5.5).
+    if let Some(sess) = studio.session()
+        && sess.play().state().has_process()
+    {
+        let banner = c
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(50.0),
+                    bottom: Val::Px(34.0),
+                    padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)),
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    ..default()
+                },
+                BackgroundColor(theme.color(token::STATUS_WARNING_DIM)),
+                ui::tid("studio.viewport.banner"),
+                Name::new("studio.viewport.banner"),
+                bevy_prism::inspector::widgets::kit::common::inert(),
+                ChildOf(stage),
+            ))
+            .id();
+        c.spawn((
+            Text::new("Edit scene \u{b7} the game runs separately"),
+            theme.text(TextRole::Caption),
+            TextColor(theme.color(token::TEXT_PRIMARY)),
+            bevy_prism::inspector::widgets::kit::common::inert(),
+            ChildOf(banner),
+        ));
+    }
+    // Bottom left: what the view is (and, with Stats on, what it costs).
+    let entities = studio
+        .scene
+        .scene
+        .as_ref()
+        .map_or(0, |sc| sc.entities.len());
+    let mut chip = format!("Edit World \u{b7} {}", s.shading.label());
+    if s.stats {
+        chip.push_str(&format!(" \u{b7} {entities} entities"));
+    }
     c.spawn((
-        Text::new(
-            "Right mouse: look, WASD fly · Middle: pan · Alt+Left: orbit · Scroll: zoom · F: frame",
-        ),
+        Text::new(chip),
         theme.text(TextRole::Caption),
-        TextColor(theme.color(token::TEXT_TERTIARY)),
+        TextColor(theme.color(token::TEXT_SECONDARY)),
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(12.0),
             bottom: Val::Px(8.0),
-            max_width: Val::Percent(70.0),
+            ..default()
+        },
+        ui::tid("studio.viewport.chip"),
+        bevy_prism::inspector::widgets::kit::common::inert(),
+        ChildOf(stage),
+    ));
+    c.spawn((
+        Text::new("RMB look, WASD fly \u{b7} MMB pan \u{b7} Alt+LMB orbit \u{b7} scroll zoom \u{b7} F frame"),
+        theme.text(TextRole::Caption),
+        TextColor(theme.color(token::TEXT_TERTIARY)),
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(12.0),
+            bottom: Val::Px(8.0),
+            max_width: Val::Percent(60.0),
             ..default()
         },
         bevy_prism::inspector::widgets::kit::common::inert(),

@@ -62,6 +62,15 @@ pub struct ViewportSettings {
     pub grid: bool,
     /// An orthographic camera rather than a perspective one.
     pub orthographic: bool,
+    /// The edit camera's vertical field of view, degrees (`Camera ▾`).
+    pub fov_deg: f32,
+    /// The edit camera's fly speed, metres per second (`Camera ▾`).
+    pub fly_speed: f32,
+    /// The stats overlay (entities, fps) is on (`Overlays ▾`).
+    pub stats: bool,
+    /// Where the edit camera looks at: new entities spawn here. The runtime mirrors it without
+    /// marking the Studio changed.
+    pub focus: Vec3,
     /// The image the edit camera renders to (made by the plugin; the UI shows it).
     pub image: Option<Handle<Image>>,
     /// A frame request for the runtime to take.
@@ -78,6 +87,10 @@ impl Default for ViewportSettings {
             shading: Shading::Lit,
             grid: true,
             orthographic: false,
+            fov_deg: 50.0,
+            fly_speed: 6.0,
+            stats: false,
+            focus: Vec3::ZERO,
             image: None,
             frame_request: None,
         }
@@ -112,6 +125,14 @@ pub enum ViewportCmd {
     ToggleGrid,
     /// Perspective or orthographic.
     ToggleProjection,
+    /// `true`: orthographic, `false`: perspective (`Camera ▾`).
+    SetOrthographic(bool),
+    /// The field of view, degrees (`Camera ▾`).
+    SetFov(f32),
+    /// The fly speed, metres per second (`Camera ▾`).
+    SetFlySpeed(f32),
+    /// Show or hide the stats overlay (`Overlays ▾`).
+    ToggleStats,
     /// Frame the selection or everything.
     Frame(FrameWhat),
 }
@@ -162,6 +183,23 @@ impl ViewportSettings {
                 self.orthographic = !self.orthographic;
                 true
             }
+            C::SetOrthographic(o) => {
+                let changed = self.orthographic != o;
+                self.orthographic = o;
+                changed
+            }
+            C::SetFov(v) => {
+                self.fov_deg = v.clamp(20.0, 120.0);
+                true
+            }
+            C::SetFlySpeed(v) => {
+                self.fly_speed = v.clamp(0.5, 100.0);
+                true
+            }
+            C::ToggleStats => {
+                self.stats = !self.stats;
+                true
+            }
             C::Frame(w) => {
                 self.frame_request = Some(w);
                 false
@@ -173,6 +211,18 @@ impl ViewportSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_menu_settings_clamp_and_ask_for_a_rebuild() {
+        let mut s = ViewportSettings::default();
+        assert!(s.run(ViewportCmd::SetOrthographic(true)));
+        assert!(!s.run(ViewportCmd::SetOrthographic(true)));
+        s.run(ViewportCmd::SetFov(500.0));
+        assert_eq!(s.fov_deg, 120.0);
+        s.run(ViewportCmd::SetFlySpeed(0.0));
+        assert_eq!(s.fly_speed, 0.5);
+        assert!(s.run(ViewportCmd::ToggleStats) && s.stats);
+    }
 
     #[test]
     fn ctrl_flips_snapping_for_a_drag() {

@@ -218,27 +218,17 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.act(6, "the bars and the toolbar keep to their lines", |w, r| {
         // the visual nits of the first Volley session: the snap steps on a loose line, the view
         // bar's Frame on a second line, the project bar's Build cut short
-        let same_row = |w: &mut World, a: &str, b: &str| match (laid_out(w, a), laid_out(w, b)) {
-            (Some(a), Some(b)) => Some((a.0.y - b.0.y).abs() < 2.0),
-            _ => None,
-        };
-        r.ok(
-            same_row(
-                w,
-                "studio.viewport.shading_group",
-                "studio.viewport.switch_group",
-            ) == Some(true),
-            "the view bar's shading and view switches are on one line (Frame does not wrap)",
-        );
         let snap = laid_out(w, "studio.viewport.snap_group");
-        let view = laid_out(w, "studio.viewport.view_bar");
+        let view = laid_out(w, "studio.viewport.toolbar");
         r.ok(
             snap.is_some_and(|s| s.1.x > 0.0 && s.1.y > 0.0),
             format!("the snap toggle and its three steps are one group ({snap:?})"),
         );
+        let stage = laid_out(w, "studio.viewport.stage");
         r.ok(
-            view.is_some_and(|v| v.1.y < 80.0 * 2.0),
-            format!("the view bar stays a single bar ({view:?})"),
+            view.zip(stage)
+                .is_some_and(|(v, s)| v.1.y < s.1.y && v.1.x <= s.1.x),
+            format!("the toolbar overlay fits inside the stage ({view:?} in {stage:?})"),
         );
         let line = match (
             laid_out(w, "studio.top.play"),
