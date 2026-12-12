@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use bevy::asset::Assets;
 use bevy::prelude::*;
 
-use crate::reflect::{BuildCtx, insert_component};
+use crate::reflect::{BuildCtx, FindError, find_type, insert_component};
 use crate::schema::{FieldTy, Ty, VariantShape, VariantTy};
 use crate::{Scene, Value};
 
@@ -75,6 +75,10 @@ pub struct SpawnReport {
     pub instances: usize,
     /// `(entity id, what went wrong)`: the component or value that was skipped.
     pub problems: Vec<(String, String)>,
+    /// `(entity id, component)`: components of a type this registry does not have. A game defines
+    /// them (the Studio does not link the game), so they are kept as written and not spawned, and
+    /// they are not a problem.
+    pub foreign: Vec<(String, String)>,
 }
 
 /// A Studio-side stand-in for a component that is not `Reflect`.
@@ -94,7 +98,7 @@ pub struct Adapter {
 
 /// The adapters this crate has.
 pub fn adapters() -> Vec<Adapter> {
-    vec![primitive_mesh()]
+    vec![primitive_mesh(), shape_mesh()]
 }
 
 fn unit_variant(name: &str) -> VariantTy {
@@ -131,6 +135,17 @@ fn primitive_mesh() -> Adapter {
                             nums_variant("Plane", &["size"], "A square plane: its side."),
                             nums_variant("Cylinder", &["radius", "height"], "A cylinder."),
                             nums_variant("Capsule", &["radius", "length"], "A capsule."),
+                            nums_variant(
+                                "Quad",
+                                &["width", "height"],
+                                "A flat rectangle facing +Z.",
+                            ),
+                            nums_variant(
+                                "Gem",
+                                &["sides", "rx", "ry", "depth", "phase"],
+                                "A flat-shaded cut gem facing +Z: a ring of `sides` points (radii rx, \
+                                 ry, turned by `phase` radians) and an apex `depth` in front of it.",
+                            ),
                             unit_variant("None"),
                         ],
                     },
@@ -171,7 +186,35 @@ fn primitive_mesh() -> Adapter {
     }
 }
 
-fn insert_primitive_mesh(e: &mut EntityWorldMut, v: &Value) -> Result<(), String> {
+/// A flat-shaded gem facing +Z: a ring of `sides` points and an apex lifted by `depth` (Volley's
+/// ships and enemies are these).
+pub fn gem_mesh(sides: usize, rx: f32, ry: f32, depth: f32, phase: f32) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::PrimitiveTopology;
+    use std::f32::consts::TAU;
+    let sides = sides.max(3);
+    let ring: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = phase + TAU * i as f32 / sides as f32;
+            Vec3::new(rx * a.cos(), ry * a.sin(), 0.0)
+        })
+        .collect();
+    let apex = Vec3::new(0.0, 0.0, depth);
+    let mut pos = Vec::with_capacity(sides * 3);
+    for i in 0..sides {
+        pos.extend([ring[i], ring[(i + 1) % sides], apex]);
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.compute_flat_normals();
+    mesh
+}
+
+/// Makes the mesh of a `PrimitiveMesh` value, or `None` for the shape `None`.
+fn primitive_shape(v: &Value) -> Result<Option<Mesh>, String> {
     let shape = v
         .field("shape")
         .cloned()
@@ -179,7 +222,7 @@ fn insert_primitive_mesh(e: &mut EntityWorldMut, v: &Value) -> Result<(), String
     let n = |items: &[Value], i: usize, d: f32| {
         items.get(i).and_then(Value::as_f64).map_or(d, |x| x as f32)
     };
-    let mesh: Mesh = match &shape {
+    Ok(Some(match &shape {
         Value::Tuple(Some(name), a) => match name.as_str() {
             "Cuboid" => Cuboid::new(n(a, 0, 1.0), n(a, 1, 1.0), n(a, 2, 1.0)).into(),
             "Sphere" => Sphere::new(n(a, 0, 0.5)).into(),
@@ -189,15 +232,31 @@ fn insert_primitive_mesh(e: &mut EntityWorldMut, v: &Value) -> Result<(), String
                 .into(),
             "Cylinder" => Cylinder::new(n(a, 0, 0.5), n(a, 1, 1.0)).into(),
             "Capsule" => Capsule3d::new(n(a, 0, 0.25), n(a, 1, 1.0)).into(),
+            "Quad" => Rectangle::new(n(a, 0, 1.0), n(a, 1, 1.0)).into(),
+            "Gem" => gem_mesh(
+                n(a, 0, 4.0).round().max(3.0) as usize,
+                n(a, 1, 0.5),
+                n(a, 2, 0.5),
+                n(a, 3, 0.3),
+                n(a, 4, 0.0),
+            ),
             other => return Err(format!("`{other}` is not a shape")),
         },
-        Value::Ident(i) if i == "None" => return Ok(()),
+        Value::Ident(i) if i == "None" => return Ok(None),
         other => {
             return Err(format!(
-                "a shape is Cuboid(x, y, z), Sphere(r), …, not {}",
+                "a shape is Cuboid(x, y, z), Sphere(r), Gem(sides, rx, ry, depth, phase), …, not {}",
                 other.to_ron()
             ));
         }
+    }))
+}
+
+/// Inserts what a `PrimitiveMesh` value stands for: the mesh and a plain colour. A game calls this
+/// for a look it applies without a scene.
+pub fn insert_primitive_mesh(e: &mut EntityWorldMut, v: &Value) -> Result<(), String> {
+    let Some(mesh) = primitive_shape(v)? else {
+        return Ok(());
     };
     let rgb: Vec<f32> = v
         .field("color")
@@ -230,6 +289,53 @@ fn insert_primitive_mesh(e: &mut EntityWorldMut, v: &Value) -> Result<(), String
     }
 }
 
+/// Inserts the mesh of a `ShapeMesh` value and nothing else: the material is another component
+/// (Prism's `DynamicMaterial3d`, a `.mat.ron`), which a game and the Studio each link themselves.
+pub fn insert_shape_mesh(e: &mut EntityWorldMut, v: &Value) -> Result<(), String> {
+    let Some(mesh) = primitive_shape(v)? else {
+        return Ok(());
+    };
+    let mesh_h = e.world_scope(|w| {
+        w.get_resource_mut::<Assets<Mesh>>()
+            .map(|mut a| a.add(mesh))
+    });
+    match mesh_h {
+        Some(m) => {
+            e.insert(Mesh3d(m));
+            Ok(())
+        }
+        None => Err("this world has no mesh assets".into()),
+    }
+}
+
+fn shape_mesh() -> Adapter {
+    // The shape field is PrimitiveMesh's own: the same enum, the same value.
+    let shape = match primitive_mesh().ty {
+        Ty::Struct { mut fields, .. } => fields.remove(0),
+        _ => unreachable!("PrimitiveMesh is a struct"),
+    };
+    Adapter {
+        name: "ShapeMesh",
+        docs: "A mesh made from a primitive shape and nothing else. Give the entity a material of \
+               its own: a `DynamicMaterial3d` (a Prism `.mat.ron`).",
+        ty: Ty::Struct {
+            path: "prism_studio::adapters::ShapeMesh".into(),
+            fields: vec![shape],
+        },
+        default: Value::Struct(
+            None,
+            vec![(
+                "shape".into(),
+                Value::Tuple(
+                    Some("Cuboid".into()),
+                    vec![Value::Float(1.0), Value::Float(1.0), Value::Float(1.0)],
+                ),
+            )],
+        ),
+        insert: insert_shape_mesh,
+    }
+}
+
 /// Spawns `scene` under `root` (which must exist). What was under it is despawned first.
 pub fn spawn_scene(
     world: &mut World,
@@ -253,6 +359,9 @@ pub fn spawn_scene(
             Name::new(e.name.clone()),
             SceneEntityId(e.id.clone()),
             Transform::default(),
+            // a group has no component of its own, and its children need a parent that can pass
+            // visibility down (Bevy's B0004 otherwise, once per child)
+            Visibility::default(),
         ));
         if e.locked {
             em.insert(EditorLocked);
@@ -264,7 +373,14 @@ pub fn spawn_scene(
         for c in &e.components {
             let r = match adapters.iter().find(|a| a.name == c.ty) {
                 Some(a) => (a.insert)(&mut em, &c.value),
-                None => insert_component(&mut em, &registry, &c.ty, &c.value, &ctx),
+                None => match find_type(&registry, &c.ty) {
+                    // A game's own type: kept as written, not a problem.
+                    Err(FindError::Unknown(_)) => {
+                        report.foreign.push((e.id.clone(), c.ty.clone()));
+                        continue;
+                    }
+                    _ => insert_component(&mut em, &registry, &c.ty, &c.value, &ctx),
+                },
             };
             match r {
                 Ok(()) => report.components += 1,
@@ -380,6 +496,8 @@ mod tests {
             w.get::<Visibility>(lamp),
             Some(Visibility::Hidden)
         ));
+        // A group (no component of its own) still passes visibility down to its children.
+        assert!(w.get::<Visibility>(room).is_some());
         // Siblings are in file order.
         let kids: Vec<_> = w.get::<Children>(room).unwrap().iter().collect();
         let (l2, bx) = (find(&mut w, "lamp2"), find(&mut w, "box"));
@@ -401,11 +519,7 @@ mod tests {
             .filter(|(e, _)| e == "bad")
             .map(|(_, m)| m.as_str())
             .collect();
-        assert_eq!(bad.len(), 3, "{:?}", r.problems);
-        assert!(
-            bad.iter()
-                .any(|m| m.contains("Nonesuch") && m.contains("not a type"))
-        );
+        assert_eq!(bad.len(), 2, "{:?}", r.problems);
         assert!(
             bad.iter()
                 .any(|m| m.contains("PointLight") && m.contains("intensity"))
@@ -414,6 +528,8 @@ mod tests {
             bad.iter()
                 .any(|m| m.contains("Transform") && m.contains("nope"))
         );
+        // A type the registry does not have is a game's: kept, not spawned, not a problem.
+        assert_eq!(r.foreign, vec![("bad".to_string(), "Nonesuch".to_string())]);
         // The entity itself is there, with the default transform.
         let bad_e = find(&mut w, "bad");
         assert!(w.get::<Transform>(bad_e).is_some());
@@ -436,6 +552,35 @@ mod tests {
             w.get::<Mesh3d>(b).is_some() && w.get::<MeshMaterial3d<StandardMaterial>>(b).is_some()
         );
         assert!(!r.problems.iter().any(|(e, _)| e == "box"));
+    }
+
+    #[test]
+    fn a_gem_and_a_quad_are_meshes_and_a_shape_mesh_has_no_material() {
+        let mut w = world();
+        let root = w.spawn_empty().id();
+        let s = format::read(
+            r#"( entities: [
+                ( id: "gem", name: "Gem", components: { "ShapeMesh": ( shape: Gem(5.0, 0.5, 0.4, 0.3, 1.5) ) } ),
+                ( id: "quad", name: "Quad", components: { "PrimitiveMesh": ( shape: Quad(4.0, 2.0), color: (1.0, 0.0, 0.0) ) } ),
+                ( id: "bad", name: "Bad", components: { "ShapeMesh": ( shape: Heptagon(1.0) ) } ),
+            ] )"#,
+        )
+        .unwrap();
+        let r = spawn_scene(&mut w, &s, root, &SpawnOptions::default());
+        let (gem, quad) = (find(&mut w, "gem"), find(&mut w, "quad"));
+        let mesh_of = |w: &World, e: Entity| {
+            let h = w.get::<Mesh3d>(e).expect("a mesh").0.clone();
+            w.resource::<Assets<Mesh>>()
+                .get(&h)
+                .unwrap()
+                .count_vertices()
+        };
+        // Five sides of three vertices each.
+        assert_eq!(mesh_of(&w, gem), 15);
+        assert!(w.get::<MeshMaterial3d<StandardMaterial>>(gem).is_none());
+        assert_eq!(mesh_of(&w, quad), 4);
+        assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
+        assert!(r.problems[0].1.contains("Heptagon"));
     }
 
     #[test]

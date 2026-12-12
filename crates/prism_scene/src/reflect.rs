@@ -586,12 +586,25 @@ pub fn insert_component(
         return Err(format!("{} is not a component", short(reg)));
     };
     let built = build(registry, reg.type_id(), value, ctx).map_err(|e| e.to_string())?;
+    // Neither step may panic: Bevy's `apply` and `insert` do when a value does not fit (a variant
+    // whose payload is a sparse struct of a type with no `Default`, such as an orthographic
+    // `Projection`: found by Volley's camera), and a file must never take the Studio down.
+    let hint = || {
+        format!(
+            "{}: the value does not fit; a struct inside an enum variant has no default to fill              what the file leaves out, so write all its fields",
+            short(reg)
+        )
+    };
     if let Some(d) = reg.data::<ReflectDefault>() {
         let mut base = d.default();
-        base.apply(built.as_ref());
+        base.try_apply(built.as_ref()).map_err(|_| hint())?;
         rc.insert(entity, base.as_partial_reflect(), registry);
     } else {
-        rc.insert(entity, built.as_ref(), registry);
+        let whole = reg
+            .data::<bevy::reflect::ReflectFromReflect>()
+            .and_then(|f| f.from_reflect(built.as_ref()))
+            .ok_or_else(hint)?;
+        rc.insert(entity, whole.as_partial_reflect(), registry);
     }
     Ok(())
 }
@@ -683,6 +696,36 @@ mod tests {
             msg.contains("not a variant") && msg.contains("Hidden"),
             "{msg}"
         );
+    }
+
+    #[test]
+    fn a_sparse_payload_the_type_cannot_fill_is_an_error_not_a_panic() {
+        use bevy::camera::Projection;
+        let mut r = registry();
+        r.register::<Projection>();
+        r.register::<bevy::camera::OrthographicProjection>();
+        r.register::<bevy::camera::ScalingMode>();
+        r.register::<bevy::camera::PerspectiveProjection>();
+        r.register::<bevy::camera::CustomProjection>();
+        let mut w = World::new();
+        let mut e = w.spawn_empty();
+        let sparse = Value::parse("Orthographic((near: 0.0, far: 100.0))").unwrap();
+        let err = insert_component(&mut e, &r, "Projection", &sparse, &BuildCtx::default())
+            .expect_err("a sparse orthographic projection cannot be built");
+        assert!(err.contains("write all its fields"), "{err}");
+        // The whole struct is fine.
+        let whole = Value::parse(
+            "Orthographic((near: 0.0, far: 100.0, viewport_origin: (0.5, 0.5), \
+             scaling_mode: AutoMin(min_width: 17.0, min_height: 11.0), scale: 1.0, \
+             area: (min: (-1.0, -1.0), max: (1.0, 1.0))))",
+        )
+        .unwrap();
+        insert_component(&mut e, &r, "Projection", &whole, &BuildCtx::default())
+            .expect("the whole struct fits");
+        assert!(matches!(
+            e.get::<Projection>(),
+            Some(Projection::Orthographic(o)) if o.far == 100.0
+        ));
     }
 
     #[test]
