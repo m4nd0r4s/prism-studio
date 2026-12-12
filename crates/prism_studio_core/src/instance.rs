@@ -149,7 +149,7 @@ fn at_value(patch: &Patch) -> Option<Value> {
         .filter(|(a, _)| a.is_placement())
         .filter_map(|(a, v)| Some((a.field_path().first()?.clone(), v.clone())))
         .collect();
-    (!fields.is_empty()).then(|| Value::Struct(None, fields))
+    (!fields.is_empty()).then_some(Value::Struct(None, fields))
 }
 
 fn short_name(ty: &str) -> &str {

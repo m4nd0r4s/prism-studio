@@ -673,8 +673,25 @@ impl<'a> Engine<'a> {
                         });
                         continue;
                     };
+                    let mut inner = Vec::new();
                     for b in &p.binds {
-                        self.set_one(flat, b, value, src, problems);
+                        self.set_one(flat, b, value, src, &mut inner);
+                    }
+                    // A bind that is gone makes the parameter's line the orphan: that is the line
+                    // in the file (and the one a clean-up removes).
+                    let mut said = false;
+                    for kind in inner {
+                        match kind {
+                            ProblemKind::Orphan { in_file, .. } => {
+                                if !std::mem::replace(&mut said, true) {
+                                    problems.push(ProblemKind::Orphan {
+                                        address: addr.clone(),
+                                        in_file,
+                                    });
+                                }
+                            }
+                            other => problems.push(other),
+                        }
                     }
                 }
                 Address::Path { .. } => self.set_one(flat, addr, value, src, problems),

@@ -312,7 +312,7 @@ pub fn entity_text(e: &SceneEntity, indent: usize) -> String {
         lines.extend(patch_lines(&i.patch, indent + 2));
     }
     if !e.components.is_empty() {
-        let mut text = format!("components: {{\n");
+        let mut text = String::from("components: {\n");
         for c in &e.components {
             text.push_str(&format!(
                 "{pad}      {}: {},\n",
