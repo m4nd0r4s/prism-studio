@@ -74,6 +74,10 @@ pub enum AssetCmd {
     NewScene,
     /// Ask for the name of a new variant of this prefab (a scene with a `base:`).
     NewVariant(String),
+    /// Ask for the name of a new data asset of this type (a type path or name), S9.
+    NewData(String),
+    /// Ask for the name of a new data asset that inherits from this one (S9).
+    NewDataChild(String),
     /// Add an instance of this prefab to the scene the Hierarchy shows.
     AddToScene(String),
     /// Ask for the new name of the selected asset.
@@ -136,6 +140,15 @@ pub enum NameAction {
         parent: String,
         /// The prefab it varies.
         base: String,
+    },
+    /// A new data asset of the type `ty` in `parent`, inheriting from `inherits` if given (S9).
+    NewData {
+        /// The folder it goes in.
+        parent: String,
+        /// The type, as the file will say it.
+        ty: String,
+        /// The data asset it inherits from.
+        inherits: Option<String>,
     },
     /// Rename `path`, keeping `ext`.
     Rename {
@@ -772,6 +785,35 @@ impl Studio {
                     format!("{stem}_variant"),
                 )
             }
+            A::NewData(ty) => {
+                let stem = ty.rsplit("::").next().unwrap_or(&ty).to_lowercase();
+                self.ask_name(
+                    NameAction::NewData {
+                        parent: self.browser.dir.clone(),
+                        ty,
+                        inherits: None,
+                    },
+                    format!("new_{stem}"),
+                )
+            }
+            A::NewDataChild(base) => {
+                let Some(ty) = self.data_type_of(&base) else {
+                    fx.push(toast_err(
+                        "Could not make a child",
+                        format!("{base} has no type yet: set one first"),
+                    ));
+                    return;
+                };
+                let stem = name_of(&base).trim_end_matches(".data.ron").to_string();
+                self.ask_name(
+                    NameAction::NewData {
+                        parent: ops_parent(&base).to_string(),
+                        ty,
+                        inherits: Some(base),
+                    },
+                    format!("{stem}_child"),
+                )
+            }
             A::AddToScene(of) => self.run_scene(
                 crate::scene_model::SceneCmd::Instantiate { of, parent: None },
                 fx,
@@ -891,6 +933,11 @@ impl Studio {
             NameAction::NewMaterial { parent } => s.create_material(parent, &name),
             NameAction::NewScene { parent } => s.create_scene(parent, &name),
             NameAction::NewVariant { parent, base } => s.create_variant(parent, &name, base),
+            NameAction::NewData {
+                parent,
+                ty,
+                inherits,
+            } => s.create_data(parent, &name, ty, inherits.as_deref()),
             NameAction::Rename { path, ext } => s.rename_asset(path, &format!("{name}{ext}")),
         };
         match result {
@@ -913,6 +960,14 @@ impl Studio {
                             name.clone()
                         } else {
                             format!("{name}.scene.ron")
+                        };
+                        join(parent, &file)
+                    }
+                    NameAction::NewData { parent, .. } => {
+                        let file = if name.ends_with(".data.ron") {
+                            name.clone()
+                        } else {
+                            format!("{name}.data.ron")
                         };
                         join(parent, &file)
                     }

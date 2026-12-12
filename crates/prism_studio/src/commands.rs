@@ -76,6 +76,8 @@ pub enum StudioCommand {
     Assets(crate::browser::AssetCmd),
     /// Something on the Hierarchy or the Details (S4).
     Scene(crate::scene_model::SceneCmd),
+    /// Something on a data asset's view (S9).
+    Data(crate::data_model::DataCmd),
     /// Something on the viewport's toolbar or keys (S5).
     Viewport(crate::viewport::model::ViewportCmd),
     /// Build the game and run it in its own process (S7).
@@ -180,6 +182,7 @@ impl Studio {
             C::Answer(a) => self.answer(a, fx),
             C::Assets(a) => self.run_assets(a, fx),
             C::Scene(c) => self.run_scene(c, fx),
+            C::Data(c) => self.run_data(c, fx),
             C::Viewport(v) => {
                 if self.viewport.run(v) {
                     self.revs.doc += 1;
@@ -447,7 +450,9 @@ impl Studio {
         };
         if prism_studio_core::scene::is_scene(doc) {
             self.view.mode = ViewMode::Viewport;
-        } else if self.view.mode == ViewMode::Viewport {
+        } else if prism_studio_core::data::is_data(doc) {
+            self.view.mode = ViewMode::Data;
+        } else if matches!(self.view.mode, ViewMode::Viewport | ViewMode::Data) {
             self.view.mode = ViewMode::Values;
         }
     }

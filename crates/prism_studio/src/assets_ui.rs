@@ -743,6 +743,23 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
         );
         c.entity(btn).insert(Tooltip::new(tip));
     }
+    // A data asset starts with a type: the button opens a menu of the registry's (S9).
+    let data = ui::button(
+        c,
+        theme,
+        parent,
+        "studio.assets.new_data",
+        "Data",
+        Some(Icon::Sliders),
+        None,
+        ButtonKind::Secondary,
+        cmd(AssetCmd::NewFolder),
+        true,
+    );
+    c.entity(data).remove::<crate::ui::StudioButton>().insert((
+        crate::details_ui::MenuButton::NewData,
+        Tooltip::new("New data asset here: pick its type"),
+    ));
     for (icon, id, label, command) in [
         (Icon::Undo, "studio.assets.undo", undo, AssetCmd::Undo),
         (Icon::Redo, "studio.assets.redo", redo, AssetCmd::Redo),
@@ -2073,6 +2090,15 @@ fn menu_for(r: &Row, _selected: bool) -> Vec<MenuItem> {
         );
         scene_items.push(MenuItem::Separator);
     }
+    if !r.is_dir && r.path.ends_with(".data.ron") {
+        // A data asset can be inherited from (S9).
+        scene_items.push(
+            MenuEntry::new("new_child", "New child")
+                .icon(Icon::Copy)
+                .into(),
+        );
+        scene_items.push(MenuItem::Separator);
+    }
     let mut items = vec![
         MenuEntry::new("open", if r.is_dir { "Open folder" } else { "Open" })
             .icon(Icon::File)
@@ -2259,6 +2285,7 @@ fn on_cell_menu(
         "open" => AssetCmd::Open(path),
         "add_to_scene" => AssetCmd::AddToScene(path),
         "new_variant" => AssetCmd::NewVariant(path),
+        "new_child" => AssetCmd::NewDataChild(path),
         "rename" => AssetCmd::Rename,
         "delete" => AssetCmd::Delete,
         "finder" => AssetCmd::ShowInFinder(path),
@@ -2570,6 +2597,25 @@ pub fn build_prompt(
                     format!(
                         "in {} (a scene with a base and a patch; the .scene.ron is added)",
                         if parent.is_empty() { "assets" } else { parent }
+                    ),
+                ),
+                NameAction::NewData {
+                    parent,
+                    ty,
+                    inherits,
+                } => (
+                    match inherits {
+                        Some(p) => format!("New child of {}", name_of(p)),
+                        None => format!("New {} data asset", ty.rsplit("::").next().unwrap_or(ty)),
+                    },
+                    "Create",
+                    format!(
+                        "in {} (the .data.ron is added; {})",
+                        if parent.is_empty() { "assets" } else { parent },
+                        match inherits {
+                            Some(_) => format!("a {ty} that sets nothing yet"),
+                            None => format!("a {ty} with its defaults"),
+                        }
                     ),
                 ),
                 NameAction::NewMaterial { parent } => (

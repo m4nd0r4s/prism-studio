@@ -29,6 +29,9 @@ pub enum ViewMode {
     /// A scene's viewport (S5): the Edit World seen by the editor camera. Other documents show
     /// their values in this mode.
     Viewport,
+    /// A data asset's fields with their source tags, its parent and where it is used (S9). Other
+    /// documents show their values in this mode.
+    Data,
 }
 
 /// A question the user has to answer before the Studio goes on.
@@ -161,6 +164,8 @@ pub struct Studio {
     pub scene: crate::scene_model::SceneState,
     /// The viewport's settings: tool, space, snapping, shading, grid (S5).
     pub viewport: crate::viewport::model::ViewportSettings,
+    /// Data assets (S9): the parsed chains.
+    pub data: crate::data_model::DataState,
     /// The Console's filter and the Live page's folding (S7).
     pub play_view: crate::play_ui::PlayView,
     /// What the bridge knows of each hosted document (S6): the document view shows it.
@@ -204,6 +209,7 @@ impl Studio {
             dialog: None,
             opening: None,
             scene: Default::default(),
+            data: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),
             hosted: Default::default(),

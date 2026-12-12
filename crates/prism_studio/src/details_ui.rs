@@ -39,9 +39,13 @@ use prism_scene::spawn::adapters;
 use prism_studio_core::instance::Revert;
 
 use crate::commands::StudioCommand;
+use crate::data_model::DataCmd;
 use crate::model::Studio;
 use crate::scene_model::SceneCmd;
 use crate::ui;
+
+/// The `id` of the controls of a data asset's view (S9): not an entity of a scene.
+pub const DATA_ID: &str = ":data";
 
 /// What a control of Details edits.
 #[derive(Component, Clone, Debug)]
@@ -483,6 +487,10 @@ pub enum MenuButton {
     /// Apply an instance's overrides to a link of its chain (the scope is the `ApplyScope` beside
     /// it).
     Apply,
+    /// Choose the type of a new data asset (S9, the asset browser's New row).
+    NewData,
+    /// Choose the parent of the data asset in the document view (S9).
+    DataParent,
 }
 
 /// What an Apply menu moves: one component's overrides, or all (`None`).
@@ -976,8 +984,21 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
             .map(|(_, f, by)| (f.clone(), by.clone()))
             .collect(),
     };
+    component_rows(c, theme, body, &cx, comp);
+}
+
+/// The rows of one component's fields: the material's per-instance fields, then the schema's
+/// fields (or the text the file has when there is no schema). Used by Details and by the data
+/// asset view (S9).
+pub(crate) fn component_rows(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    body: Entity,
+    cx: &Cx,
+    comp: &CompView,
+) {
     if let Some(m) = &comp.material {
-        material_rows(c, theme, body, &cx, m);
+        material_rows(c, theme, body, cx, m);
     }
     match &comp.ty {
         Err(why) => {
@@ -1014,7 +1035,7 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
                     c,
                     theme,
                     body,
-                    &cx,
+                    cx,
                     std::slice::from_ref(&f.name),
                     f,
                     Cur {
@@ -1039,7 +1060,7 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
                 c,
                 theme,
                 body,
-                &cx,
+                cx,
                 &[],
                 &f,
                 Cur {
@@ -1200,18 +1221,18 @@ fn material_rows(c: &mut Commands, theme: &PrismTheme, body: Entity, cx: &Cx, m:
     }
 }
 
-struct Cx {
-    id: String,
-    comp: String,
-    short: String,
+pub(crate) struct Cx {
+    pub(crate) id: String,
+    pub(crate) comp: String,
+    pub(crate) short: String,
     /// On an instance: what each link sets in this component.
-    layers: Vec<Layer>,
+    pub(crate) layers: Vec<Layer>,
     /// The entity is an instance (or inside one).
-    instance: bool,
+    pub(crate) instance: bool,
     /// The controls are an exposed parameter's (`Some(name)`).
-    param: Option<String>,
+    pub(crate) param: Option<String>,
     /// Sealed by the prefab: `(field path, by)`; such a row is locked.
-    sealed: Vec<(Vec<String>, String)>,
+    pub(crate) sealed: Vec<(Vec<String>, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -1701,21 +1722,25 @@ fn edit(
         None => leaf,
         Some(sub) => {
             // The value as the file has it now, else as it was when the control was built.
-            let now = studio
-                .scene
-                .scene
-                .as_ref()
-                .and_then(|s| s.get(&f.id))
-                .and_then(|e| e.component(&f.comp))
-                .and_then(|c| {
-                    if f.path.is_empty() {
-                        Some(&c.value)
-                    } else {
-                        c.value.at(&f.path)
-                    }
-                })
-                .cloned()
-                .or_else(|| f.base.clone());
+            let now = if f.id == DATA_ID {
+                studio.data_value(&f.path)
+            } else {
+                studio
+                    .scene
+                    .scene
+                    .as_ref()
+                    .and_then(|s| s.get(&f.id))
+                    .and_then(|e| e.component(&f.comp))
+                    .and_then(|c| {
+                        if f.path.is_empty() {
+                            Some(&c.value)
+                        } else {
+                            c.value.at(&f.path)
+                        }
+                    })
+                    .cloned()
+            }
+            .or_else(|| f.base.clone());
             let Some(mut whole) = now else { return };
             if !put(&mut whole, sub, leaf) {
                 return;
@@ -1725,6 +1750,18 @@ fn edit(
     };
     // Setting what the prefab already says is not an override: it takes the override back.
     let back = f.revert_to.as_ref() == Some(&value) && gesture != Some(false);
+    if f.id == DATA_ID {
+        out.write(StudioCommand::Data(if back {
+            DataCmd::Revert(f.path.clone())
+        } else {
+            DataCmd::SetField {
+                path: f.path.clone(),
+                value,
+                gesture,
+            }
+        }));
+        return;
+    }
     if let Some(name) = &f.param {
         out.write(StudioCommand::Scene(if back {
             SceneCmd::Revert {

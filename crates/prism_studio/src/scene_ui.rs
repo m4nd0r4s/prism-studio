@@ -1432,6 +1432,8 @@ fn on_menu_button(ev: On<Activate>, buttons: Query<&MenuButton>, mut commands: C
                 false,
             ),
             MenuButton::Apply => (details_ui::apply_menu(w), false),
+            MenuButton::NewData => (crate::data_ui::type_menu(w), true),
+            MenuButton::DataParent => (crate::data_ui::parent_menu(w), false),
         };
         details_ui::open_below(w, target, items, search);
     });
@@ -1460,6 +1462,17 @@ fn on_menu_button_chosen(
             if let Some((ty, value)) = details_ui::add_choice(w, &id) {
                 w.write_message(cmd(SceneCmd::AddComponent { ty, value }));
             }
+        }
+        MenuButton::NewData => {
+            if let Some(ty) = crate::data_ui::type_choice(w, &id) {
+                w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::NewData(ty)));
+            }
+        }
+        MenuButton::DataParent => {
+            let parent = (id != crate::data_ui::NO_PARENT).then_some(id);
+            w.write_message(StudioCommand::Data(crate::data_model::DataCmd::SetParent(
+                parent,
+            )));
         }
         MenuButton::Apply => {
             // The id of an entry is the asset path of the link.

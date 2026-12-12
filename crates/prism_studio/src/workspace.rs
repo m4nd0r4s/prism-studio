@@ -423,6 +423,9 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         if prism_studio_core::scene::is_scene(doc) {
             seg(c, "Viewport", ViewMode::Viewport, "studio.view.viewport");
         }
+        if prism_studio_core::data::is_data(doc) {
+            seg(c, "Data", ViewMode::Data, "studio.view.data");
+        }
         seg(c, "Values", ViewMode::Values, "studio.view.values");
         seg(c, "Text", ViewMode::Text, "studio.view.text");
     }
@@ -471,7 +474,13 @@ pub struct DocBuilt {
 }
 
 /// Builds the document view of the active document into `parent`.
-pub fn build_doc(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
+pub fn build_doc(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    studio: &Studio,
+    data: Option<&crate::data_model::DataView>,
+) {
     let Some(s) = studio.session() else { return };
     let Some(doc) = s.docs().active_doc() else {
         spawn_empty_state(
@@ -499,10 +508,17 @@ pub fn build_doc(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     let mode = match mode {
         ViewMode::Viewport if prism_studio_core::scene::is_scene(doc) => ViewMode::Viewport,
         ViewMode::Viewport => ViewMode::Values,
+        // The data view is a data asset's; any other document in that mode shows its values.
+        ViewMode::Data if prism_studio_core::data::is_data(doc) => ViewMode::Data,
+        ViewMode::Data => ViewMode::Values,
         m => m,
     };
     match mode {
         ViewMode::Viewport => crate::viewport::ui::build(c, theme, parent, studio),
+        ViewMode::Data => match data {
+            Some(v) => crate::data_ui::build(c, theme, parent, v),
+            None => plain_text(c, theme, parent, doc),
+        },
         ViewMode::Text => {
             let focus = studio
                 .view

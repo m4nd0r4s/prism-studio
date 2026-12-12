@@ -23,6 +23,8 @@ pub mod browser;
 pub mod budget;
 pub mod check;
 pub mod commands;
+pub mod data_model;
+pub mod data_ui;
 pub mod details_ui;
 pub mod dialogs;
 pub mod hosted;
@@ -57,7 +59,7 @@ use prism_studio_core::Waker;
 use prism_studio_core::config;
 
 use commands::{Effect, StudioCommand};
-use model::Studio;
+use model::{Studio, ViewMode};
 
 /// The root of the Studio's own UI: it fills the window left of the shell's zone.
 #[derive(Component)]
@@ -143,6 +145,9 @@ impl Plugin for StudioPlugin {
                 )
                     .chain(),
             );
+        // After the frame's commands and regions, outside their chain: the Studio's problems go to
+        // Prism's page once a frame at most (and only when the project or a data document changed).
+        app.add_systems(PostUpdate, data_model::sync_problems);
         pages::register(app);
         commands::register(app);
     }
@@ -424,10 +429,18 @@ fn sync_regions(world: &mut World) {
         }
         world.entity_mut(e).insert(BuiltAt(rev));
         world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
+            // A data asset's view reads the type registry, which the builder cannot.
+            let data = (region == Region::Doc && open && studio.view.mode == ViewMode::Data)
+                .then(|| {
+                    let registry = world.resource::<AppTypeRegistry>().clone();
+                    let registry = registry.read();
+                    studio.data_view(&registry)
+                })
+                .flatten();
             ui::build(world, |c, theme| match region {
                 Region::Hub if !open => hub::build(c, theme, e, &studio),
                 Region::Bar if open => workspace::build_bar(c, theme, e, &studio),
-                Region::Doc if open => workspace::build_doc(c, theme, e, &studio),
+                Region::Doc if open => workspace::build_doc(c, theme, e, &studio, data.as_ref()),
                 Region::Prompt => workspace::build_prompt(c, theme, e, &studio),
                 _ => {}
             });
