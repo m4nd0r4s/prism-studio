@@ -676,6 +676,35 @@ impl RonDoc {
         self.set_entry_ron(container, &key_ron, key, value_ron)
     }
 
+    /// [`RonDoc::set_entry`] for a **struct** field that is new: when the struct's last field
+    /// shares its line with the closing `)`, the new field goes on a line of its own *above* that
+    /// last field, so one line is added and no other line changes (appending would move the `)`
+    /// and rewrite the line above). Field order in a struct has no meaning. A map, a field that
+    /// exists, and every other layout go through [`RonDoc::set_entry`].
+    ///
+    /// `block` is the same value laid out over several lines (the lines after the first are
+    /// indented relative to the field); it is used only when the field gets a line of its own.
+    pub fn set_entry_tidy(
+        &mut self,
+        container: &[Seg],
+        key: &str,
+        value_ron: &str,
+        block: Option<&str>,
+    ) -> Result<Edit, DocError> {
+        check_value(value_ron)?;
+        let c = self.container_for_insert(container, "a struct or a map")?;
+        if c.kind == Kind::Struct
+            && is_ident(key)
+            && !c.children.iter().any(|ch| ch.key == key)
+            && let Some(sp) =
+                insert_above_last(&self.src, self.eol, &c, key, block.unwrap_or(value_ron))
+        {
+            check_value(block.unwrap_or(value_ron))?;
+            return self.apply(sp);
+        }
+        self.set_entry(container, key, value_ron)
+    }
+
     /// [`RonDoc::set_entry`] for a map with a key that is not a string: `key_ron` is the key as
     /// RON text (`3`, `Foo(1)`), `name` what [`Child::key`] reads for it (the same text).
     pub fn set_entry_ron(
@@ -825,7 +854,21 @@ impl RonDoc {
         } else {
             ch.key_span.start
         };
-        let range = remove_range(&self.src, start, span.end);
+        let mut range = remove_range(&self.src, start, span.end);
+        // The last field of a struct written on a line, with no comma of its own: the comma after
+        // the field before it goes too, and the space before the closing delimiter stays, so
+        // taking back what was added gives the text it had.
+        if i > 0 && i + 1 == c.children.len() {
+            let p = skip_ws(&self.src, span.end, true);
+            let prev = &c.children[i - 1];
+            let between = &self.src[prev.span.end..start];
+            if self.src.as_bytes().get(p) != Some(&b',')
+                && between.trim() == ","
+                && !between.contains('\n')
+            {
+                range = prev.span.end..span.end;
+            }
+        }
         self.apply(Splice {
             range,
             text: String::new(),
@@ -841,6 +884,42 @@ fn line_end_trim(s: &str, pos: usize) -> usize {
     } else {
         e
     }
+}
+
+/// For a multi-line struct whose last field starts its own line and shares it with the closing
+/// delimiter: the splice that puts `entry` on a new line above that field.
+fn insert_above_last(s: &str, eol: &str, c: &Container, key: &str, value: &str) -> Option<Splice> {
+    let last = c.children.last()?;
+    let first_start = if last.key_span.is_empty() {
+        last.span.start
+    } else {
+        last.key_span.start
+    };
+    if !s[c.open..first_start].contains('\n') {
+        return None;
+    }
+    let ls = line_start(s, first_start);
+    let indent = &s[ls..first_start];
+    if !indent.trim().is_empty() {
+        return None; // the last field does not begin its own line
+    }
+    let end = line_end_trim(s, last.span.end).min(c.close);
+    if !(end == c.close && !s[last.span.end..c.close].contains('\n')) {
+        return None; // appending is already one line
+    }
+    // The lines of a multi-line value after the first follow the field's own indent.
+    let mut entry = format!("{indent}{key}: ");
+    for (n, line) in value.lines().enumerate() {
+        if n > 0 {
+            entry.push_str(eol);
+            entry.push_str(indent);
+        }
+        entry.push_str(line);
+    }
+    Some(Splice {
+        range: ls..ls,
+        text: format!("{entry},{eol}"),
+    })
 }
 
 /// Where and how to add `prefix + value` as the last child of `c`.

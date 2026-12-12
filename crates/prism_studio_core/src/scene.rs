@@ -45,6 +45,15 @@ pub enum SceneOpError {
     /// An entity cannot go under itself or under one of its own children.
     #[error("`{0}` cannot go under itself or its own children")]
     WouldCycle(String),
+    /// The entity is not an instance (it has no `of:`), so it has no overrides.
+    #[error("`{0}` is not an instance of a prefab")]
+    NotAnInstance(String),
+    /// What was asked cannot be done to an instance, and why.
+    #[error("{0}")]
+    Refused(String),
+    /// An address that does not read.
+    #[error(transparent)]
+    Address(#[from] prism_scene::patch::AddressError),
     /// The document refused the edit.
     #[error(transparent)]
     Doc(#[from] DocumentError),
@@ -76,26 +85,26 @@ pub fn read(doc: &Document) -> Result<Scene> {
     Ok(format::read(doc.text())?)
 }
 
-fn entities() -> DocPath {
+pub(crate) fn entities() -> DocPath {
     DocPath::root().join(Seg::key("entities"))
 }
 
-fn entity_path(id: &str) -> DocPath {
+pub(crate) fn entity_path(id: &str) -> DocPath {
     entities().join(Seg::id(id))
 }
 
-fn components_path(id: &str) -> DocPath {
+pub(crate) fn components_path(id: &str) -> DocPath {
     entity_path(id).join(Seg::key("components"))
 }
 
-fn entity_of<'a>(scene: &'a Scene, id: &str) -> Result<&'a SceneEntity> {
+pub(crate) fn entity_of<'a>(scene: &'a Scene, id: &str) -> Result<&'a SceneEntity> {
     scene
         .get(id)
         .ok_or_else(|| SceneOpError::NoEntity(id.to_string()))
 }
 
 /// The key a component has in the file (`ty` may be a short path for a full one).
-fn component_key(e: &SceneEntity, ty: &str) -> Option<String> {
+pub(crate) fn component_key(e: &SceneEntity, ty: &str) -> Option<String> {
     e.components
         .iter()
         .find(|c| same_type(&c.ty, ty))
@@ -387,9 +396,30 @@ pub fn set_field(
         doc.set(&comp, &value.to_ron())?;
         return Ok(());
     }
-    // The deepest path that exists in the file, from the scene already read (asking the document
-    // is a parse of the whole text per question).
-    let comp_value = e.component(ty).map(|c| &c.value);
+    set_nested(
+        doc,
+        &comp,
+        e.component(ty).map(|c| &c.value),
+        path,
+        value,
+        gesture,
+    )
+}
+
+/// Sets the field `path` inside the struct at `root` in the document (`root_value` is what the
+/// document holds there now, if anything: asking the document is a parse of the whole text). Adds
+/// the field, and any struct around it that is missing; one line changes.
+pub(crate) fn set_nested(
+    doc: &mut Document,
+    root: &DocPath,
+    root_value: Option<&Value>,
+    path: &[String],
+    value: &Value,
+    gesture: Option<bool>,
+) -> Result<()> {
+    let comp = root.clone();
+    // The deepest path that exists in the file, from the value already read.
+    let comp_value = root_value;
     let mut existing = comp.clone();
     let mut depth = 0;
     for n in 0..path.len() {
@@ -504,7 +534,7 @@ pub fn set_transforms(doc: &mut Document, label: &str, edits: &[TransformEdit]) 
     })
 }
 
-fn short(ty: &str) -> &str {
+pub(crate) fn short(ty: &str) -> &str {
     ty.rsplit("::").next().unwrap_or(ty)
 }
 

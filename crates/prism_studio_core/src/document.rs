@@ -435,6 +435,42 @@ impl Document {
         self.ron_edit(label, None, |d| d.set_entry(container, key, value_ron))
     }
 
+    /// [`Document::set_entry`] for a new field of a struct (an `overrides:` map on an instance):
+    /// it goes on a line of its own where the struct allows it, so one line is added and the line
+    /// above does not change ([`prism_doc::RonDoc::set_entry_tidy`]).
+    pub fn set_entry_tidy(
+        &mut self,
+        container: &DocPath,
+        key: &str,
+        value_ron: &str,
+        block: Option<&str>,
+    ) -> Result<()> {
+        let label = if container.is_empty() {
+            format!("Set {key}")
+        } else {
+            format!("Set {container}/{key}")
+        };
+        self.ron_edit(label, None, |d| {
+            d.set_entry_tidy(container, key, value_ron, block)
+        })
+    }
+
+    /// [`Document::set_entry_tidy`] as part of a gesture (see [`Document::set_entry_gesture`]).
+    pub fn set_entry_tidy_gesture(
+        &mut self,
+        container: &DocPath,
+        key: &str,
+        value_ron: &str,
+        block: Option<&str>,
+        value_path: &DocPath,
+        is_final: bool,
+    ) -> Result<()> {
+        let gkey = format!("set {value_path}");
+        self.ron_edit(format!("Set {value_path}"), Some((gkey, is_final)), |d| {
+            d.set_entry_tidy(container, key, value_ron, block)
+        })
+    }
+
     /// Appends an item to a list.
     pub fn push_item(&mut self, container: &DocPath, value_ron: &str) -> Result<()> {
         self.ron_edit(format!("Add item to {container}"), None, |d| {
@@ -478,6 +514,33 @@ impl Document {
                 Err(e)
             }
         }
+    }
+
+    /// Opens a group that belongs to the cross-document group `link`: like the start of
+    /// [`Document::group`], closed by [`Document::end_linked`] or [`Document::abort_linked`].
+    pub(crate) fn begin_linked(&mut self, label: &str, link: u64) -> Result<()> {
+        self.writable()?;
+        self.undo.begin_linked_group(label, Some(link));
+        Ok(())
+    }
+
+    /// Closes a group opened by [`Document::begin_linked`]; its step stays.
+    pub(crate) fn end_linked(&mut self) {
+        self.undo.end_group();
+    }
+
+    /// Closes a group opened by [`Document::begin_linked`] and takes its edits back.
+    pub(crate) fn abort_linked(&mut self) {
+        let edits = self.undo.abort_group();
+        if self.content.apply_all(&edits).is_err() {
+            self.undo.clear();
+        }
+        self.revision += 1;
+    }
+
+    /// The id of the cross-document group of the step an undo would take back.
+    pub fn undo_link(&self) -> Option<u64> {
+        self.undo.undo_link()
     }
 
     /// Removes several children of one container with a single parse (a delete of a whole subtree
@@ -716,6 +779,10 @@ pub struct Documents {
     docs: Vec<Document>,
     active: Option<String>,
     index: HashMap<String, usize>,
+    /// The next id of a cross-document group.
+    next_link: u64,
+    /// The document that kept the last undo or redo of a cross-document group from happening.
+    blocked: Option<String>,
 }
 
 impl std::fmt::Debug for Documents {
@@ -737,6 +804,8 @@ impl Documents {
             docs: Vec::new(),
             active: None,
             index: HashMap::new(),
+            next_link: 1,
+            blocked: None,
         }
     }
 
@@ -868,20 +937,119 @@ impl Documents {
         }
     }
 
-    /// Undoes the active document's last step.
+    /// Undoes the active document's last step. If the step is one of a cross-document group
+    /// ([`Documents::linked_group`]) the same step of every other document of the group is undone
+    /// with it, or nothing is: when another document has edits after its step the undo is refused
+    /// ([`Documents::undo_blocked`]) because undoing half a group would break the files.
     pub fn undo_active(&mut self) -> bool {
-        self.active
-            .clone()
-            .and_then(|r| self.get_mut(&r).map(Document::undo))
-            .unwrap_or(false)
+        self.step_active(true)
     }
 
-    /// Redoes the active document's next step.
+    /// Redoes the active document's next step (and the rest of its cross-document group).
     pub fn redo_active(&mut self) -> bool {
-        self.active
-            .clone()
-            .and_then(|r| self.get_mut(&r).map(Document::redo))
-            .unwrap_or(false)
+        self.step_active(false)
+    }
+
+    /// The document that stopped the last undo or redo of a group: it has later edits of its own.
+    pub fn undo_blocked(&self) -> Option<&str> {
+        self.blocked.as_deref()
+    }
+
+    fn step_active(&mut self, undo: bool) -> bool {
+        self.blocked = None;
+        let Some(active) = self.active.clone() else {
+            return false;
+        };
+        let Some(doc) = self.get(&active) else {
+            return false;
+        };
+        let link = if undo {
+            doc.undo.undo_link()
+        } else {
+            doc.undo.redo_link()
+        };
+        let Some(link) = link else {
+            let d = self.get_mut(&active).expect("checked");
+            return if undo { d.undo() } else { d.redo() };
+        };
+        // The other documents of the group: each must have its step of it ready (on top).
+        let mut partners = Vec::new();
+        for d in self.docs.iter().filter(|d| d.rel != active) {
+            if !d.undo.has_link(link, undo) {
+                continue;
+            }
+            let ready = if undo {
+                d.undo.undo_link() == Some(link)
+            } else {
+                d.undo.redo_link() == Some(link)
+            };
+            if !ready {
+                self.blocked = Some(d.rel.clone());
+                return false;
+            }
+            partners.push(d.rel.clone());
+        }
+        let mut done = true;
+        for rel in std::iter::once(active).chain(partners) {
+            let d = self.get_mut(&rel).expect("checked");
+            done &= if undo { d.undo() } else { d.redo() };
+        }
+        done
+    }
+
+    /// Runs `f` as **one undoable group across the documents** `rels` (Apply to prefab changes an
+    /// instance's file and a prefab's): each document gets one step called `label`, and an undo
+    /// or a redo in any of them goes through all of them ([`Documents::undo_active`]). The
+    /// documents must be open and writable. If `f` fails every edit it made is taken back and no
+    /// step is left in any of them.
+    pub fn linked_group<T, E: From<DocumentError>>(
+        &mut self,
+        label: &str,
+        rels: &[&str],
+        f: impl FnOnce(&mut Documents) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let link = self.next_link;
+        self.next_link += 1;
+        let mut begun: Vec<String> = Vec::new();
+        for rel in rels {
+            if begun.iter().any(|b| b == rel) {
+                continue;
+            }
+            let d = match self.get_mut(rel) {
+                Some(d) => d,
+                None => {
+                    self.abort_linked(&begun);
+                    return Err(DocumentError::NotOpen((*rel).to_string()).into());
+                }
+            };
+            if let Err(e) = d.begin_linked(label, link) {
+                self.abort_linked(&begun);
+                return Err(e.into());
+            }
+            begun.push((*rel).to_string());
+        }
+        match f(self) {
+            Ok(v) => {
+                for rel in &begun {
+                    if let Some(d) = self.get_mut(rel) {
+                        d.end_linked();
+                    }
+                }
+                Ok(v)
+            }
+            Err(e) => {
+                self.abort_linked(&begun);
+                Err(e)
+            }
+        }
+    }
+
+    fn abort_linked(&mut self, rels: &[String]) {
+        for rel in rels {
+            if let Some(d) = self.get_mut(rel) {
+                d.abort_linked();
+            }
+        }
     }
 
     // ---- saving and closing ----

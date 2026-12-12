@@ -45,6 +45,7 @@ pub mod document;
 pub mod error;
 pub mod import;
 pub mod index;
+pub mod instance;
 pub mod kind;
 pub mod library;
 pub mod manifest;

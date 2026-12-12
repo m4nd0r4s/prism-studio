@@ -38,6 +38,9 @@ struct Step {
     label: String,
     /// In the order they were applied.
     edits: Vec<Edit>,
+    /// The id of the cross-document group this step belongs to ([`Documents::linked_group`]): the
+    /// steps of the other documents with the same id undo and redo together with it.
+    link: Option<u64>,
 }
 
 /// The undo stack of one document.
@@ -58,6 +61,7 @@ struct Group {
     label: String,
     /// The step exists (the first edit was recorded).
     started: bool,
+    link: Option<u64>,
 }
 
 impl DocUndo {
@@ -77,6 +81,7 @@ impl DocUndo {
             self.steps.push(Step {
                 label: g.label.clone(),
                 edits: vec![edit],
+                link: g.link,
             });
             if self.steps.len() > UNDO_LIMIT {
                 self.steps.remove(0);
@@ -101,6 +106,7 @@ impl DocUndo {
         self.steps.push(Step {
             label: label.into(),
             edits: vec![edit],
+            link: None,
         });
         if self.steps.len() > UNDO_LIMIT {
             self.steps.remove(0);
@@ -157,11 +163,44 @@ impl DocUndo {
 
     /// Opens a group: the edits recorded until [`DocUndo::end_group`] are one step called `label`.
     pub fn begin_group(&mut self, label: impl Into<String>) {
+        self.begin_linked_group(label, None);
+    }
+
+    /// [`DocUndo::begin_group`] for a step that belongs to a cross-document group with this id.
+    pub fn begin_linked_group(&mut self, label: impl Into<String>, link: Option<u64>) {
         self.gesture = None;
         self.group = Some(Group {
             label: label.into(),
             started: false,
+            link,
         });
+    }
+
+    /// The cross-document id of the step `undo` would take back.
+    pub fn undo_link(&self) -> Option<u64> {
+        self.applied.checked_sub(1).and_then(|i| self.steps[i].link)
+    }
+
+    /// The cross-document id of the step `redo` would apply.
+    pub fn redo_link(&self) -> Option<u64> {
+        self.steps.get(self.applied).and_then(|s| s.link)
+    }
+
+    /// Whether an applied step (`applied`) or a step that can be redone (`!applied`) has this id.
+    pub fn has_link(&self, link: u64, applied: bool) -> bool {
+        let (lo, hi) = if applied {
+            (0, self.applied)
+        } else {
+            (self.applied, self.steps.len())
+        };
+        self.steps[lo..hi].iter().any(|s| s.link == Some(link))
+    }
+
+    /// Drops the steps that were undone (the redo steps): a cross-document group that failed
+    /// half way is taken back and must leave nothing to redo.
+    pub fn forget_redo(&mut self) {
+        self.steps.truncate(self.applied);
+        self.generation += 1;
     }
 
     /// Closes the group; the step stays (nothing was recorded: no step).
