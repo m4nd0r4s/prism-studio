@@ -26,6 +26,9 @@ pub enum ViewMode {
     Values,
     /// The text, with line numbers.
     Text,
+    /// A scene's viewport (S5): the Edit World seen by the editor camera. Other documents show
+    /// their values in this mode.
+    Viewport,
 }
 
 /// A question the user has to answer before the Studio goes on.
@@ -156,6 +159,8 @@ pub struct Studio {
     pub opening: Option<Opening>,
     /// The scene the Hierarchy shows, and its selection (S4).
     pub scene: crate::scene_model::SceneState,
+    /// The viewport's settings: tool, space, snapping, shading, grid (S5).
+    pub viewport: crate::viewport::model::ViewportSettings,
 }
 
 impl Studio {
@@ -192,6 +197,7 @@ impl Studio {
             dialog: None,
             opening: None,
             scene: Default::default(),
+            viewport: Default::default(),
         }
     }
 

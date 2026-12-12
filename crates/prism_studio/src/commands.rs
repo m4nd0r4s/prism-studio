@@ -76,6 +76,8 @@ pub enum StudioCommand {
     Assets(crate::browser::AssetCmd),
     /// Something on the Hierarchy or the Details (S4).
     Scene(crate::scene_model::SceneCmd),
+    /// Something on the viewport's toolbar or keys (S5).
+    Viewport(crate::viewport::model::ViewportCmd),
 }
 
 /// What a command needs from outside the model.
@@ -114,6 +116,7 @@ impl Studio {
                 if let Some(s) = &mut self.session
                     && s.docs_mut().activate(&rel)
                 {
+                    self.settle_view_mode();
                     self.revs.bar += 1;
                     self.revs.doc += 1;
                 }
@@ -159,6 +162,11 @@ impl Studio {
             C::Answer(a) => self.answer(a, fx),
             C::Assets(a) => self.run_assets(a, fx),
             C::Scene(c) => self.run_scene(c, fx),
+            C::Viewport(v) => {
+                if self.viewport.run(v) {
+                    self.revs.doc += 1;
+                }
+            }
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {
                     self.after = Some(After::Quit);
@@ -375,6 +383,18 @@ impl Studio {
 
     // ---- documents ----
 
+    /// A scene opens in its viewport; any other document leaves it (a material has no viewport).
+    pub(crate) fn settle_view_mode(&mut self) {
+        let Some(doc) = self.session.as_ref().and_then(|s| s.docs().active_doc()) else {
+            return;
+        };
+        if prism_studio_core::scene::is_scene(doc) {
+            self.view.mode = ViewMode::Viewport;
+        } else if self.view.mode == ViewMode::Viewport {
+            self.view.mode = ViewMode::Values;
+        }
+    }
+
     fn open_document(&mut self, rel: &str, line: Option<usize>, fx: &mut Vec<Effect>) {
         let Some(s) = &mut self.session else { return };
         match s.docs_mut().open(rel) {
@@ -386,6 +406,7 @@ impl Studio {
                     // Opened by name (not from an error): the document's own view.
                     self.view.mode = ViewMode::Values;
                     self.view.focus_line = None;
+                    self.settle_view_mode();
                 }
                 self.revs.bar += 1;
                 self.revs.doc += 1;
@@ -402,6 +423,7 @@ impl Studio {
         match s.docs_mut().close(&rel, CloseMode::IfClean) {
             Ok(Closed::Yes) => {
                 self.deferred.remove(&rel);
+                self.settle_view_mode();
                 self.revs.bar += 1;
                 self.revs.doc += 1;
             }
@@ -517,6 +539,7 @@ impl Studio {
                     // Could not save: the document stays open and the question goes away.
                 } else if let Some(s) = &mut self.session {
                     let _ = s.docs_mut().close(rel, CloseMode::Discard);
+                    self.settle_view_mode();
                     self.revs.bar += 1;
                     self.revs.doc += 1;
                 }

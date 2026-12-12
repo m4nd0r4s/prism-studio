@@ -418,6 +418,9 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
                 true,
             );
         };
+        if prism_studio_core::scene::is_scene(doc) {
+            seg(c, "Viewport", ViewMode::Viewport, "studio.view.viewport");
+        }
         seg(c, "Values", ViewMode::Values, "studio.view.values");
         seg(c, "Text", ViewMode::Text, "studio.view.text");
     }
@@ -488,7 +491,14 @@ pub fn build_doc(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     } else {
         ViewMode::Values
     };
+    // The viewport is a scene's view; any other document in that mode shows its values.
+    let mode = match mode {
+        ViewMode::Viewport if prism_studio_core::scene::is_scene(doc) => ViewMode::Viewport,
+        ViewMode::Viewport => ViewMode::Values,
+        m => m,
+    };
     match mode {
+        ViewMode::Viewport => crate::viewport::ui::build(c, theme, parent, studio),
         ViewMode::Text => {
             let focus = studio
                 .view

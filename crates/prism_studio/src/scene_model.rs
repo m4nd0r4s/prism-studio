@@ -105,6 +105,14 @@ pub enum SceneCmd {
     Show(String),
     /// Open or close a component's section in Details (`"<entity>/<component>"`).
     ToggleSection(String),
+    /// The result of a gizmo drag: the new transform of every entity it moved, written as **one**
+    /// undo step called `label` (S5).
+    SetTransforms {
+        /// The undo step's name.
+        label: String,
+        /// The entities and their new fields.
+        edits: Vec<ops::TransformEdit>,
+    },
 }
 
 /// A kind of entity the Create menu makes.
@@ -213,6 +221,9 @@ pub struct SceneState {
     pub(crate) read_at_: Option<(String, u64)>,
     /// The selected entity ids; the last one is the primary (the one Details shows).
     pub selection: Vec<String>,
+    /// The selection each other open scene had when it was left (switching scene tabs gives it
+    /// back).
+    pub remembered: std::collections::HashMap<String, Vec<String>>,
     /// The entities whose children are hidden.
     pub collapsed: HashSet<String>,
     /// The component sections of Details that are closed (`"<entity>/<component>"`).
@@ -314,8 +325,15 @@ impl Studio {
         });
         let mut changed = false;
         if next != self.scene.current {
+            let left = std::mem::take(&mut self.scene.selection);
+            if let Some(old) = &self.scene.current {
+                self.scene.remembered.insert(old.clone(), left);
+            }
             self.scene.current = next.clone();
-            self.scene.selection.clear();
+            self.scene.selection = next
+                .as_ref()
+                .and_then(|n| self.scene.remembered.get(n).cloned())
+                .unwrap_or_default();
             self.scene.collapsed.clear();
             self.scene.renaming = None;
             self.scene.read_at_ = None;
@@ -541,6 +559,10 @@ impl Studio {
                 structural = false;
                 own_edit = true;
                 ops::set_field(doc, &id, &ty, &path, &value, gesture)
+            }
+            C::SetTransforms { label, edits } => {
+                structural = false;
+                ops::set_transforms(doc, &label, &edits)
             }
             _ => Ok(()),
         };

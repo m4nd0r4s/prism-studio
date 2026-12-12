@@ -32,6 +32,7 @@ pub mod scene_model;
 pub mod scene_ui;
 pub mod stats;
 pub mod ui;
+pub mod viewport;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -144,6 +145,7 @@ fn ui_plugin(app: &mut App) {
     ui::plugin(app);
     assets_ui::plugin(app);
     scene_ui::plugin(app);
+    viewport::plugin(app);
 }
 
 /// The app: the window, Prism without its own shell, the shell added by the Studio, the Studio.
