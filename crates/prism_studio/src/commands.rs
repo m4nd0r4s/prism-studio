@@ -88,6 +88,16 @@ pub enum StudioCommand {
     Restart,
     /// Play when nothing runs, Stop otherwise (the key).
     TogglePlay,
+    /// Pause the game's time, or resume it (a game with the Studio link only).
+    Pause,
+    /// Advance a paused (or running) game by one frame.
+    Step,
+    /// Something on the Build output (SH2).
+    BuildOut(crate::build_ui::BuildCmd),
+    /// Open the command palette (the top bar's `⌘K` pill).
+    OpenPalette,
+    /// Start the executable of the last successful Play build, without building (SH2).
+    PlayLastGood,
     /// Show the Console page.
     ShowConsole,
     /// Show the Live page.
@@ -200,6 +210,7 @@ impl Studio {
                 }
             }
             C::Restart => {
+                self.save_before_play(fx);
                 if let Some(s) = &mut self.session {
                     match s.restart_play() {
                         Ok(()) => {
@@ -217,6 +228,19 @@ impl Studio {
                     .is_some_and(|s| s.play().state().is_active());
                 self.run(if active { C::Stop } else { C::Play }, fx);
             }
+            C::Pause => {
+                if let Some(s) = &mut self.session {
+                    s.play_mut().toggle_pause();
+                }
+            }
+            C::Step => {
+                if let Some(s) = &mut self.session {
+                    s.play_mut().step();
+                }
+            }
+            C::PlayLastGood => self.play_last_good(fx),
+            C::BuildOut(c) => self.run_build_out(c, fx),
+            C::OpenPalette => fx.push(Effect::Ui(InspectorUiCommand::Palette(true))),
             C::ShowConsole => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE))),
             C::ShowLive => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::LIVE))),
             C::ShowHostedPanel => {
@@ -584,7 +608,31 @@ impl Studio {
 
     // ---- play ----
 
+    /// Play saves the documents that have unsaved changes first: the game reads the disk.
+    fn save_before_play(&mut self, fx: &mut Vec<Effect>) {
+        if self.session.as_ref().is_some_and(|s| s.docs().any_dirty()) {
+            self.save_all(fx);
+        }
+    }
+
+    fn play_last_good(&mut self, fx: &mut Vec<Effect>) {
+        let Some(s) = &mut self.session else { return };
+        match s.play_last_good() {
+            Ok(()) => {
+                self.revs.bar += 1;
+                self.revs.pages += 1;
+                self.play_view.crash_told = false;
+                fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE)));
+            }
+            Err(e) => fx.push(toast_err(
+                "Could not start the last good build",
+                e.to_string(),
+            )),
+        }
+    }
+
     fn play(&mut self, fx: &mut Vec<Effect>) {
+        self.save_before_play(fx);
         let Some(s) = &mut self.session else { return };
         match s.start_play() {
             Ok(()) => {
@@ -674,7 +722,7 @@ impl Studio {
     /// Takes in what the session's threads produced (file changes, build events) and updates the
     /// regions. Returns whether anything changed (the caller marks the resource changed).
     pub fn poll(&mut self, fx: &mut Vec<Effect>) -> bool {
-        let hub = self.poll_hub(fx);
+        let hub = self.poll_hub(fx) | self.build_tick();
         let Some(s) = &mut self.session else {
             return hub;
         };
@@ -686,7 +734,7 @@ impl Studio {
             match e {
                 SessionEvent::Build => {
                     self.revs.bar += 1;
-                    self.revs.pages += 1;
+                    self.build_changed(fx);
                 }
                 SessionEvent::Play(ch) => self.play_changed(&ch, fx),
                 SessionEvent::FilesChanged => self.revs.pages += 1,
@@ -779,6 +827,18 @@ fn building(world: &World) -> bool {
         .is_some_and(|s| s.build_running())
 }
 
+fn can_control(world: &World) -> bool {
+    studio(world)
+        .and_then(|s| s.session())
+        .is_some_and(|s| s.play().can_control())
+}
+
+fn has_last_good(world: &World) -> bool {
+    studio(world)
+        .and_then(|s| s.session())
+        .is_some_and(|s| !s.play().state().has_process() && s.last_good_build().is_some())
+}
+
 fn playing(world: &World) -> bool {
     studio(world)
         .and_then(|s| s.session())
@@ -799,6 +859,8 @@ pub fn keymap() -> Vec<(Chord, StudioCommand)> {
         (k("Period"), StudioCommand::CancelBuild),
         (k("Shift+R"), StudioCommand::Restart),
         (k("R"), StudioCommand::TogglePlay),
+        (k("Shift+P"), StudioCommand::Pause),
+        (k("Alt+P"), StudioCommand::Step),
     ]
 }
 
@@ -890,6 +952,31 @@ pub fn register(app: &mut App) {
             .shortcut(key("R"))
             .enabled_if(|w| open(w) && !playing(w))
             .keywords("run,start,game,launch"),
+    )
+    .register_command(
+        Command::message(
+            "studio.pause",
+            "Pause or resume the game",
+            StudioCommand::Pause,
+        )
+        .shortcut(key("Shift+P"))
+        .enabled_if(can_control)
+        .keywords("freeze,time"),
+    )
+    .register_command(
+        Command::message("studio.step", "Step one frame", StudioCommand::Step)
+            .shortcut(key("Alt+P"))
+            .enabled_if(can_control)
+            .keywords("frame,advance"),
+    )
+    .register_command(
+        Command::message(
+            "studio.play_last_good",
+            "Play the last good build",
+            StudioCommand::PlayLastGood,
+        )
+        .enabled_if(has_last_good)
+        .keywords("run,previous,old"),
     )
     .register_command(
         Command::message("studio.stop", "Stop the game", StudioCommand::Stop)

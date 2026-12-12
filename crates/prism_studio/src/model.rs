@@ -168,6 +168,8 @@ pub struct Studio {
     pub data: crate::data_model::DataState,
     /// The Console's filter and the Live page's folding (S7).
     pub play_view: crate::play_ui::PlayView,
+    /// The Build output's filter, selection and folds (SH2).
+    pub build_ui: crate::build_ui::BuildUi,
     /// What the bridge knows of each hosted document (S6): the document view shows it.
     pub hosted: std::collections::HashMap<String, crate::hosted::HostedInfo>,
     /// Files that changed on disk (from outside, or saved by the Studio) that the Edit World may
@@ -212,6 +214,7 @@ impl Studio {
             data: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),
+            build_ui: Default::default(),
             hosted: Default::default(),
             reload_assets: Vec::new(),
         }

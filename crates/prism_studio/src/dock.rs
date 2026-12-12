@@ -32,7 +32,7 @@ use bevy::text::EditableText;
 use bevy::window::SystemCursorIcon;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::shell::{HostPageBody, ShellLayout};
-use bevy_prism::inspector::theme::{PrismTheme, TextRole, token};
+use bevy_prism::inspector::theme::{TextRole, token};
 use bevy_prism::inspector::widgets::kit::split::spawn_split_handle;
 use bevy_prism::inspector::widgets::kit::{
     Axis as KitAxis, ButtonKind, MenuChosen, MenuEntry, MenuItem, SplitChanged, SplitHandle,
@@ -50,7 +50,7 @@ use crate::ui::{self, Clickable};
 use crate::{Region, StudioRoot};
 
 /// The top bar's height.
-pub const TOPBAR_H: f32 = 34.0;
+pub const TOPBAR_H: f32 = 42.0;
 /// A tab strip's height.
 pub const TAB_H: f32 = 31.0;
 /// How long a change waits before it is written.
@@ -268,7 +268,7 @@ pub struct DockHandle {
 struct DockTreeNode;
 
 #[derive(Component)]
-struct LayoutButton;
+pub(crate) struct LayoutButton;
 
 /// A top bar button that hides or shows a dock.
 #[derive(Component)]
@@ -1241,89 +1241,16 @@ fn tabs(
 #[derive(Component)]
 struct TopBuilt(u64);
 
-/// The three dock toggles and *Layout ▾*, built again when the layout changed.
+/// The top bar, built again when its structure changed ([`crate::topbar::key`]).
 fn top_bar(world: &mut World) {
-    let (bar, rev) = {
-        let st = world.resource::<DockState>();
-        (st.topbar, st.rev)
-    };
-    if world.get::<TopBuilt>(bar).is_some_and(|b| b.0 == rev) {
+    let bar = world.resource::<DockState>().topbar;
+    let key = crate::topbar::key(world);
+    if world.get::<TopBuilt>(bar).is_some_and(|b| b.0 == key) {
         return;
     }
-    world.entity_mut(bar).insert(TopBuilt(rev));
+    world.entity_mut(bar).insert(TopBuilt(key));
     despawn_children(world, bar);
-    let (shows, preset) = {
-        let st = world.resource::<DockState>();
-        (
-            [Dock::Left, Dock::Bottom, Dock::Right].map(|d| st.layout.shows(d)),
-            st.layout.preset.clone(),
-        )
-    };
-    let bg = world.resource::<PrismTheme>().color(token::SURFACE_RAISED);
-    let line = world.resource::<PrismTheme>().color(token::BORDER_SUBTLE);
-    world
-        .entity_mut(bar)
-        .insert((BackgroundColor(bg), BorderColor::all(line)));
-    ui::build(world, |c, theme| {
-        ui::icon(c, theme, bar, Icon::Cube, 14.0, token::ACCENT_TOOLS);
-        ui::label(
-            c,
-            theme,
-            bar,
-            TextRole::SmallStrong,
-            token::TEXT_PRIMARY,
-            "Prism Studio",
-        );
-        c.spawn((
-            Node {
-                flex_grow: 1.0,
-                ..default()
-            },
-            ChildOf(bar),
-        ));
-        for ((dock, icon), on) in [
-            (Dock::Left, Icon::PanelLeft),
-            (Dock::Bottom, Icon::PanelBottom),
-            (Dock::Right, Icon::PanelRight),
-        ]
-        .into_iter()
-        .zip(shows)
-        {
-            let b = ui::button(
-                c,
-                theme,
-                bar,
-                format!("studio.topbar.toggle.{dock:?}").to_lowercase(),
-                "",
-                Some(icon),
-                None,
-                if on {
-                    ButtonKind::Secondary
-                } else {
-                    ButtonKind::Ghost
-                },
-                StudioCommand::Dock(DockCmd::Toggle(dock)),
-                true,
-            );
-            c.entity(b).insert(DockToggle(dock));
-        }
-        let l = ui::button(
-            c,
-            theme,
-            bar,
-            "studio.topbar.layout",
-            &format!("Layout: {preset}"),
-            Some(Icon::ChevronDown),
-            None,
-            ButtonKind::Ghost,
-            StudioCommand::Dock(DockCmd::Restore),
-            true,
-        );
-        // the layout button opens its own menu instead of sending its command
-        c.entity(l)
-            .remove::<ui::StudioButton>()
-            .insert(LayoutButton);
-    });
+    crate::topbar::build(world, bar);
 }
 
 // ---- session.ron ------------------------------------------------------------------------------

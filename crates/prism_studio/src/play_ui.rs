@@ -329,12 +329,78 @@ pub fn play_buttons(
     }
 }
 
-/// The status bar item: the state, the frame rate, and a click opens the Console.
+/// The status bar's build item (docs/studio-ux.md §4.4): progress while Cargo runs, the result
+/// after; a click opens Build output.
+fn build_item(s: &prism_studio_core::session::Session) -> Option<StatusItem> {
+    use prism_studio_core::build::Outcome;
+    let b = s.build_state();
+    if b.running {
+        let p = &b.progress;
+        let mut t = match &p.current {
+            Some(c) => format!("Compiling {c} {}", p.count()),
+            None => format!("Building {}", p.count()),
+        };
+        if let Some(f) = p.fraction() {
+            t.push_str(&format!(" · {:.0}%", f * 100.0));
+        }
+        if let Some(left) = p.time_left() {
+            t.push_str(&format!(" · ~{} s left", left.as_secs().max(1)));
+        }
+        return Some(
+            StatusItem::new("studio.build", t)
+                .tone(StatusTone::Busy)
+                .tooltip("Build", "Cargo is building. Click for its output.")
+                .opens(pages::BUILD)
+                .order(5),
+        );
+    }
+    let f = b.finished.as_ref()?;
+    let (icon, tone, text) = match f.outcome {
+        Outcome::Success => (
+            Icon::Success,
+            StatusTone::Ok,
+            match b.warnings() {
+                0 => format!("Build ok · {:.1} s", f.duration.as_secs_f32()),
+                n => format!(
+                    "Build ok · {n} warning{} · {:.1} s",
+                    if n == 1 { "" } else { "s" },
+                    f.duration.as_secs_f32()
+                ),
+            },
+        ),
+        Outcome::Failed => (
+            Icon::Error,
+            StatusTone::Error,
+            match b.errors() {
+                0 => "Build failed".to_string(),
+                1 => "Build failed · 1 error".to_string(),
+                n => format!("Build failed · {n} errors"),
+            },
+        ),
+        Outcome::Cancelled => (Icon::Warning, StatusTone::Neutral, "Build cancelled".into()),
+    };
+    Some(
+        StatusItem::new("studio.build", text)
+            .icon(icon)
+            .tone(tone)
+            .tooltip("Build", "The last build. Click for its output.")
+            .opens(pages::BUILD)
+            .order(5),
+    )
+}
+
+/// The status bar items: the build, and the game's state with its frame rate (a click opens the
+/// Console).
 pub fn status(studio: Res<Studio>, mut host: ResMut<HostStatus>) {
     let Some(s) = studio.session() else {
         host.remove("studio.play");
+        host.remove("studio.build");
         return;
     };
+    match build_item(s) {
+        Some(i) => host.set(i),
+        None => host.remove("studio.build"),
+    }
     let state = s.play().state();
     if *state == PlayState::Idle {
         host.remove("studio.play");
@@ -342,6 +408,9 @@ pub fn status(studio: Res<Studio>, mut host: ResMut<HostStatus>) {
     }
     let (icon, tone) = match state {
         PlayState::Building | PlayState::Starting | PlayState::Stopping => (None, StatusTone::Busy),
+        PlayState::Running { linked: true } if s.play().paused() => {
+            (Some(Icon::Pause), StatusTone::Warning)
+        }
         PlayState::Running { linked: true } => (Some(Icon::Play), StatusTone::Ok),
         PlayState::Running { linked: false } => (Some(Icon::Warning), StatusTone::Warning),
         PlayState::BuildFailed { .. } | PlayState::Crashed { .. } => {
@@ -349,7 +418,7 @@ pub fn status(studio: Res<Studio>, mut host: ResMut<HostStatus>) {
         }
         _ => (Some(Icon::Info), StatusTone::Neutral),
     };
-    let mut item = StatusItem::new("studio.play", state_text(s))
+    let mut item = StatusItem::new("studio.play", crate::topbar::chip_view(s).text)
         .tone(tone)
         .tooltip("Play", "The game's state. Click for its console.")
         .opens(pages::CONSOLE)

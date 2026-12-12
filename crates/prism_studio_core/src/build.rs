@@ -197,6 +197,16 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    /// `error`, `warning`, `note`, `help`.
+    pub fn level_word(&self) -> &'static str {
+        match self.level {
+            Level::Error | Level::Ice => "error",
+            Level::Warning => "warning",
+            Level::Help => "help",
+            Level::FailureNote | Level::Note => "note",
+        }
+    }
+
     pub fn primary_span(&self) -> Option<&DiagSpan> {
         self.spans.iter().find(|s| s.is_primary)
     }
