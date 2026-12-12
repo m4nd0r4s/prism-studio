@@ -1,4 +1,4 @@
-# Prism Studio: the window, the asset browser, the scene model, the viewport, Play, the link, Prism's panels hosted and instances (sessions S2 to S8)
+# Prism Studio: the window, the asset browser, the scene model, the viewport, Play, the link, Prism's panels hosted, instances and data assets (sessions S2 to S9)
 
 The guide to what S2 built (and, from "The asset browser", S3, and from "The scene model", S4): the standalone window (`prism_studio`, binary `prism-studio`), the
 document manager and the generic lossless RON document (`prism_doc`). The design is in
@@ -539,6 +539,99 @@ Release, Apple M4 Pro, `cargo test -p prism_studio_core --test scene_budget --re
 Resolving is not the cost: the text parse of every edit still is (bead `.62`), and now it is the host
 scene's, 423 KiB here.
 
+## Data assets (session S9)
+
+Core in `prism_scene::{data, validate, patch, schema}` (the format, the chain, the algebra and the
+validation: pure Rust, no Bevy but `validate` and `schema::data_types`), `prism_studio_core::data` (the
+writes, the cache, the problems), the page in `prism_studio::{data_model, data_ui}` and the asset
+browser's menus. Scripted check: `check/data.rs`. What differs from the proposal is in "Deviations (S9)".
+
+A data asset is a **sparse patch over a Rust type**: the numbers a designer tunes (a weapon, a loot
+table, a wave) without touching Rust. `.data.ron`:
+
+```ron
+// The base weapon.
+(
+    version: 1,
+    type: "WeaponStats",              // a type of the Studio's registry (short or full path)
+    parent: "data/weapon_base.data.ron",   // optional: an asset path, like `of:` in a scene
+    values: ( damage: 10.0, drop: ( chance: 0.1 ) ),   // only what this asset sets
+)
+```
+
+`values:` is the same patch an instance's `overrides:` is (§1.4): each link of the `parent:` chain is a
+`resolve::Layer`, the asset itself is the top one (`Src::Top`), and **`source_of` / `below_top` serve it
+unchanged** (S8's algebra, one `Address` with an empty entity path: `:.damage`). A child may leave `type:
+out` and inherits it from its ancestors; a child of another type is a problem, not a silent change.
+Structs are merged field by field; anything else (a number, a list, a map, an enum) is replaced whole.
+
+| Piece | What |
+|---|---|
+| `data::read(text)` / `DataAsset` | `version`, `type`, `parent`, `values` (an SDM `Value`), the keys it does not know (kept, reported) |
+| `data::resolve(asset, path, loader)` | `Resolved`: the type, the chain (base-most first), the layers, the merged `value`, the problems (`NoType`, `ParentMissing`, `Cycle`, `TypeMismatch`, `UnknownField`) and the files it read |
+| `DataLoader` | the seam: the Studio's `CachedDataLoader` reads an open document's text first (unsaved edits count), then the file; `FsDataLoader` is `prism check`'s; a game would put the asset server behind it |
+| `validate::check(&Ty, &Value)` | what the schema says of one file's values: an unknown field, a value of the wrong shape, a variant that does not exist, a number outside its `#[reflect(@RangeInclusive::<f32>::new(0.0, 100.0))]` range (a warning) |
+| `schema::data_types(registry)` | the types a data asset can be of: every registered struct with `ReflectDefault`, the game's own crates first, for the New menu |
+
+### The view
+
+A data asset opens in a **Data** view (the first of its three views: Data, Values, Text; a scene's
+first is the Viewport). It shows: the type and the asset path; **Inherits from** the parent (Change…
+opens a menu of the project's data assets of the same type, Remove, Open) and the chain; **New child**
+and **Revert all (n)**; the problems, each with its line (a click shows it in the Text view); the **fields
+in Details' own rows** (`details_ui::component_rows`, the same function that draws an entity's component:
+numbers with their ranges, colours, enums with their payloads, handles, `Option`s, RON text for the rest)
+fed with the chain's layers, so each row carries its **source**: *Overridden* (this file sets it),
+*Inherited* (an ancestor does, the row says which in its tooltip) or *Default* (the type's); and **where
+used**: *Children* (the data assets whose `parent:` is this one), *Used by* (anything else that names it:
+a scene, a material, another data asset's value), *Uses*. Each is a link that opens the asset. Where used
+comes from the dependency index the asset browser already has, so a child is a *user* of its parent
+without a line of new code.
+
+A type the registry does not know (the game defines it, and the Studio does not link the game: the schema
+dump, beads `.67` and `.71`) is shown **by what its values are**: a number as a number field, text as
+text, a switch for a boolean, RON text for the rest, with the same tags. It says so, and it is not a
+problem. This is the honest limit of "schema from Rust reflection": the Studio sees the types of its own
+registry (Bevy's, Prism's, whatever the app registers).
+
+### One line per edit
+
+Every control writes one line of the file and one undo step (`data::set_field`): setting a field the
+asset does not set **adds** it (with the struct around it, `drop: ( chance: 0.5 )`), a drag is one step
+(`gesture`), and **a reset arrow or setting exactly what the parent says removes the line** (`data::revert`;
+a struct left empty goes with it, so the file stays sparse). **Revert all** is `values: ()` in one step.
+Setting the parent is one line (and none when removed); a parent that would make a loop is refused before
+anything is written. Comments stay. The view is not built again while a control is dragged (it would take
+the control from under the pointer), only when the gesture ends, so the tags then change.
+
+### Validation and Problems
+
+`data::problems_of` gives, with a line each: `data/invalid` (the text does not read), `data/no-type`,
+`data/parent-missing`, `data/cycle`, `data/type-mismatch`, `data/unknown-file-field`, `data/dangling-asset`
+(a path in the values that does not exist) and what `validate::check` found against the registry's type
+(`data/wrong-type`, `data/unknown-field`, `data/unknown-variant`, `data/out-of-range`). What an ancestor
+does wrong is that file's problem, not the child's. `prism check` (no Studio) reports the structural ones
+for every data asset; the schema ones need the types, which only the Studio has.
+
+The Studio computes them for **every data asset of the project** whenever the library or an open data
+document changes (`data_model::sync_problems`, keyed on the asset revision and the open documents'
+revisions) and puts the **errors** into Prism's Problems page (`ErrorLog`, source *asset*, owner `data
+<file>`, with the file and the line). Fixing the file takes the entry away on the next change.
+
+### New data asset
+
+The asset browser's New row has **Data**: it opens a searchable menu of the registry's types
+(`data_types`, the game's first), then the name prompt (`NameAction::NewData`); the file starts as
+`( version: 1, type: "WeaponStats", values: () )`, tracked in the catalog. A data asset's context menu
+has **New child** (a file with a `parent:` and no values, of the same type); so does the view. This
+closes bead `.57`.
+
+### What it costs
+
+Resolving a chain is a few hash lookups and a parse per ancestor (cached by the document's revision or the
+file's stamp); the problems of a project's data assets are computed again on a change, which reads each
+file once. Not measured at scale (no budget run for S9: bead below).
+
 ## The viewport (session S5)
 
 `prism_studio::viewport`. A scene opens in its **Viewport** (the first of three views of a scene document:
@@ -795,7 +888,7 @@ values, BRP behind the token; and that the plugin adds nothing without the envir
 
 ```sh
 scripts/gate.sh                                   # fmt, clippy -D warnings, every test
-PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s8 target/release/prism-studio
+PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s9 target/release/prism-studio
 PRISM_STUDIO_VIEWPORT_BUDGET=1 target/release/prism-studio   # 2,000 entities: frame time, click to select, drag
 PRISM_STUDIO_BUDGET=1 target/release/prism-studio   # 5,000 assets: open, page, search, scroll
 ```
@@ -807,7 +900,7 @@ Studio page by the palette and by its shortcut; builds the crate with a type err
 `src/main.rs:2` on the Build page and opens it from there; fixes it in its document, saves with the
 key, builds again; drags a `.mat.ron` value, undoes, redoes, saves (one line of the file changes,
 the comment stays); changes the file from outside (clean: reloads; dirty: asks, keep mine);
-closes a dirty document (asks; cancel; don't save); checks the ownership rule; closes the project. Since S8 it also runs the Studio 0.2 gate scenario (`check/instances.rs`, 363 checks in all): a pedestal prefab, a red variant, three instances with overrides, Apply to prefab, undo of the group from the other file, a clean diff on disk (the prefab by one line, the hall by the override that left), orphans, a sealed field, a prefab that cannot contain itself, a variant's own tab, a material's per-instance field and Make unique.
+closes a dirty document (asks; cancel; don't save); checks the ownership rule; closes the project. Since S8 it also runs the Studio 0.2 gate scenario (`check/instances.rs`, 363 checks in all): a pedestal prefab, a red variant, three instances with overrides, Apply to prefab, undo of the group from the other file, a clean diff on disk (the prefab by one line, the hall by the override that left), orphans, a sealed field, a prefab that cannot contain itself, a variant's own tab, a material's per-instance field and Make unique. Since S9 it also runs the data-asset scenario (`check/data.rs`, **423 checks** in all): a base weapon, a child and a loadout of a type the Studio does not know; source tags from the chain; an edit is one line and one undo step (a drag too), a revert takes the line away, Revert all; the parent's edit reaching the child; where-used; a loop refused; New data asset (the type picker) and New child; validation reaching Problems and leaving it when fixed; the saved diff is the line meant. (The hosted panels' step *mine comes back in the panel* (Cmd+Z after Take theirs) timed out in 3 runs while S9 was written, twice with the data-problems system inside the `Update` chain and once after it was moved to `PostUpdate`; with it in `PostUpdate` it then passed 4 of 5 runs and 4 of 4 with it removed. The S9 code touches neither the bridge nor undo, so this is taken as a pre-existing timing dependence, **not proven**: bead `.103`.)
 It exits 0 and prints `PRISM_STUDIO_CHECK: PASS`, or prints what failed and exits 1.
 
 The check also covers the asset browser (S3, 129 checks in all): the Assets page after the
@@ -1088,3 +1181,50 @@ seen**: the window pictures of S8 (the screen was locked: they came out black an
 viewport images `docs/img/s8/instances_hall_view.png` and `instances_applied_view.png` are real. The Details
 panel, the Apply menu and the Hierarchy badges were exercised through commands and the model, **not by
 a pointer** (bead `.64`-style gap), and not looked at.
+
+## Deviations (S9)
+
+Session S9 (bead `prism-studio-nq1.14`, 2026-12-12). New: `prism_scene::{data, validate}`,
+`prism_studio_core::data`, `prism_studio::{data_model, data_ui}`, `check/data.rs`; changed:
+`details_ui` (`component_rows` extracted, `DATA_ID`), `browser`/`assets_ui` (New data, New child).
+Tests: 7 (`data`) + 4 (`validate`) + 1 (`data_types`) unit tests and the `Address` additions in `prism_scene`, 5 unit + 3 integration in the core, 3 in `prism_studio` (`data_model`: the view and its tags, an edit/drag/revert/loop through `Studio::run`, where-used and the project's problems); the scripted check is **423 checks**
+(was 363), 60 of them new in `check/data.rs`; the window pictures are in `docs/img/s9/` (`data_child`, `data_base_where_used`, `data_problems_fixed`, `data_new_child`).
+
+### What differed from the plan
+
+| Where | Plan | What S9 built or found | Consequence |
+|---|---|---|---|
+| §6 S9 "the schema from reflection" | every type of the game | The schema is the **Studio's own registry**: Bevy's, Prism's and what the app registers. A game type is not in it (the Studio does not link the game), so an asset of such a type is shown by what its values are, with tags and edits, and **no validation** | Beads `.67`/`.71` (the schema dump) make the game's types first-class; then nothing else changes |
+| S9 "Gobo `data` types and `validate`" | once L1 exists | Not built (Gobo is paused). `validate` here is the schema's (shape, variant, range); a hand-written `validate` is Gobo's | Bead `data-gobo` |
+| §1.4 "a data asset's `parent:` is the same patch" | | Yes: `Address::asset_field` (`:.damage`), `source_of`, `below_top` unchanged | A root asset's own fields read *Overridden* (set here), not a fourth tag |
+| range checks | errors | **Warnings** (the game loads the value); a negative number for an unsigned field is an error. Colours are validated loosely (any tuple or `Srgba(..)`) | |
+| Problems | every problem | Only **errors** go to Prism's page: it shows every `ErrorLog` entry as an error, and has no call to remove an entry. The Studio keeps what is not its own, clears the log, and puts it back with its own (it can only `push` and `clear`). Warnings stay in the view | **Prism ask** below |
+| type of an existing asset | change the type | not editable in the view (a child inherits it; a base says it in its text) | bead |
+| Details "Promote / apply to parent" for data | | not built: a value moves to the parent by editing the parent (it is open one click away) | bead |
+| the view of an *unsaved* parent | | the chain reads open documents' text, so an unsaved edit of the parent shows in the child at once; **Problems** reads the library's saved index for dangling paths (their line is the saved file's) | |
+| validation per file | | each file's values are checked on their own (they are sparse: nothing is *missing*); a value the ancestor sets wrongly is the ancestor's problem | |
+| `prism check` | | structural only (invalid, no type, missing parent, a loop, a type that differs, a path that does not exist) | the schema ones are the Studio's |
+| where-used count | "used by 14" | lists, not counts, and only what the dependency index sees (a path written in a value) | |
+| the pictures | | window shots are taken by the check; on a locked screen they come out black (`*_view.png` are not window shots) | |
+
+### Sessions affected
+
+- **S10**: the History of a data asset is its document's (each edit one labelled step: *Revert drop.chance*, *Revert all values*).
+- **S11, S12**: a Gobo `data` type with a `validate` plugs into `validate::check` (a `Ty` and a closure); a
+  Gobo-defined type needs the schema dump to be a `Ty` the view can draw.
+- **S13/S14**: a game or a cook runs `prism_scene::data::resolve` with its own `DataLoader`; Prism's runtime
+  loader (an `AssetServer`-backed one that re-resolves when an ancestor reloads) is the Prism ask below.
+
+### What Prism must change
+
+1. `ErrorLog`: a way to remove entries by source and owner (and a severity: a warning is shown as an error).
+2. The same asks as S8: a schema dump with the game's types (`.67`, `.71`), an `AssetServer`-backed loader for
+   `prism_scene::data` and `prism_scene::resolve`.
+
+### What remains
+
+Beads under `prism-studio-nq1`: the game's types (the schema dump), Gobo `data` and `validate`, a type
+change in the view, apply-to-parent, severity and removal in Prism's Problems, a budget run with thousands of
+data assets, an enum of data assets (`Handle<WeaponStats>` as a typed field in other assets and scenes). **Not
+seen**: the window pictures are only as good as the screen was; the menus (type picker, parent picker) were
+exercised through the model and their commands, **not by a pointer**.
