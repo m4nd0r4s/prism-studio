@@ -7,6 +7,7 @@
 //! * `abort.flag`: aborts (a signal);
 //! * `assets/hot.txt`: when its modification time changes it reports an asset reload of `hot.txt`
 //!   (a path relative to the asset root, as Bevy's asset server has it);
+//! * `assets/materials/glow.mat.ron`: the same for a material (S6), kind `DynamicSurfaceMaterial`;
 //! * `FIXTURE_NO_LINK=1` in the environment: runs without the link.
 
 use std::sync::Arc;
@@ -114,6 +115,10 @@ fn main() {
     let crash = std::path::Path::new("crash.flag").exists();
     let abort = std::path::Path::new("abort.flag").exists();
     let mut hot_seen = modified("assets/hot.txt");
+    // What a Bevy game with Bevy's file watcher and `studio_watch_asset::<DynamicSurfaceMaterial>()`
+    // would say when a material of the project is saved (S6): the fixture is not a Bevy app, so it
+    // watches the file itself.
+    let mut mat_seen = modified("assets/materials/glow.mat.ron");
     let mut frame = 0u64;
     let mut last_sample = Instant::now();
     let mut last_second = Instant::now();
@@ -150,6 +155,15 @@ fn main() {
                 ts_ms: unix_ms(),
                 path: "hot.txt".into(),
                 kind: "Text".into(),
+            });
+        }
+        let now = modified("assets/materials/glow.mat.ron");
+        if now != mat_seen {
+            mat_seen = now;
+            hub.asset_reloaded(AssetReloaded {
+                ts_ms: unix_ms(),
+                path: "materials/glow.mat.ron".into(),
+                kind: "DynamicSurfaceMaterial".into(),
             });
         }
         if crash && started.elapsed() > Duration::from_millis(1200) {

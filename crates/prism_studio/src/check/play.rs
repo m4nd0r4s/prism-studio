@@ -51,7 +51,7 @@ fn console_has(w: &World, f: impl Fn(&prism_studio_core::console::Entry) -> bool
     session(w).play().console().iter().any(f)
 }
 
-fn studio_note(w: &World, starts: &str) -> bool {
+pub(super) fn studio_note(w: &World, starts: &str) -> bool {
     console_has(w, |e| {
         e.source == prism_studio_core::console::Source::Studio && e.message.starts_with(starts)
     })
@@ -355,6 +355,8 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             format!("hot reload: {}", e.map(|e| e.message).unwrap_or_default()),
         );
     });
+    // A hosted material saved while the game plays (S6): the same confirmation.
+    super::hosted::s6_play(p);
     // Rust source: only a restart helps, and the Studio says so
     {
         let root = root.to_path_buf();
