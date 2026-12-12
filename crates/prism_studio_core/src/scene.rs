@@ -237,7 +237,7 @@ pub fn reparent(doc: &mut Document, id: &str, parent: Option<&str>, place: Place
                 d.insert_item(&entities(), insert_at, &text)?;
             }
         }
-        Ok(())
+        Ok::<(), DocumentError>(())
     })?;
     Ok(())
 }
@@ -313,7 +313,7 @@ pub fn duplicate(doc: &mut Document, id: &str) -> Result<String> {
         for (n, c) in clones.iter().enumerate() {
             d.insert_item(&entities(), at + n, &format::entity_text(c, 8))?;
         }
-        Ok(())
+        Ok::<(), DocumentError>(())
     })?;
     Ok(root_id)
 }
@@ -434,6 +434,74 @@ pub fn set_field(
         }
     }
     Ok(())
+}
+
+/// The new transform fields of one entity (what a gizmo drag commits). `None` leaves a field
+/// alone: the file stays sparse, so a translate writes only `translation`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransformEdit {
+    /// The entity.
+    pub id: String,
+    /// The new local translation.
+    pub translation: Option<[f32; 3]>,
+    /// The new local rotation as Euler angles, radians, `XYZ` order (how the file writes one).
+    pub rotation: Option<[f32; 3]>,
+    /// The new local scale.
+    pub scale: Option<[f32; 3]>,
+}
+
+/// Rounds a float for the file: a gizmo's maths leaves digits no one wants to read (`0.1f32` is
+/// `0.10000000149011612` as a double), and a negative zero is just zero.
+fn tidy(x: f32, places: i32) -> f64 {
+    let k = 10f64.powi(places);
+    let r = (f64::from(x) * k).round() / k;
+    if r == 0.0 { 0.0 } else { r }
+}
+
+fn vec3_items(v: [f32; 3], places: i32) -> Vec<Value> {
+    v.iter().map(|x| Value::Float(tidy(*x, places))).collect()
+}
+
+/// Sets the transform of several entities as **one undo step** called `label` (a gizmo drag that
+/// moves a selection, committed on release). An entity with no `Transform` component gets one.
+/// Nothing in here opens a group of its own, so the step is one whatever the number of entities.
+pub fn set_transforms(doc: &mut Document, label: &str, edits: &[TransformEdit]) -> Result<()> {
+    doc.group(label, |d| {
+        for e in edits {
+            // Read again per entity: the text moved under the one before.
+            let scene = read(d)?;
+            let ent = entity_of(&scene, &e.id)?;
+            if component_key(ent, "Transform").is_none() {
+                let comps = components_path(&e.id);
+                if d.ron().is_some_and(|r| r.contains(&comps)) {
+                    d.set_entry(&comps, "Transform", "()")?;
+                } else {
+                    d.set_entry(&entity_path(&e.id), "components", "{ \"Transform\": () }")?;
+                }
+            }
+            let fields = [
+                (
+                    "translation",
+                    e.translation.map(|v| Value::Tuple(None, vec3_items(v, 5))),
+                ),
+                (
+                    "rotation",
+                    e.rotation
+                        .map(|v| Value::Tuple(Some("Euler".into()), vec3_items(v, 6))),
+                ),
+                (
+                    "scale",
+                    e.scale.map(|v| Value::Tuple(None, vec3_items(v, 5))),
+                ),
+            ];
+            for (field, value) in fields {
+                if let Some(value) = value {
+                    set_field(d, &e.id, "Transform", &[field.to_string()], &value, None)?;
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 fn short(ty: &str) -> &str {
@@ -766,6 +834,62 @@ mod tests {
             SCENE,
             "the whole drag, including the field's creation, is one step"
         );
+    }
+
+    #[test]
+    fn a_gizmo_commit_of_many_entities_is_one_undo_step_and_one_line_each() {
+        let mut d = doc(SCENE);
+        let before = d.text().to_string();
+        let edits = vec![
+            TransformEdit {
+                id: "sun".into(),
+                translation: Some([1.5, 2.0, 3.0]),
+                rotation: None,
+                scale: None,
+            },
+            // `a` has no Transform at all, `d` has an empty component map.
+            TransformEdit {
+                id: "a".into(),
+                translation: Some([0.1, 0.0, -0.0]),
+                rotation: Some([0.0, 1.5707964, 0.0]),
+                scale: Some([2.0, 2.0, 2.0]),
+            },
+            TransformEdit {
+                id: "d".into(),
+                translation: Some([4.0, 5.0, 6.0]),
+                rotation: None,
+                scale: None,
+            },
+        ];
+        set_transforms(&mut d, "Move 3 entities", &edits).unwrap();
+        let s = read(&d).unwrap();
+        let t = |id: &str| {
+            s.get(id)
+                .unwrap()
+                .component("Transform")
+                .unwrap()
+                .value
+                .to_ron()
+        };
+        assert_eq!(t("sun"), "(translation: (1.5, 2.0, 3.0))");
+        assert!(
+            t("a").contains("translation: (0.1, 0.0, 0.0)"),
+            "{}",
+            t("a")
+        );
+        assert!(
+            t("a").contains("rotation: Euler(0.0, 1.570796, 0.0)"),
+            "{}",
+            t("a")
+        );
+        assert!(t("a").contains("scale: (2.0, 2.0, 2.0)"));
+        assert_eq!(t("d"), "(translation: (4.0, 5.0, 6.0))");
+        // The comment of the light survived, and the whole thing is one step.
+        assert!(d.text().contains("// bright"));
+        assert_eq!(d.undo_label(), Some("Move 3 entities"));
+        d.undo();
+        assert_eq!(d.text(), before);
+        assert!(!d.can_undo());
     }
 
     #[test]

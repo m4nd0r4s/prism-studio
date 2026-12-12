@@ -457,11 +457,11 @@ impl Document {
     /// Runs `f` as **one undo step** called `label`: every edit it makes joins the step. If `f`
     /// fails, the edits it made are taken back and no step is left, so a multi-edit operation (a
     /// reparent, a delete with its children) is all or nothing.
-    pub fn group<T>(
+    pub fn group<T, E: From<DocumentError>>(
         &mut self,
         label: &str,
-        f: impl FnOnce(&mut Document) -> Result<T>,
-    ) -> Result<T> {
+        f: impl FnOnce(&mut Document) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
         self.writable()?;
         self.undo.begin_group(label);
         match f(self) {
