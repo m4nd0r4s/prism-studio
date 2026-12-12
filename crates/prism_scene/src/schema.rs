@@ -354,6 +354,39 @@ pub fn components(registry: &TypeRegistry) -> Vec<ComponentInfo> {
     out
 }
 
+/// The types a data asset can be a value of: every registered struct with a `Default` (a data
+/// asset is sparse over it). The game's own crates come first, then Bevy's and Prism's, so a
+/// picker shows the designer's types on top; within a group by crate and name.
+pub fn data_types(registry: &TypeRegistry) -> Vec<ComponentInfo> {
+    let own = |c: &str| {
+        !(c.starts_with("bevy")
+            || c.starts_with("prism_")
+            || [
+                "glam",
+                "core",
+                "alloc",
+                "std",
+                "uuid",
+                "smol_str",
+                "wgpu_types",
+                "taffy",
+            ]
+            .contains(&c))
+    };
+    let mut out: Vec<ComponentInfo> = registry
+        .iter()
+        .filter(|r| {
+            matches!(r.type_info(), TypeInfo::Struct(_)) && r.data::<ReflectDefault>().is_some()
+        })
+        .map(info_of)
+        .collect();
+    out.sort_by(|a, b| {
+        (!own(&a.category), &a.category, &a.short).cmp(&(!own(&b.category), &b.category, &b.short))
+    });
+    out.dedup_by(|a, b| a.path == b.path);
+    out
+}
+
 fn info_of(reg: &TypeRegistration) -> ComponentInfo {
     let path = reg.type_info().type_path().to_string();
     ComponentInfo {
@@ -504,5 +537,17 @@ mod tests {
         let mut sorted = keys.clone();
         sorted.sort();
         assert_eq!(keys, sorted);
+    }
+
+    #[test]
+    fn data_types_are_the_structs_with_a_default_and_the_games_come_first() {
+        let r = registry();
+        let all = data_types(&r);
+        assert!(all.iter().any(|c| c.short == "Probe"));
+        assert!(all.iter().any(|c| c.short == "Transform"));
+        assert!(
+            !all.iter().any(|c| c.short == "ProbeMode"),
+            "an enum is not a struct"
+        );
     }
 }

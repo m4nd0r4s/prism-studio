@@ -16,6 +16,7 @@
 //! | [`format`] | the `.scene.ron` **serializer**: reading a file into the SDM and writing entities and values as text | no |
 //! | `reflect` | the bridge between [`Value`] and reflected values (defaults, apply) | yes |
 //! | `schema` | the Studio's **own reader of the `TypeRegistry`**: field order, docs, ranges, handles (bead `prism-studio-nq1.29`) | yes |
+//! | `validate` | checks the values of a data asset against the schema: unknown fields, wrong shapes, ranges | yes |
 //! | `spawn` | resolves a scene and spawns it under a root, through reflection | yes |
 //!
 //! **The document is the truth** (proposal §2.4): the Studio edits the lossless text of a
@@ -35,6 +36,8 @@ pub mod reflect;
 pub mod schema;
 #[cfg(feature = "bevy")]
 pub mod spawn;
+#[cfg(feature = "bevy")]
+pub mod validate;
 
 pub use patch::{Address, Param, Patch};
 pub use sdm::{ComponentData, Instance, Problem, Role, Row, Scene, SceneEntity};
