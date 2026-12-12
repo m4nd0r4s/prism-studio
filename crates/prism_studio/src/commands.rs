@@ -367,7 +367,7 @@ impl Studio {
             return;
         }
         let name = scaffold::name_from_dir(dir);
-        let mut new = NewProject::new(name.clone());
+        let mut new = NewProject::new(name.clone()).with_main_scene();
         // `bevy_prism` is not published: a generated project depends on a local checkout.
         new.prism_path = std::env::var_os("PRISM_STUDIO_PRISM_PATH").map(PathBuf::from);
         let (tx, rx) = std::sync::mpsc::channel();

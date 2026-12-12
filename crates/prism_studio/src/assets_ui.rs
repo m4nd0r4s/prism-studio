@@ -1668,6 +1668,10 @@ fn update_list(
                     continue;
                 };
                 let selected = studio.browser.is_selected(&r.path);
+                let main = studio
+                    .session()
+                    .and_then(|s| s.main_scene())
+                    .map(str::to_string);
                 fill_content(
                     world,
                     theme,
@@ -1678,6 +1682,7 @@ fn update_list(
                     selected,
                     mode,
                     flat,
+                    main.as_deref() == Some(r.path.as_str()) && !r.is_dir,
                     &mut requests,
                 );
                 if !r.hash.is_empty() {
@@ -1968,6 +1973,7 @@ fn fill_content(
     selected: bool,
     mode: Mode,
     flat: bool,
+    is_main: bool,
     requests: &mut Vec<(String, String)>,
 ) {
     let parts = {
@@ -1985,7 +1991,12 @@ fn fill_content(
             Color::NONE
         },
     );
-    set_text(world, parts.name, &r.name);
+    // the project's main scene (`project.startup_scene`) carries a star and says so
+    if is_main {
+        set_text(world, parts.name, &format!("\u{2605} {}", r.name));
+    } else {
+        set_text(world, parts.name, &r.name);
+    }
     let sub = if r.is_dir {
         format!("{} item{}", r.items, if r.items == 1 { "" } else { "s" })
     } else {
@@ -1998,6 +2009,11 @@ fn fill_content(
             (Mode::Grid, true) => folder_of(&r.folder).to_string(),
             (Mode::Grid, false) => kind.to_string(),
         }
+    };
+    let sub = if is_main {
+        format!("{sub} \u{b7} main scene")
+    } else {
+        sub
     };
     set_text(world, parts.sub, &sub);
     // the picture: a thumbnail when a texture has one, else the kind's icon
@@ -2069,14 +2085,14 @@ fn fill_content(
     };
     world
         .entity_mut(cell)
-        .insert((tip, ContextMenu::new(menu_for(r, selected))));
+        .insert((tip, ContextMenu::new(menu_for(r, selected, is_main))));
 }
 
 fn folder_of(f: &str) -> &str {
     if f.is_empty() { "assets" } else { f }
 }
 
-fn menu_for(r: &Row, _selected: bool) -> Vec<MenuItem> {
+fn menu_for(r: &Row, _selected: bool, is_main: bool) -> Vec<MenuItem> {
     let mut scene_items: Vec<MenuItem> = Vec::new();
     if !r.is_dir && r.path.ends_with(".scene.ron") {
         // A scene is a prefab to whoever instances it (§1.8).
@@ -2090,6 +2106,13 @@ fn menu_for(r: &Row, _selected: bool) -> Vec<MenuItem> {
                 .icon(Icon::Copy)
                 .into(),
         );
+        if !is_main {
+            scene_items.push(
+                MenuEntry::new("set_main", "Set as main scene")
+                    .icon(Icon::Check)
+                    .into(),
+            );
+        }
         scene_items.push(MenuItem::Separator);
     }
     if !r.is_dir && r.path.ends_with(".data.ron") {
@@ -2287,6 +2310,7 @@ fn on_cell_menu(
         "open" => AssetCmd::Open(path),
         "add_to_scene" => AssetCmd::AddToScene(path),
         "new_variant" => AssetCmd::NewVariant(path),
+        "set_main" => AssetCmd::SetMainScene(Some(path)),
         "new_child" => AssetCmd::NewDataChild(path),
         "rename" => AssetCmd::Rename,
         "delete" => AssetCmd::Delete,

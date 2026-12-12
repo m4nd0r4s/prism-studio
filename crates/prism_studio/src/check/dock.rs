@@ -548,6 +548,77 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             "and the layout file is still readable",
         );
     });
+    main_scene(p, root);
+}
+
+/// The main scene (`project.startup_scene`) opens with the project when there is no session to
+/// restore; the last session's tabs win when there are some.
+fn main_scene(p: &mut Prog, root: &Path) {
+    const START: &str = "assets/start.scene.ron";
+    {
+        let root = root.to_path_buf();
+        p.act(2, "name a main scene, close the project", move |w, _| {
+            fs::write(
+                root.join(START),
+                prism_scene::format::template(prism_scene::Role::Level, "start"),
+            )
+            .expect("scene");
+            let m = fs::read_to_string(root.join("Prism.toml")).expect("manifest");
+            fs::write(
+                root.join("Prism.toml"),
+                m.replace(
+                    "[project]\n",
+                    "[project]\nstartup_scene = \"start.scene.ron\"\n",
+                ),
+            )
+            .expect("manifest");
+            w.resource_mut::<DockState>().flush();
+            w.write_message(StudioCommand::CloseProject);
+        });
+    }
+    p.until("the hub again", 20, |w| !studio(w).is_open());
+    {
+        let root = root.to_path_buf();
+        p.act(2, "open it with a session", move |w, _| {
+            w.write_message(StudioCommand::OpenProject(root.clone()));
+        });
+    }
+    p.until("the session tabs are back", 40, |w| {
+        studio(w)
+            .session()
+            .is_some_and(|s| s.docs().get(A).is_some() && s.docs().get(B).is_some())
+    });
+    p.act(20, "the session won", |w, r| {
+        r.ok(
+            studio(w).session().is_some_and(|s| {
+                s.main_scene() == Some("start.scene.ron") && s.docs().get(START).is_none()
+            }),
+            "with a session to restore, its tabs open and the main scene does not",
+        );
+        w.resource_mut::<DockState>().flush();
+        w.write_message(StudioCommand::CloseProject);
+    });
+    p.until("the hub a third time", 20, |w| !studio(w).is_open());
+    {
+        let root = root.to_path_buf();
+        p.act(2, "open it with no session", move |w, _| {
+            let _ = fs::remove_file(root.join(".prism/session.ron"));
+            w.write_message(StudioCommand::OpenProject(root.clone()));
+        });
+    }
+    p.until("the main scene opens", 40, |w| {
+        studio(w)
+            .session()
+            .is_some_and(|s| s.docs().get(START).is_some())
+    });
+    p.act(2, "the main scene is the document", |w, r| {
+        r.ok(
+            studio(w)
+                .session()
+                .is_some_and(|s| s.docs().active() == Some(START)),
+            "with nothing to restore, the project opens its main scene",
+        );
+    });
 }
 
 #[derive(Resource)]

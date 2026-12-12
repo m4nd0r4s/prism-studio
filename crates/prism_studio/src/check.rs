@@ -1180,6 +1180,34 @@ fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             "the Hierarchy shows the open scene (empty)",
         );
         create(w, Preset::Empty, None);
+        // the scene menu / context menu action: the open scene becomes the main scene
+        acmd(w, AssetCmd::SetMainScene(None));
+    });
+    {
+        let root = root.clone();
+        p.act(4, "the main scene", move |w, r| {
+            r.ok(
+                studio(w)
+                    .session()
+                    .is_some_and(|s| s.main_scene() == Some("hall.scene.ron")),
+                "Set as main scene names the open scene",
+            );
+            r.ok(
+                disk(&root, "Prism.toml").contains("startup_scene = \"hall.scene.ron\""),
+                "and writes project.startup_scene into Prism.toml",
+            );
+            r.ok(
+                crate::menu::tree(&[])
+                    .iter()
+                    .filter(|m| m.title == "Scene")
+                    .flat_map(|m| m.items.iter())
+                    .any(|n| matches!(n, crate::menu::Node::Item(e) if e.id == "scene.set_main")),
+                "the Scene menu has Set as Main Scene",
+            );
+        });
+    }
+    p.until("the main scene is starred in Assets", 30, |w| {
+        crate::play_ui::support::text_on_screen(w, "\u{2605} hall.scene.ron")
     });
     // A small scene with commands: a room with a cube and a lamp; a sun; a camera.
     p.act(3, "rename the room", |w, _| {

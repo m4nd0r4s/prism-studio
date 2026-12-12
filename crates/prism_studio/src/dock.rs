@@ -20,7 +20,7 @@
 //!   "a hidden panel is not spawned", noted in studio-ux.md).
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use bevy::input::ButtonInput;
@@ -754,9 +754,27 @@ fn project_changed(world: &mut World, key: Option<PathBuf>) {
         let a = docs.remove(i);
         docs.push(a);
     }
+    // Nothing to restore (a new project, or one opened for the first time): the main scene
+    // (`project.startup_scene`) opens. The last session's tabs win when there are any.
+    if docs.is_empty()
+        && let Some(rel) = main_scene_rel(world, &root)
+    {
+        docs.push(rel);
+    }
     for rel in docs {
         world.write_message(StudioCommand::OpenDocument { rel, line: None });
     }
+}
+
+/// The main scene as a project-relative path, when the manifest names one that is on disk.
+fn main_scene_rel(world: &World, root: &Path) -> Option<String> {
+    let studio = world.resource::<Studio>();
+    let s = studio.session()?;
+    let abs = s.project().resolve_asset(s.main_scene()?)?;
+    abs.is_file().then_some(())?;
+    abs.strip_prefix(root)
+        .ok()
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
 }
 
 /// The body of `id`, made on first use.

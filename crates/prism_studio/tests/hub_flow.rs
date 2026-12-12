@@ -218,6 +218,11 @@ fn new_from_the_hub_does_not_block_a_frame() {
         assert!(target.join("Cargo.toml").is_file());
         assert_eq!(studio(&app).session().unwrap().name(), "fresh_game");
         assert!(!studio(&app).busy());
+        // a new project names its main scene
+        assert_eq!(
+            studio(&app).session().unwrap().main_scene(),
+            Some("scenes/levels/main.scene.ron")
+        );
     });
 }
 

@@ -80,6 +80,8 @@ pub enum AssetCmd {
     NewDataChild(String),
     /// Add an instance of this prefab to the scene the Hierarchy shows.
     AddToScene(String),
+    /// Make this scene (`None`: the open one) the project's main scene: `project.startup_scene`.
+    SetMainScene(Option<String>),
     /// Ask for the new name of the selected asset.
     Rename,
     /// The name being typed in the name prompt.
@@ -829,6 +831,26 @@ impl Studio {
                 crate::scene_model::SceneCmd::Instantiate { of, parent: None },
                 fx,
             ),
+            A::SetMainScene(path) => {
+                let path = path.or_else(|| {
+                    let rel = self.scene.current.clone()?;
+                    crate::data_model::asset_of(self, &rel)
+                });
+                let Some(path) = path else {
+                    fx.push(toast_err("Main scene", "Open a scene first"));
+                    return;
+                };
+                let Some(s) = &mut self.session else { return };
+                match s.set_main_scene(Some(&path)) {
+                    Ok(true) => fx.push(toast_ok(
+                        "Main scene",
+                        format!("{path} opens first (Prism.toml: project.startup_scene)"),
+                    )),
+                    Ok(false) => fx.push(toast_ok("Main scene", format!("{path} already is"))),
+                    Err(e) => fx.push(toast_err("Main scene", e)),
+                }
+                self.bump_assets();
+            }
             A::Rename => {
                 let Some(path) = self.browser.single().map(str::to_string) else {
                     return;

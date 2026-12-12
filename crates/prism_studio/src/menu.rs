@@ -189,6 +189,13 @@ pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 ),
                 Sep,
                 item(
+                    "scene.set_main",
+                    "Set as Main Scene",
+                    None,
+                    C::Assets(AssetCmd::SetMainScene(None)),
+                ),
+                Sep,
+                item(
                     "scene.frame_selected",
                     "Frame Selected",
                     None,
@@ -338,6 +345,7 @@ pub fn enabled(cmd: &StudioCommand, studio: &Studio) -> bool {
         C::Restart => matches!(state, PlayState::Running { .. } | PlayState::Crashed { .. }),
         C::Pause | C::Step => play.can_control(),
         C::PlayLastGood => !state.is_active() && s.last_good_build().is_some(),
+        C::Assets(AssetCmd::SetMainScene(None)) => studio.scene.current.is_some(),
         C::Undo | C::Redo => open,
         _ => open,
     }
