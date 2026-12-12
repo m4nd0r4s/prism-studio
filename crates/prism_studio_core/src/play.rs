@@ -1218,7 +1218,7 @@ fn link_thread(
                 };
                 let mut idle = 0;
                 while !control.stop_link.load(Ordering::SeqCst) {
-                    match w.next() {
+                    match w.read_next() {
                         Ok(Next::Item(item)) => {
                             idle = 0;
                             match &item {

@@ -19,6 +19,11 @@
 //! 8. what the Studio creates through `OwnedAssets` is not listed by the Materials model;
 //! 9. closes the project (back to the hub) and exits 0, or prints what failed and exits 1.
 //!
+//! After the viewport (S5), the check **plays a game** (S7, `check/play.rs`): Cmd+R builds and
+//! launches a fixture game, the link says hello, the Console, the profiler strip, the Live page and
+//! the status item show it, a saved asset is confirmed as reloaded, Restart, Stop, a crash and a
+//! build that fails.
+//!
 //! `PRISM_STUDIO_SHOTS=<folder>` saves the pictures of the report (`hub.png`,
 //! `shell_build_failed.png`, `document_dirty.png`, …). Nothing outside a temporary directory is
 //! touched: the fixture, the recents, the shell's layout file and Cargo's `target/` all live there.
@@ -65,6 +70,7 @@ const BROKEN: &str =
     "fn main() {\n    let answer: i32 = \"forty-two\";\n    println!(\"{answer}\");\n}\n";
 const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{answer}\");\n}\n";
 
+mod play;
 mod viewport;
 
 /// The scripted check.
@@ -1576,7 +1582,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let registry = w.resource::<PageRegistry>();
         r.ok(
             pages::ALL.iter().all(|p| registry.has_page(*p)),
-            "the four Studio pages are registered in the shell",
+            "the five Studio pages are registered in the shell",
         );
     });
 
@@ -1586,6 +1592,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         (pages::HIERARCHY, "Hierarchy"),
         (pages::BUILD, "Build"),
         (pages::CONSOLE, "Console"),
+        (pages::LIVE, "Live"),
     ] {
         p.act(2, "away from the page", |w, _| {
             w.write_message(InspectorUiCommand::Show(Panel::Materials));
@@ -1624,6 +1631,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         (pages::HIERARCHY, KeyCode::KeyH, "Ctrl+Shift+H"),
         (pages::BUILD, KeyCode::KeyB, "Ctrl+Shift+B"),
         (pages::CONSOLE, KeyCode::KeyC, "Ctrl+Shift+C"),
+        (pages::LIVE, KeyCode::KeyL, "Ctrl+Shift+L"),
     ] {
         p.act(2, "away from the page", |w, _| {
             w.write_message(InspectorUiCommand::Show(Panel::Materials));
@@ -2037,6 +2045,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9d. the viewport (S5) ----------------------------------------------------------------
     viewport::s5(&mut p, &shots, &root);
+
+    // ---- 9e. Play and the link (S7) -----------------------------------------------------------
+    play::s7(&mut p, &shots, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {

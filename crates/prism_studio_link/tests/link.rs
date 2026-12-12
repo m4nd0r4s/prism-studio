@@ -90,7 +90,7 @@ fn the_plugin_serves_hello_logs_the_world_and_brp_behind_the_token() {
     while (said.is_none() || warned.is_none() || sample.is_none())
         && t0.elapsed() < Duration::from_secs(20)
     {
-        match w.next().unwrap() {
+        match w.read_next().unwrap() {
             Next::Item(WatchItem::Log(_, e)) if e.message == "the game says hello" => {
                 said = Some(e)
             }

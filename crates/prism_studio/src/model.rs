@@ -161,6 +161,8 @@ pub struct Studio {
     pub scene: crate::scene_model::SceneState,
     /// The viewport's settings: tool, space, snapping, shading, grid (S5).
     pub viewport: crate::viewport::model::ViewportSettings,
+    /// The Console's filter and the Live page's folding (S7).
+    pub play_view: crate::play_ui::PlayView,
 }
 
 impl Studio {
@@ -198,6 +200,7 @@ impl Studio {
             opening: None,
             scene: Default::default(),
             viewport: Default::default(),
+            play_view: Default::default(),
         }
     }
 

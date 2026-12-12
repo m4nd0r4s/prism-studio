@@ -21,10 +21,12 @@ bevy_prism.workspace = true
 prism_doc = { path = "../prism_doc" }
 prism_studio_core = { path = "../prism_studio_core" }
 prism_scene = { path = "../prism_scene" }
+prism_slp = { path = "../prism_slp" }
 rfd.workspace = true
 image.workspace = true
 ron.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 # The UI test harness (`UiDriver`, `TestId`): feature `testing` of the shell crate.

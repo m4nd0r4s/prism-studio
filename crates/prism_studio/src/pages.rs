@@ -1,5 +1,4 @@
-//! The Studio's pages in the shell: Assets, Hierarchy and Console are placeholders (filled in S3,
-//! S4 and S7), Build is real.
+//! The Studio's pages in the shell: Assets (S3), Hierarchy (S4), Build (S2), Console and Live (S7).
 //!
 //! They are registered through the shell's page registry (`App::register_group` and
 //! `App::register_page`), the same calls Prism's own pages use, so they get a tab, a sub-tab, a
@@ -32,9 +31,11 @@ pub const HIERARCHY: Panel = Panel::new("studio.hierarchy");
 pub const BUILD: Panel = Panel::new("studio.build");
 /// The console (S7).
 pub const CONSOLE: Panel = Panel::new("studio.console");
+/// The running game's entities (S7).
+pub const LIVE: Panel = Panel::new("studio.live");
 
 /// Every page of the Studio, in tab order.
-pub const ALL: [Panel; 4] = [ASSETS, HIERARCHY, BUILD, CONSOLE];
+pub const ALL: [Panel; 5] = [ASSETS, HIERARCHY, BUILD, CONSOLE, LIVE];
 
 /// Whether a panel is one of the Studio's.
 pub fn is_studio_page(p: Panel) -> bool {
@@ -45,7 +46,7 @@ pub fn is_studio_page(p: Panel) -> bool {
 #[derive(Component, Clone, Copy, Debug)]
 struct BuiltAt(u64);
 
-/// Registers the group and the four pages.
+/// Registers the group and the five pages.
 pub fn register(app: &mut App) {
     app.register_group(GroupSpec::new("studio", "Studio", Icon::Cube).pillar(Pillar::Tools))
         .register_page(
@@ -73,8 +74,15 @@ pub fn register(app: &mut App) {
             Page::new("studio.console", "Console", GROUP)
                 .icon(Icon::Terminal)
                 .shortcut("Ctrl+Shift+C")
-                .keywords("log,output")
+                .keywords("log,output,play,game")
                 .body(|w, b| body(w, b, CONSOLE)),
+        )
+        .register_page(
+            Page::new("studio.live", "Live", GROUP)
+                .icon(Icon::Eye)
+                .shortcut("Ctrl+Shift+L")
+                .keywords("game,entities,play,world,inspect")
+                .body(|w, b| body(w, b, LIVE)),
         );
 }
 
@@ -86,13 +94,8 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         ASSETS => crate::assets_ui::build_page(world, body),
         HIERARCHY => crate::scene_ui::build_page(world, body),
         BUILD => build_page(world, body),
-        _ => placeholder(
-            world,
-            body,
-            Icon::Terminal,
-            "Console",
-            "Logs and the game's output arrive with Play and link (S7).",
-        ),
+        CONSOLE => crate::play_ui::build_console_page(world, body),
+        _ => crate::play_ui::build_live_page(world, body),
     }
 }
 
@@ -103,7 +106,11 @@ pub fn refresh(world: &mut World) {
         .query::<(Entity, &HostPageBody, &BuiltAt)>()
         .iter(world)
         .filter(|(_, p, built)| {
-            is_studio_page(p.0) && p.0 != ASSETS && p.0 != HIERARCHY && built.0 != rev
+            is_studio_page(p.0)
+                && p.0 != ASSETS
+                && p.0 != HIERARCHY
+                && !crate::play_ui::own_regions(p.0)
+                && built.0 != rev
         })
         .map(|(e, p, _)| (e, p.0))
         .collect();
@@ -132,7 +139,12 @@ pub fn status(studio: Res<Studio>, mut status: ResMut<PageStatus>) {
         GROUP,
         if errors > 0 {
             Badge::Count(errors as u32, true)
-        } else if b.running {
+        } else if matches!(
+            s.play().state(),
+            prism_studio_core::play::PlayState::Crashed { .. }
+        ) {
+            Badge::Dot(token::STATUS_ERROR)
+        } else if b.running || s.play().state().is_active() {
             Badge::Dot(token::ACCENT_TOOLS)
         } else {
             Badge::None
@@ -173,21 +185,6 @@ pub fn build_summary(s: &prism_studio_core::session::Session) -> String {
             n => format!("{n} errors"),
         },
     }
-}
-
-fn placeholder(world: &mut World, body: Entity, glyph: Icon, title: &str, sentence: &str) {
-    ui::build(world, |c, theme| {
-        spawn_empty_state(
-            c,
-            theme,
-            body,
-            format!("studio.{}", title.to_lowercase()),
-            glyph,
-            title,
-            sentence,
-            None,
-        );
-    });
 }
 
 /// The icon of a file in a list.

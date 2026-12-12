@@ -108,7 +108,7 @@ fn the_stream_delivers_the_backlog_then_what_comes_next() {
     let (_s, c) = start(&hub, None);
     let mut w = c.watch("topics=log,profile,asset").unwrap();
     let mut next = || loop {
-        match w.next().unwrap() {
+        match w.read_next().unwrap() {
             Next::Item(i) => return i,
             Next::Idle => continue,
             Next::Closed => panic!("closed"),
@@ -132,7 +132,7 @@ fn the_stream_delivers_the_backlog_then_what_comes_next() {
         path: "a.ron".into(),
         kind: "Mat".into(),
     });
-    let mut got = vec![next(), next(), next()];
+    let mut got = [next(), next(), next()];
     got.sort_by_key(|i| match i {
         WatchItem::Log(..) => 0,
         WatchItem::Profile(_) => 1,
@@ -154,7 +154,7 @@ fn tail_skips_the_backlog_and_an_idle_stream_says_so() {
     // call may be Idle or may already see the next event
     hub.log(LogEvent::new(Level::Info, "game", "new"));
     loop {
-        match w.next().unwrap() {
+        match w.read_next().unwrap() {
             Next::Item(WatchItem::Log(_, e)) => {
                 assert_eq!(e.message, "new");
                 break;

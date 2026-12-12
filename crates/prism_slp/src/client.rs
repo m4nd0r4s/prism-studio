@@ -157,7 +157,7 @@ pub struct Watch {
 }
 
 impl Watch {
-    pub fn next(&mut self) -> io::Result<Next> {
+    pub fn read_next(&mut self) -> io::Result<Next> {
         loop {
             match self.r.read_line(&mut self.line) {
                 Ok(0) => return Ok(Next::Closed),

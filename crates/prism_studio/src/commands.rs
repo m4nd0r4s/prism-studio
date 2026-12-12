@@ -78,6 +78,22 @@ pub enum StudioCommand {
     Scene(crate::scene_model::SceneCmd),
     /// Something on the viewport's toolbar or keys (S5).
     Viewport(crate::viewport::model::ViewportCmd),
+    /// Build the game and run it in its own process (S7).
+    Play,
+    /// End the game (or the build that precedes it).
+    Stop,
+    /// Stop the game and start it again.
+    Restart,
+    /// Play when nothing runs, Stop otherwise (the key).
+    TogglePlay,
+    /// Show the Console page.
+    ShowConsole,
+    /// Show the Live page.
+    ShowLive,
+    /// Something on the Console's toolbar (S7).
+    Console(crate::play_ui::ConsoleCmd),
+    /// Something on the Live page (S7).
+    Live(crate::play_ui::LiveCmd),
 }
 
 /// What a command needs from outside the model.
@@ -167,6 +183,35 @@ impl Studio {
                     self.revs.doc += 1;
                 }
             }
+            C::Play => self.play(fx),
+            C::Stop => {
+                if let Some(s) = &mut self.session {
+                    s.stop_play();
+                    self.revs.bar += 1;
+                }
+            }
+            C::Restart => {
+                if let Some(s) = &mut self.session {
+                    match s.restart_play() {
+                        Ok(()) => {
+                            self.revs.bar += 1;
+                            fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE)));
+                        }
+                        Err(e) => fx.push(toast_err("Could not restart the game", e.to_string())),
+                    }
+                }
+            }
+            C::TogglePlay => {
+                let active = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.play().state().is_active());
+                self.run(if active { C::Stop } else { C::Play }, fx);
+            }
+            C::ShowConsole => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE))),
+            C::ShowLive => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::LIVE))),
+            C::Console(c) => self.run_console(c),
+            C::Live(l) => self.run_live(l),
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {
                     self.after = Some(After::Quit);
@@ -509,6 +554,26 @@ impl Studio {
         }
     }
 
+    // ---- play ----
+
+    fn play(&mut self, fx: &mut Vec<Effect>) {
+        let Some(s) = &mut self.session else { return };
+        match s.start_play() {
+            Ok(()) => {
+                self.revs.bar += 1;
+                self.revs.pages += 1;
+                let v = &mut self.play_view;
+                v.crash_told = false;
+                v.revs.toolbar += 1;
+                v.revs.strip += 1;
+                v.revs.rows += 1;
+                v.revs.live += 1;
+                fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE)));
+            }
+            Err(e) => fx.push(toast_err("Could not start the game", e.to_string())),
+        }
+    }
+
     // ---- prompts ----
 
     fn answer(&mut self, a: Answer, fx: &mut Vec<Effect>) {
@@ -595,6 +660,7 @@ impl Studio {
                     self.revs.bar += 1;
                     self.revs.pages += 1;
                 }
+                SessionEvent::Play(ch) => self.play_changed(&ch, fx),
                 SessionEvent::FilesChanged => self.revs.pages += 1,
                 SessionEvent::LibraryReady => {
                     self.browser.built_lib_reset();
@@ -682,6 +748,12 @@ fn building(world: &World) -> bool {
         .is_some_and(|s| s.build_running())
 }
 
+fn playing(world: &World) -> bool {
+    studio(world)
+        .and_then(|s| s.session())
+        .is_some_and(|s| s.play().state().is_active())
+}
+
 /// The keys of the Studio's commands, in the order they are tried.
 pub fn keymap() -> Vec<(Chord, StudioCommand)> {
     let k = |s: &str| Chord::parse(&format!("{MOD}+{s}")).expect("a valid chord");
@@ -694,6 +766,8 @@ pub fn keymap() -> Vec<(Chord, StudioCommand)> {
         (k("B"), StudioCommand::Build),
         (k("Shift+B"), StudioCommand::Check),
         (k("Period"), StudioCommand::CancelBuild),
+        (k("Shift+R"), StudioCommand::Restart),
+        (k("R"), StudioCommand::TogglePlay),
     ]
 }
 
@@ -779,6 +853,24 @@ pub fn register(app: &mut App) {
         .shortcut(key("Period"))
         .enabled_if(building)
         .keywords("stop,cargo"),
+    )
+    .register_command(
+        Command::message("studio.play", "Play the game", StudioCommand::Play)
+            .shortcut(key("R"))
+            .enabled_if(|w| open(w) && !playing(w))
+            .keywords("run,start,game,launch"),
+    )
+    .register_command(
+        Command::message("studio.stop", "Stop the game", StudioCommand::Stop)
+            .shortcut(key("R"))
+            .enabled_if(playing)
+            .keywords("end,kill,game"),
+    )
+    .register_command(
+        Command::message("studio.restart", "Restart the game", StudioCommand::Restart)
+            .shortcut(key("Shift+R"))
+            .enabled_if(playing)
+            .keywords("again,reload,game"),
     )
     .register_command(
         Command::message("studio.settings", "Settings", StudioCommand::Settings)

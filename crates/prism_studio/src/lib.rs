@@ -28,6 +28,7 @@ pub mod hub;
 pub mod model;
 pub mod ownership;
 pub mod pages;
+pub mod play_ui;
 pub mod scene_model;
 pub mod scene_ui;
 pub mod stats;
@@ -131,7 +132,8 @@ impl Plugin for StudioPlugin {
                     assets_ui::sync,
                     scene_ui::keys,
                     scene_ui::sync,
-                    (pages::status, sync_title).run_if(resource_changed::<Studio>),
+                    play_ui::sync,
+                    (pages::status, play_ui::status, sync_title).run_if(resource_changed::<Studio>),
                     layout_root,
                 )
                     .chain(),
@@ -145,6 +147,7 @@ fn ui_plugin(app: &mut App) {
     ui::plugin(app);
     assets_ui::plugin(app);
     scene_ui::plugin(app);
+    play_ui::plugin(app);
     viewport::plugin(app);
 }
 

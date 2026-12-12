@@ -335,3 +335,32 @@ fn the_world_is_asked_for_only_while_the_live_page_is_open() {
     );
     p.shutdown();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_game_whose_studio_is_gone_ends_itself() {
+    // the Studio's pid is passed in the environment; a game whose parent is another process (the
+    // Studio crashed and the game was adopted) ends itself within a few seconds
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(GAME)
+        .current_dir(dir.path())
+        .env(prism_slp::ENV_PORT, prism_slp::free_port().to_string())
+        .env(prism_slp::ENV_TOKEN, "token")
+        .env(prism_slp::ENV_PARENT, "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let t = Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if t.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            panic!("the orphaned game kept running");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success());
+}

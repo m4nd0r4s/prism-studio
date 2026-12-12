@@ -603,8 +603,10 @@ mod tests {
         assert_eq!((v.len(), total), (1, 1));
         assert_eq!(v[0].message, "score is 40");
         // the limit keeps the newest
-        let mut f = Filter::default();
-        f.levels = [true; 5];
+        let f = Filter {
+            levels: [true; 5],
+            ..Filter::default()
+        };
         let (v, total) = c.visible(&f, 2);
         assert_eq!((v.len(), total), (2, 4));
         assert_eq!(v[1].message, "started");

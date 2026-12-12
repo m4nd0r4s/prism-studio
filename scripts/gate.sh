@@ -2,7 +2,8 @@
 # Prism Studio gate: the whole quality gate in one command.
 #
 #   1. cargo fmt --check, on the real crates only (the spikes are throwaway and unformatted on
-#      purpose): prism_doc, prism_studio_core, prism_cli and prism_studio;
+#      purpose): prism_doc, prism_slp, prism_studio_core, prism_cli, prism_studio and
+#      prism_studio_link;
 #   2. cargo clippy --all-targets -D warnings, for the whole workspace;
 #   3. cargo test, for the whole workspace (unit, integration and doc tests).
 #
@@ -10,7 +11,7 @@
 # and other checkouts cannot lock or pollute it. Regenerable output goes with `cargo clean`.
 #
 # Usage: scripts/gate.sh [--core]
-#   --core   only prism_studio_core and prism_cli (seconds, no bevy): for the edit loop
+#   --core   only prism_slp, prism_studio_core and prism_cli (seconds, no bevy): for the edit loop
 #
 # Exit code: 0 if every step passed, 1 otherwise (the failing step is named at the end).
 
@@ -21,7 +22,9 @@ export CARGO_TARGET_DIR="$PWD/target"
 export CARGO_INCREMENTAL=0
 export CARGO_TERM_COLOR=never
 
-REAL_CRATES=(-p prism_doc -p prism_studio_core -p prism_cli -p prism_studio)
+REAL_CRATES=(-p prism_doc -p prism_slp -p prism_studio_core -p prism_cli -p prism_studio)
+# (the plugin a game links is real too, but it builds Bevy: --core leaves it out)
+FMT_CRATES=("${REAL_CRATES[@]}" -p prism_studio_link)
 scope=(--workspace)
 if [[ "${1:-}" == "--core" ]]; then
   scope=("${REAL_CRATES[@]}")
@@ -47,7 +50,7 @@ step() {
   fi
 }
 
-step "fmt" cargo fmt --check "${REAL_CRATES[@]}"
+step "fmt" cargo fmt --check "${FMT_CRATES[@]}"
 step "clippy" cargo clippy "${scope[@]}" --all-targets -- -D warnings
 step "test" cargo test "${scope[@]}"
 

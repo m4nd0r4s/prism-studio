@@ -128,6 +128,8 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         ui::MiddleEllipsis { full },
         ChildOf(path_box),
     ));
+    // Play: its state and the Play, Stop and Restart buttons.
+    crate::play_ui::bar_controls(c, theme, bar, s);
     // The build status chip: click opens the Build page.
     let (glyph, color) = build_look(s);
     let chip = ui::clickable_row(
