@@ -901,13 +901,12 @@ and has *Show in Materials*. Toasts now sit **inside the zone's bottom right**
 
 ## Editor layout (proposal)
 
-**Status: proposal, phase 1 (2026-12-12). Nothing of this is built.** The mockup is
-[`mockups/editor_layout.html`](mockups/editor_layout.html) (open it: the state buttons and the three dock
-toggles work). Pictures: [`img/layout/mockup.png`](img/layout/mockup.png) (Play pressed, building),
-[`mockup_running.png`](img/layout/mockup_running.png), [`mockup_failed.png`](img/layout/mockup_failed.png),
-[`mockup_material.png`](img/layout/mockup_material.png), [`mockup_graph.png`](img/layout/mockup_graph.png).
-
-![Play pressed: the viewport stays, Build output shows Cargo, the status bar shows the progress](img/layout/mockup.png)
+**Status: phase 1 of the layout proposal (2026-12-12), superseded by [`studio-ux.md`](studio-ux.md) (design pass 2, the full
+flow spec: every panel, the Studio-owned shell and dock tree, the editor-wide play mode, the sessions).** Nothing of this
+is built. This section is kept as the record of phase 1; where it differs, `studio-ux.md` §16 lists what changed (view
+modes moved into the viewport, no Live tab, the Studio owns the shell instead of asking Prism for insets, a Studio-owned
+dock tree). The mockup is [`mockups/editor_layout.html`](mockups/editor_layout.html) and its pictures are in
+[`img/layout/`](img/layout/); the phase-1 pictures that were here were replaced by pass 2's.
 
 ### The problem
 
