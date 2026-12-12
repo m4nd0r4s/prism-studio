@@ -63,7 +63,7 @@ tolerance = { max_pixels = 0.0005, max_level = 1 }
 | `format` | `1` | A file with a newer `format` is refused with a clear message (the Studio will open it read-only). |
 | `project.name` | required | Non-empty. |
 | `project.prism`, `project.bevy` | none | Compared by minor with the versions this Studio targets (0.9 and 0.20). A different Prism minor is an error in `prism check`; a different Bevy minor is a warning. |
-| `project.startup_scene` | none | Must exist, or `prism check` fails. |
+| `project.startup_scene` | none | The project's **main scene** (an asset path): the game starts there, and the Studio opens it with the project when there is no `.prism/session.ron` to restore (the last session's tabs win otherwise). `prism new` writes `scenes/levels/main.scene.ron` and names it. Must exist and be a scene, or `prism check` fails (`manifest/startup-scene-missing`, `manifest/startup-scene-invalid`). The Studio sets it: *Set as main scene* in the Scene menu and the scene asset's menu; Assets marks it with a star. |
 | `assets.roots` | `["assets"]` | More roots can be mounted. Asset paths are relative to a root; the first root that has the file wins. |
 | `assets.ignore` | `[]` | Invalid globs are an error in `prism check`. |
 | `scripts.root` | `"assets/scripts"` | Used to resolve `use a::b` module references. |
