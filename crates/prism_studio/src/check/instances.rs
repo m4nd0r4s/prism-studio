@@ -171,6 +171,12 @@ fn remember(w: &mut World, f: impl FnOnce(&mut Memo)) {
 }
 
 pub fn s8(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
+    // the zone shows Details (the Studio's page that names the document's history)
+    p.act(1, "Details in the zone", |w, _| {
+        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+        w.resource_mut::<crate::dock::DockState>().focused = None;
+    });
+    p.until("the Details page", 10, |w| page_ready(w, pages::DETAILS));
     let write_root = root.to_path_buf();
     let disk_root = root.to_path_buf();
     p.act(2, "write the gate's scenes", move |w, _| {

@@ -1245,7 +1245,12 @@ fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     // Select the lamp: Details shows its components from the registry's schema.
-    p.act(3, "select the lamp", |w, _| select(w, "lamp"));
+    p.act(3, "select the lamp", |w, _| {
+        // Details is a page of the right dock now: show it
+        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+        select(w, "lamp");
+    });
+    p.until("the Details page", 10, |w| page_ready(w, pages::DETAILS));
     p.act(8, "Details of the lamp", |w, r| {
         let fields = w.query::<&crate::details_ui::SceneField>().iter(w).count();
         r.ok(
@@ -1921,7 +1926,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
                 .query::<(&Text, &crate::ui::MiddleEllipsis)>()
                 .iter(w)
                 .map(|(t, _)| t.0.clone())
-                .next();
+                .find(|t| t.ends_with("demo"));
             r.ok(
                 path_text.as_deref().is_some_and(|t| t.ends_with("demo")),
                 format!("the path shown keeps its end, the folder's name ({path_text:?})"),
@@ -2108,7 +2113,29 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     s4(&mut p, &shots, &root);
 
     // ---- 9d. the viewport (S5) ----------------------------------------------------------------
+    // The stage was framed for a window with only the right zone beside it: S5 runs with the left
+    // and bottom docks hidden, the same area it always had.
+    p.act(
+        3,
+        "hide the left and bottom docks for the viewport",
+        |w, _| {
+            for d in [
+                prism_studio_core::dock::Dock::Left,
+                prism_studio_core::dock::Dock::Bottom,
+            ] {
+                w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Toggle(d)));
+            }
+        },
+    );
     viewport::s5(&mut p, &shots, &root);
+    p.act(3, "show them again", |w, _| {
+        for d in [
+            prism_studio_core::dock::Dock::Left,
+            prism_studio_core::dock::Dock::Bottom,
+        ] {
+            w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Toggle(d)));
+        }
+    });
 
     // ---- 9e. Prism's panels hosted as documents (S6) -------------------------------------------
     hosted::s6(&mut p, &shots, &root);

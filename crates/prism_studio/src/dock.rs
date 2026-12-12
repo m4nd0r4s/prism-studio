@@ -62,6 +62,9 @@ const DEBOUNCE: Duration = Duration::from_millis(500);
 pub enum DockCmd {
     /// `dock.open`: show a panel (its tab, its dock) and focus it.
     Open(String),
+    /// Show a panel without moving the focus (the Studio itself asks: a build started, a project
+    /// opened, a stale `Show(page)`).
+    Show(String),
     /// Hide or show a dock.
     Toggle(Dock),
     /// Focus mode.
@@ -140,6 +143,11 @@ impl DockState {
             DockCmd::Open(p) => {
                 if self.layout.open(&p) {
                     self.focused = Some(p);
+                    self.mark(true);
+                }
+            }
+            DockCmd::Show(p) => {
+                if self.layout.open(&p) {
                     self.mark(true);
                 }
             }
@@ -297,15 +305,7 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_layout_chosen)
         .add_systems(
             Update,
-            (
-                intercept_show,
-                keys,
-                sync,
-                zone_width,
-                persist,
-                session_sync,
-                layout_root,
-            )
+            (keys, sync, zone_width, persist, session_sync, layout_root)
                 .chain()
                 .after(crate::apply_commands),
         );
@@ -437,21 +437,6 @@ pub fn setup(
         settle_until: None,
         pending_folds: None,
     });
-}
-
-/// `InspectorUiCommand::Show(panel)` for a panel of the dock tree is `dock.open`: the shell has no
-/// such page any more, and whoever still says "show the page" gets the panel.
-fn intercept_show(
-    mut shows: MessageReader<bevy_prism::inspector::InspectorUiCommand>,
-    mut out: MessageWriter<StudioCommand>,
-) {
-    for c in shows.read() {
-        if let bevy_prism::inspector::InspectorUiCommand::Show(p) = c
-            && page_of(p.id()).is_some()
-        {
-            out.write(StudioCommand::Dock(DockCmd::Open(p.id().to_string())));
-        }
-    }
 }
 
 // ---- keys -------------------------------------------------------------------------------------

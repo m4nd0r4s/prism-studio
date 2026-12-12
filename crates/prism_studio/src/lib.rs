@@ -300,7 +300,7 @@ fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
             Effect::Toast(t) => commands.queue(move |w: &mut World| toasts::show(w, t)),
             Effect::Ui(InspectorUiCommand::Show(p)) if dock::page_of(p.id()).is_some() => {
                 commands.queue(move |w: &mut World| {
-                    w.write_message(StudioCommand::Dock(dock::DockCmd::Open(p.id().to_string())));
+                    w.write_message(StudioCommand::Dock(dock::DockCmd::Show(p.id().to_string())));
                 });
             }
             Effect::Ui(c) => commands.queue(move |w: &mut World| {
@@ -372,12 +372,13 @@ fn undo_keys(
         return;
     }
     let focused = dock.as_ref().and_then(|d| d.focused.clone());
-    // The zone is the shell's: a page of Prism's own keeps the keys for its scope, and so do the
-    // Studio's pages that name the document's history (Details, Document).
-    if ui.open && focused.as_deref() == Some(prism_studio_core::dock::ZONE) {
-        if !pages::is_studio_page(ui.panel) || pages::has_history(ui.panel) {
-            return;
-        }
+    let on_assets = focused.as_deref() == Some(pages::ASSETS.id());
+    // The shell's own scopes take the keys whenever the zone shows a page of Prism's, or one of the
+    // Studio's that names the document's history (Details, Document): the shell undoes it whatever
+    // panel has the pointer's focus, so the Studio must not undo it a second time. (With Assets
+    // focused the project's stack is asked as well; the shell still takes its step. Known, SH4.)
+    if ui.open && !on_assets && (!pages::is_studio_page(ui.panel) || pages::has_history(ui.panel)) {
+        return;
     }
     // A text field undoes its own typing.
     if focus
@@ -389,7 +390,7 @@ fn undo_keys(
     let redo = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
     // On Assets the keys act on the project's stack (a move, a rename, a delete are one group);
     // everywhere else on the active document.
-    out.write(if focused.as_deref() == Some(pages::ASSETS.id()) {
+    out.write(if on_assets {
         StudioCommand::Assets(if redo {
             browser::AssetCmd::Redo
         } else {

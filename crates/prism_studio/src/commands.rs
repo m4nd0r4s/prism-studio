@@ -408,6 +408,8 @@ impl Studio {
         self.bump_all();
         fx.push(Effect::Ui(InspectorUiCommand::Open(true)));
         fx.push(Effect::Ui(InspectorUiCommand::Show(pages::ASSETS)));
+        // the right dock opens on Details, the way the Hierarchy page used to carry it
+        fx.push(Effect::Ui(InspectorUiCommand::Show(pages::DETAILS)));
         fx.push(toast_ok("Project opened", name));
         if let Some(w) = warn {
             fx.push(Effect::Toast(ShowToast::warning("Bevy version differs", w)));

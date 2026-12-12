@@ -102,6 +102,11 @@ fn headers(w: &mut World) -> usize {
 }
 
 pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
+    // the pointer is in the zone (the panels are Prism's): ⌘Z is the shell's, not Assets'
+    p.act(1, "focus the zone", |w, _| {
+        w.resource_mut::<crate::dock::DockState>().focused =
+            Some(prism_studio_core::dock::ZONE.to_string());
+    });
     // ---- the files ----------------------------------------------------------------------------
     {
         let root = root.to_path_buf();
@@ -532,7 +537,7 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         hosted(w).info(GRAPH).is_none()
     });
     p.act(2, "back to the Assets page", |w, _| {
-        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Show(
             "studio.assets".into(),
         )));
     });

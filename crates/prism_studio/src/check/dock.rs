@@ -461,12 +461,13 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
 
     // ---- the pages the dock replaced -----------------------------------------------------------
     p.act(4, "dock.open replaces show_page", |w, _| {
-        w.write_message(InspectorUiCommand::Show(pages::BUILD));
+        w.write_message(StudioCommand::ShowBuild);
     });
-    p.act(8, "Build opened by Show", |w, r| {
+    p.until("Build is shown", 10, |w| is_on(w, pages::BUILD));
+    p.act(2, "Build opened by Show", |w, r| {
         r.ok(
             is_on(w, pages::BUILD),
-            "InspectorUiCommand::Show(a Studio panel) opens it in its dock",
+            "the Studio's own Show(page) (ShowBuild) opens the panel in its dock",
         );
     });
 
