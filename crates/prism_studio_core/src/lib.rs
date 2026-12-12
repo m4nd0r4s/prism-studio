@@ -38,6 +38,7 @@
 
 pub mod bench;
 pub mod build;
+mod build_total;
 pub mod catalog;
 pub mod check;
 pub mod config;

@@ -230,3 +230,20 @@ fn a_missing_cargo_is_an_io_error_not_a_panic() {
     o.cargo = Some("/nonexistent/cargo".into());
     assert!(BuildRunner::spawn_in(dir.path(), o).is_err());
 }
+
+#[test]
+fn the_unit_graph_gives_the_total_and_a_good_build_remembers_it() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path(), "fn main() {}\n");
+    fs::create_dir(dir.path().join(".prism")).unwrap();
+    let (_, state) = run_to_end(dir.path(), CargoOptions::build());
+    assert!(state.succeeded());
+    assert_eq!(state.progress.total, Some(1), "{:?}", state.progress);
+    assert_eq!(state.progress.fraction(), Some(1.0));
+    assert_eq!(state.progress.expected, None, "no previous build yet");
+    let saved = fs::read_to_string(dir.path().join(".prism/build_totals.json")).unwrap();
+    assert!(saved.contains("\"total\": 1"), "{saved}");
+    // the second build knows how long the first took
+    let (_, again) = run_to_end(dir.path(), CargoOptions::build());
+    assert!(again.progress.expected.is_some(), "{:?}", again.progress);
+}

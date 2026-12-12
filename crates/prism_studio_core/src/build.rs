@@ -17,7 +17,7 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -229,10 +229,37 @@ pub struct Artifact {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Progress {
-    /// Units finished so far (Cargo does not report a total).
+    /// Units finished so far: `compiler-artifact` plus `build-script-executed`.
     pub completed: usize,
+    /// The units of the build: the unit graph asked just before it, else the previous build's
+    /// total for the same key; `None` until one of them is known.
+    pub total: Option<usize>,
+    /// How long the previous build with the same key took (for the time left); `None` if none.
+    pub expected: Option<Duration>,
     /// The crate Cargo is compiling right now.
     pub current: Option<String>,
+}
+
+impl Progress {
+    /// `312/540`, or just `312` while the total is unknown.
+    pub fn count(&self) -> String {
+        match self.total {
+            Some(t) => format!("{}/{}", self.completed, t.max(self.completed)),
+            None => self.completed.to_string(),
+        }
+    }
+
+    /// 0..=1, `None` while the total is unknown.
+    pub fn fraction(&self) -> Option<f32> {
+        self.total
+            .filter(|t| *t > 0)
+            .map(|t| (self.completed as f32 / t as f32).min(1.0))
+    }
+
+    /// The time left, only when a previous build of the same key gives a scale.
+    pub fn time_left(&self) -> Option<Duration> {
+        Some(self.expected?.mul_f32(1.0 - self.fraction()?))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -367,6 +394,7 @@ enum CargoMessage {
     BuildFinished {
         success: bool,
     },
+    BuildScriptExecuted,
     #[serde(other)]
     Other,
 }
@@ -443,6 +471,7 @@ enum Parsed {
     Diagnostic(Diagnostic),
     Artifact(Artifact),
     BuildFinished(bool),
+    ScriptRan,
     Ignored,
 }
 
@@ -493,6 +522,7 @@ fn parse_message(line: &str) -> Option<Parsed> {
             fresh,
         }),
         CargoMessage::BuildFinished { success } => Parsed::BuildFinished(success),
+        CargoMessage::BuildScriptExecuted => Parsed::ScriptRan,
         CargoMessage::Other => Parsed::Ignored,
     })
 }
@@ -531,7 +561,24 @@ struct Shared {
     errors: AtomicUsize,
     warnings: AtomicUsize,
     completed: AtomicUsize,
+    /// 0 = unknown.
+    total: AtomicUsize,
+    /// 0 = unknown.
+    expected_ms: AtomicU64,
     build_success: Mutex<Option<bool>>,
+}
+
+impl Shared {
+    fn progress(&self, current: Option<String>) -> Progress {
+        let total = self.total.load(Ordering::SeqCst);
+        let expected = self.expected_ms.load(Ordering::SeqCst);
+        Progress {
+            completed: self.completed.load(Ordering::SeqCst),
+            total: (total > 0).then_some(total),
+            expected: (expected > 0).then(|| Duration::from_millis(expected)),
+            current,
+        }
+    }
 }
 
 /// A running (or finished) Cargo invocation.
@@ -632,8 +679,17 @@ impl BuildRunner {
             errors: AtomicUsize::new(0),
             warnings: AtomicUsize::new(0),
             completed: AtomicUsize::new(0),
+            total: AtomicUsize::new(0),
+            expected_ms: AtomicU64::new(0),
             build_success: Mutex::new(None),
         });
+        // The build's total: the previous one for this key at once, the unit graph a moment later.
+        let key = crate::build_total::key(dir, &options);
+        let previous = crate::build_total::load(dir, &key);
+        if let Some(p) = &previous {
+            shared.total.store(p.total, Ordering::SeqCst);
+            shared.expected_ms.store(p.millis.max(1), Ordering::SeqCst);
+        }
         let mut command_line = vec![cargo.to_string_lossy().into_owned()];
         command_line.extend(args);
         tx.send(BuildEvent::Started {
@@ -641,6 +697,23 @@ impl BuildRunner {
             cwd: dir.to_path_buf(),
         });
 
+        if options.command != CargoCommand::Run {
+            let (tx, shared, options, dir) = (
+                tx.clone(),
+                shared.clone(),
+                options.clone(),
+                dir.to_path_buf(),
+            );
+            let cargo = cargo.clone();
+            thread::spawn(move || {
+                if let Some(total) = crate::build_total::query(&cargo, &dir, &options) {
+                    shared.total.store(total, Ordering::SeqCst);
+                    if !shared.finished.load(Ordering::SeqCst) {
+                        tx.send(BuildEvent::Progress(shared.progress(None)));
+                    }
+                }
+            });
+        }
         let out_thread = {
             let (tx, shared) = (tx.clone(), shared.clone());
             thread::spawn(move || read_stdout(stdout, &tx, &shared))
@@ -651,6 +724,9 @@ impl BuildRunner {
         };
         let supervisor = {
             let shared = shared.clone();
+            let dir = dir.to_path_buf();
+            let command = options.command;
+            let options = options.clone();
             thread::spawn(move || {
                 let started = Instant::now();
                 let status = supervise(&mut child, &shared);
@@ -670,6 +746,13 @@ impl BuildRunner {
                     errors: shared.errors.load(Ordering::SeqCst),
                     warnings: shared.warnings.load(Ordering::SeqCst),
                 };
+                // A good build teaches the next one its total and its duration.
+                if outcome == Outcome::Success && command != CargoCommand::Run {
+                    let done = shared.completed.load(Ordering::SeqCst);
+                    // (the key again: a first build writes `Cargo.lock`, which is part of it)
+                    let key = crate::build_total::key(&dir, &options);
+                    crate::build_total::save(&dir, &key, done.max(1), started.elapsed());
+                }
                 shared.finished.store(true, Ordering::SeqCst);
                 tx.send(BuildEvent::Finished(finished));
             })
@@ -744,10 +827,14 @@ fn read_stdout(stdout: impl Read, tx: &Tx, shared: &Shared) {
                 tx.send(BuildEvent::Diagnostic(d));
             }
             Some(Parsed::Artifact(a)) => {
-                let completed = shared.completed.fetch_add(1, Ordering::SeqCst) + 1;
+                shared.completed.fetch_add(1, Ordering::SeqCst);
                 let current = Some(a.package.clone());
                 tx.send(BuildEvent::Artifact(a));
-                tx.send(BuildEvent::Progress(Progress { completed, current }));
+                tx.send(BuildEvent::Progress(shared.progress(current)));
+            }
+            Some(Parsed::ScriptRan) => {
+                shared.completed.fetch_add(1, Ordering::SeqCst);
+                tx.send(BuildEvent::Progress(shared.progress(None)));
             }
             Some(Parsed::BuildFinished(success)) => {
                 *shared.build_success.lock().unwrap() = Some(success);
@@ -769,10 +856,7 @@ fn read_stderr(stderr: impl Read, tx: &Tx, shared: &Shared) {
             .trim_end_matches('\r')
             .to_string();
         if let Some(current) = compiling_crate(&line) {
-            tx.send(BuildEvent::Progress(Progress {
-                completed: shared.completed.load(Ordering::SeqCst),
-                current: Some(current),
-            }));
+            tx.send(BuildEvent::Progress(shared.progress(Some(current))));
         }
         tx.send(BuildEvent::Output {
             stream: Stream::Stderr,
@@ -814,6 +898,27 @@ mod tests {
     }
 
     #[test]
+    fn progress_counts_fraction_and_time_left() {
+        let p = Progress {
+            completed: 100,
+            total: Some(400),
+            expected: Some(Duration::from_secs(40)),
+            current: None,
+        };
+        assert_eq!(p.count(), "100/400");
+        assert_eq!(p.fraction(), Some(0.25));
+        assert_eq!(p.time_left(), Some(Duration::from_secs(30)));
+        let q = Progress {
+            completed: 7,
+            ..Progress::default()
+        };
+        assert_eq!(
+            (q.count().as_str(), q.fraction(), q.time_left()),
+            ("7", None, None)
+        );
+    }
+
+    #[test]
     fn parses_artifacts_and_build_finished_and_ignores_the_rest() {
         let Some(Parsed::Artifact(a)) = parse_message(ARTIFACT_LINE) else {
             panic!("not an artifact")
@@ -830,7 +935,7 @@ mod tests {
         ));
         assert!(matches!(
             parse_message(r#"{"reason":"build-script-executed","package_id":"x"}"#),
-            Some(Parsed::Ignored)
+            Some(Parsed::ScriptRan)
         ));
         assert!(matches!(
             parse_message(r#"{"reason":"something-new","a":1}"#),
