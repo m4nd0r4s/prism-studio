@@ -36,6 +36,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod ansi;
 pub mod bench;
 pub mod build;
 mod build_total;

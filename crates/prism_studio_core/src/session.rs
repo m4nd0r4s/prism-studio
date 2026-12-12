@@ -122,6 +122,7 @@ pub struct Session {
     play_build: bool,
     /// The game is built with the link feature (so it will say hello).
     play_linked: bool,
+    last_good: Option<LastGood>,
     /// Stop was asked as the first half of Restart.
     restart_after_stop: bool,
 }
@@ -219,7 +220,7 @@ impl Session {
             &[project.manifest().scripts.root.clone()],
             wake.clone().unwrap_or_else(|| Waker::new(|| {})),
         );
-        Ok(Self {
+        let mut session = Self {
             project,
             docs,
             registry,
@@ -241,8 +242,11 @@ impl Session {
             play,
             play_build: false,
             play_linked: false,
+            last_good: None,
             restart_after_stop: false,
-        })
+        };
+        session.last_good = session.read_last_good();
+        Ok(session)
     }
 
     /// Creates a project in `dir` (see [`scaffold::create_project`]) and opens it.
@@ -494,28 +498,35 @@ impl Session {
         self.project.prism_dir().join("last_good_build.json")
     }
 
-    fn remember_good_build(&self, exe: &Path) {
-        let v = serde_json::json!({
-            "exe": exe, "linked": self.play_linked, "at": crate::config::now(),
-        });
+    fn remember_good_build(&mut self, exe: &Path) {
+        let at = crate::config::now();
+        let v = serde_json::json!({ "exe": exe, "linked": self.play_linked, "at": at });
         if self.project.prism_dir().is_dir()
             && let Ok(b) = serde_json::to_vec_pretty(&v)
         {
             let _ = crate::util::write_atomic(&self.last_good_file(), &b);
         }
+        self.last_good = Some(LastGood {
+            exe: exe.to_path_buf(),
+            linked: self.play_linked,
+            at_secs: at,
+        });
     }
 
-    /// The executable of the last Play build that succeeded, and when it was built: still on disk
-    /// (a failed build leaves it alone). `None` before the first good build.
-    pub fn last_good_build(&self) -> Option<LastGood> {
+    fn read_last_good(&self) -> Option<LastGood> {
         let v: serde_json::Value =
             serde_json::from_slice(&std::fs::read(self.last_good_file()).ok()?).ok()?;
-        let exe = PathBuf::from(v.get("exe")?.as_str()?);
-        exe.is_file().then(|| LastGood {
-            exe,
+        Some(LastGood {
+            exe: PathBuf::from(v.get("exe")?.as_str()?),
             linked: v.get("linked").and_then(|l| l.as_bool()).unwrap_or(false),
             at_secs: v.get("at").and_then(|a| a.as_u64()).unwrap_or(0),
         })
+    }
+
+    /// The executable of the last Play build that succeeded, and when it was built: still on disk
+    /// (a failed build leaves it alone). `None` before the first good build. Cheap: kept in memory.
+    pub fn last_good_build(&self) -> Option<LastGood> {
+        self.last_good.clone().filter(|g| g.exe.is_file())
     }
 
     /// Plays the last good build without building. `Err` if there is none, or something runs.

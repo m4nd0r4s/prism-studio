@@ -312,6 +312,8 @@ pub enum BuildEvent {
 /// What the Build panel renders: fold every event into it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct BuildState {
+    /// Everything in the order it arrived: Cargo's status lines and the diagnostics.
+    pub log: Vec<LogEntry>,
     pub command_line: Vec<String>,
     pub running: bool,
     pub progress: Progress,
@@ -319,6 +321,15 @@ pub struct BuildState {
     pub artifacts: Vec<Artifact>,
     pub output: Vec<(Stream, String)>,
     pub finished: Option<Finished>,
+}
+
+/// One line of the build log (indexes into [`BuildState`]'s lists).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum LogEntry {
+    /// `output[i]`.
+    Output(usize),
+    /// `diagnostics[i]`.
+    Diagnostic(usize),
 }
 
 impl BuildState {
@@ -332,9 +343,15 @@ impl BuildState {
                 };
             }
             BuildEvent::Progress(p) => self.progress = p.clone(),
-            BuildEvent::Diagnostic(d) => self.diagnostics.push(d.clone()),
+            BuildEvent::Diagnostic(d) => {
+                self.log.push(LogEntry::Diagnostic(self.diagnostics.len()));
+                self.diagnostics.push(d.clone());
+            }
             BuildEvent::Artifact(a) => self.artifacts.push(a.clone()),
-            BuildEvent::Output { stream, line } => self.output.push((*stream, line.clone())),
+            BuildEvent::Output { stream, line } => {
+                self.log.push(LogEntry::Output(self.output.len()));
+                self.output.push((*stream, line.clone()));
+            }
             BuildEvent::Finished(f) => {
                 self.running = false;
                 self.finished = Some(f.clone());
