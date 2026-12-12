@@ -76,6 +76,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     let Some(s) = studio.session() else { return };
     // The tabs.
     let docs = s.docs();
+    let game_active = studio.view.game;
     let tabs = c
         .spawn((
             Node {
@@ -94,8 +95,9 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             ChildOf(parent),
         ))
         .id();
+    game_tab(c, theme, tabs, studio);
     for d in docs.iter() {
-        let active = docs.active() == Some(d.rel());
+        let active = !game_active && docs.active() == Some(d.rel());
         let tab = ui::clickable_row(
             c,
             theme,
@@ -201,7 +203,10 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             ..default()
         });
     }
-    // The toolbar of the active document.
+    // The toolbar of the active document (the Game tab has none).
+    if game_active {
+        return;
+    }
     let Some(doc) = docs.active_doc() else { return };
     let tool = c
         .spawn((
@@ -370,6 +375,81 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
 
 // ---- the document -----------------------------------------------------------------------------
 
+/// The pinned `Game` tab, left of the document tabs: never closable, a green dot while the game
+/// runs (§9.1).
+fn game_tab(c: &mut Commands, theme: &PrismTheme, tabs: Entity, studio: &Studio) {
+    let active = studio.view.game;
+    let running = studio
+        .session()
+        .is_some_and(|s| s.play().state().has_process());
+    let rest = if active {
+        theme.color(token::SURFACE_BASE)
+    } else {
+        Color::NONE
+    };
+    let tab = ui::clickable_row(
+        c,
+        theme,
+        tabs,
+        Node {
+            height: Val::Px(30.0),
+            padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(7.0),
+            border: UiRect::bottom(Val::Px(2.0)),
+            border_radius: BorderRadius::top(Val::Px(6.0)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        StudioCommand::ShowGame,
+    );
+    c.entity(tab).insert((
+        BackgroundColor(rest),
+        BorderColor::all(if active {
+            theme.color(token::ACCENT_TOOLS)
+        } else {
+            Color::NONE
+        }),
+        ui::Clickable {
+            command: StudioCommand::ShowGame,
+            rest,
+            hover: theme.color(token::SURFACE_HIGH),
+        },
+        ui::tid("studio.tab.game"),
+    ));
+    ui::icon(c, theme, tab, Icon::Play, 13.0, token::TEXT_SECONDARY);
+    ui::label(
+        c,
+        theme,
+        tab,
+        if active {
+            TextRole::SmallStrong
+        } else {
+            TextRole::Small
+        },
+        if active {
+            token::TEXT_PRIMARY
+        } else {
+            token::TEXT_SECONDARY
+        },
+        "Game",
+    );
+    if running {
+        c.spawn((
+            Node {
+                width: Val::Px(7.0),
+                height: Val::Px(7.0),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BackgroundColor(theme.color(token::STATUS_SUCCESS)),
+            ui::tid("studio.tab.game.dot"),
+            bevy_prism::inspector::widgets::kit::common::inert(),
+            ChildOf(tab),
+        ));
+    }
+}
+
 /// What the document region was built from: it is built again when any of it changes.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct DocBuilt {
@@ -386,6 +466,10 @@ pub fn build_doc(
     data: Option<&crate::data_model::DataView>,
 ) {
     let Some(s) = studio.session() else { return };
+    if studio.view.game {
+        crate::game_ui::build(c, theme, parent, studio);
+        return;
+    }
     let Some(doc) = s.docs().active_doc() else {
         spawn_empty_state(
             c,

@@ -114,6 +114,10 @@ pub struct DocView {
     pub toggled: HashMap<String, bool>,
     /// A line to show and mark in the text view: `(rel, line)`.
     pub focus_line: Option<(String, usize)>,
+    /// The pinned Game tab is the active one (SH3), rather than a document.
+    pub game: bool,
+    /// A click on the Game view captured input; `Esc` releases it (SH3: nothing is forwarded yet).
+    pub game_capture: bool,
 }
 
 /// What a prompt's Save or Discard goes on to do.

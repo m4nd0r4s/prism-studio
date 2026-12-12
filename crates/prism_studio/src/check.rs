@@ -79,6 +79,7 @@ mod hosted;
 mod instances;
 mod play;
 mod sh2;
+mod sh3;
 mod viewport;
 mod volley;
 
@@ -1631,6 +1632,28 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=stage: the viewport toolbar and the Game tab alone (SH3).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("stage") {
+        let scenes = root.clone();
+        p.act(2, "write the scenes", move |_, _| {
+            for (rel, text) in viewport::fixtures() {
+                let _ = fs::write(scenes.join(rel), text);
+            }
+        });
+        p.act(2, "open the stage", |w, _| {
+            w.write_message(StudioCommand::OpenDocument {
+                rel: viewport::STAGE.into(),
+                line: None,
+            });
+        });
+        sh3::run(&mut p);
+        p.palette("Close project", "studio.close_project", |w, r| {
+            r.ok(!studio(w).is_open(), "Close project goes back to the hub");
+        });
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=hosted: the hosted panels' steps alone, to work on them.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("hosted") {
         hosted::s6(&mut p, &shots, &root);
@@ -2176,6 +2199,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9h. the shell frame (SH1) ------------------------------------------------------------
     dock::sh1(&mut p, &shots, &root);
+
+    // ---- 9i. the stage: viewport toolbar, Game tab (SH3) ---------------------------------------
+    sh3::run(&mut p);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {

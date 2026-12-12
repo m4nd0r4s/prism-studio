@@ -94,6 +94,10 @@ pub enum StudioCommand {
     Step,
     /// Something on the Build output (SH2).
     BuildOut(crate::build_ui::BuildCmd),
+    /// Activate the pinned Game tab (SH3).
+    ShowGame,
+    /// The Game view captures input (`true`) or releases it (`false`, `Esc`).
+    GameCapture(bool),
     /// Open the command palette (the top bar's `⌘K` pill).
     OpenPalette,
     /// Start the executable of the last successful Play build, without building (SH2).
@@ -146,10 +150,29 @@ impl Studio {
             C::NewProject(dir) => self.new_project(&dir, fx),
             C::CloseProject => self.close_project(None, fx),
             C::OpenDocument { rel, line } => self.open_document(&rel, line, fx),
+            C::ShowGame => {
+                if self.session.is_some() && !self.view.game {
+                    self.view.game = true;
+                    self.revs.bar += 1;
+                    self.revs.doc += 1;
+                }
+            }
+            C::GameCapture(on) => {
+                let on = on
+                    && self
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.play().state().has_process());
+                if self.view.game_capture != on {
+                    self.view.game_capture = on;
+                    self.revs.doc += 1;
+                }
+            }
             C::ActivateDocument(rel) => {
                 if let Some(s) = &mut self.session
                     && s.docs_mut().activate(&rel)
                 {
+                    self.view.game = false;
                     self.settle_view_mode();
                     self.revs.bar += 1;
                     self.revs.doc += 1;
@@ -494,6 +517,7 @@ impl Studio {
         let Some(s) = &mut self.session else { return };
         match s.docs_mut().open(rel) {
             Ok(key) => {
+                self.view.game = false;
                 if let Some(line) = line {
                     self.view.mode = ViewMode::Text;
                     self.view.focus_line = Some((key, line));
@@ -946,6 +970,15 @@ pub fn register(app: &mut App) {
         .shortcut(key("Period"))
         .enabled_if(building)
         .keywords("stop,cargo"),
+    )
+    .register_command(
+        Command::message(
+            "studio.show_game",
+            "Show the Game tab",
+            StudioCommand::ShowGame,
+        )
+        .enabled_if(open)
+        .keywords("game,view,tab"),
     )
     .register_command(
         Command::message("studio.play", "Play the game", StudioCommand::Play)

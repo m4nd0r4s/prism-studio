@@ -29,6 +29,7 @@ pub mod data_ui;
 pub mod details_ui;
 pub mod dialogs;
 pub mod dock;
+pub mod game_ui;
 pub mod hosted;
 pub mod hosted_ui;
 pub mod hub;
@@ -137,6 +138,7 @@ impl Plugin for StudioPlugin {
                     poll,
                     commands::keys,
                     undo_keys,
+                    release_capture,
                     close_requests,
                     apply_commands,
                     sync_regions,
@@ -354,6 +356,17 @@ fn close_requests(
 
 /// `Cmd+Z` and `Cmd+Shift+Z` act on the document unless the pointer last pressed Prism's zone (the
 /// shell's own scopes take the keys there), or Assets (the project's stack).
+/// `Esc` releases the input the Game view captured (§5.5).
+fn release_capture(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    studio: Res<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+) {
+    if studio.view.game_capture && keys.is_some_and(|k| k.just_pressed(KeyCode::Escape)) {
+        out.write(StudioCommand::GameCapture(false));
+    }
+}
+
 fn undo_keys(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     ui: Res<InspectorUi>,

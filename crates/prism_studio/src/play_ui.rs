@@ -155,6 +155,16 @@ impl Studio {
         let v = &mut self.play_view;
         if ch.state {
             self.revs.bar += 1;
+            // The Game card and the viewport's banner follow the state; a game that is gone
+            // holds no input.
+            self.revs.doc += 1;
+            if !self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.play().state().has_process())
+            {
+                self.view.game_capture = false;
+            }
             v.revs.toolbar += 1;
             v.revs.strip += 1;
             v.revs.rows += 1;
@@ -174,6 +184,9 @@ impl Studio {
             {
                 v.last_bar = Some(Instant::now());
                 self.revs.bar += 1;
+                if self.view.game {
+                    self.revs.doc += 1;
+                }
             }
         }
         if ch.live {
