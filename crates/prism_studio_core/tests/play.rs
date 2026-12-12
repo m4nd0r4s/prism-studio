@@ -364,3 +364,31 @@ fn a_game_whose_studio_is_gone_ends_itself() {
     };
     assert!(status.success());
 }
+
+#[test]
+fn pause_resume_and_step_go_to_a_linked_game_and_only_to_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = play(dir.path());
+    assert!(!p.can_control(), "nothing runs");
+    p.toggle_pause();
+    p.launch(options(dir.path(), true)).unwrap();
+    let mut each = Vec::new();
+    until(&mut p, 20, |p| p.hello().is_some(), &mut each);
+    assert!(p.can_control(), "a linked game that answers play.control");
+    p.toggle_pause();
+    until(&mut p, 5, Play::paused, &mut each);
+    p.step();
+    until(&mut p, 5, |p| p.paused(), &mut each);
+    p.toggle_pause();
+    until(&mut p, 5, |p| !p.paused(), &mut each);
+    p.stop();
+    until(&mut p, 10, |p| !p.state().has_process(), &mut each);
+    assert!(!p.paused(), "an ended game is not paused");
+
+    // a game without the link cannot be controlled
+    let mut q = play(dir.path());
+    q.launch(options(dir.path(), false)).unwrap();
+    assert!(!q.can_control());
+    q.stop();
+    until(&mut q, 10, |p| !p.state().has_process(), &mut each);
+}

@@ -52,6 +52,16 @@ pub enum SessionEvent {
     Play(PlayChange),
 }
 
+/// The Play build that last succeeded ([`Session::last_good_build`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastGood {
+    pub exe: PathBuf,
+    /// It was built with the Studio link.
+    pub linked: bool,
+    /// Unix seconds when it was built.
+    pub at_secs: u64,
+}
+
 /// Why a project did not open.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
@@ -461,6 +471,7 @@ impl Session {
         self.play.build_took(f.duration);
         match self.play_executable() {
             Some(exe) => {
+                self.remember_good_build(&exe);
                 let _ = self.play.launch(PlayOptions {
                     exe,
                     cwd: self.project.root().to_path_buf(),
@@ -477,6 +488,51 @@ impl Session {
                 );
             }
         }
+    }
+
+    fn last_good_file(&self) -> PathBuf {
+        self.project.prism_dir().join("last_good_build.json")
+    }
+
+    fn remember_good_build(&self, exe: &Path) {
+        let v = serde_json::json!({
+            "exe": exe, "linked": self.play_linked, "at": crate::config::now(),
+        });
+        if self.project.prism_dir().is_dir()
+            && let Ok(b) = serde_json::to_vec_pretty(&v)
+        {
+            let _ = crate::util::write_atomic(&self.last_good_file(), &b);
+        }
+    }
+
+    /// The executable of the last Play build that succeeded, and when it was built: still on disk
+    /// (a failed build leaves it alone). `None` before the first good build.
+    pub fn last_good_build(&self) -> Option<LastGood> {
+        let v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(self.last_good_file()).ok()?).ok()?;
+        let exe = PathBuf::from(v.get("exe")?.as_str()?);
+        exe.is_file().then(|| LastGood {
+            exe,
+            linked: v.get("linked").and_then(|l| l.as_bool()).unwrap_or(false),
+            at_secs: v.get("at").and_then(|a| a.as_u64()).unwrap_or(0),
+        })
+    }
+
+    /// Plays the last good build without building. `Err` if there is none, or something runs.
+    pub fn play_last_good(&mut self) -> io::Result<()> {
+        if self.play.state().has_process() || self.build_running() {
+            return Err(io::Error::other("the game is already running"));
+        }
+        let good = self
+            .last_good_build()
+            .ok_or_else(|| io::Error::other("there is no earlier good build"))?;
+        self.play_linked = good.linked;
+        self.play.launch(PlayOptions {
+            exe: good.exe,
+            cwd: self.project.root().to_path_buf(),
+            env: Vec::new(),
+            expect_link: good.linked,
+        })
     }
 
     /// Asks the running build to stop; the outcome arrives as `Finished { Cancelled }`.

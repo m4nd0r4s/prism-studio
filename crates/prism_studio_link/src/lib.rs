@@ -111,7 +111,7 @@ impl Plugin for StudioLink {
         let (tx, rx) = mpsc::channel::<Request>();
         let handler: prism_slp::Handler =
             std::sync::Arc::new(move |method, params| match method {
-                "prism.world.snapshot" | "prism.world.entity" => {
+                "prism.world.snapshot" | "prism.world.entity" | "prism.play.control" => {
                     let (reply, wait) = mpsc::channel();
                     tx.send((method.to_string(), params.clone(), reply)).ok()?;
                     Some(wait.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|_| {
@@ -135,7 +135,7 @@ impl Plugin for StudioLink {
             project_path: std::env::current_dir()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
-            capabilities: ["logs", "profile", "world", "assets", "brp"]
+            capabilities: ["logs", "profile", "world", "assets", "brp", "play.control"]
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -146,7 +146,8 @@ impl Plugin for StudioLink {
             app.insert_resource(LinkServer(server))
                 .insert_resource(Inbox(Mutex::new(rx)))
                 .init_resource::<Frames>()
-                .add_systems(Last, (serve_requests, sample_frames));
+                .init_resource::<Stepping>()
+                .add_systems(Last, (finish_step, serve_requests, sample_frames).chain());
             app.studio_watch_asset::<Image>()
                 .studio_watch_asset::<Mesh>()
                 .studio_watch_asset::<Shader>();
@@ -273,9 +274,43 @@ fn serve_requests(world: &mut World) {
                 Some(id) => entity_values(world, id).map(|e| e.to_json()),
                 None => Err(RpcError::invalid_params("prism.world.entity needs an `id`")),
             },
+            "prism.play.control" => play_control(world, &params),
             _ => Err(RpcError::new(-32601, "unknown method")),
         };
         let _ = reply.send(answer);
+    }
+}
+
+/// One frame still to run before a Step pauses the game again.
+#[derive(Resource, Default)]
+struct Stepping(bool);
+
+/// `prism.play.control { action: "pause" | "resume" | "step" }`: the game's virtual time. The app
+/// keeps rendering and the link keeps answering while it is paused. A step runs exactly one frame.
+fn play_control(world: &mut World, params: &Value) -> Result<Value, RpcError> {
+    let action = params.get("action").and_then(Value::as_str);
+    let mut time = world.resource_mut::<Time<Virtual>>();
+    match action {
+        Some("pause") => time.pause(),
+        Some("resume") => time.unpause(),
+        Some("step") => {
+            time.unpause();
+            world.resource_mut::<Stepping>().0 = true;
+        }
+        _ => {
+            return Err(RpcError::invalid_params(
+                "prism.play.control needs an `action`: pause, resume or step",
+            ));
+        }
+    }
+    let paused = world.resource::<Time<Virtual>>().is_paused() || action == Some("step");
+    Ok(serde_json::json!({ "paused": paused }))
+}
+
+/// The frame after a step: pause again.
+fn finish_step(mut step: ResMut<Stepping>, mut time: ResMut<Time<Virtual>>) {
+    if std::mem::take(&mut step.0) {
+        time.pause();
     }
 }
 

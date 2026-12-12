@@ -138,6 +138,15 @@ fn a_project_without_the_feature_runs_unlinked_and_a_broken_one_never_starts() {
         matches!(s.play().state(), PlayState::BuildFailed { cancelled: false, errors } if *errors >= 1)
     );
     assert!(s.play().pid().is_none());
+    // the earlier good build is still there to play
+    let good = s.last_good_build().expect("the first build was good");
+    assert!(good.exe.is_file() && !good.linked);
+    s.play_last_good().unwrap();
+    until(&mut s, 30, |s| {
+        matches!(s.play().state(), PlayState::Running { .. })
+    });
+    s.stop_play();
+    until(&mut s, 20, |s| !s.play().state().is_active());
     assert!(
         s.play()
             .console()

@@ -73,7 +73,7 @@ fn main() {
             project_path: std::env::current_dir()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
-            capabilities: ["logs", "profile", "world", "assets"]
+            capabilities: ["logs", "profile", "world", "assets", "play.control"]
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -97,6 +97,14 @@ fn main() {
                         .map(|e| e.to_json())
                         .ok_or_else(|| RpcError::new(-32000, "no such entity")),
                 )
+            }
+            "prism.play.control" => {
+                let paused = match p.get("action").and_then(|v| v.as_str()) {
+                    Some("pause") | Some("step") => true,
+                    Some("resume") => false,
+                    _ => return Some(Err(RpcError::invalid_params("action"))),
+                };
+                Some(Ok(serde_json::json!({ "paused": paused })))
             }
             _ => None,
         });

@@ -240,6 +240,8 @@ enum Msg {
     Event(WatchItem),
     Snapshot(WorldSnapshot),
     Entity(EntityValues),
+    /// The game answered `prism.play.control`: is it paused now.
+    Paused(bool),
     LinkLost(String),
     Exited {
         code: Option<i32>,
@@ -299,6 +301,8 @@ struct Run {
 struct Want {
     live: Arc<AtomicBool>,
     selected: Arc<AtomicU64>,
+    /// `prism.play.control` actions waiting for the link thread (`pause`, `resume`, `step`).
+    control: Arc<Mutex<Vec<&'static str>>>,
 }
 
 const NONE: u64 = u64::MAX;
@@ -329,6 +333,7 @@ pub struct Play {
     revision: u64,
     live_revision: u64,
     port: u16,
+    paused: bool,
 }
 
 impl Play {
@@ -353,6 +358,7 @@ impl Play {
             want: Want {
                 live: Arc::new(AtomicBool::new(false)),
                 selected: Arc::new(AtomicU64::new(NONE)),
+                control: Arc::default(),
             },
             timings: Timings::default(),
             link_up_ms: 0,
@@ -367,10 +373,47 @@ impl Play {
             revision: 1,
             live_revision: 1,
             port: 0,
+            paused: false,
         }
     }
 
     // ---- what the UI reads ----
+
+    /// The game's virtual time is paused (it asked `prism.play.control`).
+    pub fn paused(&self) -> bool {
+        self.paused && self.state.has_process()
+    }
+
+    /// Pause, Resume and Step need a game that answers `prism.play.control` (a `StudioLink` of this
+    /// version, linked): without it the buttons are off.
+    pub fn can_control(&self) -> bool {
+        matches!(self.state, PlayState::Running { linked: true })
+            && self
+                .hello
+                .as_ref()
+                .is_some_and(|h| h.capabilities.iter().any(|c| c == "play.control"))
+    }
+
+    /// Pauses, or resumes if paused. No-op without [`Play::can_control`].
+    pub fn toggle_pause(&mut self) {
+        let action = if self.paused { "resume" } else { "pause" };
+        self.queue_control(action);
+    }
+
+    /// Advances one frame (pauses first when running).
+    pub fn step(&mut self) {
+        self.queue_control("step");
+    }
+
+    fn queue_control(&mut self, action: &'static str) {
+        if self.can_control() {
+            self.want
+                .control
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(action);
+        }
+    }
 
     pub fn state(&self) -> &PlayState {
         &self.state
@@ -638,6 +681,12 @@ impl Play {
         self.structured_logs = false;
         self.profile = None;
         self.history.clear();
+        self.paused = false;
+        self.want
+            .control
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.snapshot = None;
         self.entity = None;
         self.pending.clear();
@@ -951,6 +1000,18 @@ impl Play {
                 self.live_revision += 1;
                 ch.live = true;
             }
+            Msg::Paused(p) => {
+                if p != self.paused {
+                    self.paused = p;
+                    self.note(
+                        Level::Info,
+                        if p { "Play: paused" } else { "Play: resumed" },
+                        None,
+                    );
+                    self.revision += 1;
+                    ch.state = true;
+                }
+            }
             Msg::Entity(e) => {
                 if Some(e.id) == self.selected_entity() {
                     self.entity = Some(e);
@@ -1251,6 +1312,18 @@ fn link_thread(
     let (mut snap_at, mut ent_at) = (long_ago, long_ago);
     while !control.stop_link.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(40));
+        let actions: Vec<&'static str> =
+            std::mem::take(&mut *want.control.lock().unwrap_or_else(|e| e.into_inner()));
+        for action in actions {
+            if let Ok(v) = client.call(
+                "prism.play.control",
+                json!({ "action": action }),
+                Duration::from_secs(3),
+            ) && let Some(p) = v.get("paused").and_then(serde_json::Value::as_bool)
+            {
+                send(Msg::Paused(p), true);
+            }
+        }
         if !want.live.load(Ordering::Relaxed) {
             continue;
         }
