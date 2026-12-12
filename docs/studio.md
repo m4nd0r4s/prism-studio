@@ -1,4 +1,4 @@
-# Prism Studio: the window, the asset browser, the scene model, the viewport, Play, the link and Prism's panels hosted (sessions S2 to S7)
+# Prism Studio: the window, the asset browser, the scene model, the viewport, Play, the link, Prism's panels hosted and instances (sessions S2 to S8)
 
 The guide to what S2 built (and, from "The asset browser", S3, and from "The scene model", S4): the standalone window (`prism_studio`, binary `prism-studio`), the
 document manager and the generic lossless RON document (`prism_doc`). The design is in
@@ -339,8 +339,8 @@ and says why (a half-typed edit never empties the Hierarchy).
 - `id` is a slug of the name made once and never changed (renaming changes `name`), unique in the scene
   (`_2`, `_3`, a duplicate from a merge is reported). `locked: true` is an editor flag. Hidden is the
   `Visibility` component.
-- An entity with `of:` is an instance of another scene: it is read, shown (with a link icon) and kept as
-  written; resolving it, overrides and Apply are S8.
+- An entity with `of:` is an instance of another scene (resolved since S8: see "Instances, variants and
+  Apply").
 - A scene file that does not read gives the position (`3:6: expected ...`) or says what is not a scene.
 
 ### The operations (`prism_studio_core::scene`)
@@ -448,6 +448,96 @@ An edit costs a parse of the whole document, so a drag in a 2,000-entity scene r
 second; a scene of a few hundred entities is a few ms (bead `prism-studio-nq1.62`). The two things that
 made it pathological are fixed in `prism_doc`: an item is found by its `id` without parsing it, and a
 step of many edits is applied (undone, redone) with one parse.
+
+## Instances, variants and Apply (session S8)
+
+Core in `prism_scene::{patch, resolve}` (pure Rust: the algebra and the chain walk, no Bevy, so it ships
+in games), `prism_studio_core::{instance, matfields}` (the writes), page changes in `scene_model`,
+`details_ui`, `scene_ui`. Scripted check: `check/instances.rs`. What differs from the proposal is in
+"Deviations (S8)".
+
+```
+ prefab    prefabs/crystal_pedestal.scene.ron      entities, expose: [...], sealed: [...]
+   ▼
+ variant   prefabs/crystal_pedestal_red.scene.ron  base: <prefab>, overrides: { "$tint": ... }
+   ▼
+ instance  hall.scene.ron  entity `pedestal_a`     of: <variant>, at: (...), overrides: {...}, added: [...], removed: [...]
+```
+
+**The SDM stays format-independent.** `Instance { of, patch: Patch }`, `Scene { base, patch, expose,
+sealed }`, `Address` and `Param` are SDM types; only `prism_scene::format` knows `at:`, `overrides:` and the
+rest of the RON. `at:` is read as sets on `root:Transform.<field>`; a `.bsn` serializer would write the
+same patch another way.
+
+| Piece | What |
+|---|---|
+| `Address` | `crystal:CrystalLook.tint`, `door.hinge:Hinge.angle` (a nested prefab), `root:Transform.translation`, `crystal:Glow` (a whole component: replaces, or adds), `sparkles` (an entity), `$tint` (an exposed parameter). `is_within`/`same_place` match a component's short and full path |
+| `resolve(scene, loader)` | the flat scene: each instance is expanded in place; **the instance entity is the root of its prefab**, the other entities are `pedestal_a.crystal`, `pedestal_a.crystal.lens` (the dotted id is also the address). A variant opened by itself resolves to its base's own ids with its patch on top |
+| order inside a link | `added`, then `set`s in file order, then `removed` |
+| `inspect(scene, id, loader)` | the same walk with the **layers** of every component kept: `source_of(layers, path)` is *Overridden* (the scene being edited sets it), *Inherited(file)* or *Default*; `below_top` is what a revert gives |
+| problems (kept in the file, reported) | `Missing` (a prefab that is gone: the instance stays a leaf), `Cycle`, `Orphan` (the override's target is gone), `Sealed` (refused, with who sealed it), `CannotSet`, `BadAdd` |
+| `would_cycle` | an instance of a scene that contains this one (through `of` or `base`) is refused when it is made |
+| `SceneCache` + `CachedLoader` | scenes parsed once, keyed by the open document's revision (unsaved text counts) or the file's mtime and length; `fresh(stamps)` tells the Studio to resolve again |
+
+### What the Studio does with it
+
+- **Hierarchy and viewport** show the resolved scene: an instance row is accent-coloured with `● n`
+  (its overrides) and `⚠` (problems), the rows inside it are dimmer; the spawner marks the instance root
+  `SceneInstance`, so the viewport spawns the prefab's entities and a pick inside an instance selects
+  `pedestal_a.crystal`. **Editing a prefab updates every instance at once**, saved or not
+  (`SceneState` keeps the stamps of what it resolved and reads again when one moves).
+- **Details** of an entity in an instance: *Instance of Crystal Pedestal (red) ← Crystal Pedestal*,
+  the override count, problems, **Open prefab**, **Apply to prefab ▾**, **Revert all**, **Clean up N
+  orphaned**; the prefab's **parameters** first; each field has a source (`Overridden`/`Inherited`/`Default`
+  in the row's dot and bar) and its reset arrow is a **revert** (`unset`: setting exactly the
+  inherited value also reverts); each component header has ↺ (revert the component) and ⤓ (Apply that
+  component); a sealed field's row is locked ("sealed by …") and the write is refused.
+- **Edits are overrides**: `SetField`, `AddComponent`, `RemoveComponent` (a tombstone, or a revert if only
+  the instance added it), hide, delete (a tombstone), Create child (`added`) and a gizmo drag (the root's
+  `Transform` goes to `at:`) are routed by `instance::target_of`; rename, reparent and duplicate of
+  what is inside a prefab are refused with the reason.
+- **Apply to prefab** (`instance::apply_to`): the chosen overrides (all, or one component's) leave the
+  instance and are written into a link of the chain (the prefab, or a variant: a menu names them),
+  as **one undoable group across two files** (`Documents::linked_group`): one undo step in each document
+  with the same link id; Cmd+Z in either document takes both back, Cmd+Shift+Z puts both again; if the
+  other document has later edits of its own the undo is **refused** (`undo_blocked`), never half done.
+  A failed Apply changes neither file. A `$param` applied to the prefab is written on every field it binds;
+  into a variant, on the variant's own `$param` line. The placement (`at`) is never applied.
+- **Make unique** (§1.4.1): a material of an instance shows which fields are `instances:` (free,
+  bolt, the draw still batches: an override of `Material.instance.<field>`) and which are `params:`
+  ("needs its own material"). **Make unique** writes `<scene>.mats/<instance>.mat.ron`
+  (`parent:` the original, nothing else) and the instance's `Material` override names it and keeps
+  its per-instance values; **Edit material** then opens it in the Materials panel.
+- **In the asset browser**: scenes have **New variant** (`base:` and an empty patch) and **Add to the
+  scene** (an instance of it in the scene shown; a loop is refused).
+
+### One line per override
+
+An override is one line of the instance's `overrides: { }` (`"glow:PointLight.intensity": 9000.0,`), a
+revert removes that line, an edit changes that line only. The first override of an instance also writes
+the braces of its block (`overrides: {` … `},`: three lines, one of them the override); an entity that
+is written on one line (`( id: .., of: .. )`) has that line rewritten. New fields go **above the last
+field** of a multi-line entity (`RonDoc::set_entry_tidy`), so the line above does not change; removing
+the last field of a one-line struct gives the text back byte for byte. A value inside a whole-component
+override stays in that line. Comments stay.
+
+### What it costs
+
+Release, Apple M4 Pro, `cargo test -p prism_studio_core --test scene_budget --release -- --nocapture`
+(2,000 instances of a 4-entity prefab, half of them of a variant: 8,000 entities, 423 KiB) and
+`cargo test -p prism_scene --no-default-features --release resolves_fast -- --nocapture`:
+
+| | |
+|---|---|
+| read the hall's text (SDM, before resolving) | 3.5 ms |
+| **resolve** 2,000 instances (the prefab and variant parsed on the way) / again with the cache warm | **12.7 ms** / 13.3 ms |
+| resolve 1,000 instances in memory (the algebra alone) | 8.5 ms |
+| rows of the 8,000-entity tree | 1.9 ms |
+| one override written (read the scene, splice, parse the 423 KiB text) | 148 ms (bead `.62`: the parse of the whole text) |
+| **Apply to prefab** (two files, 2,000 instances open) / undo of the group | 61 ms / 8.5 ms |
+
+Resolving is not the cost: the text parse of every edit still is (bead `.62`), and now it is the host
+scene's, 423 KiB here.
 
 ## The viewport (session S5)
 
@@ -705,7 +795,7 @@ values, BRP behind the token; and that the plugin adds nothing without the envir
 
 ```sh
 scripts/gate.sh                                   # fmt, clippy -D warnings, every test
-PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s5 target/release/prism-studio
+PRISM_STUDIO_CHECK=1 PRISM_STUDIO_SHOTS=docs/img/s8 target/release/prism-studio
 PRISM_STUDIO_VIEWPORT_BUDGET=1 target/release/prism-studio   # 2,000 entities: frame time, click to select, drag
 PRISM_STUDIO_BUDGET=1 target/release/prism-studio   # 5,000 assets: open, page, search, scroll
 ```
@@ -717,7 +807,7 @@ Studio page by the palette and by its shortcut; builds the crate with a type err
 `src/main.rs:2` on the Build page and opens it from there; fixes it in its document, saves with the
 key, builds again; drags a `.mat.ron` value, undoes, redoes, saves (one line of the file changes,
 the comment stays); changes the file from outside (clean: reloads; dirty: asks, keep mine);
-closes a dirty document (asks; cancel; don't save); checks the ownership rule; closes the project.
+closes a dirty document (asks; cancel; don't save); checks the ownership rule; closes the project. Since S8 it also runs the Studio 0.2 gate scenario (`check/instances.rs`, 363 checks in all): a pedestal prefab, a red variant, three instances with overrides, Apply to prefab, undo of the group from the other file, a clean diff on disk (the prefab by one line, the hall by the override that left), orphans, a sealed field, a prefab that cannot contain itself, a variant's own tab, a material's per-instance field and Make unique.
 It exits 0 and prints `PRISM_STUDIO_CHECK: PASS`, or prints what failed and exits 1.
 
 The check also covers the asset browser (S3, 129 checks in all): the Assets page after the
@@ -946,3 +1036,55 @@ was seen: the screen was locked and the shots came out black (bead `.79` family,
 ### What remains
 
 Beads under `prism-studio-nq1`: a Prism `set_history` for built-in pages, the big preview, `type:` materials, VFX fixture and a preview off the viewport, the overlay for every open document, Compute and Problems against the game over SLP, and the S6 pictures. Not tested: a project with several asset roots (the reader supports them, unit-tested), a graph that fails to compile, a hosted effect, Windows and Linux.
+
+## Deviations (S8)
+
+### What differed from the plan
+
+| Plan | What was built | Why / what remains |
+|---|---|---|
+| §1.4 "the instance is a placement of a prefab" | the instance entity **is** the prefab's root (the first entity without a parent); a prefab with several roots has the others under it. `at:` merges into the root's own `Transform` | one rule that keeps the dotted id = the address. A prefab's root transform is therefore the instance's default placement |
+| §1.4 `unset` / "Revert" | removing the line; a control that is set to exactly the inherited value reverts instead of writing | a value inside a whole-component override (`crystal:Glint`) cannot be reverted alone: revert the component |
+| §1.4 `sealed` as `@sealed` of a Gobo export | `sealed: [ "base:Mesh3d" ]` at the top of a scene (an entity, a component or a field; `$param` too); binds what is above that scene | the Gobo form is S11. The file takes an override of a sealed field if hand-written (it is text): the resolver ignores it and says who sealed it; the Studio's own writes refuse |
+| §1.8 `role: Prefab` on a variant | a scene with `base:` is a variant whatever its `role` (the template writes `Variant`) | |
+| §1.4 "added: parent 'root'" | the same, plus a dotted path to a nested entity; `added` entities may themselves be instances | |
+| §1.4.1 the `#[instance]` detection | read from the `.mat.ron`'s `instances:` (dynamic and graph materials) through the `parent:` chain (`matfields`). A typed Rust material reports its fields as `params` | **Prism ask**, bead `.93`: the schema dump must say which fields are `#[instance]` |
+| §1.4.1 Make unique "by default beside the scene" | `<scene>.mats/<instance>.mat.ron`; **Promote** (move to the materials folder with a name) is not built | Make unique is two undo steps: the file on the project stack, the override on the document's (bead `.91`) |
+| §1.8 Apply "from the instance into the variant or the prefab" | the menus offer a **component** or **all** overrides, for any link of the chain; per field only through the core (`Scope::Field`) | bead `.88`. Apply to the prefab *behind* a nested instance is not offered (it writes into the nested instance's patch in the prefab file) |
+| §1.8 "used by 14 instances in 3 scenes" and cycles rejected on save | cycles are found when resolving (the instance stays a leaf, a problem names the loop) and **refused when an instance is made**; a hand-written loop is not rejected on save; no "used by" count | bead `.89` |
+| §1.8 orphans "one-click clean-up" | `Clean up N orphaned` on the instance's Details (one undo step) | |
+| §3.3 prefab mode "in context" | **Open prefab** opens the prefab or variant as a tab (a variant opened by itself resolves and takes overrides in its own patch) | bead `.90` |
+| viewport drop of a prefab | not built (browser menu **Add to the scene**) | bead `yiv` |
+| S4: Hierarchy edits | rename, reparent and duplicate of what is inside an instance are refused with the reason; delete is a tombstone; Create child is `added` | bead `.92` |
+| `Instance` in the SDM "keeps `of` and the number of overrides" | it holds the whole patch; `overrides()` is its length | |
+
+**Numbers** are above ("What it costs"): resolving 2,000 instances (8,000 entities) is 13 ms; an override
+write is the 148 ms parse of that text.
+
+### Sessions affected
+
+- **S9**: a data asset's `parent:` and an instance's `overrides:` are the same patch: `Address` with an
+  empty entity path ("the asset itself") and `source_of` serve it.
+- **S10**: the History of a scene shows the Apply group as one label in each file; `Documents::linked_group`
+  and `undo_blocked` are the cross-document step; the project stack still has its own (bead `.60`).
+- **S11**: a Gobo behaviour's exports are overridable by their RON text only until the type table is a
+  schema (`Behaviour<Door>` is an unknown type to Details); `@sealed` maps to `sealed:`.
+- **S13/S14**: `prism_scene::resolve` is what a game or a cook must run; Prism's runtime loader
+  needs a `SceneLoader` over the asset server (bead `.94`).
+
+### What Prism must change
+
+1. Move `prism_scene` (with `patch` and `resolve`) into Prism and give it an `AssetServer`-backed `SceneLoader`
+   that re-resolves when a prefab asset reloads (bead `.94`).
+2. Reflect the typed material wrappers (bead `.66`) and mark `#[instance]` fields in the schema dump (bead `.93`).
+3. Nothing in Prism's shell had to change for S8.
+
+### What remains
+
+Beads `.88` to `.96` under `prism-studio-nq1`: per-field Apply, "used by" and cycle rejection on save, make a
+prefab from a selection and prefab-in-context, Make unique as one undo step, structure edits inside an
+instance, Prism's `#[instance]` and runtime spawner, Gobo exports, the three-line first override. **Not
+seen**: the window pictures of S8 (the screen was locked: they came out black and were dropped); the
+viewport images `docs/img/s8/instances_hall_view.png` and `instances_applied_view.png` are real. The Details
+panel, the Apply menu and the Hierarchy badges were exercised through commands and the model, **not by
+a pointer** (bead `.64`-style gap), and not looked at.
