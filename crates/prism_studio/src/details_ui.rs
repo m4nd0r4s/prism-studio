@@ -30,7 +30,7 @@ use bevy_prism::inspector::widgets::kit::{
 };
 use prism_scene::Value;
 use prism_scene::patch::{Address, ROOT};
-use prism_scene::reflect::{default_value, find_type};
+use prism_scene::reflect::{FindError, default_value, find_type};
 use prism_scene::resolve::{Layer, Link, Source, below_top, source_of};
 use prism_scene::schema::{
     ComponentInfo, FieldTy, Ty, VariantShape, VariantTy, component, components,
@@ -280,6 +280,29 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     instance,
                     material,
                 },
+                // A type the game defines (the Studio does not link the game): shown by what its
+                // values are, with tags and edits, and no validation (bead `nq1.97`).
+                Err(_) if matches!(find_type(&registry, &c.ty), Err(FindError::Unknown(_))) => {
+                    CompView {
+                        key: c.ty.clone(),
+                        short: c.ty.rsplit("::").next().unwrap_or(&c.ty).to_string(),
+                        docs: Some(
+                            "Defined by the game: the Studio does not have this type, so it shows \
+                             what the file sets and does not check it."
+                                .to_string(),
+                        ),
+                        ty: Ok(crate::data_model::infer(&c.value)),
+                        value: match &c.value {
+                            Value::Unit => Value::Struct(None, Vec::new()),
+                            v => v.clone(),
+                        },
+                        default: None,
+                        adapter: false,
+                        layers,
+                        instance,
+                        material,
+                    }
+                }
                 Err(err) => CompView {
                     key: c.ty.clone(),
                     short: c.ty.rsplit("::").next().unwrap_or(&c.ty).to_string(),

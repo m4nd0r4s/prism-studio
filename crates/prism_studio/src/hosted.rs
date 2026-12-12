@@ -87,8 +87,17 @@ impl HostKind {
     }
 }
 
-/// Which panel hosts `doc`, if any. A `.mat.ron` is hosted only when it declares its own layout
-/// (`shader:` or `graph:`): a `type:` material is a Rust type the Studio does not have.
+/// Whether a `.mat.ron` with these top-level keys is a dynamic material: it declares its own layout
+/// (`shader:` or `graph:`), or it is a **variant** (`parent:`) of one and says no `type:` of its own.
+/// (Volley's shard variants are `( parent: "materials/shard.mat.ron", params: (..) )`: they were
+/// refused as "naming a Rust type" until the game's own files met this.) A `type:` material is a
+/// Rust type the Studio does not have.
+fn dynamic_material(has: impl Fn(&str) -> bool) -> bool {
+    has("shader") || has("graph") || (has("parent") && !has("type"))
+}
+
+/// Which panel hosts `doc`, if any. A `.mat.ron` is hosted when it is a dynamic material (see
+/// [`dynamic_material`]).
 pub fn host_kind(doc: &Document) -> Option<HostKind> {
     let kind = doc.kind()?;
     if *kind == kinds::MATERIAL {
@@ -98,7 +107,7 @@ pub fn host_kind(doc: &Document) -> Option<HostKind> {
                 .map(|p| ron.contains(&p))
                 .unwrap_or(false)
         };
-        return (has("shader") || has("graph")).then_some(HostKind::Material);
+        return dynamic_material(has).then_some(HostKind::Material);
     }
     if *kind == kinds::SHADER_GRAPH {
         return Some(HostKind::Graph);
@@ -114,7 +123,8 @@ pub fn why_not_hosted(doc: &Document) -> Option<&'static str> {
     let kind = doc.kind()?;
     (*kind == kinds::MATERIAL && host_kind(doc).is_none()).then_some(
         "This material names a Rust type (`type:`) that the Studio does not have, so no panel can \
-         edit it here. A material with `shader:` or `graph:` opens in the Materials panel.",
+         edit it here. A material with `shader:` or `graph:`, or a variant (`parent:`) of one, opens in the \
+         Materials panel.",
     )
 }
 
@@ -672,6 +682,20 @@ mod tests {
             Some("x.pgraph")
         );
         assert_eq!(asset_path(&roots, root, "src/main.rs"), None);
+    }
+
+    #[test]
+    fn a_variant_of_a_dynamic_material_is_hosted_and_a_typed_one_is_not() {
+        let keys = |ks: &'static [&'static str]| move |k: &str| ks.contains(&k);
+        assert!(dynamic_material(keys(&["shader", "params"])));
+        assert!(dynamic_material(keys(&["graph"])));
+        assert!(dynamic_material(keys(&["parent", "params"])), "a variant");
+        assert!(!dynamic_material(keys(&["type", "params"])), "a Rust type");
+        assert!(
+            !dynamic_material(keys(&["type", "parent"])),
+            "a typed variant"
+        );
+        assert!(!dynamic_material(keys(&["params"])));
     }
 
     #[test]

@@ -524,6 +524,33 @@ fn build_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             format!("{n} problem{}", if n == 1 { "" } else { "s" }),
         );
     }
+    // Components of types the game defines (the Studio does not have them): kept, not a problem.
+    let foreign = st.spawn.foreign.len();
+    if foreign > 0 {
+        let mut kinds: Vec<&str> = st.spawn.foreign.iter().map(|(_, t)| t.as_str()).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        let w = ui::hbox(c, row, 4.0);
+        c.entity(w).insert((
+            Tooltip::new(format!(
+                "Components of the game's own types ({}): the Studio keeps them as written and \
+                 does not spawn them in the viewport.",
+                kinds.join(", ")
+            )),
+            ui::tid("studio.hierarchy.foreign"),
+        ));
+        ui::label(
+            c,
+            theme,
+            w,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            format!(
+                "{foreign} game component{}",
+                if foreign == 1 { "" } else { "s" }
+            ),
+        );
+    }
 }
 
 // ---- keeping everything in line ---------------------------------------------------------------

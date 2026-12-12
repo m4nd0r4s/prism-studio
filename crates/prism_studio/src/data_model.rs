@@ -113,7 +113,7 @@ fn short_of(ty: &str) -> String {
 }
 
 /// The schema of a type the registry does not know, from the values the chain sets.
-fn infer(v: &Value) -> Ty {
+pub(crate) fn infer(v: &Value) -> Ty {
     match v {
         Value::Bool(_) => Ty::Bool,
         Value::Int(_) => Ty::Int { signed: true },
