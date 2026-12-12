@@ -109,3 +109,120 @@ fn a_scene_of_two_thousand_entities() {
     );
     assert!(edit.as_millis() < 3000, "one edit took {edit:?}");
 }
+
+/// A hall of many instances of a few prefabs (session S8): what resolving costs, cold (the prefabs
+/// are parsed) and warm (they are cached), an override written, and an Apply to prefab with
+/// thousands of instances reading it.
+#[test]
+fn a_hall_of_many_instances() {
+    use prism_scene::resolve::resolve;
+    use prism_studio_core::instance::{
+        SceneCache, Scope, Target, apply_to, set_override, target_of,
+    };
+
+    const INSTANCES: usize = 2000;
+    let prefab = "(\n    version: 1, role: Prefab, name: \"Pillar\",\n    entities: [\n        ( id: \"base\", name: \"Base\", components: { \"Transform\": ( translation: (0.0, 0.0, 0.0) ) } ),\n        ( id: \"shaft\", name: \"Shaft\", parent: \"base\", components: { \"Transform\": ( translation: (0.0, 1.0, 0.0) ) } ),\n        ( id: \"cap\", name: \"Cap\", parent: \"shaft\", components: { \"Transform\": ( translation: (0.0, 2.0, 0.0) ) } ),\n        ( id: \"lamp\", name: \"Lamp\", parent: \"cap\", components: { \"PointLight\": ( intensity: 4000.0, range: 6.0 ) } ),\n    ],\n)\n";
+    let variant = "( version: 1, role: Variant, name: \"Pillar (tall)\", base: \"prefabs/pillar.scene.ron\", overrides: { \"shaft:Transform.translation\": (0.0, 3.0, 0.0) } )\n";
+    let mut hall = String::from(
+        "(\n    version: 1,\n    role: Level,\n    name: \"Big hall\",\n    entities: [\n",
+    );
+    for i in 0..INSTANCES {
+        let of = if i % 2 == 0 {
+            "prefabs/pillar.scene.ron"
+        } else {
+            "prefabs/pillar_tall.scene.ron"
+        };
+        let _ = writeln!(
+            hall,
+            "        ( id: \"p{i}\", name: \"Pillar {i}\", of: \"{of}\",\n          at: ( translation: ({i}.0, 0.0, 0.0) ),\n          overrides: {{\n              \"lamp:PointLight.intensity\": {}.0,\n          }} ),",
+            1000 + i
+        );
+    }
+    hall.push_str("    ],\n)\n");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (rel, text) in [
+        ("assets/prefabs/pillar.scene.ron", prefab),
+        ("assets/prefabs/pillar_tall.scene.ron", variant),
+        ("assets/hall.scene.ron", hall.as_str()),
+    ] {
+        std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(root.join(rel), text).unwrap();
+    }
+    let mut docs = Documents::new(root, Arc::new(KindRegistry::builtin()));
+    let rel = docs.open(root.join("assets/hall.scene.ron")).unwrap();
+    let abs = {
+        let root = root.to_path_buf();
+        move |a: &str| Some(root.join("assets").join(a))
+    };
+    let cache = SceneCache::default();
+    let t = Instant::now();
+    let raw = scene::read(docs.get(&rel).unwrap()).unwrap();
+    let read = t.elapsed();
+    let loader = cache.loader(&docs, &abs);
+    let t = Instant::now();
+    let cold = resolve(&raw, &loader);
+    let cold_t = t.elapsed();
+    let t = Instant::now();
+    let warm = resolve(&raw, &loader);
+    let warm_t = t.elapsed();
+    assert_eq!(warm.scene.entities.len(), INSTANCES * 4);
+    assert!(cold.problems.is_empty());
+    let t = Instant::now();
+    let rows = warm.scene.rows(&|_| false);
+    let rows_t = t.elapsed();
+    assert_eq!(rows.len(), INSTANCES * 4);
+    // An override of one instance, end to end: the read of the scene to find the site, the splice.
+    let target = target_of(&raw, "p1500.lamp");
+    assert!(matches!(target, Target::Inside { .. }));
+    let doc = docs.get_mut(&rel).unwrap();
+    let t = Instant::now();
+    set_override(
+        doc,
+        &target,
+        "PointLight",
+        &["range".to_string()],
+        &Value::Float(2.0),
+        None,
+    )
+    .unwrap();
+    let edit = t.elapsed();
+    // Apply to prefab with 2,000 instances open: one override, two files.
+    let mut mem = prism_scene::resolve::MemLoader::new();
+    for a in ["prefabs/pillar.scene.ron", "prefabs/pillar_tall.scene.ron"] {
+        mem.add(
+            a,
+            &std::fs::read_to_string(root.join("assets").join(a)).unwrap(),
+        );
+    }
+    let t = Instant::now();
+    apply_to(
+        &mut docs,
+        &rel,
+        &target,
+        &Scope::All,
+        "prefabs/pillar.scene.ron",
+        &abs,
+        &mem,
+    )
+    .unwrap();
+    let apply = t.elapsed();
+    let t = Instant::now();
+    assert!(docs.undo_active() || docs.activate(&rel) && docs.undo_active());
+    let undo = t.elapsed();
+    println!(
+        "INSTANCE_BUDGET {INSTANCES} instances of a 4-entity prefab ({} entities, {} KiB): read {:.1} ms, \
+         resolve cold {:.1} ms, warm {:.1} ms, rows {:.1} ms, one override {:.1} ms, Apply to prefab {:.1} ms, \
+         undo of the group {:.1} ms",
+        INSTANCES * 4,
+        hall.len() / 1024,
+        read.as_secs_f64() * 1e3,
+        cold_t.as_secs_f64() * 1e3,
+        warm_t.as_secs_f64() * 1e3,
+        rows_t.as_secs_f64() * 1e3,
+        edit.as_secs_f64() * 1e3,
+        apply.as_secs_f64() * 1e3,
+        undo.as_secs_f64() * 1e3,
+    );
+    assert!(cold_t.as_millis() < 5000, "resolving took {cold_t:?}");
+}
