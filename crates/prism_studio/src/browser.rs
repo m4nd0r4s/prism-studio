@@ -1112,6 +1112,11 @@ pub fn sampler_options() -> Vec<&'static str> {
     Sampler::PRESETS.iter().map(|s| s.label()).collect()
 }
 
+/// The folder of an asset path (`""` at the root).
+fn ops_parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(d, _)| d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1320,9 +1325,4 @@ mod tests {
         assert_eq!(kind_name(&kinds::SHADER_GRAPH), "Shader graph");
         assert_eq!("Move rock".to_lowercase_first(), "move rock");
     }
-}
-
-/// The folder of an asset path (`""` at the root).
-fn ops_parent(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(d, _)| d)
 }

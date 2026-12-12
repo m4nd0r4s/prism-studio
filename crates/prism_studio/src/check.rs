@@ -19,7 +19,10 @@
 //! 8. what the Studio creates through `OwnedAssets` is not listed by the Materials model;
 //! 9. closes the project (back to the hub) and exits 0, or prints what failed and exits 1.
 //!
-//! After the viewport (S5), the check **plays a game** (S7, `check/play.rs`): Cmd+R builds and
+//! After the viewport (S5) and the hosted panels (S6) it runs the **instances** (S8,
+//! `check/instances.rs`): the Studio 0.2 gate scenario (a pedestal prefab, a red variant, three
+//! instances with overrides, Apply to prefab, the undo of the group, a clean diff). Then the check
+//! **plays a game** (S7, `check/play.rs`): Cmd+R builds and
 //! launches a fixture game, the link says hello, the Console, the profiler strip, the Live page and
 //! the status item show it, a saved asset is confirmed as reloaded, Restart, Stop, a crash and a
 //! build that fails.
@@ -71,6 +74,7 @@ const BROKEN: &str =
 const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{answer}\");\n}\n";
 
 mod hosted;
+mod instances;
 mod play;
 mod viewport;
 
@@ -2060,7 +2064,10 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // ---- 9e. Prism's panels hosted as documents (S6) -------------------------------------------
     hosted::s6(&mut p, &shots, &root);
 
-    // ---- 9f. Play and the link (S7) -----------------------------------------------------------
+    // ---- 9f. Instances, variants and Apply to prefab (S8): the Studio 0.2 gate scenario ----------
+    instances::s8(&mut p, &shots, &root);
+
+    // ---- 9g. Play and the link (S7) -----------------------------------------------------------
     play::s7(&mut p, &shots, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------

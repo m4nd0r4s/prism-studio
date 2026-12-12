@@ -73,11 +73,11 @@ pub fn fixtures() -> [(&'static str, String); 2] {
 
 // ---- helpers ------------------------------------------------------------------------------------
 
-fn rt(w: &World) -> &Rt {
+pub(super) fn rt(w: &World) -> &Rt {
     w.resource::<Rt>()
 }
 
-fn entity(w: &World, id: &str) -> Entity {
+pub(super) fn entity(w: &World, id: &str) -> Entity {
     *rt(w)
         .by_id
         .get(id)
@@ -182,7 +182,7 @@ fn last_mouse(w: &World) -> Vec2 {
 
 /// A picture of the viewport's own image (what the cameras drew), saved as `<name>_view.png`: it
 /// does not depend on the window being on a screen that is awake.
-fn view_shot(p: &mut Prog, dir: &Option<PathBuf>, name: &'static str) {
+pub(super) fn view_shot(p: &mut Prog, dir: &Option<PathBuf>, name: &'static str) {
     let dir = dir.clone();
     p.act(10, &format!("view shot {name}"), move |w, _| {
         let Some(dir) = &dir else { return };
