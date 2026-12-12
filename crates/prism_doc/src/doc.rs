@@ -248,6 +248,74 @@ fn parses(text: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The string value of the `id` field of the struct that `text` is, read by scanning the top
+/// level of it (strings, comments and nested brackets are skipped), or `None` if it is not found
+/// that way (the caller then parses the item).
+fn quick_id(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let mut i = text.find('(')? + 1;
+    let mut depth = 1usize;
+    while i < b.len() && depth > 0 {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 2;
+            }
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                i += 1;
+            }
+            c if depth == 1 && (c.is_ascii_alphabetic() || c == b'_') => {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                if &text[start..i] == "id" {
+                    let mut j = i;
+                    while j < b.len() && b[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if b.get(j) == Some(&b':') && b.get(j + 1) != Some(&b':') {
+                        j += 1;
+                        while j < b.len() && b[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if b.get(j) == Some(&b'"') {
+                            let mut k = j + 1;
+                            while k < b.len() && b[k] != b'"' {
+                                k += if b[k] == b'\\' { 2 } else { 1 };
+                            }
+                            return lex::unquote(text.get(j..=k)?);
+                        }
+                        return None;
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 /// `value` must be exactly one RON value.
 fn check_value(value: &str) -> Result<(), DocError> {
     parses(value).map_err(DocError::BadValue)
@@ -429,6 +497,11 @@ impl RonDoc {
     }
 
     fn item_id(&self, span: &Range<usize>) -> Option<String> {
+        // Almost always the `id` is among the first fields: read it without parsing the item (a
+        // list of two thousand entities is searched by id on every edit).
+        if let Some(id) = quick_id(&self.src[span.clone()]) {
+            return Some(id);
+        }
         let c = self.container_at(span)?;
         if c.kind != Kind::Struct {
             return None;
@@ -436,6 +509,23 @@ impl RonDoc {
         let id = c.children.iter().find(|c| c.key == "id")?;
         let t = &self.src[id.span.clone()];
         Some(lex::unquote(t).unwrap_or_else(|| t.to_string()))
+    }
+
+    /// Applies `edits` in order as one change: every one must still find the text it was made on,
+    /// and the result is parsed **once**. Undoing or redoing a step of a thousand edits is one
+    /// parse, not a thousand. Nothing changes if any edit is stale or the result does not parse.
+    pub fn apply_edits(&mut self, edits: &[Edit]) -> Result<(), DocError> {
+        let mut next = self.src.clone();
+        for e in edits {
+            let end = e.at + e.old.len();
+            if next.get(e.at..end) != Some(e.old.as_str()) {
+                return Err(DocError::Stale);
+            }
+            next.replace_range(e.at..end, &e.new);
+        }
+        parses(&next).map_err(DocError::WouldBreak)?;
+        self.src = next;
+        Ok(())
     }
 
     fn find_child(&self, c: &Container, seg: &Seg) -> Option<usize> {
@@ -663,6 +753,57 @@ impl RonDoc {
             }
         };
         self.apply(sp)
+    }
+
+    /// Removes several children of **one** container (`children` are steps from `container`) with
+    /// one parse and one validation, where [`RonDoc::remove`] in a loop parses the whole text each
+    /// time. Returns the edits in the order they were applied (from the end of the text to the start,
+    /// so each one's position is still right): applying their inverses in reverse order undoes
+    /// them.
+    pub fn remove_many(
+        &mut self,
+        container: &[Seg],
+        children: &[Seg],
+    ) -> Result<Vec<Edit>, DocError> {
+        let (span, _) = self.locate(container)?;
+        let missing = |p: &[Seg]| DocError::NoSuchPath(Path::from(p.to_vec()).to_string());
+        let c = self.container_at(&span).ok_or_else(|| missing(container))?;
+        if c.kind == Kind::Tuple {
+            return Err(DocError::NotContainer(
+                Path::from(container.to_vec()).to_string(),
+                "a struct, a map or a list",
+            ));
+        }
+        let mut ranges: Vec<Range<usize>> = Vec::with_capacity(children.len());
+        for seg in children {
+            let i = self.find_child(&c, seg).ok_or_else(|| {
+                let mut p = container.to_vec();
+                p.push(seg.clone());
+                missing(&p)
+            })?;
+            let ch = &c.children[i];
+            let start = if ch.key_span.is_empty() {
+                ch.span.start
+            } else {
+                ch.key_span.start
+            };
+            ranges.push(remove_range(&self.src, start, ch.span.end));
+        }
+        ranges.sort_by_key(|r| std::cmp::Reverse(r.start));
+        ranges.dedup();
+        let mut next = self.src.clone();
+        let mut edits = Vec::with_capacity(ranges.len());
+        for r in &ranges {
+            edits.push(Edit {
+                at: r.start,
+                old: next[r.clone()].to_string(),
+                new: String::new(),
+            });
+            next.replace_range(r.clone(), "");
+        }
+        parses(&next).map_err(DocError::WouldBreak)?;
+        self.src = next;
+        Ok(edits)
     }
 
     /// Removes the struct field, map entry or list item at `path`: its line goes with it, and its

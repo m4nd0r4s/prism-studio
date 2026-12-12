@@ -467,4 +467,39 @@ mod tests {
         let c = find(&mut w, "c");
         assert_eq!(w.get::<ChildOf>(c).unwrap().parent(), root);
     }
+
+    /// What a big scene costs to spawn (the Studio spawns again on every change of the document).
+    #[test]
+    fn two_thousand_entities_spawn_fast() {
+        use std::fmt::Write as _;
+        let mut text = String::from("( entities: [\n");
+        for i in 0..2000 {
+            let parent = if i == 0 {
+                String::new()
+            } else {
+                format!(", parent: \"e{}\"", (i - 1) / 4)
+            };
+            let _ = writeln!(
+                text,
+                "( id: \"e{i}\", name: \"E {i}\"{parent}, components: {{ \"Transform\": ( translation: ({i}.0, 0.0, 0.0) ), \"PointLight\": ( intensity: 900.0 ) }} ),"
+            );
+        }
+        text.push_str("] )");
+        let scene = format::read(&text).unwrap();
+        let mut w = world();
+        let root = w.spawn_empty().id();
+        let t = std::time::Instant::now();
+        let r = spawn_scene(&mut w, &scene, root, &SpawnOptions::default());
+        let first = t.elapsed();
+        let t = std::time::Instant::now();
+        spawn_scene(&mut w, &scene, root, &SpawnOptions::default());
+        let again = t.elapsed();
+        println!(
+            "SPAWN_BUDGET 2000 entities, 4000 components: {:.1} ms, again (despawn and spawn) {:.1} ms",
+            first.as_secs_f64() * 1e3,
+            again.as_secs_f64() * 1e3
+        );
+        assert_eq!((r.spawned, r.components, r.problems.len()), (2000, 4000, 0));
+        assert!(again.as_millis() < 3000);
+    }
 }

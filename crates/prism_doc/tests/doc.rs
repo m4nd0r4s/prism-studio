@@ -401,3 +401,74 @@ fn between_finds_the_smallest_edit() {
     assert_eq!((first.old.as_str(), first.new.as_str()), ("1.0", "3.5"));
     assert!(!first.absorb(&Edit::between("(v: 3.5)", "(w: 3.5)")));
 }
+
+// ---- batch removal and quick id lookup (S4: a scene of two thousand entities) ------------------
+
+const LIST: &str = "(\n    entities: [\n        ( id: \"a\", name: \"A\" ),\n        // the b\n        ( name: \"id: \\\"fake\\\"\", id: \"b\", components: { \"T\": ( id: \"inner\" ) } ), // tail\n        ( /* id: \"nope\" */ id: \"c\" ),\n        ( id: \"d\" ),\n    ],\n)\n";
+
+#[test]
+fn an_item_is_found_by_its_id_even_when_the_text_has_decoys() {
+    let doc = RonDoc::parse(LIST).unwrap();
+    for id in ["a", "b", "c", "d"] {
+        assert!(doc.contains(&[Seg::key("entities"), Seg::id(id)]), "{id}");
+    }
+    // Ids that only appear inside a string, a comment or a nested struct are not items.
+    for id in ["fake", "nope", "inner"] {
+        assert!(!doc.contains(&[Seg::key("entities"), Seg::id(id)]), "{id}");
+    }
+}
+
+#[test]
+fn remove_many_is_one_parse_and_its_edits_undo_in_reverse() {
+    let mut doc = RonDoc::parse(LIST).unwrap();
+    let container = [Seg::key("entities")];
+    let edits = doc
+        .remove_many(&container, &[Seg::id("d"), Seg::id("a"), Seg::id("b")])
+        .unwrap();
+    assert_eq!(edits.len(), 3);
+    assert!(doc.text().contains("id: \"c\""));
+    assert!(!doc.text().contains("id: \"a\"") && !doc.text().contains("id: \"d\""));
+    assert!(
+        doc.text().contains("// the b") && !doc.text().contains("// tail"),
+        "the comment above an item stays, its trailing one goes"
+    );
+    // Undo: the inverses in reverse order, all at once.
+    let undo: Vec<_> = edits.iter().rev().map(|e| e.invert()).collect();
+    doc.apply_edits(&undo).unwrap();
+    assert_eq!(doc.text(), LIST);
+    // A missing child changes nothing.
+    assert!(matches!(
+        doc.remove_many(&container, &[Seg::id("a"), Seg::id("zzz")]),
+        Err(DocError::NoSuchPath(_))
+    ));
+    assert_eq!(doc.text(), LIST);
+}
+
+#[test]
+fn apply_edits_is_all_or_nothing() {
+    let mut doc = RonDoc::parse(LIST).unwrap();
+    let good = prism_doc::Edit {
+        at: LIST.find("\"A\"").unwrap(),
+        old: "\"A\"".into(),
+        new: "\"Alpha\"".into(),
+    };
+    let stale = prism_doc::Edit {
+        at: 3,
+        old: "nope".into(),
+        new: "x".into(),
+    };
+    assert!(matches!(
+        doc.apply_edits(&[good.clone(), stale]),
+        Err(DocError::Stale)
+    ));
+    assert_eq!(doc.text(), LIST);
+    let breaking = prism_doc::Edit {
+        at: good.at,
+        old: "\"A\"".into(),
+        new: "(".into(),
+    };
+    assert!(doc.apply_edits(&[breaking]).is_err());
+    assert_eq!(doc.text(), LIST);
+    doc.apply_edits(&[good]).unwrap();
+    assert!(doc.text().contains("\"Alpha\""));
+}

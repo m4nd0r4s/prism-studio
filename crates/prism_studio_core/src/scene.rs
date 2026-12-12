@@ -264,12 +264,10 @@ pub fn delete(doc: &mut Document, ids: &[String]) -> Result<usize> {
         (_, n) => format!("Delete {n} entities"),
     };
     let victims: Vec<String> = all.iter().map(|&i| scene.entities[i].id.clone()).collect();
-    doc.group(&label, |d| {
-        for v in victims.iter().rev() {
-            d.remove(&entity_path(v))?;
-        }
-        Ok(())
-    })?;
+    let segs: Vec<Seg> = victims.iter().map(Seg::id).collect();
+    // One parse for all of them: a subtree of a thousand entities is one splice per entity, not a
+    // thousand parses of the whole scene.
+    doc.group(&label, |d| d.remove_many(&entities(), &segs, &label))?;
     Ok(all.len())
 }
 
@@ -389,17 +387,18 @@ pub fn set_field(
         doc.set(&comp, &value.to_ron())?;
         return Ok(());
     }
-    // The deepest path that exists in the file.
+    // The deepest path that exists in the file, from the scene already read (asking the document
+    // is a parse of the whole text per question).
+    let comp_value = e.component(ty).map(|c| &c.value);
     let mut existing = comp.clone();
     let mut depth = 0;
-    for f in path {
-        let next = existing.join(Seg::key(f));
-        if doc.ron().is_some_and(|r| r.contains(&next)) {
-            existing = next;
-            depth += 1;
-        } else {
+    for n in 0..path.len() {
+        let has = comp_value.is_some_and(|v| v.at(&path[..=n]).is_some());
+        if !has {
             break;
         }
+        existing = existing.join(Seg::key(&path[n]));
+        depth += 1;
     }
     if depth == path.len() {
         match gesture {
@@ -414,10 +413,10 @@ pub fn set_field(
     for f in rest[1..].iter().rev() {
         v = Value::Struct(None, vec![(f.clone(), v)]);
     }
-    let container_is_unit = doc
-        .ron()
-        .and_then(|r| r.get(&existing))
-        .is_some_and(|t| t.trim() == "()");
+    let container_is_unit = match comp_value.and_then(|v| v.at(&path[..depth])) {
+        Some(v) => *v == Value::Unit,
+        None => false,
+    };
     if container_is_unit {
         // `()` means "all defaults": it becomes the struct that sets this field.
         let whole = Value::Struct(None, vec![(rest[0].clone(), v)]);

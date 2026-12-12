@@ -109,6 +109,19 @@ impl Content {
         }
     }
 
+    /// Applies the edits in order as one change (one parse for a RON document).
+    fn apply_all(&mut self, edits: &[Edit]) -> std::result::Result<(), DocError> {
+        match self {
+            Content::Ron(d) => d.apply_edits(edits),
+            Content::Text(_) => {
+                for e in edits {
+                    self.apply(e)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn apply(&mut self, edit: &Edit) -> std::result::Result<(), DocError> {
         match self {
             Content::Ron(d) => d.apply_edit(edit).map(|_| ()),
@@ -458,16 +471,36 @@ impl Document {
             }
             Err(e) => {
                 let edits = self.undo.abort_group();
-                for edit in &edits {
-                    if self.content.apply(edit).is_err() {
-                        self.undo.clear();
-                        break;
-                    }
+                if self.content.apply_all(&edits).is_err() {
+                    self.undo.clear();
                 }
                 self.revision += 1;
                 Err(e)
             }
         }
+    }
+
+    /// Removes several children of one container with a single parse (a delete of a whole subtree
+    /// of a scene is one of these, not a thousand). Each removed range is an edit of the undo
+    /// step: call it inside [`Document::group`] so they are one step.
+    pub fn remove_many(
+        &mut self,
+        container: &DocPath,
+        children: &[prism_doc::Seg],
+        label: &str,
+    ) -> Result<()> {
+        let rel = self.rel.clone();
+        let edits = self
+            .ron_mut()?
+            .remove_many(container, children)
+            .map_err(|source| DocumentError::Doc { rel, source })?;
+        for e in edits {
+            if !e.is_noop() {
+                self.undo.record(label, e, None);
+            }
+        }
+        self.revision += 1;
+        Ok(())
     }
 
     /// Removes a field, an entry or an item.
@@ -545,13 +578,11 @@ impl Document {
     }
 
     fn apply_steps(&mut self, edits: &[Edit]) -> bool {
-        for e in edits {
-            if self.content.apply(e).is_err() {
-                // The text is not what the steps were made on: none of them can be trusted.
-                self.undo.clear();
-                self.revision += 1;
-                return false;
-            }
+        if self.content.apply_all(edits).is_err() {
+            // The text is not what the steps were made on: none of them can be trusted.
+            self.undo.clear();
+            self.revision += 1;
+            return false;
         }
         self.revision += 1;
         true

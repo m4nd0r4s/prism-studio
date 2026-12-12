@@ -218,18 +218,26 @@ impl Scene {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         if let Some(i) = self.index_of(id) {
-            self.collect(i, &mut out, &mut seen);
+            self.collect(i, &self.children_map(), &mut out, &mut seen);
         }
         out
     }
 
-    fn collect(&self, i: usize, out: &mut Vec<usize>, seen: &mut HashSet<usize>) {
+    fn collect(
+        &self,
+        i: usize,
+        by_parent: &HashMap<&str, Vec<usize>>,
+        out: &mut Vec<usize>,
+        seen: &mut HashSet<usize>,
+    ) {
         if !seen.insert(i) {
             return;
         }
         out.push(i);
-        for c in self.children(Some(&self.entities[i].id)) {
-            self.collect(c, out, seen);
+        if let Some(kids) = by_parent.get(self.entities[i].id.as_str()) {
+            for &c in kids {
+                self.collect(c, by_parent, out, seen);
+            }
         }
     }
 
@@ -260,10 +268,10 @@ impl Scene {
         }
         // What no root reaches (a cycle) is shown as roots; a collapsed subtree is reached.
         let mut reached = vec![false; self.entities.len()];
+        let mut s = HashSet::new();
         for r in self.children(None) {
             let mut out = Vec::new();
-            let mut s = HashSet::new();
-            self.collect(r, &mut out, &mut s);
+            self.collect(r, &by_parent, &mut out, &mut s);
             for i in out {
                 reached[i] = true;
             }
