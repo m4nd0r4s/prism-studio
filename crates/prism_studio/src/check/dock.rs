@@ -323,6 +323,15 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             h.height() > win.y * 0.7,
             format!("and Hierarchy takes the left dock's full height ({h:?})"),
         );
+        let tree = w
+            .query_filtered::<Entity, With<crate::assets_ui::TreeColumn>>()
+            .iter(w)
+            .next()
+            .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |e| rect(w, e));
+        r.ok(
+            a.max.y - tree.max.y < 4.0 && tree.height() > a.height() * 0.6,
+            format!("the folder tree reaches the bottom of the Assets dock ({tree:?} / {a:?})"),
+        );
         let Kept(b, kids) = w.remove_resource::<Kept>().expect("kept");
         let now = w
             .get::<Children>(b)

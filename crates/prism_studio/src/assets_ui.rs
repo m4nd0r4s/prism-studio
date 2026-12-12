@@ -79,6 +79,7 @@ const LIST_H: f32 = 40.0;
 /// Tree row height, px.
 const TREE_H: f32 = 24.0;
 /// Width of the tree column, px.
+const DETAIL_W: f32 = 300.0;
 const TREE_W: f32 = 150.0;
 /// Most thumbnails kept as images.
 const THUMB_CAP: usize = 600;
@@ -431,6 +432,7 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
                 ..default()
             },
             BorderColor::all(theme.color(token::BORDER_SUBTLE)),
+            TreeColumn,
             ChildOf(split),
         ))
         .id();
@@ -447,22 +449,20 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
         ))
         .id();
     spawn_vlist(world, content_col, ListKind::Content);
-    // the details
+    // the details: a column on the right of the grid, so the tree and the grid always fill the
+    // dock height (build_detail hides it while nothing is selected)
     let detail = world
         .spawn((
             Node {
-                flex_shrink: 0.0,
-                height: Val::Px(300.0),
-                border: UiRect::top(Val::Px(1.0)),
-                flex_direction: FlexDirection::Column,
+                display: Display::None,
                 ..default()
             },
             BackgroundColor(theme.color(token::SURFACE_RAISED)),
             BorderColor::all(theme.color(token::BORDER_SUBTLE)),
-            ChildOf(root),
+            ChildOf(split),
         ))
         .id();
-    region(world, root, Region::Detail, detail, revs);
+    region(world, split, Region::Detail, detail, revs);
 }
 
 /// Marks `holder` as a region and builds it.
@@ -632,6 +632,10 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
                 overflow: Overflow::clip(),
                 ..default()
             },
+            Tooltip::new(format!(
+                "{} assets in the project. Select one to see what it uses and what uses it. Drag assets onto a folder to move them; every file that points at them is rewritten.",
+                b.total
+            )),
             ChildOf(parent),
         ))
         .id();
@@ -785,6 +789,10 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
     }
 }
 
+/// The folder tree's column (the checks measure that it fills the dock height).
+#[derive(Component)]
+pub struct TreeColumn;
+
 /// A row that drops assets into a folder.
 #[derive(Component, Clone)]
 pub struct DropDir(pub String);
@@ -882,6 +890,16 @@ fn link_row(
 
 fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
     let b = &studio.browser;
+    let shown = !b.selection.is_empty();
+    c.entity(parent).insert(Node {
+        display: if shown { Display::Flex } else { Display::None },
+        width: Val::Px(DETAIL_W),
+        flex_shrink: 0.0,
+        min_height: Val::Px(0.0),
+        border: UiRect::left(Val::Px(1.0)),
+        flex_direction: FlexDirection::Column,
+        ..default()
+    });
     let scroll = ui::scroll_area(c, parent);
     c.entity(scroll).insert(ui::tid("studio.assets.detail"));
     let Some(session) = studio.session() else {
@@ -891,23 +909,7 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
         ui::label(c, theme, scroll, TextRole::Small, token::TEXT_TERTIARY, t);
     };
     match b.selection.len() {
-        0 => {
-            let here = b.rows.iter().filter(|r| r.is_dir).count();
-            hint(
-                c,
-                &format!(
-                    "{} assets in the project. Select one to see what it uses and what uses it.",
-                    b.total
-                ),
-            );
-            if here > 0 && !b.flat {
-                hint(
-                    c,
-                    "Drag assets onto a folder to move them; every file that points at them is rewritten.",
-                );
-            }
-            return;
-        }
+        0 => return,
         1 => {}
         n => {
             ui::label(
