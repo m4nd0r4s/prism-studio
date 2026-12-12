@@ -71,13 +71,18 @@ mod viewport;
 pub struct Check {
     root: PathBuf,
     shots: Option<PathBuf>,
+    /// `PRISM_STUDIO_VIEWPORT_BUDGET`: the viewport's budget run instead of the check.
+    budget: bool,
 }
 
 impl Check {
     /// `Some` when `PRISM_STUDIO_CHECK` is set: makes the fixture and points the Studio at a
     /// temporary configuration directory.
     pub fn from_env(options: &mut Options) -> Option<Check> {
-        std::env::var_os("PRISM_STUDIO_CHECK")?;
+        let budget = std::env::var_os("PRISM_STUDIO_VIEWPORT_BUDGET").is_some();
+        if !budget {
+            std::env::var_os("PRISM_STUDIO_CHECK")?;
+        }
         let tmp = std::env::temp_dir().join(format!("prism_studio_check_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let root = tmp.join("demo");
@@ -133,16 +138,24 @@ impl Check {
                 config.join("ui.ron"),
             );
         }
+        if budget {
+            write(viewport::BIG, &viewport::big_scene(2000));
+        }
         Some(Check {
             root,
             shots: std::env::var_os("PRISM_STUDIO_SHOTS").map(PathBuf::from),
+            budget,
         })
     }
 
     /// Adds the check's program to the app. The loop runs every frame while it does.
     pub fn install(self, app: &mut App) {
         watchdog();
-        let program = program(&self.root, self.shots.clone());
+        let program = if self.budget {
+            viewport::budget(&self.root)
+        } else {
+            program(&self.root, self.shots.clone())
+        };
         app.insert_resource(WinitSettings::game())
             .insert_resource(Runner {
                 steps: program,

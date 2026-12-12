@@ -247,6 +247,9 @@ pub struct SceneState {
     pub spawn: SpawnReport,
     /// `(document, revision)` the world was last spawned at.
     pub spawned_at: Option<(String, u64)>,
+    /// How many times the world was spawned: a respawn of the same revision is a new one (the
+    /// viewport's tables of entities are keyed on it).
+    pub spawn_gen: u64,
 }
 
 /// One counter per region of the page.

@@ -186,7 +186,7 @@ pub struct ActiveGizmo {
     basis: Quat,
     delta: Option<gizmo::Delta>,
     /// The spawn the drag began in (a respawn takes the entities away: the drag is over).
-    spawned: Spawned,
+    spawned: u64,
 }
 
 /// The viewport's runtime state: what changes fast and is not the document's.
@@ -226,12 +226,14 @@ pub struct Rt {
     pub table: Vec<String>,
     /// The spawn the table was built for.
     pub built_for: Spawned,
+    /// The spawn generation the table was built for.
+    pub built_gen: u64,
     /// The pick pass.
     pub pick: pick::PickState,
     /// The outline hulls.
     pub outlines: HashMap<Entity, Entity>,
-    pub(crate) outline_key: Option<(Vec<String>, Spawned)>,
-    shading_key: Option<(Shading, Spawned)>,
+    pub(crate) outline_key: Option<(Vec<String>, u64)>,
+    shading_key: Option<(Shading, u64)>,
     was_unlit: bool,
     /// The scene had no camera of its own memory: frame it once it is spawned.
     pending_frame_all: bool,
@@ -414,6 +416,7 @@ fn setup(
         by_id: HashMap::new(),
         table: Vec::new(),
         built_for: None,
+        built_gen: 0,
         pick: pick::PickState::default(),
         outlines: HashMap::new(),
         outline_key: None,
@@ -728,7 +731,7 @@ fn input(world: &mut World) {
             handle(world, &mut rt, m);
         }
         // A respawn took the dragged entities away.
-        let spawned = world.resource::<Studio>().scene.spawned_at.clone();
+        let spawned = world.resource::<Studio>().scene.spawn_gen;
         if rt.gizmo.as_ref().is_some_and(|g| g.spawned != spawned) {
             rt.gizmo = None;
         }
@@ -787,7 +790,7 @@ fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
                             pivot: frame.origin,
                             basis: frame.basis,
                             delta: None,
-                            spawned: world.resource::<Studio>().scene.spawned_at.clone(),
+                            spawned: world.resource::<Studio>().scene.spawn_gen,
                         })
                     });
                     match started {
@@ -1053,7 +1056,7 @@ pub fn bounds(world: &mut World, ids: &[String]) -> Option<(Vec3, f32)> {
 fn apply_shading(world: &mut World) {
     let (shading, spawned) = {
         let s = world.resource::<Studio>();
-        (s.viewport.shading, s.scene.spawned_at.clone())
+        (s.viewport.shading, s.scene.spawn_gen)
     };
     let key = (shading, spawned);
     if world.resource::<Rt>().shading_key.as_ref() == Some(&key) {
@@ -1081,7 +1084,7 @@ fn apply_shading(world: &mut World) {
     }
     world.resource_mut::<WireframeConfig>().global = shading == Shading::Wireframe;
     let brightness = match shading {
-        Shading::Unlit => 1000.0,
+        Shading::Unlit => 2200.0,
         _ if lights.is_empty() => 450.0,
         _ => 120.0,
     };

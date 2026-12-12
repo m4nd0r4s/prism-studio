@@ -215,12 +215,12 @@ pub fn pick_camera(target: Handle<Image>) -> impl Bundle {
 /// Builds the pick table and the proxies of the scene that was just spawned (and the id lookup).
 /// Runs when the spawn moved; the old proxies went with the old entities.
 pub fn index_scene(world: &mut World) {
-    let spawned = world.resource::<Studio>().scene.spawned_at.clone();
-    {
-        let rt = world.resource::<Rt>();
-        if rt.built_for == spawned {
-            return;
-        }
+    let (spawned, spawn_gen) = {
+        let s = &world.resource::<Studio>().scene;
+        (s.spawned_at.clone(), s.spawn_gen)
+    };
+    if world.resource::<Rt>().built_gen == spawn_gen {
+        return;
     }
     let items: Vec<(Entity, String, Option<Handle<Mesh>>, bool)> = world
         .query::<(Entity, &SceneEntityId, Option<&Mesh3d>, Has<EditorLocked>)>()
@@ -267,6 +267,7 @@ pub fn index_scene(world: &mut World) {
     rt.table = table;
     rt.by_id = by_id;
     rt.built_for = spawned;
+    rt.built_gen = spawn_gen;
     // Draw the pick pass a few frames with nothing to read, so its pipelines exist before the
     // first click (a pipeline that is still compiling draws nothing).
     rt.pick.warm = 3;
@@ -402,11 +403,11 @@ pub fn decode(image: &Image) -> PickRead {
 /// Keeps one outline hull on each selected mesh (and none elsewhere). Runs when the selection or
 /// the spawned scene changed.
 pub fn sync_outline(world: &mut World) {
-    let (selection, spawned) = {
+    let (selection, spawn_gen) = {
         let s = world.resource::<Studio>();
-        (s.scene.selection.clone(), s.scene.spawned_at.clone())
+        (s.scene.selection.clone(), s.scene.spawn_gen)
     };
-    let key = (selection.clone(), spawned);
+    let key = (selection.clone(), spawn_gen);
     {
         let rt = world.resource::<Rt>();
         if rt.outline_key.as_ref() == Some(&key) {

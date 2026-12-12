@@ -846,6 +846,11 @@ pub fn s5(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             "Lit takes the wire off",
         );
         r.ok(true, "and the scene's lights are back as the document says");
+        let table_ok = rt(w).by_id.values().all(|e| w.get_entity(*e).is_ok());
+        r.ok(
+            table_ok && rt(w).outlines.len() == 1,
+            "the entity table, the proxies and the outline follow a forced respawn",
+        );
     });
 
     // ---- scene tabs ---------------------------------------------------------------------------
@@ -928,3 +933,186 @@ pub fn s5(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
     p.act(8, "closed", |_, _| {});
 }
+
+// ---- the budget run ---------------------------------------------------------------------------
+
+/// A scene of `n` boxes in a grid and a sun (`PRISM_STUDIO_VIEWPORT_BUDGET=1`).
+pub fn big_scene(n: usize) -> String {
+    use std::fmt::Write as _;
+    let mut t =
+        String::from("(\n    version: 1,\n    role: Level,\n    name: \"Big\",\n    entities: [\n");
+    for i in 0..n {
+        let (x, z) = ((i % 50) as f32 * 1.2 - 30.0, -((i / 50) as f32) * 1.2);
+        let c = (i % 7) as f32 / 7.0;
+        let _ = writeln!(
+            t,
+            "        ( id: \"e{i}\", name: \"Box {i}\", components: {{ \"PrimitiveMesh\": ( shape: Cuboid(0.8, 0.4, 0.8), color: ({:.2}, {:.2}, 0.6) ), \"Transform\": ( translation: ({x:?}, 0.2, {z:?}) ) }} ),",
+            0.3 + 0.6 * c,
+            0.9 - 0.6 * c
+        );
+    }
+    t.push_str("        ( id: \"sun\", name: \"Sun\", components: { \"DirectionalLight\": ( shadow_maps_enabled: true ), \"Transform\": ( rotation: Euler(-0.9, 0.5, 0.0) ) } ),\n    ],\n)\n");
+    t
+}
+
+pub const BIG: &str = "assets/big.scene.ron";
+
+#[derive(Resource, Default)]
+struct Samples(Vec<f32>);
+
+#[derive(Resource, Default)]
+struct Latencies(Vec<f32>);
+
+fn stats(v: &[f32]) -> (f32, f32, f32, f32) {
+    let mut s = v.to_vec();
+    s.sort_by(f32::total_cmp);
+    let mean = s.iter().sum::<f32>() / s.len().max(1) as f32;
+    let at = |q: f32| s[((s.len() as f32 - 1.0) * q) as usize];
+    (mean, at(0.5), at(0.95), *s.last().unwrap_or(&0.0))
+}
+
+/// The budget program: the 2,000-entity scene in the viewport; frame time with the camera still
+/// and orbiting, click to select, the preview of a drag and the time of its commit.
+pub fn budget(root: &Path) -> Vec<Step> {
+    let mut p = Prog(Vec::new());
+    let root = root.to_path_buf();
+    p.until("the hub", 120, |w| {
+        studio(w).revs.hub > 0 && !studio(w).is_open()
+    });
+    {
+        let root = root.clone();
+        p.act(4, "open the project", move |w, _| {
+            w.write_message(StudioCommand::OpenProject(root.clone()));
+        });
+    }
+    p.until("the project", 120, |w| studio(w).is_open());
+    p.act(10, "open the big scene", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: BIG.into(),
+            line: None,
+        });
+        w.insert_resource(Samples::default());
+        w.insert_resource(Latencies::default());
+        let mut q = w.query::<&mut Window>();
+        for mut win in q.iter_mut(w) {
+            win.present_mode = bevy::window::PresentMode::AutoNoVsync;
+        }
+    });
+    p.until("2,001 entities in the viewport", 600, |w| {
+        rt(w).surface && rt(w).by_id.len() == 2001 && rt(w).pick.warm == 0
+    });
+    p.act(120, "settled", |_, _| {});
+    p.until("240 frames with the camera still", 120, |w| {
+        let dt = w.resource::<Time>().delta_secs() * 1000.0;
+        let mut s = w.resource_mut::<Samples>();
+        s.0.push(dt);
+        s.0.len() >= 240
+    });
+    p.act(1, "report still", |w, r| {
+        let (mean, med, p95, max) = stats(&w.resource::<Samples>().0);
+        println!("VIEWPORT_BUDGET frame time, 2,000 boxes + sun, camera still: mean {mean:.1} ms, median {med:.1}, p95 {p95:.1}, max {max:.1} ({:.0} fps mean)", 1000.0 / mean);
+        r.ok(true, "measured the still frame time");
+        w.insert_resource(Samples::default());
+    });
+    p.until("240 frames orbiting", 120, |w| {
+        w.resource_mut::<Rt>().cam.orbit(3.0, 0.0);
+        let dt = w.resource::<Time>().delta_secs() * 1000.0;
+        let mut s = w.resource_mut::<Samples>();
+        s.0.push(dt);
+        s.0.len() >= 240
+    });
+    p.act(1, "report orbit", |w, r| {
+        let (mean, med, p95, max) = stats(&w.resource::<Samples>().0);
+        println!("VIEWPORT_BUDGET frame time, camera orbiting: mean {mean:.1} ms, median {med:.1}, p95 {p95:.1}, max {max:.1}");
+        let (size, scale) = (rt(w).size, rt(w).scale);
+        println!("VIEWPORT_BUDGET viewport image {}x{} px (display scale {scale})", size.x, size.y);
+        r.ok(true, "measured the orbiting frame time");
+    });
+    // Ten clicks on different boxes.
+    for k in 0..10usize {
+        p.act(4, "click a box", move |w, _| {
+            let id = format!("e{}", 37 + k * 173);
+            w.insert_resource(Want(id.clone()));
+            let pos = px(w, &id);
+            press(w, pos, PointerButton::Primary, NO);
+            release(w, pos);
+        });
+        p.until("selected", 60, |w| {
+            let want = w.resource::<Want>().0.clone();
+            selection(w) == [want]
+        });
+        p.act(1, "note", |w, _| {
+            let ms = rt(w).pick.last_ms;
+            w.resource_mut::<Latencies>().0.push(ms);
+        });
+    }
+    p.act(1, "report picks", |w, r| {
+        let (mean, med, _, max) = stats(&w.resource::<Latencies>().0);
+        println!("VIEWPORT_BUDGET click to select (pick answered, 10 clicks): mean {mean:.0} ms, median {med:.0}, max {max:.0}");
+        r.ok(true, "measured click to select");
+    });
+    // A drag of one box: ticks cost nothing in the document, the commit is one edit.
+    p.act(4, "drag a box", |w, _| {
+        let id = "e400";
+        select(w, id);
+    });
+    p.until("e400 selected", 30, |w| sel_is(w, &["e400"]));
+    p.act(6, "start", |w, _| {
+        let (start, end) = axis_drag(w, "e400", 0, 3.0);
+        w.insert_resource(DragEnd(end));
+        w.insert_resource(Before(doc_text(w, BIG)));
+        press(w, start, PointerButton::Primary, NO);
+        w.insert_resource(Samples::default());
+        w.insert_resource(Marks(Instant::now(), None));
+    });
+    p.until("60 drag ticks", 60, |w| {
+        let end = w.resource::<DragEnd>().0;
+        let start = last_mouse(w);
+        drag(
+            w,
+            start.lerp(end, 0.05) + Vec2::new(1.0, 0.0),
+            Vec2::ONE,
+            NO,
+        );
+        let dt = w.resource::<Time>().delta_secs() * 1000.0;
+        let mut s = w.resource_mut::<Samples>();
+        s.0.push(dt);
+        s.0.len() >= 60
+    });
+    p.act(1, "release and time the commit", |w, _| {
+        let end = last_mouse(w);
+        w.resource_mut::<Marks>().0 = Instant::now();
+        release(w, end);
+    });
+    p.until("committed and spawned again", 60, |w| {
+        let changed = doc_text(w, BIG) != w.resource::<Before>().0;
+        let m = w.resource::<Marks>().0;
+        if changed && w.resource::<Marks>().1.is_none() {
+            w.resource_mut::<Marks>().1 = Some(m.elapsed().as_secs_f32() * 1000.0);
+        }
+        changed
+            && rt(w).gizmo.is_none()
+            && studio(w)
+                .scene
+                .spawned_at
+                .as_ref()
+                .is_some_and(|s| s.1 == session(w).docs().get(BIG).map_or(0, |d| d.revision()))
+    });
+    p.act(1, "report drag", |w, r| {
+        let (mean, _, p95, max) = stats(&w.resource::<Samples>().0);
+        let commit = w.resource::<Marks>().0.elapsed().as_secs_f32() * 1000.0;
+        let written = w.resource::<Marks>().1.unwrap_or(0.0);
+        println!("VIEWPORT_BUDGET drag ticks (preview only, document untouched): frame mean {mean:.1} ms, p95 {p95:.1}, max {max:.1}");
+        println!("VIEWPORT_BUDGET commit on release: document written after {written:.0} ms, scene spawned again after {commit:.0} ms");
+        r.ok(true, "measured the drag");
+    });
+    p.act(10, "done", |_, _| {});
+    p.0
+}
+
+#[derive(Resource)]
+struct Want(String);
+#[derive(Resource)]
+struct DragEnd(Vec2);
+#[derive(Resource)]
+struct Marks(Instant, Option<f32>);

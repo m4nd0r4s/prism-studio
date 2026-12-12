@@ -632,6 +632,7 @@ fn sync_world(world: &mut World) {
     let changed = studio.scene.spawn != report;
     studio.scene.spawn = report;
     studio.scene.spawned_at = Some(target);
+    studio.scene.spawn_gen += 1;
     if changed {
         // The header and the details show the spawn problems.
         studio.scene.revs.header += 1;
