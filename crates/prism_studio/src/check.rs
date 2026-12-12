@@ -194,8 +194,10 @@ struct Runner {
 /// Frames drawn so far (the watchdog's heartbeat).
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 
-/// Fails the check, and the process, if the frame loop stops for 20 seconds. A window that waits
-/// for something inside a system (the hub freeze) never draws again, and nothing else would say so.
+/// Fails the check, and the process, if the frame loop stops. A window that waits for something
+/// inside a system (the hub freeze) never draws again, and nothing else would say so. The first
+/// frames get a long grace period: a cold start compiles shaders in Apple's Metal service, which
+/// takes minutes on a machine under heavy load; later it is 20 seconds.
 fn watchdog() {
     let _ = std::thread::Builder::new()
         .name("check-watchdog".into())
@@ -204,11 +206,12 @@ fn watchdog() {
             loop {
                 std::thread::sleep(Duration::from_millis(500));
                 let now = FRAMES.load(Ordering::Relaxed);
+                let limit = if now < 30 { 240 } else { 20 };
                 if now != last {
                     (last, since) = (now, Instant::now());
-                } else if since.elapsed() > Duration::from_secs(20) {
+                } else if since.elapsed() > Duration::from_secs(limit) {
                     eprintln!(
-                        "PRISM_STUDIO_CHECK FAIL: the frame loop stopped for 20 s (frame {now}): \
+                        "PRISM_STUDIO_CHECK FAIL: the frame loop stopped for {limit} s (frame {now}): \
                          something waits inside a system"
                     );
                     std::process::exit(1);
