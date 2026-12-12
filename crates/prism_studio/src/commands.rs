@@ -394,6 +394,9 @@ impl Studio {
             )
         });
         self.session = Some(session);
+        // the browser starts at the new project's root (it kept the last project's folder, search
+        // and selection: found when Volley opened after the fixture project, in the scripted check)
+        self.browser.for_a_new_project();
         self.notice = None;
         self.view = Default::default();
         self.deferred.clear();

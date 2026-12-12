@@ -391,6 +391,17 @@ impl Browser {
         self.revs.crumbs += 1;
     }
 
+    /// A project was opened: the folder, the search, the chips, the selection and the open folders of the
+    /// last one go (the grid or list choice and the region counters stay).
+    pub fn for_a_new_project(&mut self) {
+        let (mode, revs) = (self.mode, self.revs);
+        *self = Browser {
+            mode,
+            revs,
+            ..Default::default()
+        };
+    }
+
     /// Makes the next refresh read everything again.
     pub fn built_lib_reset(&mut self) {
         self.built_lib = 0;
@@ -1369,6 +1380,22 @@ mod tests {
         b.click("textures/ui", false, false);
         b.click("textures/rock_normal.png", false, true);
         assert_eq!(b.selection.len(), 3, "{:?}", b.selection);
+    }
+
+    #[test]
+    fn a_new_project_starts_at_the_root_and_keeps_the_view_mode() {
+        let mut b = Browser {
+            dir: "data".into(),
+            query: "hard".into(),
+            mode: Mode::List,
+            selection: vec!["data/a.ron".into()],
+            ..Default::default()
+        };
+        b.expanded.insert("data".into());
+        b.for_a_new_project();
+        assert!(b.dir.is_empty() && b.query.is_empty() && b.selection.is_empty());
+        assert!(b.expanded.is_empty());
+        assert_eq!(b.mode, Mode::List);
     }
 
     #[test]

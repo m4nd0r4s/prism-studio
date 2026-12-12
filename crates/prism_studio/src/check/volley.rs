@@ -23,6 +23,7 @@ use crate::data_model::DataCmd;
 use crate::details_ui;
 use crate::hosted::Hosted;
 use crate::scene_model::SceneCmd;
+use crate::viewport::model::{FrameWhat, ViewportCmd};
 
 const ARENA: &str = "assets/levels/arena.scene.ron";
 const GALLERY: &str = "assets/demo/gallery.scene.ron";
@@ -158,6 +159,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             studio(w).session().is_some_and(|s| s.name() == "volley"),
             "the project that opened is Volley",
         );
+        r.ok(
+            studio(w).browser.dir.is_empty() && studio(w).browser.query.is_empty(),
+            "the asset browser starts at the root of the new project, not in the last project's folder",
+        );
         let rows = rows(w);
         let shown = format!("{} rows, the first {:?}", rows.len(), &rows[..rows.len().min(6)]);
         let has = |end: &str| rows.iter().any(|r| r.ends_with(end));
@@ -251,6 +256,16 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     });
     p.shot(shots, "volley_arena");
     view_shot(p, shots, "volley_arena");
+    p.act(2, "Frame the whole scene", |w, _| {
+        w.write_message(StudioCommand::Viewport(ViewportCmd::Frame(FrameWhat::All)));
+    });
+    p.act(14, "framed", |w, r| {
+        let d = rt(w).cam.distance;
+        r.ok(
+            d.is_finite() && d > 1.0,
+            format!("Frame fits the arena ({d:.1} away)"),
+        );
+    });
 
     // ---- an instance: Details and an override ---------------------------------------------------
     p.act(2, "select an enemy", |w, _| select(w, "enemy_0_3"));
