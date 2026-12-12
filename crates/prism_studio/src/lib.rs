@@ -33,6 +33,7 @@ pub mod game_ui;
 pub mod hosted;
 pub mod hosted_ui;
 pub mod hub;
+pub mod live_value;
 pub mod menu;
 pub mod model;
 pub mod ownership;
@@ -148,6 +149,7 @@ impl Plugin for StudioPlugin {
                     assets_ui::keys,
                     assets_ui::sync,
                     scene_ui::keys,
+                    play_ui::sync_bound,
                     scene_ui::sync,
                     play_ui::sync,
                     (pages::status, play_ui::status, sync_title).run_if(resource_changed::<Studio>),

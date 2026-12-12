@@ -23,7 +23,7 @@
 //! `check/instances.rs`): the Studio 0.2 gate scenario (a pedestal prefab, a red variant, three
 //! instances with overrides, Apply to prefab, the undo of the group, a clean diff). Then the check
 //! **plays a game** (S7, `check/play.rs`): Cmd+R builds and
-//! launches a fixture game, the link says hello, the Console, the profiler strip, the Live page and
+//! launches a fixture game, the link says hello, the Console, the profiler strip, play mode and
 //! the status item show it, a saved asset is confirmed as reloaded, Restart, Stop, a crash and a
 //! build that fails.
 //!
@@ -1614,7 +1614,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let registry = w.resource::<PageRegistry>();
         r.ok(
             pages::ALL.iter().all(|p| registry.has_page(*p)),
-            "the Studio pages of the zone (Details, Document, Live) are registered in the shell",
+            "the Studio pages of the zone (Details, Document) are registered in the shell",
         );
         r.ok(
             pages::DOCK_PANELS.iter().all(|p| !registry.has_page(*p)),
@@ -1625,6 +1625,16 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=dock: the shell frame's steps alone (SH1).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("dock") {
         dock::sh1(&mut p, &shots, &root);
+        p.palette("Close project", "studio.close_project", |w, r| {
+            r.ok(!studio(w).is_open(), "Close project goes back to the hub");
+        });
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=play: Play and the link, and play mode (S7, PM1) alone.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("play") {
+        play::s7(&mut p, &shots, &root);
         p.palette("Close project", "studio.close_project", |w, r| {
             r.ok(!studio(w).is_open(), "Close project goes back to the hub");
         });
@@ -1682,7 +1692,6 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         (pages::HIERARCHY, "Hierarchy"),
         (pages::BUILD, "Build"),
         (pages::CONSOLE, "Console"),
-        (pages::LIVE, "Live"),
     ] {
         p.act(2, "away from the page", |w, _| {
             w.write_message(InspectorUiCommand::Show(Panel::Materials));
@@ -1724,7 +1733,6 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         (pages::HIERARCHY, KeyCode::KeyH, "Ctrl+Shift+H"),
         (pages::BUILD, KeyCode::KeyB, "Ctrl+Shift+B"),
         (pages::CONSOLE, KeyCode::KeyC, "Ctrl+Shift+C"),
-        (pages::LIVE, KeyCode::KeyL, "Ctrl+Shift+L"),
     ] {
         p.act(2, "away from the page", |w, _| {
             w.write_message(InspectorUiCommand::Show(Panel::Materials));

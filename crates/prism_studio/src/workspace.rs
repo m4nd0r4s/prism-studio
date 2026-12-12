@@ -1051,6 +1051,20 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
         Prompt::Name | Prompt::DeleteAssets | Prompt::SaveFirst => {
             (String::new(), String::new(), Vec::new())
         }
+        Prompt::KeepLive => {
+            let n = studio.live_edits();
+            (
+                format!("Keep {n} live edit{}?", if n == 1 { "" } else { "s" }),
+                "The game changed these while it ran. Kept edits are written into the scene \
+                 that is open; the rest are lost when the game stops."
+                    .into(),
+                vec![
+                    ("Keep", Answer::Save, ButtonKind::Primary),
+                    ("Discard all", Answer::Discard, ButtonKind::Secondary),
+                    ("Cancel", Answer::Cancel, ButtonKind::Ghost),
+                ],
+            )
+        }
         Prompt::External(rel) => {
             let diff = studio
                 .session()
@@ -1127,6 +1141,38 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
         TextColor(theme.color(token::TEXT_SECONDARY)),
         ChildOf(card),
     ));
+    if matches!(p, Prompt::KeepLive)
+        && let Some(sess) = studio.session()
+    {
+        // one row per edit: the entity, the field, start to now; the ones that cannot be kept
+        // (spawned by code, or not in the open scene) are dimmed and say so
+        let list = ui::vbox(c, card, 2.0);
+        for (i, e) in sess.play().live_changes().iter().take(12).enumerate() {
+            let keep = studio.keepable(e);
+            let row = ui::label(
+                c,
+                theme,
+                list,
+                TextRole::MonoSmall,
+                if keep {
+                    token::TEXT_PRIMARY
+                } else {
+                    token::TEXT_TERTIARY
+                },
+                format!(
+                    "{} \u{b7} {}{}  {} \u{2192} {}{}",
+                    e.entity_name.clone().unwrap_or_else(|| "Entity".into()),
+                    e.component,
+                    e.field,
+                    e.start,
+                    e.current,
+                    if keep { "" } else { "   cannot be kept" }
+                ),
+            );
+            c.entity(row)
+                .insert(ui::tid(format!("studio.prompt.edit.{i}")));
+        }
+    }
     let row = ui::hbox(c, card, 8.0);
     c.entity(row).insert(Node {
         margin: UiRect::top(Val::Px(6.0)),

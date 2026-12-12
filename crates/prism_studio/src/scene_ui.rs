@@ -53,6 +53,7 @@ use crate::commands::StudioCommand;
 use crate::details_ui::{self, MenuButton, NameFocus};
 use crate::model::Studio;
 use crate::pages;
+use crate::play_ui::{HierSource, LiveCmd};
 use crate::scene_model::{Preset, SceneCmd, SceneRevs};
 use crate::ui;
 
@@ -176,7 +177,7 @@ pub fn build_page(world: &mut World, body: Entity) {
         return;
     }
     world.resource_mut::<Studio>().sync_scene();
-    let has_scene = world.resource::<Studio>().scene.current.is_some();
+    let has_scene = shows_tree(world.resource::<Studio>());
     let root = world
         .spawn((
             Node {
@@ -235,7 +236,7 @@ fn scene_paths(studio: &Studio) -> Vec<String> {
 
 fn build_root(world: &mut World, root: Entity) {
     let studio = world.resource::<Studio>();
-    if studio.scene.current.is_none() {
+    if !shows_tree(studio) {
         let paths = scene_paths(studio);
         ui::build(world, |c, theme| {
             spawn_empty_state(
@@ -293,6 +294,12 @@ fn build_root(world: &mut World, root: Entity) {
         build_region(world, e, region);
     }
     spawn_vlist(world, root);
+}
+
+/// The Hierarchy has a tree to show: a scene is open, or a game is linked (its header carries
+/// `Source ▾`, which must stay reachable whichever source is chosen).
+fn shows_tree(studio: &Studio) -> bool {
+    studio.scene.current.is_some() || studio.linked()
 }
 
 fn rev_of(r: HRegion, revs: SceneRevs) -> u64 {
@@ -463,7 +470,95 @@ fn build_toolbar(c: &mut Commands, theme: &PrismTheme, parent: Entity) {
     }
 }
 
+/// The header while a game is linked: the green pill (the world is live), `Source ▾`, and, when the
+/// scene document is the source, the amber line that says the game does not follow it.
+fn build_live_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
+    let play = studio.session().map(|s| s.play());
+    let game = play
+        .and_then(|p| p.hello())
+        .map_or("game".to_string(), |h| h.game.clone());
+    let bound = studio.bound();
+    let row = c
+        .spawn((
+            Node {
+                padding: UiRect::new(Val::Px(12.0), Val::Px(12.0), Val::Px(0.0), Val::Px(6.0)),
+                column_gap: Val::Px(8.0),
+                align_items: AlignItems::Center,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ui::tid("studio.hierarchy.header"),
+            ChildOf(parent),
+        ))
+        .id();
+    let (tone, text) = if bound {
+        (
+            token::STATUS_SUCCESS,
+            format!("\u{25cf} Running world \u{b7} {game}"),
+        )
+    } else {
+        (
+            token::STATUS_WARNING,
+            "Editing the scene while the game runs".to_string(),
+        )
+    };
+    let pill = c
+        .spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BackgroundColor(theme.color_a(tone.clone(), 0.18)),
+            ui::tid(if bound {
+                "studio.hierarchy.pill.running"
+            } else {
+                "studio.hierarchy.pill.document"
+            }),
+            ChildOf(row),
+        ))
+        .id();
+    ui::label(c, theme, pill, TextRole::SmallStrong, tone, text);
+    if bound {
+        let n = play.and_then(|p| p.snapshot()).map_or(0, |s| s.total);
+        ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            format!("{n} entit{}", if n == 1 { "y" } else { "ies" }),
+        );
+    }
+    c.spawn((
+        Node {
+            flex_grow: 1.0,
+            ..default()
+        },
+        ChildOf(row),
+    ));
+    let b = ui::button(
+        c,
+        theme,
+        row,
+        "studio.hierarchy.source",
+        "Source",
+        Some(Icon::ChevronDown),
+        None,
+        ButtonKind::Ghost,
+        cmd(SceneCmd::Deselect),
+        true,
+    );
+    c.entity(b).remove::<crate::ui::StudioButton>().insert((
+        MenuButton::Source,
+        Tooltip::new("Where the Hierarchy reads from: the running world or the scene document"),
+    ));
+}
+
 fn build_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
+    if studio.linked() {
+        return build_live_header(c, theme, parent, studio);
+    }
     let st = &studio.scene;
     let Some(scene) = &st.scene else { return };
     let row = c
@@ -578,7 +673,7 @@ pub fn sync(world: &mut World) {
         .map(|(e, r)| (e, r.has_scene))
         .collect();
     for (root, had) in roots {
-        let now = world.resource::<Studio>().scene.current.is_some();
+        let now = shows_tree(world.resource::<Studio>());
         if now != had {
             despawn_children(world, root);
             world.entity_mut(root).insert(HierRoot { has_scene: now });
@@ -727,8 +822,13 @@ fn update_list(world: &mut World, theme: &PrismTheme, e: Entity) {
         (l.spacer, l.geom, l.filled)
     };
     let (total, rows_rev) = {
-        let s = &world.resource::<Studio>().scene;
-        (s.rows.len(), s.revs.rows)
+        let studio = world.resource::<Studio>();
+        let s = &studio.scene;
+        if studio.bound() {
+            (studio.play_view.live_rows.len(), s.revs.rows)
+        } else {
+            (s.rows.len(), s.revs.rows)
+        }
     };
     let pool_size = (vh / ROW_H).ceil() as usize + 2;
     let geom = (vw.round(), vh.round(), pool_size);
@@ -899,7 +999,97 @@ fn row_icon(e: &prism_scene::SceneEntity) -> Icon {
     }
 }
 
+/// A cell of the running world's tree (play mode): the same cell, other contents.
+fn fill_live_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
+    let (parts, row, selected) = {
+        let studio = world.resource::<Studio>();
+        let Some(row) = studio.play_view.live_rows.get(i).cloned() else {
+            return;
+        };
+        let sel = studio
+            .session()
+            .is_some_and(|s| s.play().selected_entity() == Some(row.id));
+        (world.get::<HCell>(cell).expect("a cell").parts, row, sel)
+    };
+    if let Some(mut c) = world.get_mut::<HCell>(cell) {
+        c.index = i;
+    }
+    if let Some(mut n) = world.get_mut::<Node>(parts.indent) {
+        n.width = Val::Px(row.depth as f32 * INDENT);
+    }
+    set_icon(
+        world,
+        theme,
+        parts.chevron,
+        if row.expanded {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
+        token::TEXT_SECONDARY,
+    );
+    if !row.has_kids
+        && let Some(mut c) = world.get_mut::<TextColor>(parts.chevron)
+    {
+        c.0 = Color::NONE;
+    }
+    set_icon(
+        world,
+        theme,
+        parts.icon,
+        if row.runtime { Icon::Bolt } else { Icon::Group },
+        if row.runtime {
+            token::TEXT_TERTIARY
+        } else {
+            token::ACCENT_TOOLS
+        },
+    );
+    // a runtime entity says so: spawned by code, nothing in a document to keep an edit into
+    let label = if row.runtime {
+        format!("{}   runtime", row.name)
+    } else {
+        row.name.clone()
+    };
+    set_text(world, parts.name, &label);
+    if let Some(mut c) = world.get_mut::<TextColor>(parts.name) {
+        c.0 = theme.color(if row.runtime {
+            token::TEXT_SECONDARY
+        } else {
+            token::TEXT_PRIMARY
+        });
+    }
+    // no hide or lock buttons in the running world (hide would be a live `Visibility` edit: later)
+    for part in [parts.eye, parts.lock] {
+        if let Some(mut n) = world.get_mut::<Node>(part) {
+            n.display = Display::None;
+        }
+    }
+    if let Some(mut b) = world.get_mut::<BackgroundColor>(cell) {
+        b.0 = if selected {
+            theme.color_a(token::ACCENT_TOOLS, 0.22)
+        } else {
+            Color::NONE
+        };
+    }
+    world
+        .entity_mut(cell)
+        .remove::<ContextMenu>()
+        .insert(ui::tid(format!("studio.hierarchy.row.{i}")));
+}
+
 fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
+    if world.resource::<Studio>().bound() {
+        return fill_live_cell(world, theme, cell, i);
+    }
+    // a cell that showed the running world gets its buttons back
+    let parts = world.get::<HCell>(cell).expect("a cell").parts;
+    for part in [parts.eye, parts.lock] {
+        if let Some(mut n) = world.get_mut::<Node>(part)
+            && n.display == Display::None
+        {
+            n.display = Display::Flex;
+        }
+    }
     let (parts, row, entity, selected) = {
         let studio = world.resource::<Studio>();
         let st = &studio.scene;
@@ -1136,6 +1326,9 @@ fn set_icon(world: &mut World, theme: &PrismTheme, e: Entity, icon: Icon, color:
 // ---- pointer ----------------------------------------------------------------------------------
 
 fn id_of(studio: &Studio, cell: &HCell) -> Option<String> {
+    if studio.bound() {
+        return None;
+    }
     let st = &studio.scene;
     let row = st.rows.get(cell.index)?;
     Some(st.scene.as_ref()?.entities.get(row.index)?.id.clone())
@@ -1176,6 +1369,26 @@ fn on_click(
         return;
     }
     let target = ev.event_target();
+    if studio.bound() {
+        // play mode: the rows are the running world's
+        let live = |cell: &HCell| studio.play_view.live_rows.get(cell.index).map(|r| r.id);
+        if let Ok((parent, chevron, _, _)) = parts.get(target)
+            && let Ok(cell) = cells.get(parent.parent())
+        {
+            if chevron.is_some()
+                && let Some(id) = live(cell)
+            {
+                out.write(StudioCommand::Live(LiveCmd::Toggle(id)));
+            }
+            return;
+        }
+        if let Ok(cell) = cells.get(target)
+            && let Some(id) = live(cell)
+        {
+            out.write(StudioCommand::Live(LiveCmd::Select(Some(id))));
+        }
+        return;
+    }
     if let Ok((parent, chevron, eye, lock)) = parts.get(target)
         && let Ok(cell) = cells.get(parent.parent())
         && let Some(id) = id_of(&studio, cell)
@@ -1466,6 +1679,7 @@ fn on_menu_button(ev: On<Activate>, buttons: Query<&MenuButton>, mut commands: C
             MenuButton::Apply => (details_ui::apply_menu(w), false),
             MenuButton::NewData => (crate::data_ui::type_menu(w), true),
             MenuButton::DataParent => (crate::data_ui::parent_menu(w), false),
+            MenuButton::Source => (source_menu(w), false),
         };
         details_ui::open_below(w, target, items, search);
     });
@@ -1500,6 +1714,13 @@ fn on_menu_button_chosen(
                 w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::NewData(ty)));
             }
         }
+        MenuButton::Source => {
+            w.write_message(StudioCommand::Live(LiveCmd::Source(if id == "document" {
+                HierSource::Document
+            } else {
+                HierSource::Running
+            })));
+        }
         MenuButton::DataParent => {
             let parent = (id != crate::data_ui::NO_PARENT).then_some(id);
             w.write_message(StudioCommand::Data(crate::data_model::DataCmd::SetParent(
@@ -1524,6 +1745,22 @@ fn on_menu_button_chosen(
     });
 }
 
+/// The `Source ▾` menu: the running world, or the scene document.
+fn source_menu(world: &World) -> Vec<MenuItem> {
+    let studio = world.resource::<Studio>();
+    let doc = studio
+        .scene
+        .current
+        .as_deref()
+        .map_or("no scene open".to_string(), |c| {
+            c.rsplit('/').next().unwrap_or(c).to_string()
+        });
+    vec![
+        MenuEntry::new("running", "Running world").into(),
+        MenuEntry::new("document", format!("Scene document · {doc}")).into(),
+    ]
+}
+
 // ---- keys -------------------------------------------------------------------------------------
 
 /// `F2`, `Delete` and `Cmd+D` on the Hierarchy page, when no text field has the focus.
@@ -1537,7 +1774,7 @@ pub fn keys(
 ) {
     let Some(keys) = keys else { return };
     let on = dock.is_some_and(|d| d.focused.as_deref() == Some(pages::HIERARCHY.id()));
-    if !on || studio.scene.scene.is_none() {
+    if !on || studio.scene.scene.is_none() || studio.bound() {
         return;
     }
     if focus

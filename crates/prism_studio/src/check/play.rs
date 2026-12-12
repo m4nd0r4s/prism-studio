@@ -5,7 +5,8 @@
 //! `prism_slp`, with a `studio` feature); presses **Cmd+R** (Play builds, launches, and the game
 //! answers `prism.hello`); looks at the Console (the game's stdout and stderr, its structured
 //! log events with a place that is a click to the source, filters by level and by search text);
-//! the profiler strip; the Live page (the entities, the selection's values, folding); the status
+//! the profiler strip; play mode (the Hierarchy lists the running world and follows its spawns, Details
+//! shows the selection's live values and writes live edits, the Stop sheet, `Source ▾`); the status
 //! item; saves an asset and sees the game's **hot-reload confirmation**; changes Rust source (the
 //! note says to restart); **Restart**; **Stop** by the palette (the process is gone); a **crash**
 //! (exit code, the panic and where it was, shown as a crash, with the Play button back); and a
@@ -16,7 +17,8 @@ use prism_slp::Level;
 use prism_studio_core::play::PlayState;
 
 use super::*;
-use crate::play_ui::{ConsoleCmd, LiveCmd, support};
+use crate::model::{Answer, Prompt};
+use crate::play_ui::{ConsoleCmd, HierSource, LiveCmd, support};
 
 /// The fixture game: the same program the core's tests launch.
 const GAME: &str = include_str!("../../../prism_studio_core/tests/support/fixture_game.rs");
@@ -193,9 +195,9 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let hs = w.resource::<HostStatus>();
         r.ok(
             hs.get("studio.play")
-                .is_some_and(|i| i.text().starts_with("Running")),
+                .is_some_and(|i| i.text().contains("PLAY") && i.text().contains("Running")),
             format!(
-                "the status bar shows the play state ({:?})",
+                "the status bar shows the play state, led by ● PLAY ({:?})",
                 hs.get("studio.play").map(|i| i.text().to_string())
             ),
         );
@@ -283,47 +285,184 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
     p.until("the filter is clear", 15, |w| support::console_rows(w) > 3);
 
-    // ---- the Live page -----------------------------------------------------------------------
-    p.act(2, "show the Live page", |w, _| {
-        w.write_message(StudioCommand::ShowLive);
+    // ---- play mode: the Hierarchy and Details bind to the running game (PM1) -----------------------
+    p.act(2, "show Details and the Console tab", |w, _| {
+        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
     });
-    p.until("the game's entities are listed", 40, |w| {
-        support::live_rows(w) == 3
-            && session(w)
-                .play()
-                .snapshot()
-                .is_some_and(|s| s.rows.len() == 3)
+    p.until("the Hierarchy lists the running world", 60, |w| {
+        studio(w).bound() && studio(w).play_view.live_rows.len() == 3
     });
-    p.act(2, "select Player", |w, r| {
-        let names: Vec<_> = session(w)
-            .play()
-            .snapshot()
-            .map(|s| s.rows.iter().filter_map(|r| r.name.clone()).collect())
-            .unwrap_or_default();
+    p.act(4, "the running tree", |w, r| {
+        let names: Vec<String> = studio(w)
+            .play_view
+            .live_rows
+            .iter()
+            .map(|e| e.name.clone())
+            .collect();
         r.ok(
             names == ["World", "Player", "Enemy"],
-            format!("the Live page lists the game's entities {names:?}"),
+            format!("the Hierarchy lists the game's entities {names:?} (no Live page)"),
         );
+        let rows = &studio(w).play_view.live_rows;
+        r.ok(
+            rows.iter().all(|e| e.scene_id.is_some() && !e.runtime),
+            "every entity the scene made has its scene entity as origin",
+        );
+        r.ok(
+            support::text_on_screen(w, "Running world"),
+            "the Hierarchy header is the Running world pill",
+        );
+        r.ok(
+            !w.resource::<PageRegistry>()
+                .has_page(Panel::new("studio.live")),
+            "the Live page is gone",
+        );
+    });
+    p.act(2, "select Player", |w, _| {
         w.write_message(StudioCommand::Live(LiveCmd::Select(Some(2))));
     });
-    p.until("the values of Player", 40, |w| {
+    p.until("the values of Player", 60, |w| {
         session(w).play().entity().is_some_and(|e| e.id == 2)
-            && support::text_on_screen(w, "translation: (2, 0.5, 0)")
+            && support::text_on_screen(w, "LIVE")
+            && support::text_on_screen(w, "Transform")
     });
-    p.act(4, "folding", |w, r| {
+    p.act(4, "Details is bound", |w, r| {
         r.ok(
-            true,
-            "the selected entity's live values are on screen (read-only)",
+            support::text_on_screen(w, "scene entity player"),
+            "Details names the entity's origin and carries the LIVE pill",
+        );
+        r.ok(
+            support::text_on_screen(w, "translation"),
+            "the live Transform is drawn with the document's controls",
+        );
+        r.ok(
+            session(w).play().selected_entity() == Some(2),
+            "the running entity is the selection",
         );
         w.write_message(StudioCommand::Live(LiveCmd::Toggle(1)));
     });
-    p.until("World is folded", 15, |w| support::live_rows(w) == 1);
+    p.until("World is folded", 15, |w| {
+        studio(w).play_view.live_rows.len() == 1
+    });
     p.act(2, "unfold", |w, r| {
         r.ok(true, "folding World hides its children");
         w.write_message(StudioCommand::Live(LiveCmd::Toggle(1)));
     });
-    p.until("World is open again", 15, |w| support::live_rows(w) == 3);
+    p.until("World is open again", 15, |w| {
+        studio(w).play_view.live_rows.len() == 3
+    });
+    // a spawn made by code arrives as a diff
+    {
+        let flag = root.join("spawn.flag");
+        p.act(2, "the game spawns a Bullet", move |_, _| {
+            fs::write(&flag, "").expect("spawn.flag");
+        });
+    }
+    p.until("the Bullet is in the tree", 60, |w| {
+        studio(w).play_view.live_rows.len() == 4
+    });
+    p.act(4, "runtime marker", |w, r| {
+        let b = studio(w)
+            .play_view
+            .live_rows
+            .iter()
+            .find(|e| e.name == "Bullet 1")
+            .cloned();
+        r.ok(
+            b.is_some_and(|b| b.runtime && b.scene_id.is_none()),
+            "a runtime entity is marked (no origin, edits cannot be kept)",
+        );
+        r.ok(
+            support::text_on_screen(w, "runtime"),
+            "its row says runtime",
+        );
+    });
+    {
+        let flag = root.join("spawn.flag");
+        p.act(2, "the Bullet despawns", move |_, _| {
+            let _ = fs::remove_file(&flag);
+        });
+    }
+    p.until("the Bullet is gone", 60, |w| {
+        studio(w).play_view.live_rows.len() == 3
+    });
     p.shot(shots, "play_live");
+    // a live edit goes to the game and is tagged
+    p.act(2, "edit Player live", |w, _| {
+        w.write_message(StudioCommand::Live(LiveCmd::SetField {
+            entity: 2,
+            comp: "bevy_transform::components::transform::Transform".into(),
+            field: ".translation".into(),
+            path: vec!["translation".into()],
+            value: Some(serde_json::json!([5.0, 0.5, 0.0])),
+            ron: "(5.0, 0.5, 0.0)".into(),
+        }));
+    });
+    p.until(
+        "the game has the new value and the change set shows it",
+        60,
+        |w| {
+            session(w).play().entity().is_some_and(|e| {
+                e.components[0]
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| v["translation"][0] == 5.0)
+            }) && studio(w).live_edits() == 1
+                && support::text_on_screen(w, "Change set")
+        },
+    );
+    p.act(2, "Stop with a live edit", |w, r| {
+        r.ok(
+            studio(w).live_edits() == 1,
+            "the edit is in the change set (live edits: 1)",
+        );
+        w.write_message(StudioCommand::Stop);
+    });
+    p.act(6, "the sheet", |w, r| {
+        r.ok(
+            matches!(studio(w).prompts.front(), Some(Prompt::KeepLive)) && running(w),
+            "Stop with live edits asks Keep or Discard first, and the game still runs",
+        );
+        r.ok(
+            support::text_on_screen(w, "Keep 1 live edit"),
+            "the sheet says how many edits it keeps",
+        );
+        w.write_message(StudioCommand::Answer(Answer::Cancel));
+    });
+    p.act(4, "Cancel keeps playing", |w, r| {
+        r.ok(
+            studio(w).prompts.is_empty() && running(w) && studio(w).live_edits() == 1,
+            "Cancel keeps the game and the change set",
+        );
+        // Discard writes the start value back to the game
+        w.write_message(StudioCommand::Live(LiveCmd::DiscardAll));
+    });
+    p.until("the start value is back in the game", 60, |w| {
+        studio(w).live_edits() == 0
+            && session(w).play().entity().is_some_and(|e| {
+                e.components[0]
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| v["translation"][0] == 2.0)
+            })
+    });
+    // `Source ▾`: the scene document is one click away, and the world is not followed
+    p.act(2, "Source: the scene document", |w, _| {
+        w.write_message(StudioCommand::Live(LiveCmd::Source(HierSource::Document)));
+    });
+    p.until("the Hierarchy reads the document", 30, |w| {
+        !studio(w).bound() && support::text_on_screen(w, "Editing the scene while the game runs")
+    });
+    p.act(2, "Source: back to the running world", |w, r| {
+        r.ok(
+            studio(w).linked() && session(w).play().selected_entity() == Some(2),
+            "the game keeps running and keeps its selection while the document is the source",
+        );
+        w.write_message(StudioCommand::Live(LiveCmd::Source(HierSource::Running)));
+    });
+    p.until("bound again", 30, |w| {
+        studio(w).bound() && support::text_on_screen(w, "Running world")
+    });
     p.act(2, "back to the Console", |w, _| {
         w.write_message(StudioCommand::ShowConsole);
     });
@@ -353,7 +492,10 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     // A hosted material saved while the game plays (S6): the same confirmation.
-    super::hosted::s6_play(p);
+    // (it needs the material of the hosted section, which CHECK_ONLY=play does not run)
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() != Ok("play") {
+        super::hosted::s6_play(p);
+    }
     // Rust source: only a restart helps, and the Studio says so
     {
         let root = root.to_path_buf();

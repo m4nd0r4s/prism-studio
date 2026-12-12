@@ -163,6 +163,24 @@ pub enum SceneCmd {
     },
 }
 
+impl SceneCmd {
+    /// Creates, deletes, renames, moves or changes the components of entities: what the running
+    /// game's Hierarchy does not do (the scene's structure waits for Stop, PM1).
+    pub fn changes_structure(&self) -> bool {
+        matches!(
+            self,
+            SceneCmd::Create { .. }
+                | SceneCmd::Rename { .. }
+                | SceneCmd::Reparent { .. }
+                | SceneCmd::Delete
+                | SceneCmd::Duplicate
+                | SceneCmd::Instantiate { .. }
+                | SceneCmd::AddComponent { .. }
+                | SceneCmd::RemoveComponent(_)
+        )
+    }
+}
+
 /// A kind of entity the Create menu makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {

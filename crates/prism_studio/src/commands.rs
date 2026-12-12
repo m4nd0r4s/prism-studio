@@ -104,15 +104,13 @@ pub enum StudioCommand {
     PlayLastGood,
     /// Show the Console page.
     ShowConsole,
-    /// Show the Live page.
-    ShowLive,
     /// Show the Prism panel that edits the active document (Materials, Nodes or VFX), S6.
     ShowHostedPanel,
     /// Something on the layout: a dock, a tab, a preset (SH1).
     Dock(crate::dock::DockCmd),
     /// Something on the Console's toolbar (S7).
     Console(crate::play_ui::ConsoleCmd),
-    /// Something on the Live page (S7).
+    /// Something in play mode: the running world's tree, Details' live values (S7, PM1).
     Live(crate::play_ui::LiveCmd),
 }
 
@@ -218,7 +216,19 @@ impl Studio {
             }
             C::Answer(a) => self.answer(a, fx),
             C::Assets(a) => self.run_assets(a, fx),
-            C::Scene(c) => self.run_scene(c, fx),
+            C::Scene(c) => {
+                // the running game's structure is not the scene's: the scene's structure waits
+                if self.bound() && c.changes_structure() {
+                    fx.push(toast_err(
+                        "Stop the game to change the scene's structure",
+                        "The Hierarchy shows the running world; switch its Source to the scene \
+                         document to edit the scene while the game runs."
+                            .to_string(),
+                    ));
+                    return;
+                }
+                self.run_scene(c, fx)
+            }
             C::Data(c) => self.run_data(c, fx),
             C::Viewport(v) => {
                 if self.viewport.run(v) {
@@ -227,12 +237,23 @@ impl Studio {
             }
             C::Play => self.play(fx),
             C::Stop => {
+                if self.live_edits() > 0 {
+                    // the change set is not lost silently: keep it or discard it first
+                    self.play_view.then_restart = false;
+                    self.ask(Prompt::KeepLive);
+                    return;
+                }
                 if let Some(s) = &mut self.session {
                     s.stop_play();
                     self.revs.bar += 1;
                 }
             }
             C::Restart => {
+                if self.live_edits() > 0 {
+                    self.play_view.then_restart = true;
+                    self.ask(Prompt::KeepLive);
+                    return;
+                }
                 self.save_before_play(fx);
                 if let Some(s) = &mut self.session {
                     match s.restart_play() {
@@ -265,7 +286,6 @@ impl Studio {
             C::BuildOut(c) => self.run_build_out(c, fx),
             C::OpenPalette => fx.push(Effect::Ui(InspectorUiCommand::Palette(true))),
             C::ShowConsole => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE))),
-            C::ShowLive => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::LIVE))),
             C::ShowHostedPanel => {
                 let panel = self
                     .session
@@ -277,7 +297,7 @@ impl Studio {
                 fx.push(Effect::Ui(InspectorUiCommand::Show(panel)));
             }
             C::Console(c) => self.run_console(c),
-            C::Live(l) => self.run_live(l),
+            C::Live(l) => self.run_live(l, fx),
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {
                     self.after = Some(After::Quit);
@@ -667,11 +687,17 @@ impl Studio {
                 v.revs.toolbar += 1;
                 v.revs.strip += 1;
                 v.revs.rows += 1;
-                v.revs.live += 1;
                 fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE)));
             }
             Err(e) => fx.push(toast_err("Could not start the game", e.to_string())),
         }
+    }
+
+    /// How many live edits the running game has (the change set).
+    pub fn live_edits(&self) -> usize {
+        self.session
+            .as_ref()
+            .map_or(0, |s| s.play().live_changes().len())
     }
 
     // ---- prompts ----
@@ -699,6 +725,36 @@ impl Studio {
                 self.revs.doc += 1;
             }
             (_, Answer::Cancel) => {}
+            (Prompt::KeepLive, a @ (Answer::Save | Answer::Discard)) => {
+                // Keep writes what can be kept into the scene; Discard just ends the game's copy
+                // (until S10 keeps a change set on disk, nothing survives the game silently:
+                // the toast says what happened)
+                let n = self.live_edits();
+                if a == Answer::Save {
+                    self.keep_live(fx);
+                } else {
+                    if let Some(s) = &mut self.session {
+                        s.play_mut().forget_live();
+                    }
+                    self.play_view.leaves.clear();
+                    fx.push(Effect::Toast(ShowToast::info(
+                        "Live edits discarded",
+                        format!("{n} live edit{} discarded", if n == 1 { "" } else { "s" }),
+                    )));
+                }
+                self.prompts.pop_front();
+                self.revs.prompts += 1;
+                let restart = std::mem::take(&mut self.play_view.then_restart);
+                self.run(
+                    if restart {
+                        StudioCommand::Restart
+                    } else {
+                        StudioCommand::Stop
+                    },
+                    fx,
+                );
+                return;
+            }
             (Prompt::CloseDocument(rel), a @ (Answer::Save | Answer::Discard)) => {
                 if a == Answer::Save && !self.save_one(rel, fx, false) {
                     // Could not save: the document stays open and the question goes away.

@@ -444,6 +444,7 @@ pub struct Play {
     rust_noted: bool,
     revision: u64,
     live_revision: u64,
+    world_revision: u64,
     port: u16,
     paused: bool,
 }
@@ -490,6 +491,7 @@ impl Play {
             rust_noted: false,
             revision: 1,
             live_revision: 1,
+            world_revision: 1,
             port: 0,
             paused: false,
         }
@@ -601,6 +603,11 @@ impl Play {
     /// Moves whenever the snapshot or the entity values do.
     pub fn live_revision(&self) -> u64 {
         self.live_revision
+    }
+
+    /// Moves whenever the world's rows do (the Hierarchy's counter; entity values do not move it).
+    pub fn world_revision(&self) -> u64 {
+        self.world_revision
     }
 
     /// How long a saved file may take to show up as reloaded (tests shorten it).
@@ -1248,6 +1255,7 @@ impl Play {
             }
             Msg::Snapshot(s) => {
                 self.snapshot = Some(s);
+                self.world_revision += 1;
                 self.live_revision += 1;
                 ch.live = true;
             }

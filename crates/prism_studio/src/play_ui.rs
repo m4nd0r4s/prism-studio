@@ -1,6 +1,8 @@
-//! Play in the window (session S7): the Play controls of the project bar, the Console page (the
-//! game's output, filters and a profiler strip), the Live page (the game's entities, read-only) and
-//! the status item.
+//! Play in the window (session S7, PM1): the Play controls of the project bar, the Console page
+//! (the game's output, filters and a profiler strip), the status item, and what makes the whole
+//! editor a play-mode editor: the **binding** of the Hierarchy and Details to the running game
+//! (`Studio::bound`, [`sync_bound`], [`LiveCmd`]). There is no Live page: the Hierarchy lists the
+//! running world and Details shows the selected running entity, with live values and live edits.
 //!
 //! The pages follow the asset browser's rule: the search field is never rebuilt (typing must not
 //! lose the focus), and every other part is a **region** that is built again when its own counter
@@ -27,7 +29,6 @@ use bevy_prism::inspector::widgets::kit::{
 use prism_slp::Level;
 use prism_studio_core::console::{Entry, Filter, Source};
 use prism_studio_core::play::{PlayState, ReloadOutcome};
-use serde_json::Value;
 
 use crate::commands::{StudioCommand, kbd};
 use crate::model::Studio;
@@ -36,12 +37,10 @@ use crate::ui;
 
 /// The most console rows built.
 pub const ROWS: usize = 250;
-/// The most entity rows built on the Live page.
-pub const LIVE_ROWS: usize = 500;
 /// The frames the sparkline draws.
 const BARS: usize = 60;
 
-/// What the console's toolbar and the Live page do.
+/// What the console's toolbar does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConsoleCmd {
     ToggleLevel(Level),
@@ -52,20 +51,74 @@ pub enum ConsoleCmd {
     TogglePause,
 }
 
-/// What the Live page does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LiveCmd {
-    Select(Option<u64>),
-    Toggle(u64),
+/// Where the Hierarchy (and Details) read from while the game runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HierSource {
+    /// The running world (the default while a game is linked).
+    #[default]
+    Running,
+    /// The scene document: the escape hatch for authoring while playing.
+    Document,
 }
 
+/// What the Hierarchy and Details do in play mode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveCmd {
+    /// Select a running entity (`None`: nothing).
+    Select(Option<u64>),
+    /// Fold or unfold a running entity's children.
+    Toggle(u64),
+    /// `Source ▾`.
+    Source(HierSource),
+    /// A control of Details wrote a field of a running entity: `comp` is the component's type
+    /// path, `field` the BRP path (`.translation`), `value` what the field holds (`None`: that
+    /// kind of control cannot write live), `leaf` the document form of the value (for Keep).
+    SetField {
+        entity: u64,
+        comp: String,
+        field: String,
+        path: Vec<String>,
+        value: Option<serde_json::Value>,
+        ron: String,
+    },
+    /// Write one live edit's start value back.
+    Revert(usize),
+    /// Write every kept-able live edit into its scene and go on playing.
+    KeepAll,
+    /// Write every start value back.
+    DiscardAll,
+}
+
+/// The document form of a live edit, for Keep: `((entity, component path, field), path, value)`.
+pub(crate) type Leaf = ((u64, String, String), Vec<String>, prism_scene::Value);
+
+/// A row of the running world's tree, in display order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveEntry {
+    pub id: u64,
+    pub depth: usize,
+    pub has_kids: bool,
+    pub expanded: bool,
+    pub name: String,
+    /// Spawned by code: no document counterpart.
+    pub runtime: bool,
+    /// The scene entity it was made from.
+    pub scene_id: Option<String>,
+    pub components: usize,
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// The most rows of the running world the tree keeps (a snapshot asks for 3,000).
+const LIVE_LIMIT: usize = 4000;
 /// One counter per region: the region is built again when its counter moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PRevs {
     pub toolbar: u64,
     pub strip: u64,
     pub rows: u64,
-    pub live: u64,
 }
 
 /// How the Console and the Live page are arranged.
@@ -74,8 +127,22 @@ pub struct PlayView {
     /// The rows stop following the game (the user is reading).
     pub paused: bool,
     pub revs: PRevs,
-    /// Entities of the Live page whose children are hidden.
+    /// Running entities whose children are hidden in the Hierarchy.
     pub collapsed: HashSet<u64>,
+    /// `Source ▾`.
+    pub source: HierSource,
+    /// The running world as the Hierarchy lists it (rebuilt when the world or the folding moves).
+    pub live_rows: Vec<LiveEntry>,
+    /// What the Hierarchy and Details were last built for: `(bound, a game is linked)`.
+    pub(crate) mode: (bool, bool),
+    seen_world: u64,
+    seen_live: u64,
+    /// The scene selection the running selection was last mapped from.
+    mapped_from: Option<Option<String>>,
+    /// The document form of each live edit, for Keep: `((entity, component path, field), path, value)`.
+    pub(crate) leaves: Vec<Leaf>,
+    /// Restart (not Stop) was asked, and the sheet is open.
+    pub(crate) then_restart: bool,
     /// When the project bar last got a profiler update.
     pub(crate) last_bar: Option<Instant>,
     /// When the rows were last built (a burst is built at most five times a second).
@@ -93,9 +160,16 @@ impl Default for PlayView {
                 toolbar: 1,
                 strip: 1,
                 rows: 1,
-                live: 1,
             },
             collapsed: HashSet::new(),
+            source: HierSource::Running,
+            live_rows: Vec::new(),
+            mode: (false, false),
+            seen_world: 0,
+            seen_live: 0,
+            mapped_from: None,
+            leaves: Vec::new(),
+            then_restart: false,
             last_bar: None,
             last_rows: None,
             crash_told: false,
@@ -128,21 +202,229 @@ impl Studio {
         v.revs.rows += 1;
     }
 
-    /// The Live page's selection and folding.
-    pub fn run_live(&mut self, c: LiveCmd) {
+    /// A game is linked: the editor is in play mode.
+    pub fn linked(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| matches!(s.play().state(), PlayState::Running { linked: true }))
+    }
+
+    /// The Hierarchy and Details read the running game (a game is linked and `Source` says so).
+    pub fn bound(&self) -> bool {
+        self.linked() && self.play_view.source == HierSource::Running
+    }
+
+    /// Whether a live edit can be written into the scene document now: it came from a scene
+    /// entity of the scene that is open, and the component is in the file.
+    pub fn keepable(&self, e: &prism_studio_core::play::LiveEdit) -> bool {
+        self.keep_target(e).is_some()
+    }
+
+    /// `(entity id, the component's key in the file)` of a keepable edit.
+    fn keep_target(&self, e: &prism_studio_core::play::LiveEdit) -> Option<(String, String)> {
+        let o = e.origin.as_ref()?;
+        let current = self.scene.current.as_deref()?;
+        if let Some(scene) = &o.scene
+            && !current.ends_with(scene.as_str())
+            && !scene.ends_with(current)
+        {
+            return None;
+        }
+        let entity = self.scene.scene.as_ref()?.get(&o.id)?;
+        let key = entity
+            .components
+            .iter()
+            .find(|c| prism_scene::sdm::same_type(&c.ty, &e.component))?
+            .ty
+            .clone();
+        Some((o.id.clone(), key))
+    }
+
+    /// Details and the Hierarchy are built again.
+    pub(crate) fn live_dirty(&mut self) {
+        self.scene.revs.details += 1;
+        self.scene.revs.rows += 1;
+        self.scene.revs.header += 1;
+    }
+
+    /// Selection, folding, `Source`, live edits.
+    pub fn run_live(&mut self, c: LiveCmd, fx: &mut Vec<crate::commands::Effect>) {
+        use crate::commands::{StudioCommand as Cmd, toast_err};
+        use crate::scene_model::SceneCmd;
         match c {
             LiveCmd::Select(id) => {
+                let row = id.and_then(|id| {
+                    self.session
+                        .as_ref()?
+                        .play()
+                        .snapshot()?
+                        .rows
+                        .iter()
+                        .find(|r| r.id == id)
+                        .cloned()
+                });
                 if let Some(s) = &mut self.session {
                     s.play_mut().select_entity(id);
                 }
+                // one selection: a running scene entity selects its document counterpart too (the
+                // Edit World outlines it), a runtime one maps to nothing
+                let target = row.and_then(|r| r.origin).map(|o| o.id);
+                match target {
+                    Some(id) => self.run(
+                        Cmd::Scene(SceneCmd::Select {
+                            id,
+                            extend: false,
+                            range: false,
+                        }),
+                        fx,
+                    ),
+                    None => self.run(Cmd::Scene(SceneCmd::Deselect), fx),
+                }
+                // what the document selection is now (an origin the open scene lacks selects
+                // nothing): the viewport mapping must not undo the click
+                self.play_view.mapped_from = Some(self.scene.primary().map(str::to_string));
+                self.scene.revs.details += 1;
+                self.scene.revs.rows += 1;
             }
             LiveCmd::Toggle(id) => {
                 if !self.play_view.collapsed.remove(&id) {
                     self.play_view.collapsed.insert(id);
                 }
+                self.play_view.seen_world = 0;
+            }
+            LiveCmd::Source(s) => {
+                self.play_view.source = s;
+                self.play_view.mapped_from = None;
+                self.revs.bar += 1;
+                self.live_dirty();
+            }
+            LiveCmd::SetField {
+                entity,
+                comp,
+                field,
+                path,
+                value,
+                ron,
+            } => {
+                let Some(value) = value else {
+                    fx.push(toast_err(
+                        "Not editable live yet",
+                        "This kind of field (a variant, an option, a colour, an asset path) \
+                         cannot be written into the running game; edit the scene instead."
+                            .to_string(),
+                    ));
+                    self.scene.revs.details += 1;
+                    return;
+                };
+                let short = comp.rsplit("::").next().unwrap_or(&comp).to_string();
+                let ok = self
+                    .session
+                    .as_mut()
+                    .is_some_and(|s| s.play_mut().live_edit(entity, &short, &comp, &field, value));
+                if !ok {
+                    fx.push(toast_err("No game to edit", "The game is not linked."));
+                    return;
+                }
+                if let Ok(v) = prism_scene::Value::parse(&ron) {
+                    let key = (entity, comp, field);
+                    match self.play_view.leaves.iter_mut().find(|l| l.0 == key) {
+                        Some(l) => l.2 = v,
+                        None => self.play_view.leaves.push((key, path, v)),
+                    }
+                }
+                // Details is built again when the control is let go (`sync_bound`)
+                self.revs.bar += 1;
+            }
+            LiveCmd::Revert(i) => {
+                if let Some(s) = &mut self.session {
+                    s.play_mut().revert_live(i);
+                }
+                self.revs.bar += 1;
+                self.scene.revs.details += 1;
+            }
+            LiveCmd::KeepAll => {
+                self.keep_live(fx);
+                self.revs.bar += 1;
+                self.scene.revs.details += 1;
+            }
+            LiveCmd::DiscardAll => {
+                let n = self
+                    .session
+                    .as_ref()
+                    .map_or(0, |s| s.play().live_changes().len());
+                if let Some(s) = &mut self.session {
+                    s.play_mut().discard_live();
+                }
+                self.play_view.leaves.clear();
+                if n > 0 {
+                    fx.push(crate::commands::Effect::Toast(ShowToast::info(
+                        "Live edits discarded",
+                        format!("{n} live edit{} written back to the game", plural(n)),
+                    )));
+                }
+                self.revs.bar += 1;
+                self.scene.revs.details += 1;
             }
         }
-        self.play_view.revs.live += 1;
+    }
+
+    /// Writes every keepable live edit into its scene (one `SetField` each, through the same
+    /// command a control of the document uses), then forgets the change set. The game goes on.
+    pub fn keep_live(&mut self, fx: &mut Vec<crate::commands::Effect>) -> usize {
+        use crate::commands::StudioCommand as Cmd;
+        use crate::scene_model::SceneCmd;
+        let Some(s) = &self.session else { return 0 };
+        let edits: Vec<_> = s.play().live_changes().to_vec();
+        let mut kept = 0;
+        let mut lost = 0;
+        for e in &edits {
+            let leaf = self
+                .play_view
+                .leaves
+                .iter()
+                .find(|l| l.0 == (e.entity, e.comp_path.clone(), e.field.clone()))
+                .cloned();
+            match (self.keep_target(e), leaf) {
+                (Some((id, ty)), Some((_, path, value))) => {
+                    self.run(
+                        Cmd::Scene(SceneCmd::SetField {
+                            id,
+                            ty,
+                            path,
+                            value,
+                            gesture: None,
+                        }),
+                        fx,
+                    );
+                    kept += 1;
+                }
+                _ => lost += 1,
+            }
+        }
+        if let Some(s) = &mut self.session {
+            s.play_mut().forget_live();
+        }
+        self.play_view.leaves.clear();
+        if kept + lost > 0 {
+            fx.push(crate::commands::Effect::Toast(ShowToast::info(
+                if kept > 0 {
+                    "Live edits kept"
+                } else {
+                    "Live edits discarded"
+                },
+                format!(
+                    "{kept} written into the scene{}",
+                    if lost > 0 {
+                        format!(
+                            ", {lost} could not be kept (spawned by code, or not in the open scene)"
+                        )
+                    } else {
+                        String::new()
+                    }
+                ),
+            )));
+        }
+        kept
     }
 
     /// Takes what Play reported into the regions' counters. `fx` gets the toasts.
@@ -168,7 +450,6 @@ impl Studio {
             v.revs.toolbar += 1;
             v.revs.strip += 1;
             v.revs.rows += 1;
-            v.revs.live += 1;
         }
         if ch.console {
             if !v.paused {
@@ -188,9 +469,6 @@ impl Studio {
                     self.revs.doc += 1;
                 }
             }
-        }
-        if ch.live {
-            v.revs.live += 1;
         }
         for n in &ch.notes {
             let name = n.rel.rsplit('/').next().unwrap_or(&n.rel);
@@ -431,7 +709,16 @@ pub fn status(studio: Res<Studio>, mut host: ResMut<HostStatus>) {
         }
         _ => (Some(Icon::Info), StatusTone::Neutral),
     };
-    let mut item = StatusItem::new("studio.play", crate::topbar::chip_view(s).text)
+    let mut text = crate::topbar::chip_view(s).text;
+    if matches!(state, PlayState::Running { linked: true }) {
+        // the editor is in play mode: its left status cell says so
+        text = format!("\u{25cf} PLAY \u{b7} {text}");
+        let n = s.play().live_changes().len();
+        if n > 0 {
+            text.push_str(&format!(" \u{b7} {n} live edit{}", plural(n)));
+        }
+    }
+    let mut item = StatusItem::new("studio.play", text)
         .tone(tone)
         .tooltip("Play", "The game's state. Click for its console.")
         .opens(pages::CONSOLE)
@@ -449,7 +736,6 @@ pub enum PRegion {
     Toolbar,
     Strip,
     Rows,
-    Live,
 }
 
 #[derive(Component)]
@@ -461,10 +747,6 @@ struct ConsoleSearch;
 /// A row of the console.
 #[derive(Component)]
 struct ConsoleRow;
-
-/// A row of the Live page's tree.
-#[derive(Component)]
-struct LiveRow;
 
 /// The bars of the profiler's sparkline.
 #[derive(Component)]
@@ -481,7 +763,6 @@ fn rev_of(r: PRegion, v: &PlayView) -> u64 {
         PRegion::Toolbar => v.revs.toolbar,
         PRegion::Strip => v.revs.strip,
         PRegion::Rows => v.revs.rows,
-        PRegion::Live => v.revs.live,
     }
 }
 
@@ -629,66 +910,175 @@ pub fn build_console_page(world: &mut World, body: Entity) {
     );
 }
 
-/// The Live page.
-pub fn build_live_page(world: &mut World, body: Entity) {
-    if !world.resource::<Studio>().is_open() {
-        ui::build(world, |c, theme| {
-            spawn_empty_state(
-                c,
-                theme,
-                body,
-                "studio.live.empty",
-                Icon::Tree,
-                "No project",
-                "Open a project and press Play to see the game's entities.",
-                None,
-            );
-        });
-        return;
-    }
-    let root = column(world, body);
-    world.entity_mut(root).insert(ui::tid("studio.live.root"));
-    region(
-        world,
-        root,
-        PRegion::Strip,
-        Node {
-            padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-            column_gap: Val::Px(10.0),
-            align_items: AlignItems::Center,
-            flex_shrink: 0.0,
-            ..default()
-        },
-    );
-    region(
-        world,
-        root,
-        PRegion::Live,
-        Node {
-            flex_grow: 1.0,
-            min_height: Val::Px(0.0),
-            flex_direction: FlexDirection::Column,
-            border: UiRect::top(Val::Px(1.0)),
-            ..default()
-        },
-    );
-}
-
-/// Builds the regions whose counter moved, and tells Play whether the Live page is on screen.
-pub fn sync(world: &mut World) {
-    let live_open = world
+/// Binds the Hierarchy and Details to the running game while one is linked, and back to the
+/// documents when it ends. Runs every frame; does nothing while nothing moved.
+///
+/// * the **mode** (`bound`, `linked`) changing rebuilds the Hierarchy header, rows and Details;
+///   Play's selection is the scene's primary (mapped to its running counterpart) on the way in,
+///   and dropped on the way out, where the scene selection stays as it was kept in step;
+/// * the game is **asked** for its world only while the Hierarchy is on screen and bound, for the
+///   selected entity's values only while Details is, and only for the sections that are open;
+/// * the tree is rebuilt when the world or the folding moved; Details when the values moved, but
+///   not while a control of it is being used (the control would be rebuilt under the pointer).
+pub fn sync_bound(world: &mut World) {
+    let (bound, linked) = {
+        let s = world.resource::<Studio>();
+        (s.bound(), s.linked())
+    };
+    let hier_shown = world
+        .get_resource::<crate::dock::DockState>()
+        .is_some_and(|d| d.shown(pages::HIERARCHY.id()));
+    let details_shown = world
         .query::<&HostPageBody>()
         .iter(world)
-        .any(|p| p.0 == pages::LIVE);
-    if let Some(s) = world.resource::<Studio>().session() {
-        s.play().set_live_wanted(live_open);
+        .any(|p| p.0 == pages::DETAILS);
+    let busy = control_in_use(world);
+    let mut studio = world.resource_mut::<Studio>();
+    let studio = studio.bypass_change_detection();
+    let mut dirty = false;
+    if studio.play_view.mode != (bound, linked) {
+        let was_bound = studio.play_view.mode.0;
+        studio.play_view.mode = (bound, linked);
+        studio.play_view.seen_world = 0;
+        studio.play_view.live_rows.clear();
+        studio.play_view.mapped_from = None;
+        if !linked && was_bound {
+            // the game ended: the running selection goes, the scene selection stays
+            if let Some(s) = &mut studio.session {
+                s.play_mut().select_entity(None);
+                s.play_mut().set_live_wanted(false);
+                s.play_mut().set_details_wanted(false);
+            }
+        }
+        studio.live_dirty();
+        dirty = true;
     }
+    if bound {
+        let primary = studio.scene.primary().map(str::to_string);
+        // on Play, and when the document selection moves (a click in the viewport): the running
+        // counterpart of the selected scene entity is selected
+        let wants_map = studio.play_view.mapped_from.as_ref() != Some(&primary);
+        let Some(s) = &mut studio.session else { return };
+        let play = s.play_mut();
+        play.set_live_wanted(hier_shown || wants_map);
+        play.set_details_wanted(details_shown);
+        if wants_map && let Some(snap) = play.snapshot() {
+            let hit = primary.as_ref().and_then(|p| {
+                snap.rows
+                    .iter()
+                    .find(|r| r.origin.as_ref().is_some_and(|o| &o.id == p))
+                    .map(|r| r.id)
+            });
+            if let Some(id) = hit {
+                play.select_entity(Some(id));
+            } else if primary.is_none() {
+                play.select_entity(None);
+            }
+            studio.play_view.mapped_from = Some(primary);
+            studio.scene.revs.details += 1;
+            studio.scene.revs.rows += 1;
+            dirty = true;
+        }
+        let Some(s) = &mut studio.session else { return };
+        let play = s.play_mut();
+        // the sections that are open: the game sends values for those only
+        let selected = play.selected_entity();
+        let open: Option<Vec<String>> = selected.and_then(|id| {
+            let e = play.entity().filter(|e| e.id == id)?;
+            Some(
+                e.components
+                    .iter()
+                    .filter(|c| {
+                        !studio.scene.closed_sections.contains(&format!(
+                            "{}/{}",
+                            crate::live_value::live_id(id),
+                            c.path
+                        ))
+                    })
+                    .map(|c| c.name.clone())
+                    .collect(),
+            )
+        });
+        play.set_open_components(open);
+        let (world_rev, live_rev) = (play.world_revision(), play.live_revision());
+        if world_rev != studio.play_view.seen_world {
+            studio.play_view.seen_world = world_rev;
+            let rows = studio
+                .session
+                .as_ref()
+                .and_then(|s| s.play().snapshot())
+                .map(|snap| {
+                    tree_order(&snap.rows, &studio.play_view.collapsed, LIVE_LIMIT)
+                        .into_iter()
+                        .map(|(i, depth, has_kids)| {
+                            let r = &snap.rows[i];
+                            LiveEntry {
+                                id: r.id,
+                                depth,
+                                has_kids,
+                                expanded: !studio.play_view.collapsed.contains(&r.id),
+                                name: r
+                                    .name
+                                    .clone()
+                                    .unwrap_or_else(|| format!("Entity {}", entity_label(r.id))),
+                                runtime: r.origin.is_none(),
+                                scene_id: r.origin.as_ref().map(|o| o.id.clone()),
+                                components: r.components.len(),
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            studio.play_view.live_rows = rows;
+            studio.scene.revs.rows += 1;
+            dirty = true;
+        }
+        if live_rev != studio.play_view.seen_live && !busy {
+            studio.play_view.seen_live = live_rev;
+            studio.scene.revs.details += 1;
+            dirty = true;
+        }
+    } else if let Some(s) = &studio.session {
+        s.play().set_live_wanted(false);
+        s.play().set_details_wanted(false);
+    }
+    if dirty {
+        world.resource_mut::<Studio>().set_changed();
+    }
+}
+
+/// A control of Details is being used (a drag, a focused field): it must not be rebuilt.
+fn control_in_use(world: &mut World) -> bool {
+    if world
+        .get_resource::<ButtonInput<MouseButton>>()
+        .is_some_and(|m| m.pressed(MouseButton::Left))
+    {
+        return true;
+    }
+    let Some(focus) = world
+        .get_resource::<bevy::input_focus::InputFocus>()
+        .and_then(|f| f.get())
+    else {
+        return false;
+    };
+    let mut at = Some(focus);
+    for _ in 0..12 {
+        let Some(e) = at else { return false };
+        if world.get::<crate::details_ui::SceneField>(e).is_some() {
+            return true;
+        }
+        at = world.get::<ChildOf>(e).map(ChildOf::parent);
+    }
+    false
+}
+
+/// Builds the regions whose counter moved.
+pub fn sync(world: &mut World) {
     let revs = world.resource::<Studio>().play_view.revs;
     let at = |r: PRegion| match r {
         PRegion::Toolbar => revs.toolbar,
         PRegion::Strip => revs.strip,
         PRegion::Rows => revs.rows,
-        PRegion::Live => revs.live,
     };
     let stale: Vec<(Entity, PRegion)> = world
         .query::<(Entity, &PRegion, &PBuilt)>()
@@ -729,7 +1119,6 @@ fn build_region(world: &mut World, holder: Entity, which: PRegion) {
             PRegion::Toolbar => build_toolbar(c, theme, holder, &studio),
             PRegion::Strip => build_strip(c, theme, holder, &studio),
             PRegion::Rows => build_rows(c, theme, holder, &studio),
-            PRegion::Live => build_live(c, theme, holder, &studio),
         });
     });
 }
@@ -1118,329 +1507,15 @@ pub fn tree_order(
     out
 }
 
-fn build_live(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
-    let Some(s) = studio.session() else { return };
-    let play = s.play();
-    let linked = matches!(play.state(), PlayState::Running { linked: true });
-    let Some(snap) = play.snapshot().filter(|_| linked) else {
-        let text = match play.state() {
-            PlayState::Running { linked: true } => "Asking the game for its entities…".to_string(),
-            PlayState::Running { linked: false } => {
-                "The game was built without the Studio link (the `studio` feature), so its world cannot be shown.".to_string()
-            }
-            PlayState::Building | PlayState::Starting => "Waiting for the game…".to_string(),
-            _ => format!("Press Play ({}) to see the entities of the running game, read-only.", kbd("R")),
-        };
-        spawn_empty_state(
-            c,
-            theme,
-            parent,
-            "studio.live.waiting",
-            Icon::Tree,
-            "The game's world",
-            &text,
-            None,
-        );
-        return;
-    };
-    let selected = play.selected_entity();
-    let order = tree_order(&snap.rows, &studio.play_view.collapsed, LIVE_ROWS);
-    ui::label(
-        c,
-        theme,
-        parent,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        format!(
-            "{} entities in the game{} · read-only",
-            snap.total,
-            if snap.rows.len() < snap.total as usize {
-                format!(" (the first {} are listed)", snap.rows.len())
-            } else {
-                String::new()
-            }
-        ),
-    );
-    let scroll = ui::scroll_area(c, parent);
-    for (n, (i, depth, has_kids)) in order.iter().enumerate() {
-        let r = &snap.rows[*i];
-        let is_sel = selected == Some(r.id);
-        let row = ui::clickable_row(
-            c,
-            theme,
-            scroll,
-            Node {
-                padding: UiRect::new(
-                    Val::Px(4.0 + 14.0 * *depth as f32),
-                    Val::Px(4.0),
-                    Val::Px(2.0),
-                    Val::Px(2.0),
-                ),
-                column_gap: Val::Px(6.0),
-                align_items: AlignItems::Center,
-                flex_shrink: 0.0,
-                border_radius: BorderRadius::all(Val::Px(3.0)),
-                ..default()
-            },
-            StudioCommand::Live(LiveCmd::Select(Some(r.id))),
-        );
-        c.entity(row)
-            .insert((LiveRow, ui::tid(format!("studio.live.row.{n}"))));
-        if is_sel {
-            c.entity(row)
-                .insert(BackgroundColor(theme.color(token::SURFACE_HIGH)));
-        }
-        if *has_kids {
-            let chev = ui::clickable_row(
-                c,
-                theme,
-                row,
-                Node {
-                    width: Val::Px(14.0),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                StudioCommand::Live(LiveCmd::Toggle(r.id)),
-            );
-            ui::icon(
-                c,
-                theme,
-                chev,
-                if studio.play_view.collapsed.contains(&r.id) {
-                    Icon::ChevronRight
-                } else {
-                    Icon::ChevronDown
-                },
-                12.0,
-                token::TEXT_SECONDARY,
-            );
-        } else {
-            c.spawn((
-                Node {
-                    width: Val::Px(14.0),
-                    ..default()
-                },
-                inert(),
-                ChildOf(row),
-            ));
-        }
-        let name = r
-            .name
-            .clone()
-            .unwrap_or_else(|| format!("Entity {}", entity_label(r.id)));
-        c.spawn((
-            Text::new(name),
-            theme.text(TextRole::Small),
-            TextColor(theme.color(if r.name.is_some() {
-                token::TEXT_PRIMARY
-            } else {
-                token::TEXT_SECONDARY
-            })),
-            TextLayout {
-                linebreak: LineBreak::NoWrap,
-                ..default()
-            },
-            inert(),
-            ChildOf(row),
-        ));
-        c.spawn((
-            Text::new(format!("{}  {}", entity_label(r.id), r.components.len())),
-            theme.text(TextRole::Caption),
-            TextColor(theme.color(token::TEXT_TERTIARY)),
-            TextLayout {
-                linebreak: LineBreak::NoWrap,
-                ..default()
-            },
-            inert(),
-            ChildOf(row),
-        ));
-    }
-    if snap.rows.len() > order.len() && studio.play_view.collapsed.is_empty() {
-        ui::label(
-            c,
-            theme,
-            scroll,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            format!("… {} more not shown", snap.rows.len() - order.len()),
-        );
-    }
-    // the selection's values, below the tree
-    let Some(sel) = selected else {
-        ui::label(
-            c,
-            theme,
-            parent,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            "Select an entity to see its components' values.",
-        );
-        return;
-    };
-    let details = c
-        .spawn((
-            Node {
-                max_height: Val::Percent(50.0),
-                min_height: Val::Px(120.0),
-                flex_direction: FlexDirection::Column,
-                flex_shrink: 0.0,
-                border: UiRect::top(Val::Px(1.0)),
-                ..default()
-            },
-            BorderColor::all(theme.color(token::BORDER_SUBTLE)),
-            ui::tid("studio.live.values"),
-            ChildOf(parent),
-        ))
-        .id();
-    let Some(e) = play.entity().filter(|e| e.id == sel) else {
-        ui::label(
-            c,
-            theme,
-            details,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            format!("Reading {}…", entity_label(sel)),
-        );
-        return;
-    };
-    ui::label(
-        c,
-        theme,
-        details,
-        TextRole::BodyStrong,
-        token::TEXT_PRIMARY,
-        format!(
-            "{}  {}",
-            e.name.clone().unwrap_or_else(|| "Entity".into()),
-            entity_label(e.id)
-        ),
-    );
-    let body = ui::scroll_area(c, details);
-    for comp in &e.components {
-        ui::label(
-            c,
-            theme,
-            body,
-            TextRole::SmallStrong,
-            token::ACCENT_TOOLS,
-            comp.name.clone(),
-        );
-        match &comp.value {
-            None => {
-                ui::label(
-                    c,
-                    theme,
-                    body,
-                    TextRole::Caption,
-                    token::TEXT_TERTIARY,
-                    "  not reflected: no value to show",
-                );
-            }
-            Some(v) => {
-                let mut lines = Vec::new();
-                json_lines(v, 1, &mut lines, 24);
-                for l in lines {
-                    ui::label(
-                        c,
-                        theme,
-                        body,
-                        TextRole::MonoSmall,
-                        token::TEXT_SECONDARY,
-                        l,
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// A value as indented `name: value` lines; small tuples and lists go on one line.
-pub fn json_lines(v: &Value, depth: usize, out: &mut Vec<String>, budget: usize) {
-    let pad = "  ".repeat(depth);
-    match v {
-        Value::Object(map) => {
-            for (k, x) in map {
-                if out.len() >= budget {
-                    out.push(format!("{pad}…"));
-                    return;
-                }
-                match inline(x) {
-                    Some(s) => out.push(format!("{pad}{k}: {s}")),
-                    None => {
-                        out.push(format!("{pad}{k}:"));
-                        json_lines(x, depth + 1, out, budget);
-                    }
-                }
-            }
-        }
-        Value::Array(items) => {
-            for (i, x) in items.iter().enumerate() {
-                if out.len() >= budget {
-                    out.push(format!("{pad}…"));
-                    return;
-                }
-                match inline(x) {
-                    Some(s) => out.push(format!("{pad}[{i}] {s}")),
-                    None => {
-                        out.push(format!("{pad}[{i}]"));
-                        json_lines(x, depth + 1, out, budget);
-                    }
-                }
-            }
-        }
-        other => out.push(format!("{pad}{}", scalar(other))),
-    }
-}
-
-fn scalar(v: &Value) -> String {
-    match v {
-        Value::Number(n) => match n.as_f64() {
-            Some(f) if n.is_f64() => {
-                let t = format!("{f:.3}");
-                t.trim_end_matches('0').trim_end_matches('.').to_string()
-            }
-            _ => n.to_string(),
-        },
-        Value::String(s) => format!("\"{s}\""),
-        Value::Null => "null".into(),
-        other => other.to_string(),
-    }
-}
-
-/// A value that fits on a line: a scalar, or up to six scalars in a list or an object.
-fn inline(v: &Value) -> Option<String> {
-    match v {
-        Value::Array(a) if a.len() <= 6 && a.iter().all(|x| !x.is_array() && !x.is_object()) => {
-            Some(format!(
-                "({})",
-                a.iter().map(scalar).collect::<Vec<_>>().join(", ")
-            ))
-        }
-        Value::Object(m) if m.len() <= 4 && m.values().all(|x| !x.is_array() && !x.is_object()) => {
-            Some(format!(
-                "{{ {} }}",
-                m.iter()
-                    .map(|(k, x)| format!("{k}: {}", scalar(x)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-        }
-        Value::Array(_) | Value::Object(_) => None,
-        other => Some(scalar(other)),
-    }
-}
-
 /// Used by the page registration: is `p` one of the pages that build their own regions.
 pub fn own_regions(p: Panel) -> bool {
-    p == pages::CONSOLE || p == pages::LIVE
+    p == pages::CONSOLE
 }
 
 #[cfg(test)]
 mod tests {
-    use prism_slp::EntityRow;
-    use serde_json::json;
-
     use super::*;
+    use prism_slp::EntityRow;
 
     fn row(id: u64, parent: Option<u64>) -> EntityRow {
         EntityRow {
@@ -1448,6 +1523,7 @@ mod tests {
             name: None,
             parent,
             components: vec![],
+            origin: None,
         }
     }
 
@@ -1475,30 +1551,6 @@ mod tests {
             [1, 2, 4, 5, 6]
         );
         assert_eq!(tree_order(&rows, &HashSet::new(), 2).len(), 2);
-    }
-
-    #[test]
-    fn values_print_as_short_lines() {
-        let mut out = Vec::new();
-        json_lines(
-            &json!({"translation": [1.0, 2.5, 0.0], "scale": {"x": 1.0, "y": 1}, "name": "a", "deep": {"a": {"b": [1, [2]]}}}),
-            1,
-            &mut out,
-            40,
-        );
-        assert!(
-            out.contains(&"  translation: (1, 2.5, 0)".to_string()),
-            "{out:?}"
-        );
-        assert!(
-            out.contains(&"  scale: { x: 1, y: 1 }".to_string()),
-            "{out:?}"
-        );
-        assert!(out.contains(&"  name: \"a\"".to_string()));
-        assert!(out.iter().any(|l| l.trim() == "b:"), "{out:?}");
-        let mut capped = Vec::new();
-        json_lines(&json!({"a": [[1], [2], [3], [4]]}), 0, &mut capped, 3);
-        assert!(capped.last().unwrap().ends_with('…'));
     }
 
     #[test]
@@ -1553,11 +1605,6 @@ pub mod support {
     /// How many console rows are on screen.
     pub fn console_rows(world: &mut World) -> usize {
         world.query::<&ConsoleRow>().iter(world).count()
-    }
-
-    /// How many rows of the Live tree are on screen.
-    pub fn live_rows(world: &mut World) -> usize {
-        world.query::<&LiveRow>().iter(world).count()
     }
 
     /// How many bars the profiler's sparkline has.

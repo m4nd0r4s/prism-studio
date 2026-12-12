@@ -1,4 +1,4 @@
-//! The Studio's pages in the shell: Assets (S3), Hierarchy (S4), Build (S2), Console and Live (S7).
+//! The Studio's pages in the shell: Assets (S3), Hierarchy (S4), Build (S2), Console (S7).
 //!
 //! They are registered through the shell's page registry (`App::register_group` and
 //! `App::register_page`), the same calls Prism's own pages use, so they get a tab, a sub-tab, a
@@ -30,9 +30,6 @@ pub const HIERARCHY: Panel = Panel::new("studio.hierarchy");
 pub const BUILD: Panel = Panel::new("studio.build");
 /// The console (S7).
 pub const CONSOLE: Panel = Panel::new("studio.console");
-/// The running game's entities (S7). It stays in the shell's zone until play mode is editor-wide
-/// (PM1).
-pub const LIVE: Panel = Panel::new("studio.live");
 /// Details of the selected entity (SH1: out of the Hierarchy page, a page of the right dock).
 pub const DETAILS: Panel = Panel::new("studio.details");
 
@@ -40,7 +37,7 @@ pub const DETAILS: Panel = Panel::new("studio.details");
 pub const DOCUMENT: Panel = Panel::new("studio.document");
 
 /// The Studio's pages that are still pages of the shell's zone (the right dock), in tab order.
-pub const ALL: [Panel; 3] = [DETAILS, DOCUMENT, LIVE];
+pub const ALL: [Panel; 2] = [DETAILS, DOCUMENT];
 
 /// The Studio's panels the dock tree draws (SH1): not pages of the shell any more.
 pub const DOCK_PANELS: [Panel; 4] = [HIERARCHY, ASSETS, CONSOLE, BUILD];
@@ -79,13 +76,6 @@ pub fn register(app: &mut App) {
                 .keywords("file,history,undo,save,panel,material,graph,vfx")
                 .history(crate::hosted_ui::HISTORY)
                 .body(|w, b| body(w, b, DOCUMENT)),
-        )
-        .register_page(
-            Page::new("studio.live", "Live", GROUP)
-                .icon(Icon::Eye)
-                .shortcut("Ctrl+Shift+L")
-                .keywords("game,entities,play,world,inspect")
-                .body(|w, b| body(w, b, LIVE)),
         );
     for (panel, title, key, keywords) in [
         (ASSETS, "Assets", "Ctrl+Shift+A", "files,browser,project"),
@@ -133,7 +123,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         DOCUMENT => crate::hosted_ui::build_page(world, body),
         BUILD => crate::build_ui::build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
-        _ => crate::play_ui::build_live_page(world, body),
+        _ => {}
     }
 }
 

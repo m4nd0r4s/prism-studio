@@ -51,6 +51,8 @@ pub enum Prompt {
     DeleteAssets,
     /// Open documents have unsaved changes an asset operation would rewrite (S3).
     SaveFirst,
+    /// Stopping (or restarting) a game that has live edits: keep them or discard them (PM1).
+    KeepLive,
 }
 
 /// What the user chose in a [`Prompt`].

@@ -41,6 +41,7 @@ use prism_studio_core::instance::Revert;
 use crate::commands::StudioCommand;
 use crate::data_model::DataCmd;
 use crate::model::Studio;
+use crate::play_ui::LiveCmd;
 use crate::scene_model::SceneCmd;
 use crate::ui;
 
@@ -217,6 +218,20 @@ pub struct DetailsView {
     pub problems: Vec<String>,
     /// The name field takes the focus when it is built (a rename was asked for).
     pub focus_name: bool,
+    /// Play mode: this is a running entity (PM1).
+    pub live: Option<LiveHead>,
+}
+
+/// What Details adds to a running entity's view.
+pub struct LiveHead {
+    /// Where it came from, in words.
+    pub origin: String,
+    /// Spawned by code: its edits cannot be kept.
+    pub runtime: bool,
+    /// The values have not arrived yet.
+    pub loading: bool,
+    /// The change set: one line per live edit, and whether Keep could write it into the scene.
+    pub edits: Vec<(String, bool)>,
 }
 
 /// The text of an asset: an open document's, else the file's.
@@ -233,6 +248,9 @@ fn asset_text(studio: &Studio, asset: &str) -> Option<String> {
 
 /// Reads what Details needs from the Studio and the type registry.
 pub fn view(world: &World) -> Option<DetailsView> {
+    if world.resource::<Studio>().bound() {
+        return live_view(world);
+    }
     let studio = world.resource::<Studio>();
     let st = &studio.scene;
     let scene = st.scene.as_ref()?;
@@ -336,6 +354,117 @@ pub fn view(world: &World) -> Option<DetailsView> {
         inst,
         problems,
         focus_name: st.renaming.as_deref() == Some(&e.id),
+        live: None,
+    })
+}
+
+/// The selected running entity, as Details draws a document's: the game's JSON read by the
+/// component's schema (or by its shape when the Studio does not have the type).
+fn live_view(world: &World) -> Option<DetailsView> {
+    let studio = world.resource::<Studio>();
+    let play = studio.session()?.play();
+    let id = play.selected_entity()?;
+    let row = play
+        .snapshot()
+        .and_then(|s| s.rows.iter().find(|r| r.id == id));
+    let origin = match row.and_then(|r| r.origin.as_ref()) {
+        Some(o) => format!(
+            "scene entity {}{}",
+            o.id,
+            o.scene
+                .as_deref()
+                .map(|s| format!(" \u{b7} {}", s.rsplit('/').next().unwrap_or(s)))
+                .unwrap_or_default()
+        ),
+        None => "runtime".to_string(),
+    };
+    let edits = play
+        .live_changes()
+        .iter()
+        .map(|e| {
+            (
+                format!(
+                    "{} \u{b7} {}{}   {} \u{2192} {}",
+                    e.entity_name.clone().unwrap_or_else(|| "Entity".into()),
+                    e.component,
+                    e.field,
+                    e.start,
+                    e.current
+                ),
+                studio.keepable(e),
+            )
+        })
+        .collect();
+    let live = LiveHead {
+        origin,
+        runtime: row.is_some_and(|r| r.origin.is_none()),
+        loading: play.entity().is_none_or(|e| e.id != id),
+        edits,
+    };
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let comps = play
+        .entity()
+        .filter(|e| e.id == id)
+        .map(|e| {
+            e.components
+                .iter()
+                .map(|c| {
+                    let known = component(&registry, &c.path).ok();
+                    let (docs, ty, value) = match (&c.value, known) {
+                        (None, _) => (
+                            None,
+                            Err("not reflected: the game gives no value to show".to_string()),
+                            Value::Unit,
+                        ),
+                        (Some(j), Some((info, ty))) => {
+                            let v = crate::live_value::json_to_value(j, &ty);
+                            (info.docs, Ok(ty), v)
+                        }
+                        (Some(j), None) => {
+                            let v = crate::live_value::infer_value(j);
+                            let v = match v {
+                                Value::Unit => Value::Struct(None, Vec::new()),
+                                v => v,
+                            };
+                            (
+                                Some("Defined by the game: the Studio does not have this type, so it shows the value by its shape.".to_string()),
+                                Ok(crate::data_model::infer(&v)),
+                                v,
+                            )
+                        }
+                    };
+                    CompView {
+                        key: c.path.clone(),
+                        short: c.name.clone(),
+                        docs,
+                        ty,
+                        value,
+                        default: None,
+                        adapter: false,
+                        layers: Vec::new(),
+                        instance: false,
+                        material: None,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(DetailsView {
+        id: crate::live_value::live_id(id),
+        name: play
+            .entity()
+            .filter(|e| e.id == id)
+            .and_then(|e| e.name.clone())
+            .or_else(|| row.and_then(|r| r.name.clone()))
+            .unwrap_or_else(|| format!("Entity {}", crate::play_ui::entity_label(id))),
+        selected: 1,
+        comps,
+        closed: studio.scene.closed_sections.clone(),
+        instance: None,
+        inst: None,
+        problems: Vec::new(),
+        focus_name: false,
+        live: Some(live),
     })
 }
 
@@ -514,6 +643,8 @@ pub enum MenuButton {
     NewData,
     /// Choose the parent of the data asset in the document view (S9).
     DataParent,
+    /// The Hierarchy's `Source ▾` (PM1).
+    Source,
 }
 
 /// What an Apply menu moves: one component's overrides, or all (`None`).
@@ -539,29 +670,75 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             ChildOf(parent),
         ))
         .id();
-    let name = spawn_notes_field(c, theme, head, "studio.details.name", &v.name, 1.0);
-    c.entity(name).insert((
-        SceneField {
-            id: v.id.clone(),
-            comp: String::new(),
-            path: vec![],
-            kind: FieldKind::Name,
-            sub: None,
-            base: None,
-            revert_to: None,
-            param: None,
-        },
-        NameFocus(v.focus_name),
-    ));
+    if v.live.is_some() {
+        // a running entity's name is the game's: structure edits are for the scene document
+        let n = ui::label(
+            c,
+            theme,
+            head,
+            TextRole::Title,
+            token::TEXT_PRIMARY,
+            &v.name,
+        );
+        c.entity(n).insert(ui::tid("studio.details.name"));
+    } else {
+        let name = spawn_notes_field(c, theme, head, "studio.details.name", &v.name, 1.0);
+        c.entity(name).insert((
+            SceneField {
+                id: v.id.clone(),
+                comp: String::new(),
+                path: vec![],
+                kind: FieldKind::Name,
+                sub: None,
+                base: None,
+                revert_to: None,
+                param: None,
+            },
+            NameFocus(v.focus_name),
+        ));
+    }
     let meta = ui::hbox(c, head, 8.0);
-    ui::label(
-        c,
-        theme,
-        meta,
-        TextRole::MonoSmall,
-        token::TEXT_TERTIARY,
-        format!("id: {}", v.id),
-    );
+    if let Some(l) = &v.live {
+        let pill = c
+            .spawn((
+                Node {
+                    padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(PINK.with_alpha(0.2)),
+                ui::tid("studio.details.live"),
+                ChildOf(meta),
+            ))
+            .id();
+        c.spawn((
+            Text::new("LIVE"),
+            theme.text(TextRole::SmallStrong),
+            TextColor(PINK),
+            ChildOf(pill),
+        ));
+        ui::label(
+            c,
+            theme,
+            meta,
+            TextRole::Caption,
+            if l.runtime {
+                token::TEXT_SECONDARY
+            } else {
+                token::TEXT_TERTIARY
+            },
+            &l.origin,
+        );
+    } else {
+        ui::label(
+            c,
+            theme,
+            meta,
+            TextRole::MonoSmall,
+            token::TEXT_TERTIARY,
+            format!("id: {}", v.id),
+        );
+    }
     if v.selected > 1 {
         ui::label(
             c,
@@ -592,6 +769,20 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
     for comp in &v.comps {
         section(c, theme, parent, v, comp);
     }
+    if let Some(l) = &v.live {
+        if l.loading && v.comps.is_empty() {
+            ui::label(
+                c,
+                theme,
+                parent,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                "Reading the entity\u{2026}",
+            );
+        }
+        change_set(c, theme, parent, l);
+        return;
+    }
     let add = c
         .spawn((
             Node {
@@ -618,6 +809,111 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
     c.entity(b)
         .remove::<crate::ui::StudioButton>()
         .insert(MenuButton::Add);
+}
+
+/// The pink of live values and live edits.
+pub const PINK: Color = Color::srgb(0.93, 0.36, 0.66);
+
+/// The strip under a running entity's sections: the change set, with Keep and Discard.
+fn change_set(c: &mut Commands, theme: &PrismTheme, parent: Entity, l: &LiveHead) {
+    if l.edits.is_empty() {
+        return;
+    }
+    let strip = c
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                border: UiRect::top(Val::Px(1.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BorderColor::all(theme.color(token::BORDER_SUBTLE)),
+            ui::tid("studio.details.changes"),
+            ChildOf(parent),
+        ))
+        .id();
+    let head = ui::hbox(c, strip, 8.0);
+    c.spawn((
+        Text::new(format!(
+            "Change set \u{b7} {} live edit{}",
+            l.edits.len(),
+            if l.edits.len() == 1 { "" } else { "s" }
+        )),
+        theme.text(TextRole::BodyStrong),
+        TextColor(PINK),
+        ChildOf(head),
+    ));
+    c.spawn((
+        Node {
+            flex_grow: 1.0,
+            ..default()
+        },
+        ChildOf(head),
+    ));
+    ui::button(
+        c,
+        theme,
+        head,
+        "studio.details.keep_all",
+        "Keep all",
+        None,
+        None,
+        ButtonKind::Secondary,
+        StudioCommand::Live(LiveCmd::KeepAll),
+        true,
+    );
+    ui::button(
+        c,
+        theme,
+        head,
+        "studio.details.discard_all",
+        "Discard",
+        None,
+        None,
+        ButtonKind::Ghost,
+        StudioCommand::Live(LiveCmd::DiscardAll),
+        true,
+    );
+    for (i, (text, keepable)) in l.edits.iter().enumerate() {
+        let row = ui::hbox(c, strip, 6.0);
+        let r = ui::clickable_row(
+            c,
+            theme,
+            row,
+            Node {
+                width: Val::Px(20.0),
+                height: Val::Px(20.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            StudioCommand::Live(LiveCmd::Revert(i)),
+        );
+        c.entity(r).insert((
+            Tooltip::new("Write the start value back"),
+            ui::tid(format!("studio.details.revert_live.{i}")),
+        ));
+        ui::icon(c, theme, r, Icon::Reset, 12.0, token::TEXT_SECONDARY);
+        ui::label(
+            c,
+            theme,
+            row,
+            TextRole::MonoSmall,
+            if *keepable {
+                token::TEXT_PRIMARY
+            } else {
+                token::TEXT_TERTIARY
+            },
+            if *keepable {
+                text.clone()
+            } else {
+                format!("{text}   (cannot be kept)")
+            },
+        );
+    }
 }
 
 /// The name of a link of a chain: its own name, or its file's.
@@ -955,25 +1251,27 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
         ));
         ui::icon(c, theme, ap, Icon::Save, 12.0, token::TEXT_SECONDARY);
     }
-    let rm = ui::clickable_row(
-        c,
-        theme,
-        head,
-        Node {
-            width: Val::Px(22.0),
-            height: Val::Px(22.0),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            border_radius: BorderRadius::all(Val::Px(4.0)),
-            ..default()
-        },
-        StudioCommand::Scene(SceneCmd::RemoveComponent(comp.key.clone())),
-    );
-    c.entity(rm).insert((
-        ui::tid(id_of(&["studio.details.remove", &comp.short])),
-        Tooltip::new(format!("Remove {}", comp.short)),
-    ));
-    ui::icon(c, theme, rm, Icon::Close, 12.0, token::TEXT_SECONDARY);
+    if v.live.is_none() {
+        let rm = ui::clickable_row(
+            c,
+            theme,
+            head,
+            Node {
+                width: Val::Px(22.0),
+                height: Val::Px(22.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            StudioCommand::Scene(SceneCmd::RemoveComponent(comp.key.clone())),
+        );
+        c.entity(rm).insert((
+            ui::tid(id_of(&["studio.details.remove", &comp.short])),
+            Tooltip::new(format!("Remove {}", comp.short)),
+        ));
+        ui::icon(c, theme, rm, Icon::Close, 12.0, token::TEXT_SECONDARY);
+    }
     if !open {
         return;
     }
@@ -1741,6 +2039,22 @@ fn edit(
     gesture: Option<bool>,
     out: &mut MessageWriter<StudioCommand>,
 ) {
+    // a running entity: the control writes the game, not a document (PM1)
+    if let Some(entity) = crate::live_value::live_entity(&f.id) {
+        out.write(StudioCommand::Live(LiveCmd::SetField {
+            entity,
+            comp: f.comp.clone(),
+            field: crate::live_value::brp_path(&f.path),
+            path: f.path.clone(),
+            value: if f.sub.is_none() {
+                crate::live_value::leaf_json(&f.kind, &leaf)
+            } else {
+                None
+            },
+            ron: leaf.to_ron(),
+        }));
+        return;
+    }
     let value = match &f.sub {
         None => leaf,
         Some(sub) => {
