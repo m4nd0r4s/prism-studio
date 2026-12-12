@@ -21,9 +21,9 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -213,6 +213,23 @@ struct Pending {
     at_ms: u64,
 }
 
+/// A reload the game reported that no saved file claimed (yet): the game's watcher is often faster
+/// than ours, so the confirmation can arrive before the save is noticed.
+struct Recent {
+    ts_ms: u64,
+    at: Instant,
+    kind: RecentKind,
+    claimed: bool,
+    told: bool,
+}
+
+enum RecentKind {
+    /// An asset path as the game's asset server has it, and its type.
+    Asset(String, String),
+    /// A script reload: `None` it worked, `Some(why)` it was refused.
+    Script(Option<String>),
+}
+
 enum Msg {
     Line {
         stderr: bool,
@@ -269,7 +286,8 @@ struct Control {
 
 struct Run {
     pid: u32,
-    rx: Receiver<Msg>,
+    // the receiver is not `Sync`; the lock lets the session be a Bevy resource
+    rx: Mutex<Receiver<Msg>>,
     control: Arc<Control>,
     expect_link: bool,
     started: Instant,
@@ -300,9 +318,12 @@ pub struct Play {
     want: Want,
     timings: Timings,
     link_up_ms: u64,
+    started_ms: u64,
     latency_sum: f64,
     stop_requested: bool,
     pending: Vec<Pending>,
+    recent: Vec<Recent>,
+    root: PathBuf,
     reload_timeout: Duration,
     rust_noted: bool,
     revision: u64,
@@ -335,9 +356,12 @@ impl Play {
             },
             timings: Timings::default(),
             link_up_ms: 0,
+            started_ms: 0,
             latency_sum: 0.0,
             stop_requested: false,
             pending: Vec::new(),
+            recent: Vec::new(),
+            root: root.to_path_buf(),
             reload_timeout: RELOAD_TIMEOUT,
             rust_noted: false,
             revision: 1,
@@ -391,6 +415,11 @@ impl Play {
     /// The game's process id while it runs.
     pub fn pid(&self) -> Option<u32> {
         self.run.as_ref().map(|r| r.pid)
+    }
+
+    /// When the process was started (Unix ms; 0 before the first launch): the console's clock.
+    pub fn started_ms(&self) -> u64 {
+        self.started_ms
     }
 
     /// The port the link listens on (0 before the first launch).
@@ -612,6 +641,7 @@ impl Play {
         self.snapshot = None;
         self.entity = None;
         self.pending.clear();
+        self.recent.clear();
         self.rust_noted = false;
         self.stop_requested = false;
         self.latency_sum = 0.0;
@@ -622,9 +652,10 @@ impl Play {
         self.timings.log_latency_max_ms = None;
         self.timings.log_latency_count = 0;
         self.link_up_ms = 0;
+        self.started_ms = unix_ms();
         self.run = Some(Run {
             pid,
-            rx,
+            rx: Mutex::new(rx),
             control,
             expect_link: opts.expect_link,
             started: Instant::now(),
@@ -713,13 +744,44 @@ impl Play {
                 })
             }
             _ => {
+                // when the file was written: the game's reload is measured from there, however
+                // late our watcher noticed
+                let save_ms = std::fs::metadata(self.root.join(rel))
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or_else(unix_ms, |d| d.as_millis() as u64)
+                    .min(unix_ms());
+                // the game may have reloaded it already
+                let hit = self.recent.iter().position(|r| {
+                    !r.claimed
+                        && r.ts_ms + 500 >= save_ms
+                        && match (&r.kind, class) {
+                            (RecentKind::Asset(path, _), ChangeClass::Asset) => {
+                                rel == path || rel.ends_with(&format!("/{path}"))
+                            }
+                            (RecentKind::Script(_), ChangeClass::Script) => true,
+                            _ => false,
+                        }
+                });
+                if let Some(i) = hit {
+                    self.recent[i].claimed = true;
+                    let ts = self.recent[i].ts_ms;
+                    let outcome = match &self.recent[i].kind {
+                        RecentKind::Script(Some(why)) => ReloadOutcome::Rejected(why.clone()),
+                        _ => ReloadOutcome::Reloaded {
+                            ms: ts.saturating_sub(save_ms),
+                        },
+                    };
+                    return Some(self.make_note(rel, outcome));
+                }
                 // a save is often several writes: one expectation per file
                 self.pending.retain(|p| p.rel != rel);
                 self.pending.push(Pending {
                     rel: rel.to_string(),
                     class,
                     at: Instant::now(),
-                    at_ms: unix_ms(),
+                    at_ms: save_ms,
                 });
                 None
             }
@@ -733,7 +795,12 @@ impl Play {
         let mut ch = PlayChange::default();
         self.notifier.pump();
         let msgs: Vec<Msg> = match &self.run {
-            Some(r) => r.rx.try_iter().collect(),
+            Some(r) => {
+                r.rx.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .try_iter()
+                    .collect()
+            }
             None => Vec::new(),
         };
         for m in msgs {
@@ -760,6 +827,22 @@ impl Play {
                 i += 1;
             }
         }
+        // reloads that no save claimed: say so after a moment (the save may still be on its way)
+        let mut told = Vec::new();
+        for r in &mut self.recent {
+            if !r.claimed && !r.told && r.at.elapsed() > Duration::from_millis(1500) {
+                r.told = true;
+                if let RecentKind::Asset(path, kind) = &r.kind {
+                    told.push(format!("The game reloaded {path} ({kind})"));
+                }
+            }
+        }
+        for t in told {
+            self.note(Level::Info, t, None);
+            ch.console = true;
+        }
+        self.recent
+            .retain(|r| r.at.elapsed() < Duration::from_secs(15));
         ch
     }
 
@@ -854,14 +937,13 @@ impl Play {
                         let ms = a.ts_ms.saturating_sub(p.at_ms);
                         self.finish_reload(&p.rel, ReloadOutcome::Reloaded { ms }, ch);
                     }
-                    None => {
-                        self.note(
-                            Level::Info,
-                            format!("The game reloaded {} ({})", a.path, a.kind),
-                            None,
-                        );
-                        ch.console = true;
-                    }
+                    None => self.recent.push(Recent {
+                        ts_ms: a.ts_ms,
+                        at: Instant::now(),
+                        kind: RecentKind::Asset(a.path, a.kind),
+                        claimed: false,
+                        told: false,
+                    }),
                 }
             }
             Msg::Snapshot(s) => {
@@ -901,9 +983,6 @@ impl Play {
             .filter(|p| p.class == ChangeClass::Script)
             .map(|p| (p.rel.clone(), p.at_ms))
             .collect();
-        if scripts.is_empty() {
-            return;
-        }
         let outcome = if ev.message.starts_with("reloaded:") {
             Some(None)
         } else if ev.message.starts_with("reload rejected") {
@@ -920,6 +999,16 @@ impl Play {
             None
         };
         let Some(why) = outcome else { return };
+        if scripts.is_empty() {
+            self.recent.push(Recent {
+                ts_ms: ev.ts_ms,
+                at: Instant::now(),
+                kind: RecentKind::Script(why),
+                claimed: false,
+                told: false,
+            });
+            return;
+        }
         for (rel, at_ms) in scripts {
             self.pending.retain(|p| p.rel != rel);
             let o = match &why {
@@ -933,6 +1022,13 @@ impl Play {
     }
 
     fn finish_reload(&mut self, rel: &str, outcome: ReloadOutcome, ch: &mut PlayChange) {
+        let note = self.make_note(rel, outcome);
+        ch.console = true;
+        ch.notes.push(note);
+    }
+
+    /// Writes the confirmation in the console and returns it.
+    fn make_note(&mut self, rel: &str, outcome: ReloadOutcome) -> ReloadNote {
         let (level, text) = match &outcome {
             ReloadOutcome::Reloaded { ms } => (
                 Level::Info,
@@ -957,11 +1053,10 @@ impl Play {
             line: 1,
         });
         self.note(level, text, at);
-        ch.console = true;
-        ch.notes.push(ReloadNote {
+        ReloadNote {
             rel: rel.to_string(),
             outcome,
-        });
+        }
     }
 
     fn exited(&mut self, code: Option<i32>, signal: Option<i32>, ch: &mut PlayChange) {

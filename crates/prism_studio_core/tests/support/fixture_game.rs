@@ -5,7 +5,8 @@
 //!
 //! * `crash.flag`: panics 1.2 s after it starts (exit code 101, a message on stderr);
 //! * `abort.flag`: aborts (a signal);
-//! * `hot.txt`: when its modification time changes it reports an asset reload;
+//! * `assets/hot.txt`: when its modification time changes it reports an asset reload of `hot.txt`
+//!   (a path relative to the asset root, as Bevy's asset server has it);
 //! * `FIXTURE_NO_LINK=1` in the environment: runs without the link.
 
 use std::sync::Arc;
@@ -112,7 +113,7 @@ fn main() {
     }
     let crash = std::path::Path::new("crash.flag").exists();
     let abort = std::path::Path::new("abort.flag").exists();
-    let mut hot_seen = modified("hot.txt");
+    let mut hot_seen = modified("assets/hot.txt");
     let mut frame = 0u64;
     let mut last_sample = Instant::now();
     let mut last_second = Instant::now();
@@ -142,7 +143,7 @@ fn main() {
             ));
             println!("fixture: tick {ticks}");
         }
-        let now = modified("hot.txt");
+        let now = modified("assets/hot.txt");
         if now != hot_seen {
             hot_seen = now;
             hub.asset_reloaded(AssetReloaded {

@@ -423,6 +423,13 @@ impl Session {
         }
     }
 
+    fn under_asset_root(&self, rel: &str) -> bool {
+        self.project.asset_roots().iter().any(|r| {
+            let name = r.name.trim_matches('/');
+            rel.starts_with(&format!("{name}/"))
+        })
+    }
+
     /// The executable of the Play build: the binary of the project's own package.
     fn play_executable(&self) -> Option<PathBuf> {
         let name = cargo_package_name(&self.project)
@@ -516,6 +523,11 @@ impl Session {
                         }
                         FileClass::Asset { .. } => Some(ChangeClass::Asset),
                         FileClass::Other if c.rel.ends_with(".gobo") => Some(ChangeClass::Script),
+                        // a file of a kind the Studio does not know, in an asset root: the game's
+                        // watcher still reloads it (a text file, a data file)
+                        FileClass::Other if self.under_asset_root(&c.rel) => {
+                            Some(ChangeClass::Asset)
+                        }
                         _ => None,
                     };
                     if let Some(class) = class
@@ -575,6 +587,7 @@ impl Session {
             events.push(SessionEvent::Build);
         }
         let mut play = self.play.poll();
+        play.console |= !play_notes.is_empty();
         play.notes.extend(play_notes);
         if self.restart_after_stop && !self.play.state().is_active() {
             self.restart_after_stop = false;

@@ -1,0 +1,449 @@
+//! `StudioLink`: the plugin that lets Prism Studio play this game (proposal §2.3, session S7).
+//!
+//! A game adds it **behind a cargo feature**, so a normal `cargo run` and a shipped build do not
+//! have it:
+//!
+//! ```toml
+//! # Cargo.toml
+//! [features]
+//! studio = ["dep:prism_studio_link"]
+//! [dependencies]
+//! prism_studio_link = { path = "…/prism-studio/crates/prism_studio_link", optional = true }
+//! ```
+//!
+//! ```ignore
+//! let mut app = App::new();
+//! app.add_plugins(DefaultPlugins.set(LogPlugin {
+//!     // the structured log stream (level, target, file and line, a script's place)
+//!     #[cfg(feature = "studio")]
+//!     custom_layer: prism_studio_link::log_layer,
+//!     ..default()
+//! }));
+//! #[cfg(feature = "studio")]
+//! app.add_plugins(prism_studio_link::StudioLink::default());
+//! ```
+//!
+//! **Nothing happens unless the Studio launched the game**: with no `PRISM_LINK_PORT` in the
+//! environment the plugin adds nothing at all. When it did, the plugin
+//!
+//! * serves SLP on that port with the session token ([`prism_slp`]): `prism.hello` at once (the
+//!   server runs on its own threads, so it answers while the game still loads), the event stream
+//!   (logs, profiler samples, asset reloads) and BRP behind the token;
+//! * answers `prism.world.snapshot` and `prism.world.entity` on the main thread, in the `Last`
+//!   schedule;
+//! * samples the frame time (only while a Studio watches);
+//! * reports `AssetEvent::Modified` of the watched asset types (`Image`, `Mesh` and `Shader`,
+//!   plus [`StudioLinkExt::studio_watch_asset`] for the game's own) as hot-reload confirmations;
+//! * ends the process when the Studio is gone;
+//! * with `PRISM_DUMP_SCHEMA=<file>`: writes the type registry as BRP's `registry.schema` and
+//!   exits instead of running (the Studio's schema tool is a mode of the game binary).
+
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use bevy::ecs::component::ComponentId;
+use bevy::ecs::entity::Entities;
+use bevy::ecs::system::If;
+use bevy::log::BoxedLayer;
+use bevy::log::tracing::field::{Field, Visit};
+use bevy::log::tracing::{Event, Level as TLevel, Subscriber};
+use bevy::log::tracing_subscriber::Layer;
+use bevy::log::tracing_subscriber::layer::Context;
+use bevy::prelude::*;
+use bevy::reflect::serde::TypedReflectSerializer;
+use bevy::remote::RemotePlugin;
+use bevy::remote::http::{DEFAULT_ADDR, RemoteHttpPlugin};
+use prism_slp::{
+    AssetReloaded, ComponentValue, EntityRow, EntityValues, Hello, Level, LinkEnv, LogEvent,
+    RpcError, Sample, WorldSnapshot, hub, unix_ms,
+};
+use serde_json::Value;
+
+/// The Bevy minor this build of the plugin targets (the Studio reads it from `prism.hello`).
+pub const BEVY_MINOR: &str = "0.20";
+
+/// The plugin. See the crate's docs.
+#[derive(Default)]
+pub struct StudioLink {
+    prism: Option<String>,
+}
+
+impl StudioLink {
+    /// Tells the Studio which Prism minor the game was built with.
+    pub fn prism_version(mut self, v: impl Into<String>) -> Self {
+        self.prism = Some(v.into());
+        self
+    }
+}
+
+type Request = (String, Value, Sender<Result<Value, RpcError>>);
+
+#[derive(Resource)]
+struct Inbox(Mutex<Receiver<Request>>);
+
+#[derive(Resource)]
+#[allow(dead_code)] // held so the server lives as long as the app
+struct LinkServer(prism_slp::Server);
+
+#[derive(Resource, Default)]
+struct Frames {
+    ms: std::collections::VecDeque<f32>,
+    count: u64,
+    last_sample: Option<Instant>,
+}
+
+impl Plugin for StudioLink {
+    fn build(&self, app: &mut App) {
+        if let Some(path) = std::env::var_os(prism_slp::ENV_DUMP_SCHEMA) {
+            app.set_runner(move |app| dump_schema_and_exit(app, path.into()));
+            return;
+        }
+        let Some(_env) = LinkEnv::from_env() else {
+            return; // not launched by the Studio: nothing is added, nothing is paid
+        };
+        let brp_port = prism_slp::free_port();
+        app.add_plugins((
+            RemotePlugin::default(),
+            RemoteHttpPlugin::default()
+                .with_address(DEFAULT_ADDR)
+                .with_port(brp_port),
+        ));
+        let (tx, rx) = mpsc::channel::<Request>();
+        let handler: prism_slp::Handler =
+            std::sync::Arc::new(move |method, params| match method {
+                "prism.world.snapshot" | "prism.world.entity" => {
+                    let (reply, wait) = mpsc::channel();
+                    tx.send((method.to_string(), params.clone(), reply)).ok()?;
+                    Some(wait.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|_| {
+                    Err(RpcError::new(
+                        -32002,
+                        "the game did not answer in time (is it paused or still loading?)",
+                    ))
+                }))
+                }
+                _ => None,
+            });
+        let hello = Hello {
+            slp: prism_slp::PROTOCOL,
+            game: std::env::current_exe()
+                .ok()
+                .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+                .unwrap_or_else(|| "game".into()),
+            pid: std::process::id(),
+            bevy: BEVY_MINOR.into(),
+            prism: self.prism.clone(),
+            project_path: std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            capabilities: ["logs", "profile", "world", "assets", "brp"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            schema_hash: None,
+            started_ms: unix_ms(),
+        };
+        if let Some(server) = prism_slp::start_from_env(hello, handler, Some(brp_port)) {
+            app.insert_resource(LinkServer(server))
+                .insert_resource(Inbox(Mutex::new(rx)))
+                .init_resource::<Frames>()
+                .add_systems(Last, (serve_requests, sample_frames));
+            app.studio_watch_asset::<Image>()
+                .studio_watch_asset::<Mesh>()
+                .studio_watch_asset::<Shader>();
+        }
+    }
+}
+
+/// Reports reloads of asset type `A` to the Studio.
+pub trait StudioLinkExt {
+    /// `AssetEvent::Modified` of `A` becomes a hot-reload confirmation (`prism.asset` event).
+    fn studio_watch_asset<A: Asset>(&mut self) -> &mut Self;
+}
+
+impl StudioLinkExt for App {
+    fn studio_watch_asset<A: Asset>(&mut self) -> &mut Self {
+        if hub().enabled() {
+            self.add_systems(Last, report_reloads::<A>);
+        }
+        self
+    }
+}
+
+/// (`If`: an app that never added the asset type has no events for it, and that is not an error)
+fn report_reloads<A: Asset>(
+    mut events: If<MessageReader<AssetEvent<A>>>,
+    server: Res<AssetServer>,
+) {
+    for e in events.read() {
+        if let AssetEvent::Modified { id } = e
+            && let Some(path) = server.get_path(*id)
+        {
+            hub().asset_reloaded(AssetReloaded {
+                ts_ms: unix_ms(),
+                path: path.path().to_string_lossy().replace('\\', "/"),
+                kind: bevy::utils::prelude::DebugName::type_name::<A>()
+                    .shortname()
+                    .to_string(),
+            });
+        }
+    }
+}
+
+// ---- the profiler ------------------------------------------------------------------------------
+
+fn sample_frames(time: Res<Time<Real>>, mut frames: ResMut<Frames>, entities: &Entities) {
+    // (the `&Entities` parameter is only read when a sample is made)
+    let h = hub();
+    frames.count += 1;
+    if h.watchers() == 0 {
+        frames.ms.clear();
+        return;
+    }
+    let ms = time.delta_secs() * 1000.0;
+    if frames.ms.len() == 120 {
+        frames.ms.pop_front();
+    }
+    frames.ms.push_back(ms);
+    let due = frames
+        .last_sample
+        .is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
+    if !due || frames.ms.is_empty() {
+        return;
+    }
+    frames.last_sample = Some(Instant::now());
+    let mut sorted: Vec<f32> = frames.ms.iter().copied().collect();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let mean = sorted.iter().sum::<f32>() / sorted.len() as f32;
+    let p95 = sorted[((sorted.len() as f32 * 0.95) as usize).min(sorted.len() - 1)];
+    h.profile(Sample {
+        ts_ms: unix_ms(),
+        frame: frames.count,
+        fps: if mean > 0.0 { 1000.0 / mean } else { 0.0 },
+        mean_ms: mean,
+        p95_ms: p95,
+        max_ms: *sorted.last().unwrap_or(&0.0),
+        entities: entities.count_spawned() as u64,
+    });
+}
+
+// ---- the world ---------------------------------------------------------------------------------
+
+fn serve_requests(world: &mut World) {
+    let pending: Vec<Request> = match world.get_resource::<Inbox>() {
+        Some(i) => {
+            i.0.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .try_iter()
+                .collect()
+        }
+        None => return,
+    };
+    for (method, params, reply) in pending {
+        let answer = match method.as_str() {
+            "prism.world.snapshot" => {
+                let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(3000) as usize;
+                Ok(snapshot(world, limit).to_json())
+            }
+            "prism.world.entity" => match params.get("id").and_then(Value::as_u64) {
+                Some(id) => entity_values(world, id).map(|e| e.to_json()),
+                None => Err(RpcError::invalid_params("prism.world.entity needs an `id`")),
+            },
+            _ => Err(RpcError::new(-32601, "unknown method")),
+        };
+        let _ = reply.send(answer);
+    }
+}
+
+/// The short name of a component: `bevy_transform::components::transform::Transform` → `Transform`.
+fn short(world: &World, id: ComponentId) -> String {
+    world
+        .components()
+        .get_info(id)
+        .map(|i| i.name().shortname().to_string())
+        .unwrap_or_default()
+}
+
+fn snapshot(world: &mut World, limit: usize) -> WorldSnapshot {
+    let mut all: Vec<Entity> = world.iter_entities().map(|e| e.id()).collect();
+    all.sort_by_key(|e| e.to_bits());
+    let mut rows = Vec::new();
+    let mut total = 0u64;
+    for e in all {
+        let Ok(er) = world.get_entity(e) else {
+            continue;
+        };
+        let names: Vec<String> = er
+            .archetype()
+            .components()
+            .iter()
+            .map(|c| short(world, *c))
+            .collect();
+        // the entities that are the world's own bookkeeping (resources, observers) are not shown
+        if names.iter().any(|n| {
+            matches!(
+                n.as_str(),
+                "IsResource" | "Observer" | "ObserverState" | "Resource"
+            )
+        }) {
+            continue;
+        }
+        total += 1;
+        if rows.len() >= limit {
+            continue;
+        }
+        rows.push(EntityRow {
+            id: e.to_bits(),
+            name: er.get::<Name>().map(|n| n.as_str().to_string()),
+            parent: er.get::<ChildOf>().map(|p| p.parent().to_bits()),
+            components: names,
+        });
+    }
+    WorldSnapshot {
+        total,
+        rows,
+        ts_ms: unix_ms(),
+    }
+}
+
+fn entity_values(world: &World, id: u64) -> Result<EntityValues, RpcError> {
+    let entity =
+        Entity::try_from_bits(id).ok_or_else(|| RpcError::invalid_params("not an entity id"))?;
+    let er = world
+        .get_entity(entity)
+        .map_err(|_| RpcError::new(-32000, "that entity is gone"))?;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let mut components = Vec::new();
+    for cid in er.archetype().components().iter().copied() {
+        let Some(info) = world.components().get_info(cid) else {
+            continue;
+        };
+        let path = info.name().to_string();
+        let value = info
+            .type_id()
+            .and_then(|t| registry.get(t))
+            .and_then(|r| r.data::<ReflectComponent>())
+            .and_then(|rc| rc.reflect(er))
+            .and_then(|v| {
+                serde_json::to_value(TypedReflectSerializer::new(
+                    v.as_partial_reflect(),
+                    &registry,
+                ))
+                .ok()
+            });
+        components.push(ComponentValue {
+            name: info.name().shortname().to_string(),
+            path,
+            value,
+        });
+    }
+    Ok(EntityValues {
+        id,
+        name: er.get::<Name>().map(|n| n.as_str().to_string()),
+        components,
+    })
+}
+
+// ---- logs --------------------------------------------------------------------------------------
+
+/// The structured log stream: pass it as `LogPlugin::custom_layer`. `None` (nothing is added)
+/// unless the Studio launched the game.
+pub fn log_layer(_app: &mut App) -> Option<BoxedLayer> {
+    LinkEnv::from_env()?;
+    hub().set_enabled(true);
+    Some(Box::new(HubLayer))
+}
+
+struct HubLayer;
+
+#[derive(Default)]
+struct Fields {
+    message: String,
+    rest: Vec<(String, String)>,
+}
+
+impl Visit for Fields {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        let text = format!("{value:?}");
+        if field.name() == "message" {
+            self.message = text;
+        } else {
+            self.rest.push((field.name().to_string(), text));
+        }
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.message = value.to_string();
+        } else {
+            self.rest
+                .push((field.name().to_string(), value.to_string()));
+        }
+    }
+}
+
+impl<S: Subscriber> Layer<S> for HubLayer {
+    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+        let meta = event.metadata();
+        let mut f = Fields::default();
+        event.record(&mut f);
+        let level = match *meta.level() {
+            TLevel::ERROR => Level::Error,
+            TLevel::WARN => Level::Warn,
+            TLevel::INFO => Level::Info,
+            TLevel::DEBUG => Level::Debug,
+            TLevel::TRACE => Level::Trace,
+        };
+        let mut e = LogEvent::new(level, meta.target(), f.message);
+        e.file = meta.file().map(str::to_string);
+        e.line = meta.line();
+        e.fields = f.rest;
+        hub().log(e);
+    }
+}
+
+// ---- the schema hook ---------------------------------------------------------------------------
+
+/// `PRISM_DUMP_SCHEMA=<file>`: finish the plugins (no window is created, that is the runner's
+/// job), write what `registry.schema` would answer, exit.
+fn dump_schema_and_exit(mut app: App, path: std::path::PathBuf) -> AppExit {
+    use bevy::app::PluginsState;
+    while app.plugins_state() == PluginsState::Adding {
+        bevy::tasks::tick_global_task_pools_on_main_thread();
+    }
+    app.finish();
+    app.cleanup();
+    let world = app.world_mut();
+    // a running game registers a component's id when it first spawns one; register them all so the
+    // dump is a superset of what the running game answers
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let comps: Vec<ReflectComponent> = registry
+        .read()
+        .iter_with_data::<ReflectComponent>()
+        .map(|(_, rc)| rc.clone())
+        .collect();
+    for rc in comps {
+        rc.register_component(world);
+    }
+    let started = Instant::now();
+    match bevy::remote::builtin_methods::export_registry_types(In(None), world) {
+        Ok(schema) => {
+            let text = serde_json::to_string_pretty(&schema).unwrap_or_default();
+            if let Err(e) = std::fs::write(&path, text) {
+                eprintln!("prism link: cannot write {}: {e}", path.display());
+                return AppExit::error();
+            }
+            eprintln!(
+                "SCHEMA_DUMP types={} ms={:.1} file={}",
+                schema.as_object().map_or(0, |o| o.len()),
+                started.elapsed().as_secs_f32() * 1000.0,
+                path.display()
+            );
+            AppExit::Success
+        }
+        Err(e) => {
+            eprintln!("prism link: the schema could not be made: {e:?}");
+            AppExit::error()
+        }
+    }
+}

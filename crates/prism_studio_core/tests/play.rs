@@ -250,7 +250,8 @@ fn a_game_without_the_link_runs_and_says_so() {
 #[test]
 fn a_saved_asset_is_confirmed_when_the_game_reloads_it_and_flagged_when_not() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("hot.txt"), "one").unwrap();
+    fs::create_dir_all(dir.path().join("assets")).unwrap();
+    fs::write(dir.path().join("assets/hot.txt"), "one").unwrap();
     let mut p = play(dir.path());
     p.set_reload_timeout(Duration::from_millis(1500));
     p.launch(options(dir.path(), true)).unwrap();
@@ -259,7 +260,7 @@ fn a_saved_asset_is_confirmed_when_the_game_reloads_it_and_flagged_when_not() {
     // a file the game watches: the confirmation carries how long the reload took
     std::thread::sleep(Duration::from_millis(1100)); // the file system's mtime granularity
     p.note_changed("assets/hot.txt", ChangeClass::Asset);
-    fs::write(dir.path().join("hot.txt"), "two").unwrap();
+    fs::write(dir.path().join("assets/hot.txt"), "two").unwrap();
     let note = next_note(&mut p, 10);
     assert_eq!(note.rel, "assets/hot.txt");
     assert!(

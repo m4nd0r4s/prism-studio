@@ -5148,11 +5148,13 @@ dependencies = [
  "prism_doc",
  "prism_inspector",
  "prism_scene",
+ "prism_slp",
  "prism_studio_core",
  "prism_test",
  "rfd",
  "ron",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -5175,6 +5177,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit",
+]
+
+[[package]]
+name = "prism_studio_link"
+version = "0.0.0"
+dependencies = [
+ "bevy",
+ "prism_slp",
+ "serde_json",
 ]
 
 [[package]]

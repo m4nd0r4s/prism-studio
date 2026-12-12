@@ -177,14 +177,34 @@ fn saving_files_while_the_game_runs_is_tracked_by_the_session() {
     let dir = tempfile::tempdir().unwrap();
     project(dir.path(), true, GAME_SOURCE);
     fs::create_dir_all(dir.path().join("assets")).unwrap();
-    fs::write(dir.path().join("hot.txt"), "one").unwrap();
+    fs::write(dir.path().join("assets/hot.txt"), "one").unwrap();
     let mut s = open(dir.path());
     s.start_play().unwrap();
     until(&mut s, 180, |s| {
         matches!(s.play().state(), PlayState::Running { linked: true })
     });
-    // a Rust file changed: restart needed, said at once
+    // a file of an asset root: the watcher sees the save, the game reloads it, the Studio confirms
     std::thread::sleep(Duration::from_millis(1200));
+    fs::write(dir.path().join("assets/hot.txt"), "two").unwrap();
+    let t = Instant::now();
+    let mut reloaded = None;
+    while reloaded.is_none() && t.elapsed() < Duration::from_secs(20) {
+        for e in s.poll() {
+            if let SessionEvent::Play(c) = e {
+                reloaded = reloaded.or(c.notes.into_iter().find(|n| n.rel == "assets/hot.txt"));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let note = reloaded.expect("the game's reload of assets/hot.txt was confirmed");
+    assert!(
+        matches!(
+            note.outcome,
+            prism_studio_core::play::ReloadOutcome::Reloaded { .. }
+        ),
+        "{note:?}"
+    );
+    // a Rust file changed: restart needed, said at once
     fs::write(
         dir.path().join("src/main.rs"),
         format!("{GAME_SOURCE}\n// edited\n"),
