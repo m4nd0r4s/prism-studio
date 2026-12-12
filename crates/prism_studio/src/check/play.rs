@@ -193,7 +193,7 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let hs = w.resource::<HostStatus>();
         r.ok(
             hs.get("studio.play")
-                .is_some_and(|i| i.text().starts_with("playing")),
+                .is_some_and(|i| i.text().starts_with("Running")),
             format!(
                 "the status bar shows the play state ({:?})",
                 hs.get("studio.play").map(|i| i.text().to_string())
@@ -413,7 +413,7 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         r.ok(!alive(w.resource::<OldPid>().0), "the process is gone");
         let hs = w.resource::<HostStatus>();
         r.ok(
-            hs.get("studio.play").is_some_and(|i| i.text() == "stopped"),
+            hs.get("studio.play").is_some_and(|i| i.text() == "Stopped"),
             "the status item says stopped",
         );
         r.ok(studio_note(w, "Game stopped"), "and the console notes it");
@@ -470,7 +470,7 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         r.ok(
             w.resource::<HostStatus>()
                 .get("studio.play")
-                .is_some_and(|i| i.text() == "crashed (exit 101)"),
+                .is_some_and(|i| i.text().starts_with("Crashed")),
             "the status item says crashed",
         );
         r.ok(

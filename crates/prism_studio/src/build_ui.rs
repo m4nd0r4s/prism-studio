@@ -77,6 +77,12 @@ pub fn project_rel(root: &Path, file: &str) -> Option<String> {
     (!s.starts_with("..") && root.join(&rel).is_file()).then_some(s)
 }
 
+/// An error or a warning of the code (not rustc's tally line, nor a free-standing note such as
+/// *For more information about this error, try `rustc --explain E0308`*).
+fn is_problem(d: &prism_studio_core::build::Diagnostic) -> bool {
+    !d.is_summary() && matches!(d.level, Level::Error | Level::Ice | Level::Warning)
+}
+
 fn passes(f: BuildFilter, l: Level) -> bool {
     match f {
         BuildFilter::All => true,
@@ -95,7 +101,7 @@ impl Studio {
             .diagnostics
             .iter()
             .enumerate()
-            .filter(|(_, d)| !d.is_summary() && passes(self.build_ui.filter, d.level))
+            .filter(|(_, d)| is_problem(d) && passes(self.build_ui.filter, d.level))
             .map(|(i, _)| i)
             .collect()
     }
@@ -333,7 +339,21 @@ fn view(studio: &Studio) -> View {
             }
             LogEntry::Diagnostic(i) => {
                 let d = &b.diagnostics[i];
-                if d.is_summary() || !passes(ui.filter, d.level) {
+                if d.is_summary() {
+                    continue;
+                }
+                if !is_problem(d) {
+                    if ui.filter == BuildFilter::All {
+                        rows.push(Row::Line {
+                            stderr: false,
+                            text: ansi::strip(d.rendered.as_deref().unwrap_or(&d.message))
+                                .trim_end()
+                                .to_string(),
+                        });
+                    }
+                    continue;
+                }
+                if !passes(ui.filter, d.level) {
                     continue;
                 }
                 let span = d.primary_span();

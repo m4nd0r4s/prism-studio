@@ -1949,20 +1949,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             let tip = w
                 .query::<&bevy_prism::inspector::widgets::kit::Tooltip>()
                 .iter(w)
-                .any(|t| t.title == root);
+                .any(|t| t.body.as_deref() == Some(root.as_str()));
             r.ok(
                 tip,
-                "the project bar's path has a tooltip with the whole path",
+                "the top bar's project chip has a tooltip with the whole path",
             );
-            let path_text = w
-                .query::<(&Text, &crate::ui::MiddleEllipsis)>()
-                .iter(w)
-                .map(|(t, _)| t.0.clone())
-                .find(|t| t.ends_with("demo"));
-            r.ok(
-                path_text.as_deref().is_some_and(|t| t.ends_with("demo")),
-                format!("the path shown keeps its end, the folder's name ({path_text:?})"),
-            );
+            let chip = w.query::<&Text>().iter(w).any(|t| t.0 == "demo");
+            r.ok(chip, "the project chip shows the folder's name");
         },
     );
     p.shot(&shots, "document_dirty");

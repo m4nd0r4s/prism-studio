@@ -360,8 +360,11 @@ pub fn build(world: &mut World, bar: Entity) {
                 },
                 StudioCommand::ShowConsole,
             );
-            c.entity(chip)
-                .insert((ui::tid("studio.top.chip"), StateChip));
+            c.entity(chip).insert((
+                ui::tid("studio.top.chip"),
+                Name::new("studio.top.chip"),
+                StateChip,
+            ));
             let icon = ui::icon(c, theme, chip, Icon::Play, 12.0, token::TEXT_TERTIARY);
             c.entity(icon).insert(StateChipIcon);
             let text = ui::label(
@@ -533,6 +536,7 @@ fn play_group(
         if paused { "Resume" } else { "Pause" },
         Some(kbd("Shift+P")),
     );
+    c.entity(pz).insert(Name::new("studio.top.pause"));
     if paused {
         let st = ui::button(
             c,
@@ -547,6 +551,7 @@ fn play_group(
             true,
         );
         tip(c, st, "Step one frame", Some(kbd("Alt+P")));
+        c.entity(st).insert(Name::new("studio.top.step"));
     }
     // Stop, which is Cancel while building.
     let stop_on = building || (process && !stopping);
@@ -568,6 +573,7 @@ fn play_group(
         if building { "Cancel the build" } else { "Stop" },
         Some(if building { kbd("Period") } else { kbd("R") }),
     );
+    c.entity(sp).insert(Name::new("studio.top.stop"));
     // Restart: highlighted after a crash.
     let rs_on = running || crashed;
     let rs = ui::button(
@@ -587,6 +593,7 @@ fn play_group(
         rs_on,
     );
     tip(c, rs, "Restart", Some(kbd("Shift+R")));
+    c.entity(rs).insert(Name::new("studio.top.restart"));
 }
 
 // ---- in place ---------------------------------------------------------------------------------

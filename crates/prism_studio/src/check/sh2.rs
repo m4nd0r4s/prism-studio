@@ -39,7 +39,11 @@ fn status_text(w: &World, id: &str) -> Option<String> {
 /// The top bar before anything ran.
 pub fn idle(p: &mut Prog, shots: &Option<PathBuf>) {
     p.act(6, "the top bar", |w, r| {
-        let bar = named(w, "studio.topbar");
+        let bar = w
+            .query_filtered::<(&ComputedNode, &UiGlobalTransform), With<TopBarRoot>>()
+            .iter(w)
+            .next()
+            .map(|(n, t)| (t.translation, n.size()));
         let win = w
             .query_filtered::<(&Window, &bevy::window::PrimaryWindow), ()>()
             .iter(w)
@@ -132,8 +136,19 @@ pub fn failed(p: &mut Prog, shots: &Option<PathBuf>) {
         );
         w.write_message(StudioCommand::BuildOut(BuildCmd::Fold(i)));
     });
-    p.act(0, "F8 selects the next error and opens it", |w, _| {
+    p.act(0, "F8 selects the next error and opens it", |w, r| {
+        let root = session(w).root().to_path_buf();
+        r.ok(
+            crate::build_ui::project_rel(&root, "src/main.rs").as_deref() == Some("src/main.rs"),
+            format!("src/main.rs is a link of the project ({})", root.display()),
+        );
         w.write_message(StudioCommand::BuildOut(BuildCmd::Next));
+    });
+    p.act(4, "selected", |w, r| {
+        r.ok(
+            studio(w).build_ui.selected.is_some(),
+            "F8 keeps a diagnostic selected",
+        );
     });
     p.until("the source to open", 10, |w| {
         session(w).docs().get("src/main.rs").is_some()
@@ -216,9 +231,26 @@ pub fn play(p: &mut Prog, root: &Path) {
             c.starts_with("Stopped") || c.starts_with("Running"),
             format!("the chip follows the game ({c})"),
         );
-        r.ok(
-            enabled(w, "studio.top.pause") == Some(false),
-            "Pause is off for a game without the Studio link",
+        let linked = matches!(
+            session(w).play().state(),
+            prism_studio_core::play::PlayState::Running { linked: true }
         );
+        r.ok(
+            enabled(w, "studio.top.pause") == Some(linked && session(w).play().can_control()),
+            "Pause follows the link: off for a game without the Studio link",
+        );
+        w.resource_mut::<Studio>()
+            .session
+            .as_mut()
+            .unwrap()
+            .stop_play();
+    });
+    p.until("the game to be gone", 30, |w| {
+        !session(w).play().state().is_active()
+    });
+    p.act(2, "Play is idle again for the next steps", |w, _| {
+        let mut s = w.resource_mut::<Studio>();
+        s.session.as_mut().unwrap().play_mut().reset();
+        s.revs.bar += 1;
     });
 }

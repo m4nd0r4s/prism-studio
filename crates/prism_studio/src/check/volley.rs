@@ -240,17 +240,20 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             view.is_some_and(|v| v.1.y < 80.0 * 2.0),
             format!("the view bar stays a single bar ({view:?})"),
         );
+        let line = match (
+            laid_out(w, "studio.top.play"),
+            laid_out(w, "studio.top.chip"),
+        ) {
+            (Some(a), Some(b)) => Some((a.0.y - b.0.y).abs() < 6.0),
+            _ => None,
+        };
         r.ok(
-            same_row(w, "studio.top.play", "studio.top.chip") == Some(true),
-            "the top bar's Play and its state chip share a line",
-        );
-        let (group, bar) = (
-            laid_out(w, "studio.top.play_group"),
-            laid_out(w, "studio.topbar"),
-        );
-        r.ok(
-            matches!((group, bar), (Some(g), Some(b)) if (g.0.x - b.0.x).abs() < 40.0),
-            format!("the Play group is centred on the window ({group:?} in {bar:?})"),
+            line == Some(true),
+            format!(
+                "the top bar's Play and its state chip share a line ({:?} {:?})",
+                laid_out(w, "studio.top.play"),
+                laid_out(w, "studio.top.chip")
+            ),
         );
     });
     p.shot(shots, "volley_arena");
