@@ -12,6 +12,7 @@
 //! | [`workspace`] | the project bar, the tabs, the generic document view, the prompts |
 //! | [`pages`] | the Studio's pages in the shell (Assets, Hierarchy, Build, Console) |
 //! | [`ownership`] | the world-ownership rule: what the Studio creates is the editor's, not the game's |
+//! | [`project_assets`], [`hosted`] | the Edit World's files (documents first, then the disk) and Prism's panels hosted as file-first documents (S6) |
 //! | [`check`] | the scripted check (`PRISM_STUDIO_CHECK=1`) |
 //! | [`stats`] | start-up, idle-frame and memory measurements (`PRISM_STUDIO_STATS=1`) |
 //!
@@ -24,11 +25,14 @@ pub mod check;
 pub mod commands;
 pub mod details_ui;
 pub mod dialogs;
+pub mod hosted;
+pub mod hosted_ui;
 pub mod hub;
 pub mod model;
 pub mod ownership;
 pub mod pages;
 pub mod play_ui;
+pub mod project_assets;
 pub mod scene_model;
 pub mod scene_ui;
 pub mod stats;
@@ -48,6 +52,7 @@ use bevy_prism::PrismPlugins;
 use bevy_prism::inspector::shell::{STATUS_H, ShellLayout};
 use bevy_prism::inspector::theme::{PrismTheme, token};
 use bevy_prism::inspector::{InspectorPlugin, InspectorUi, InspectorUiCommand};
+use bevy_prism::inspector_core::RegisterHostHistory;
 use prism_studio_core::Waker;
 use prism_studio_core::config;
 
@@ -149,11 +154,20 @@ fn ui_plugin(app: &mut App) {
     scene_ui::plugin(app);
     play_ui::plugin(app);
     viewport::plugin(app);
+    hosted::plugin(app);
+    // One history for the active document: the Studio's pages that edit it name it, and the
+    // shell's `Cmd+Z` and History tab take its steps (S6).
+    app.register_host_history(hosted_ui::HISTORY, hosted_ui::DocHistory)
+        // The toasts sit inside the zone's bottom right, not over the document area (bead .52).
+        .insert_resource(bevy_prism::inspector::shell::ToastPlacement::InsideZone);
 }
 
 /// The app: the window, Prism without its own shell, the shell added by the Studio, the Studio.
 pub fn app(options: Options) -> App {
     let mut app = App::new();
+    // The Edit World reads the project through its documents (S6): the default asset source has
+    // to be registered before `AssetPlugin` builds.
+    project_assets::register(&mut app);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Prism Studio".into(),
@@ -167,6 +181,8 @@ pub fn app(options: Options) -> App {
     // Everything of Prism but the shell, then the shell ourselves (docs/guide/inspector.md,
     // "Disabling the inspector"): the Studio owns when it exists.
     .add_plugins(PrismPlugins.build().disable::<InspectorPlugin>())
+    // Materials, graphs and effects are data: the Studio loads the project's own (S6).
+    .add_plugins(bevy_prism::asset::DynamicSurfaceMaterialPlugin)
     .add_plugins(InspectorPlugin)
     .insert_resource(WinitSettings::desktop_app())
     .add_plugins(StudioPlugin(options));
@@ -333,6 +349,10 @@ fn undo_keys(
         return;
     }
     if ui.open && !pages::is_studio_page(ui.panel) {
+        return;
+    }
+    // A page that names a history (Hierarchy, Document) has the shell's host scope take the keys.
+    if ui.open && pages::has_history(ui.panel) {
         return;
     }
     // A text field undoes its own typing.

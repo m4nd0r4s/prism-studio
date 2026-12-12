@@ -90,6 +90,8 @@ pub enum StudioCommand {
     ShowConsole,
     /// Show the Live page.
     ShowLive,
+    /// Show the Prism panel that edits the active document (Materials, Nodes or VFX), S6.
+    ShowHostedPanel,
     /// Something on the Console's toolbar (S7).
     Console(crate::play_ui::ConsoleCmd),
     /// Something on the Live page (S7).
@@ -210,6 +212,16 @@ impl Studio {
             }
             C::ShowConsole => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE))),
             C::ShowLive => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::LIVE))),
+            C::ShowHostedPanel => {
+                let panel = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.docs().active_doc())
+                    .and_then(crate::hosted::host_kind)
+                    .map(|k| k.panel())
+                    .unwrap_or(pages::DOCUMENT);
+                fx.push(Effect::Ui(InspectorUiCommand::Show(panel)));
+            }
             C::Console(c) => self.run_console(c),
             C::Live(l) => self.run_live(l),
             C::WindowCloseRequested | C::Quit => {
@@ -502,6 +514,8 @@ impl Studio {
         self.revs.doc += 1;
         match r {
             Ok(Saved::Written) => {
+                // A shader, a texture or a graph that the Edit World loaded reads it again (S6).
+                self.reload_assets.push(rel.to_string());
                 if say {
                     fx.push(toast_ok("Saved", rel.to_string()));
                 }
@@ -666,7 +680,10 @@ impl Studio {
                     self.browser.built_lib_reset();
                     self.bump_assets();
                 }
-                SessionEvent::AssetsChanged(_) => self.bump_assets(),
+                SessionEvent::AssetsChanged(r) => {
+                    self.reload_assets.extend(r.changed.iter().cloned());
+                    self.bump_assets();
+                }
                 SessionEvent::SourceChanged => {
                     self.revs.bar += 1;
                     self.revs.pages += 1;

@@ -34,8 +34,17 @@ pub const CONSOLE: Panel = Panel::new("studio.console");
 /// The running game's entities (S7).
 pub const LIVE: Panel = Panel::new("studio.live");
 
+/// The active document: its panel, state and steps (S6).
+pub const DOCUMENT: Panel = Panel::new("studio.document");
+
 /// Every page of the Studio, in tab order.
-pub const ALL: [Panel; 5] = [ASSETS, HIERARCHY, BUILD, CONSOLE, LIVE];
+pub const ALL: [Panel; 6] = [ASSETS, HIERARCHY, DOCUMENT, BUILD, CONSOLE, LIVE];
+
+/// Whether the shell's own `Cmd+Z` takes the document's steps on this page (it names the host
+/// history `studio.doc`), so the Studio's key handler leaves it alone.
+pub fn has_history(p: Panel) -> bool {
+    p == HIERARCHY || p == DOCUMENT
+}
 
 /// Whether a panel is one of the Studio's.
 pub fn is_studio_page(p: Panel) -> bool {
@@ -61,7 +70,16 @@ pub fn register(app: &mut App) {
                 .icon(Icon::Tree)
                 .shortcut("Ctrl+Shift+H")
                 .keywords("scene,entities,tree")
+                .history(crate::hosted_ui::HISTORY)
                 .body(|w, b| body(w, b, HIERARCHY)),
+        )
+        .register_page(
+            Page::new("studio.document", "Document", GROUP)
+                .icon(Icon::File)
+                .shortcut("Ctrl+Shift+D")
+                .keywords("file,history,undo,save,panel,material,graph,vfx")
+                .history(crate::hosted_ui::HISTORY)
+                .body(|w, b| body(w, b, DOCUMENT)),
         )
         .register_page(
             Page::new("studio.build", "Build", GROUP)
@@ -93,6 +111,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
     match p {
         ASSETS => crate::assets_ui::build_page(world, body),
         HIERARCHY => crate::scene_ui::build_page(world, body),
+        DOCUMENT => crate::hosted_ui::build_page(world, body),
         BUILD => build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
         _ => crate::play_ui::build_live_page(world, body),
@@ -109,6 +128,7 @@ pub fn refresh(world: &mut World) {
             is_studio_page(p.0)
                 && p.0 != ASSETS
                 && p.0 != HIERARCHY
+                && p.0 != DOCUMENT
                 && !crate::play_ui::own_regions(p.0)
                 && built.0 != rev
         })

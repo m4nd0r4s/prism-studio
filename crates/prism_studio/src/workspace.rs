@@ -488,6 +488,8 @@ pub fn build_doc(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     };
     // A notice when the disk and the document disagree.
     banner(c, theme, parent, doc);
+    // A panel of Prism's edits this file, or no panel can (S6).
+    crate::hosted_ui::header(c, theme, parent, studio, doc);
     let mode = if doc.is_ron() {
         studio.view.mode
     } else {

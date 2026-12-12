@@ -163,6 +163,11 @@ pub struct Studio {
     pub viewport: crate::viewport::model::ViewportSettings,
     /// The Console's filter and the Live page's folding (S7).
     pub play_view: crate::play_ui::PlayView,
+    /// What the bridge knows of each hosted document (S6): the document view shows it.
+    pub hosted: std::collections::HashMap<String, crate::hosted::HostedInfo>,
+    /// Files that changed on disk (from outside, or saved by the Studio) that the Edit World may
+    /// have loaded: the bridge asks the asset server to read them again (S6).
+    pub reload_assets: Vec<String>,
 }
 
 impl Studio {
@@ -201,6 +206,8 @@ impl Studio {
             scene: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),
+            hosted: Default::default(),
+            reload_assets: Vec::new(),
         }
     }
 
