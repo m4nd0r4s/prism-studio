@@ -24,12 +24,17 @@ fn main() -> AppExit {
         // starts any thread.
         unsafe { std::env::set_var(bevy_prism::inspector::theme::PREFS_ENV, dir.join("ui.ron")) };
     }
+    let (check_is_none, budget_is_none) = (check.is_none(), budget.is_none());
     let mut app = app(options);
     if let Some(check) = check {
         check.install(&mut app);
     }
     if let Some(budget) = budget {
         budget.install(&mut app);
+    }
+    // The native menu bar belongs to a real session, not to the scripted runs.
+    if check_is_none && budget_is_none && std::env::var_os("PRISM_STUDIO_STATS").is_none() {
+        app.add_plugins(prism_studio::menu::NativeMenuPlugin);
     }
     stats::install(&mut app, started);
     app.run()

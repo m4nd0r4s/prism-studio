@@ -28,6 +28,10 @@ ron.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+# The native menu bar (SH2): macOS only; other platforms get an in-window bar later.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.17", default-features = false }
+
 [dev-dependencies]
 # The UI test harness (`UiDriver`, `TestId`): feature `testing` of the shell crate.
 prism_inspector = { workspace = true, features = ["testing"] }
