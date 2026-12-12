@@ -272,11 +272,27 @@ pub struct EntityRow {
     pub parent: Option<u64>,
     /// The short names of its components.
     pub components: Vec<String>,
+    /// Where it came from: a scene document, or `None` for an entity spawned by code (Rust or
+    /// Gobo) that has no document counterpart.
+    pub origin: Option<Origin>,
+}
+
+/// An entity `prism_scene::spawn` made from a scene document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    /// The scene's project-relative path, when the game knows it.
+    pub scene: Option<String>,
+    /// The entity's id in the document (`SceneEntityId`; `pedestal_a.crystal` inside an instance).
+    pub id: String,
 }
 
 impl EntityRow {
     pub fn to_json(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "parent": self.parent, "components": self.components})
+        let mut v = json!({"id": self.id, "name": self.name, "parent": self.parent, "components": self.components});
+        if let Some(o) = &self.origin {
+            v["origin"] = json!({"scene": o.scene, "id": o.id});
+        }
+        v
     }
 
     pub fn from_json(v: &Value) -> Option<EntityRow> {
@@ -293,6 +309,12 @@ impl EntityRow {
                         .collect()
                 })
                 .unwrap_or_default(),
+            origin: v.get("origin").and_then(|o| {
+                Some(Origin {
+                    id: o.get("id")?.as_str()?.to_string(),
+                    scene: o.get("scene").and_then(Value::as_str).map(str::to_string),
+                })
+            }),
         })
     }
 }
@@ -436,6 +458,10 @@ mod tests {
                 name: Some("a".into()),
                 parent: None,
                 components: vec!["Transform".into()],
+                origin: Some(Origin {
+                    scene: Some("scenes/arena.scene.ron".into()),
+                    id: "ship".into(),
+                }),
             }],
         };
         assert_eq!(WorldSnapshot::from_json(&w.to_json()), Some(w));

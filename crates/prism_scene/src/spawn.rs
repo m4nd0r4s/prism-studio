@@ -27,14 +27,16 @@ use crate::schema::{FieldTy, Ty, VariantShape, VariantTy};
 use crate::{Scene, Value};
 
 /// The root of a spawned scene: everything of the scene is under it.
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Reflect, Clone, Debug)]
+#[reflect(Component)]
 pub struct SpawnedScene {
     /// The document it was spawned from (a project-relative path).
     pub rel: String,
 }
 
 /// The SDM id of a spawned entity.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Eq)]
+#[reflect(Component)]
 pub struct SceneEntityId(pub String);
 
 /// An entity that is an instance of another scene (resolved in S8).
@@ -346,6 +348,12 @@ pub fn spawn_scene(
     let mut report = SpawnReport::default();
     world.entity_mut(root).despawn_related::<Children>();
     let registry = world.resource::<AppTypeRegistry>().clone();
+    // The two markers are reflected so StudioLink can tell the Studio where an entity came from.
+    {
+        let mut r = registry.write();
+        r.register::<SpawnedScene>();
+        r.register::<SceneEntityId>();
+    }
     let server = world.get_resource::<AssetServer>().cloned();
     let registry = registry.read();
     let ctx = BuildCtx {

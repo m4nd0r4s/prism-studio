@@ -10,6 +10,7 @@ use prism_studio_core::console::{Filter, Source};
 use prism_studio_core::play::{
     ChangeClass, Play, PlayChange, PlayOptions, PlayState, ReloadOutcome,
 };
+use serde_json::json;
 
 const GAME: &str = env!("CARGO_BIN_EXE_slp_fixture_game");
 
@@ -306,6 +307,7 @@ fn the_world_is_asked_for_only_while_the_live_page_is_open() {
     );
     assert!(p.snapshot().is_none(), "nobody asked for the world");
     p.set_live_wanted(true);
+    p.set_details_wanted(true);
     p.select_entity(Some(2));
     until(
         &mut p,
@@ -317,6 +319,11 @@ fn the_world_is_asked_for_only_while_the_live_page_is_open() {
     assert_eq!(s.total, 3);
     assert_eq!(s.rows[1].name.as_deref(), Some("Player"));
     assert_eq!(s.rows[1].parent, Some(1));
+    assert_eq!(
+        s.rows[1].origin.as_ref().map(|o| o.id.as_str()),
+        Some("player"),
+        "a row says which scene entity it came from"
+    );
     let e = p.entity().unwrap();
     assert_eq!((e.id, e.name.as_deref()), (2, Some("Player")));
     assert_eq!(e.components[0].name, "Transform");
@@ -331,6 +338,85 @@ fn the_world_is_asked_for_only_while_the_live_page_is_open() {
         &mut p,
         10,
         |p| p.entity().is_some_and(|e| e.id == 3),
+        &mut changes,
+    );
+    p.shutdown();
+}
+
+#[test]
+fn the_hierarchy_follows_spawns_and_details_edits_reach_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = play(dir.path());
+    p.launch(options(dir.path(), true)).unwrap();
+    let mut changes = Vec::new();
+    until(&mut p, 30, running, &mut changes);
+    p.set_live_wanted(true);
+    p.set_details_wanted(true);
+    p.select_entity(Some(2));
+    until(
+        &mut p,
+        10,
+        |p| p.snapshot().is_some_and(|s| s.rows.len() == 3) && p.entity().is_some(),
+        &mut changes,
+    );
+    // a spawn made by code arrives as a diff and has no origin
+    std::fs::write(dir.path().join("spawn.flag"), "").unwrap();
+    until(
+        &mut p,
+        10,
+        |p| p.snapshot().is_some_and(|s| s.rows.len() == 4),
+        &mut changes,
+    );
+    let bullet = p
+        .snapshot()
+        .unwrap()
+        .rows
+        .iter()
+        .find(|r| r.id == 4)
+        .cloned()
+        .unwrap();
+    assert_eq!(bullet.name.as_deref(), Some("Bullet 1"));
+    assert!(
+        bullet.origin.is_none(),
+        "spawned by code: no document counterpart"
+    );
+    std::fs::remove_file(dir.path().join("spawn.flag")).unwrap();
+    until(
+        &mut p,
+        10,
+        |p| p.snapshot().is_some_and(|s| s.rows.len() == 3),
+        &mut changes,
+    );
+    // a live edit is written to the game, shows in its values, and sits in the change set
+    let transform = "bevy_transform::components::transform::Transform";
+    assert!(p.live_edit(2, "Transform", transform, ".translation.x", json!(7.5)));
+    assert!(p.live_edit(2, "Transform", transform, ".translation.x", json!(9.0)));
+    assert_eq!(p.live_changes().len(), 1, "one field, one entry");
+    let c = &p.live_changes()[0];
+    assert_eq!(
+        (c.start.clone(), c.current.clone()),
+        (json!(2.0), json!(9.0))
+    );
+    assert_eq!(c.origin.as_ref().map(|o| o.id.as_str()), Some("player"));
+    until(
+        &mut p,
+        20,
+        |p| {
+            p.entity()
+                .is_some_and(|e| e.components[0].value.as_ref().unwrap()["translation"][0] == 9.0)
+        },
+        &mut changes,
+    );
+    // reverting writes the start value back
+    p.revert_live(0);
+    assert!(p.live_changes().is_empty());
+    until(
+        &mut p,
+        20,
+        |p| {
+            p.entity()
+                .is_some_and(|e| e.components[0].value.as_ref().unwrap()["translation"][0] == 2.0)
+        },
         &mut changes,
     );
     p.shutdown();

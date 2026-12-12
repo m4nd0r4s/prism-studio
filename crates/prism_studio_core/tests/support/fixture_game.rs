@@ -8,34 +8,96 @@
 //! * `assets/hot.txt`: when its modification time changes it reports an asset reload of `hot.txt`
 //!   (a path relative to the asset root, as Bevy's asset server has it);
 //! * `assets/materials/glow.mat.ron`: the same for a material (S6), kind `DynamicSurfaceMaterial`;
+//! * `spawn.flag`: while it exists the world has a `Bullet 1` (no origin: spawned by code); delete the
+//!   file and it despawns (the Hierarchy's diff, PM1);
 //! * `FIXTURE_NO_LINK=1` in the environment: runs without the link.
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use prism_slp::watch::{WorldMirror, entity_delta};
 use prism_slp::{
-    AssetReloaded, ComponentValue, EntityRow, EntityValues, Hello, Level, LogEvent, RpcError,
-    Sample, WorldSnapshot, hub, unix_ms,
+    AssetReloaded, ComponentValue, EntityRow, EntityValues, Hello, Level, LogEvent, Origin,
+    RpcError, Sample, WorldSnapshot, hub, unix_ms,
 };
-use serde_json::json;
+use serde_json::{Value, json};
+
+/// What `world.mutate_components` changed: `(entity, component path, field path) -> value`.
+static EDITS: Mutex<Vec<(u64, String, String, Value)>> = Mutex::new(Vec::new());
+static MIRROR: Mutex<Option<WorldMirror>> = Mutex::new(None);
 
 fn tree() -> Vec<EntityRow> {
-    let row = |id, name: &str, parent, comps: &[&str]| EntityRow {
+    let row = |id, name: &str, parent, comps: &[&str], scene: bool| EntityRow {
         id,
         name: Some(name.into()),
         parent,
         components: comps.iter().map(|c| c.to_string()).collect(),
+        origin: scene.then(|| Origin {
+            scene: Some("scenes/arena.scene.ron".into()),
+            id: name.to_lowercase(),
+        }),
     };
-    vec![
-        row(1, "World", None, &["Name", "Transform"]),
-        row(2, "Player", Some(1), &["Name", "Transform", "Health"]),
-        row(3, "Enemy", Some(1), &["Name", "Transform", "Health"]),
-    ]
+    let mut rows = vec![
+        row(1, "World", None, &["Name", "Transform"], true),
+        row(2, "Player", Some(1), &["Name", "Transform", "Health"], true),
+        row(3, "Enemy", Some(1), &["Name", "Transform", "Health"], true),
+    ];
+    if std::path::Path::new("spawn.flag").exists() {
+        rows.push(row(4, "Bullet 1", Some(1), &["Name", "Transform"], false));
+    }
+    rows
+}
+
+/// A field path of BRP's `mutate_components` (`.translation.x`, `.translation[0]`) applied to JSON.
+fn set_path(v: &mut Value, path: &str, new: Value) {
+    let mut cur = v;
+    let parts: Vec<String> = path
+        .replace('[', ".")
+        .replace(']', "")
+        .split('.')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    for (i, p) in parts.iter().enumerate() {
+        let last = i + 1 == parts.len();
+        let next = match p.parse::<usize>() {
+            Ok(n) => cur.get_mut(n),
+            Err(_) => match p.as_str() {
+                // a Vec3 is `[x, y, z]` in reflection's JSON
+                "x" if cur.is_array() => cur.get_mut(0),
+                "y" if cur.is_array() => cur.get_mut(1),
+                "z" if cur.is_array() => cur.get_mut(2),
+                k => cur.get_mut(k),
+            },
+        };
+        let Some(next) = next else { return };
+        if last {
+            *next = new;
+            return;
+        }
+        cur = next;
+    }
 }
 
 fn values(id: u64) -> Option<EntityValues> {
     let row = tree().into_iter().find(|r| r.id == id)?;
-    Some(EntityValues {
+    let mut e = base_values(id, &row);
+    for (eid, comp, path, v) in EDITS.lock().unwrap().iter() {
+        if *eid != id {
+            continue;
+        }
+        if let Some(c) = e.components.iter_mut().find(|c| &c.path == comp)
+            && let Some(val) = c.value.as_mut()
+        {
+            set_path(val, path, v.clone());
+        }
+    }
+    Some(e)
+}
+
+fn base_values(id: u64, row: &EntityRow) -> EntityValues {
+    EntityValues {
         id,
         name: row.name.clone(),
         components: vec![
@@ -52,7 +114,7 @@ fn values(id: u64) -> Option<EntityValues> {
                 value: Some(json!({"current": 80.0, "max": 100.0})),
             },
         ],
-    })
+    }
 }
 
 fn modified(path: &str) -> Option<SystemTime> {
@@ -73,10 +135,17 @@ fn main() {
             project_path: std::env::current_dir()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
-            capabilities: ["logs", "profile", "world", "assets", "play.control"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
+            capabilities: [
+                "logs",
+                "profile",
+                "world",
+                "world.watch",
+                "assets",
+                "play.control",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
             schema_hash: None,
             started_ms: unix_ms(),
         };
@@ -97,6 +166,55 @@ fn main() {
                         .map(|e| e.to_json())
                         .ok_or_else(|| RpcError::new(-32000, "no such entity")),
                 )
+            }
+            "prism.world.watch" => {
+                let rows = tree();
+                let total = rows.len() as u64;
+                let cursor = p.get("cursor").and_then(Value::as_u64);
+                let mut g = MIRROR.lock().unwrap();
+                let m = g.get_or_insert_with(WorldMirror::default);
+                Some(Ok(m.advance(cursor, rows, total, unix_ms())))
+            }
+            "prism.world.entity.watch" => {
+                let id = p.get("id").and_then(Value::as_u64).unwrap_or(0);
+                let wanted: Option<HashSet<String>> =
+                    p.get("components").and_then(Value::as_array).map(|a| {
+                        a.iter()
+                            .filter_map(|c| c.as_str().map(str::to_string))
+                            .collect()
+                    });
+                let known: HashMap<String, u64> = p
+                    .get("known")
+                    .and_then(Value::as_object)
+                    .map(|o| {
+                        o.iter()
+                            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.parse().ok()?)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(
+                    values(id)
+                        .map(|e| entity_delta(&e, wanted.as_ref(), &known))
+                        .ok_or_else(|| RpcError::new(-32000, "no such entity")),
+                )
+            }
+            // what BRP does behind the token in a real game
+            "world.mutate_components" => {
+                let (Some(e), Some(c), Some(path), Some(v)) = (
+                    p.get("entity").and_then(Value::as_u64),
+                    p.get("component").and_then(Value::as_str),
+                    p.get("path").and_then(Value::as_str),
+                    p.get("value"),
+                ) else {
+                    return Some(Err(RpcError::invalid_params(
+                        "entity, component, path, value",
+                    )));
+                };
+                EDITS
+                    .lock()
+                    .unwrap()
+                    .push((e, c.to_string(), path.to_string(), v.clone()));
+                Some(Ok(Value::Null))
             }
             "prism.play.control" => {
                 let paused = match p.get("action").and_then(|v| v.as_str()) {

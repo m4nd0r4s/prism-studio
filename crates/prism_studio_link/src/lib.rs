@@ -55,7 +55,7 @@ use bevy::remote::RemotePlugin;
 use bevy::remote::http::{DEFAULT_ADDR, RemoteHttpPlugin};
 use prism_slp::{
     AssetReloaded, ComponentValue, EntityRow, EntityValues, Hello, Level, LinkEnv, LogEvent,
-    RpcError, Sample, WorldSnapshot, hub, unix_ms,
+    Origin, RpcError, Sample, WorldSnapshot, hub, unix_ms,
 };
 use serde_json::Value;
 
@@ -111,7 +111,11 @@ impl Plugin for StudioLink {
         let (tx, rx) = mpsc::channel::<Request>();
         let handler: prism_slp::Handler =
             std::sync::Arc::new(move |method, params| match method {
-                "prism.world.snapshot" | "prism.world.entity" | "prism.play.control" => {
+                "prism.world.snapshot"
+                | "prism.world.entity"
+                | "prism.world.watch"
+                | "prism.world.entity.watch"
+                | "prism.play.control" => {
                     let (reply, wait) = mpsc::channel();
                     tx.send((method.to_string(), params.clone(), reply)).ok()?;
                     Some(wait.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|_| {
@@ -135,10 +139,18 @@ impl Plugin for StudioLink {
             project_path: std::env::current_dir()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
-            capabilities: ["logs", "profile", "world", "assets", "brp", "play.control"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
+            capabilities: [
+                "logs",
+                "profile",
+                "world",
+                "world.watch",
+                "assets",
+                "brp",
+                "play.control",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
             schema_hash: None,
             started_ms: unix_ms(),
         };
@@ -146,6 +158,7 @@ impl Plugin for StudioLink {
             app.insert_resource(LinkServer(server))
                 .insert_resource(Inbox(Mutex::new(rx)))
                 .init_resource::<Frames>()
+                .init_resource::<Mirror>()
                 .init_resource::<Stepping>()
                 .add_systems(Last, (finish_step, serve_requests, sample_frames).chain());
             app.studio_watch_asset::<Image>()
@@ -274,11 +287,55 @@ fn serve_requests(world: &mut World) {
                 Some(id) => entity_values(world, id).map(|e| e.to_json()),
                 None => Err(RpcError::invalid_params("prism.world.entity needs an `id`")),
             },
+            "prism.world.watch" => {
+                let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(3000) as usize;
+                let cursor = params.get("cursor").and_then(Value::as_u64);
+                let snap = snapshot(world, limit);
+                let answer = world
+                    .resource_mut::<Mirror>()
+                    .0
+                    .advance(cursor, snap.rows, snap.total, snap.ts_ms);
+                Ok(answer)
+            }
+            "prism.world.entity.watch" => entity_watch(world, &params),
             "prism.play.control" => play_control(world, &params),
             _ => Err(RpcError::new(-32601, "unknown method")),
         };
         let _ = reply.send(answer);
     }
+}
+
+/// What the game last told the Studio about its world (`prism.world.watch`).
+#[derive(Resource, Default)]
+struct Mirror(prism_slp::watch::WorldMirror);
+
+/// `prism.world.entity.watch { id, components?, known? }`: [`prism_slp::watch::entity_delta`].
+fn entity_watch(world: &World, params: &Value) -> Result<Value, RpcError> {
+    let id = params
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| RpcError::invalid_params("prism.world.entity.watch needs an `id`"))?;
+    let wanted: Option<std::collections::HashSet<String>> =
+        params.get("components").and_then(Value::as_array).map(|a| {
+            a.iter()
+                .filter_map(|c| c.as_str().map(str::to_string))
+                .collect()
+        });
+    let known: std::collections::HashMap<String, u64> = params
+        .get("known")
+        .and_then(Value::as_object)
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.parse().ok()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let values = entity_values(world, id)?;
+    Ok(prism_slp::watch::entity_delta(
+        &values,
+        wanted.as_ref(),
+        &known,
+    ))
 }
 
 /// One frame still to run before a Step pauses the game again.
@@ -351,11 +408,13 @@ fn snapshot(world: &mut World, limit: usize) -> WorldSnapshot {
         if rows.len() >= limit {
             continue;
         }
+        let origin = origin_of(world, e);
         rows.push(EntityRow {
             id: e.to_bits(),
             name: er.get::<Name>().map(|n| n.as_str().to_string()),
             parent: er.get::<ChildOf>().map(|p| p.parent().to_bits()),
             components: names,
+            origin,
         });
     }
     WorldSnapshot {
@@ -363,6 +422,40 @@ fn snapshot(world: &mut World, limit: usize) -> WorldSnapshot {
         rows,
         ts_ms: unix_ms(),
     }
+}
+
+/// A reflected component of `entity` by its short type name, as JSON (`None`: not there, or not
+/// reflected). The game's own copy of `prism_scene` defines the markers, so the link finds them by
+/// name rather than by type.
+fn reflected_by_name(world: &World, entity: Entity, short_name: &str) -> Option<Value> {
+    let er = world.get_entity(entity).ok()?;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let reg = registry.get_with_short_type_path(short_name)?;
+    let rc = reg.data::<ReflectComponent>()?;
+    let v = rc.reflect(er)?;
+    serde_json::to_value(TypedReflectSerializer::new(
+        v.as_partial_reflect(),
+        &registry,
+    ))
+    .ok()
+}
+
+/// Where an entity came from: `prism_scene::spawn` wrote a `SceneEntityId`, and the scene's root
+/// (an ancestor) carries `SpawnedScene { rel }`. No marker: it was spawned by code.
+fn origin_of(world: &World, entity: Entity) -> Option<Origin> {
+    let id = reflected_by_name(world, entity, "SceneEntityId")?;
+    let id = id.as_str().or_else(|| id.get(0)?.as_str())?.to_string();
+    let mut at = Some(entity);
+    let mut scene = None;
+    for _ in 0..64 {
+        let Some(e) = at else { break };
+        if let Some(s) = reflected_by_name(world, e, "SpawnedScene") {
+            scene = s.get("rel").and_then(Value::as_str).map(str::to_string);
+            break;
+        }
+        at = world.get::<ChildOf>(e).map(ChildOf::parent);
+    }
+    Some(Origin { scene, id })
 }
 
 fn entity_values(world: &World, id: u64) -> Result<EntityValues, RpcError> {
@@ -516,5 +609,70 @@ fn dump_schema_and_exit(mut app: App, path: std::path::PathBuf) -> AppExit {
             eprintln!("prism link: the schema could not be made: {e:?}");
             AppExit::error()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The game's copy of prism_scene defines these; the link finds them by their short name.
+    #[derive(Component, Reflect)]
+    #[reflect(Component)]
+    struct SceneEntityId(String);
+    #[derive(Component, Reflect)]
+    #[reflect(Component)]
+    struct SpawnedScene {
+        rel: String,
+    }
+
+    #[test]
+    fn an_entity_spawned_from_a_scene_says_which_one_and_code_spawned_ones_say_nothing() {
+        let mut w = World::new();
+        w.init_resource::<AppTypeRegistry>();
+        {
+            let reg = w.resource::<AppTypeRegistry>();
+            let mut r = reg.write();
+            r.register::<SceneEntityId>();
+            r.register::<SpawnedScene>();
+        }
+        let root = w
+            .spawn(SpawnedScene {
+                rel: "scenes/arena.scene.ron".into(),
+            })
+            .id();
+        let ship = w.spawn((SceneEntityId("ship".into()), ChildOf(root))).id();
+        let bullet = w.spawn(Name::new("Bullet 1")).id();
+        assert_eq!(
+            origin_of(&w, ship),
+            Some(Origin {
+                scene: Some("scenes/arena.scene.ron".into()),
+                id: "ship".into()
+            })
+        );
+        assert_eq!(origin_of(&w, bullet), None);
+    }
+
+    #[test]
+    fn the_watch_answers_a_full_list_and_then_differences() {
+        let mut w = World::new();
+        w.init_resource::<AppTypeRegistry>();
+        w.init_resource::<Mirror>();
+        w.spawn(Name::new("A"));
+        let s = snapshot(&mut w, 100);
+        let first = w
+            .resource_mut::<Mirror>()
+            .0
+            .advance(None, s.rows, s.total, 1);
+        assert_eq!(first["full"], true);
+        let seq = first["seq"].as_u64();
+        w.spawn(Name::new("B"));
+        let s = snapshot(&mut w, 100);
+        let next = w
+            .resource_mut::<Mirror>()
+            .0
+            .advance(seq, s.rows, s.total, 2);
+        assert_eq!(next["full"], false);
+        assert_eq!(next["spawn"].as_array().map(Vec::len), Some(1));
     }
 }

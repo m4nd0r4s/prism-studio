@@ -21,17 +21,18 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use prism_slp::watch::{WatchedEntity, apply_entity, apply_world};
 use prism_slp::{
-    Client, ClientError, EntityValues, Hello, Level, Next, Sample, WatchItem, WorldSnapshot,
-    unix_ms,
+    Client, ClientError, EntityValues, Hello, Level, Next, Origin, Sample, WatchItem,
+    WorldSnapshot, unix_ms,
 };
-use serde_json::json;
+use serde_json::{Value as Json, json};
 
 use crate::console::{Console, SourceRef};
 use crate::wake::Waker;
@@ -240,6 +241,10 @@ enum Msg {
     Event(WatchItem),
     Snapshot(WorldSnapshot),
     Entity(EntityValues),
+    /// The selected entity is gone from the game.
+    EntityGone(u64),
+    /// A live edit did not reach the game.
+    EditFailed(String),
     /// The game answered `prism.play.control`: is it paused now.
     Paused(bool),
     LinkLost(String),
@@ -296,11 +301,116 @@ struct Run {
     threads: Vec<JoinHandle<()>>,
 }
 
-/// What the Live page asks the link for.
+/// The values per second Details asks for by default (a setting: 2, 5, 10, 30).
+pub const DEFAULT_RATE_HZ: u32 = 10;
+/// Above this frame time (ms) the game is struggling: the Studio halves its asking rate.
+const SLOW_FRAME_MS: f32 = 33.0;
+
+/// A live edit waiting for the link thread (`world.mutate_components`).
+struct Mutation {
+    entity: u64,
+    component: String,
+    path: String,
+    value: Json,
+}
+
+/// One live edit: a field changed in the running game (the change set, PM1: volatile, S10 keeps
+/// it on disk).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveEdit {
+    pub entity: u64,
+    pub entity_name: Option<String>,
+    /// Where the entity came from (`None`: spawned by code, the edit cannot be kept).
+    pub origin: Option<Origin>,
+    /// The component's short name (`Transform`) and its type path.
+    pub component: String,
+    pub comp_path: String,
+    /// The field as BRP writes it (`.translation.x`).
+    pub field: String,
+    /// The value when the first edit of this field happened, and now.
+    pub start: Json,
+    pub current: Json,
+}
+
+/// The value at a BRP field path (`.translation.x`, `.items[0]`, `.translation[1]`) of reflected
+/// JSON; a `Vec3` is `[x, y, z]`, so `x`, `y`, `z` index an array.
+pub fn json_at<'a>(v: &'a Json, path: &str) -> Option<&'a Json> {
+    let mut cur = v;
+    for part in path_parts(path) {
+        cur = step(cur, &part)?;
+    }
+    Some(cur)
+}
+
+/// Sets the value at a BRP field path; false when the path is not there.
+pub fn json_set(v: &mut Json, path: &str, new: Json) -> bool {
+    let parts = path_parts(path);
+    let Some((last, init)) = parts.split_last() else {
+        *v = new;
+        return true;
+    };
+    let mut cur = v;
+    for part in init {
+        match step_mut(cur, part) {
+            Some(n) => cur = n,
+            None => return false,
+        }
+    }
+    match step_mut(cur, last) {
+        Some(n) => {
+            *n = new;
+            true
+        }
+        None => false,
+    }
+}
+
+fn path_parts(path: &str) -> Vec<String> {
+    path.replace('[', ".")
+        .replace(']', "")
+        .split('.')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn index_of(part: &str, is_array: bool) -> Option<usize> {
+    part.parse().ok().or(match (part, is_array) {
+        ("x", true) => Some(0),
+        ("y", true) => Some(1),
+        ("z", true) => Some(2),
+        _ => None,
+    })
+}
+
+fn step<'a>(v: &'a Json, part: &str) -> Option<&'a Json> {
+    match index_of(part, v.is_array()) {
+        Some(i) if v.is_array() => v.get(i),
+        _ => v.get(part),
+    }
+}
+
+fn step_mut<'a>(v: &'a mut Json, part: &str) -> Option<&'a mut Json> {
+    match index_of(part, v.is_array()) {
+        Some(i) if v.is_array() => v.get_mut(i),
+        _ => v.get_mut(part),
+    }
+}
+
+/// What the Hierarchy and Details ask the link for.
 #[derive(Clone)]
 struct Want {
     live: Arc<AtomicBool>,
+    /// Details is on screen: ask for the selected entity's values.
+    details: Arc<AtomicBool>,
     selected: Arc<AtomicU64>,
+    /// The short names of the sections that are open (`None`: all).
+    open: Arc<Mutex<Option<Vec<String>>>>,
+    /// Values per second for the selected entity.
+    rate: Arc<AtomicU32>,
+    /// The game's mean frame time in tenths of a millisecond (the sampler backs off when it grows).
+    frame_x10: Arc<AtomicU32>,
+    edits: Arc<Mutex<Vec<Mutation>>>,
     /// `prism.play.control` actions waiting for the link thread (`pause`, `resume`, `step`).
     control: Arc<Mutex<Vec<&'static str>>>,
 }
@@ -319,6 +429,8 @@ pub struct Play {
     history: VecDeque<f32>,
     snapshot: Option<WorldSnapshot>,
     entity: Option<EntityValues>,
+    /// The change set: live edits since Play (volatile until S10).
+    changes: Vec<LiveEdit>,
     want: Want,
     timings: Timings,
     link_up_ms: u64,
@@ -355,9 +467,15 @@ impl Play {
             history: VecDeque::new(),
             snapshot: None,
             entity: None,
+            changes: Vec::new(),
             want: Want {
                 live: Arc::new(AtomicBool::new(false)),
+                details: Arc::new(AtomicBool::new(false)),
                 selected: Arc::new(AtomicU64::new(NONE)),
+                open: Arc::default(),
+                rate: Arc::new(AtomicU32::new(DEFAULT_RATE_HZ)),
+                frame_x10: Arc::new(AtomicU32::new(0)),
+                edits: Arc::default(),
                 control: Arc::default(),
             },
             timings: Timings::default(),
@@ -490,9 +608,138 @@ impl Play {
         self.reload_timeout = d;
     }
 
-    /// The Live page is on screen: ask the game for the world.
+    /// The Hierarchy is on screen and bound: ask the game for its world (`prism.world.watch`).
     pub fn set_live_wanted(&self, on: bool) {
         self.want.live.store(on, Ordering::Relaxed);
+    }
+
+    /// Details is on screen and bound: ask for the selected entity's values.
+    pub fn set_details_wanted(&self, on: bool) {
+        self.want.details.store(on, Ordering::Relaxed);
+    }
+
+    /// The short names of the component sections that are open; `None`: all of them.
+    pub fn set_open_components(&self, open: Option<Vec<String>>) {
+        *self.want.open.lock().unwrap_or_else(|e| e.into_inner()) = open;
+    }
+
+    /// Values per second for the selected entity (2, 5, 10 or 30).
+    pub fn set_rate_hz(&self, hz: u32) {
+        self.want.rate.store(hz.clamp(1, 60), Ordering::Relaxed);
+    }
+
+    pub fn rate_hz(&self) -> u32 {
+        self.want.rate.load(Ordering::Relaxed)
+    }
+
+    /// Writes a field of the running entity (`world.mutate_components`, behind the token) and
+    /// records it in the change set. `field` is the BRP path (`.translation.x`), `value` what that
+    /// field holds as reflection's JSON. False when no game is linked.
+    pub fn live_edit(
+        &mut self,
+        entity: u64,
+        component: &str,
+        comp_path: &str,
+        field: &str,
+        value: Json,
+    ) -> bool {
+        if !matches!(self.state, PlayState::Running { linked: true }) {
+            return false;
+        }
+        let start = self
+            .entity
+            .as_ref()
+            .filter(|e| e.id == entity)
+            .and_then(|e| e.components.iter().find(|c| c.name == component))
+            .and_then(|c| c.value.as_ref())
+            .and_then(|v| json_at(v, field).cloned());
+        match self
+            .changes
+            .iter_mut()
+            .find(|c| c.entity == entity && c.comp_path == comp_path && c.field == field)
+        {
+            Some(c) => c.current = value.clone(),
+            None => {
+                let row = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.rows.iter().find(|r| r.id == entity));
+                self.changes.push(LiveEdit {
+                    entity,
+                    entity_name: row.and_then(|r| r.name.clone()),
+                    origin: row.and_then(|r| r.origin.clone()),
+                    component: component.to_string(),
+                    comp_path: comp_path.to_string(),
+                    field: field.to_string(),
+                    start: start.unwrap_or(Json::Null),
+                    current: value.clone(),
+                });
+            }
+        }
+        // what the field holds now, before the game's next answer
+        if let Some(e) = self.entity.as_mut().filter(|e| e.id == entity)
+            && let Some(v) = e
+                .components
+                .iter_mut()
+                .find(|c| c.name == component)
+                .and_then(|c| c.value.as_mut())
+        {
+            json_set(v, field, value.clone());
+            self.live_revision += 1;
+        }
+        self.queue_mutation(entity, comp_path, field, value);
+        true
+    }
+
+    fn queue_mutation(&self, entity: u64, comp_path: &str, field: &str, value: Json) {
+        self.want
+            .edits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Mutation {
+                entity,
+                component: comp_path.to_string(),
+                path: field.to_string(),
+                value,
+            });
+    }
+
+    /// The live edits since Play, in the order they were first made.
+    pub fn live_changes(&self) -> &[LiveEdit] {
+        &self.changes
+    }
+
+    /// Writes one edit's start value back to the game and drops it from the change set.
+    pub fn revert_live(&mut self, i: usize) {
+        if i >= self.changes.len() {
+            return;
+        }
+        let c = self.changes.remove(i);
+        if self.state.has_process() {
+            if let Some(e) = self.entity.as_mut().filter(|e| e.id == c.entity)
+                && let Some(v) = e
+                    .components
+                    .iter_mut()
+                    .find(|k| k.name == c.component)
+                    .and_then(|k| k.value.as_mut())
+            {
+                json_set(v, &c.field, c.start.clone());
+                self.live_revision += 1;
+            }
+            self.queue_mutation(c.entity, &c.comp_path, &c.field, c.start);
+        }
+    }
+
+    /// Writes every start value back (the game is still running) and empties the change set.
+    pub fn discard_live(&mut self) {
+        while !self.changes.is_empty() {
+            self.revert_live(self.changes.len() - 1);
+        }
+    }
+
+    /// Empties the change set without touching the game (its edits were kept in the documents).
+    pub fn forget_live(&mut self) {
+        self.changes.clear();
     }
 
     /// The entity whose values the Live page shows (`None`: none).
@@ -689,6 +936,7 @@ impl Play {
             .clear();
         self.snapshot = None;
         self.entity = None;
+        self.changes.clear();
         self.pending.clear();
         self.recent.clear();
         self.rust_noted = false;
@@ -971,6 +1219,9 @@ impl Play {
                     self.history.pop_front();
                 }
                 self.history.push_back(s.mean_ms);
+                self.want
+                    .frame_x10
+                    .store((s.mean_ms * 10.0) as u32, Ordering::Relaxed);
                 self.profile = Some(s);
                 self.revision += 1;
                 ch.profile = true;
@@ -1011,6 +1262,16 @@ impl Play {
                     self.revision += 1;
                     ch.state = true;
                 }
+            }
+            Msg::EntityGone(id) => {
+                if Some(id) == self.selected_entity() && self.entity.take().is_some() {
+                    self.live_revision += 1;
+                    ch.live = true;
+                }
+            }
+            Msg::EditFailed(why) => {
+                self.note(Level::Error, format!("A live edit failed: {why}"), None);
+                ch.console = true;
             }
             Msg::Entity(e) => {
                 if Some(e.id) == self.selected_entity() {
@@ -1260,6 +1521,7 @@ fn link_thread(
         }
         thread::sleep(Duration::from_millis(25));
     };
+    let watch = hello.capabilities.iter().any(|c| c == "world.watch");
     send(Msg::Hello(Box::new(hello), started.elapsed()), true);
     // 2. the event stream, on its own thread (it blocks)
     let watcher = {
@@ -1307,9 +1569,15 @@ fn link_thread(
             }
         })
     };
-    // 3. requests while the Live page is on screen
+    // 3. requests while the Hierarchy and Details are on screen
     let long_ago = Instant::now() - Duration::from_secs(60);
     let (mut snap_at, mut ent_at) = (long_ago, long_ago);
+    let mut was_live = false;
+    let mut cursor: Option<u64> = None;
+    let mut mirror = WorldSnapshot::default();
+    let mut held = WatchedEntity::default();
+    let mut held_names: Vec<String> = Vec::new();
+    let mut last_selected = NONE;
     while !control.stop_link.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(40));
         let actions: Vec<&'static str> =
@@ -1324,28 +1592,77 @@ fn link_thread(
                 send(Msg::Paused(p), true);
             }
         }
-        if !want.live.load(Ordering::Relaxed) {
-            continue;
-        }
-        if snap_at.elapsed() >= Duration::from_millis(1000) {
-            snap_at = Instant::now();
-            match client.call(
-                "prism.world.snapshot",
-                json!({"limit": SNAPSHOT_LIMIT}),
+        // live edits go first, in order, whatever is on screen
+        let edits: Vec<Mutation> =
+            std::mem::take(&mut *want.edits.lock().unwrap_or_else(|e| e.into_inner()));
+        for m in edits {
+            if let Err(e) = client.call(
+                "world.mutate_components",
+                json!({"entity": m.entity, "component": m.component, "path": m.path, "value": m.value}),
                 Duration::from_secs(3),
             ) {
-                Ok(v) => {
-                    if let Some(s) = WorldSnapshot::from_json(&v) {
-                        send(Msg::Snapshot(s), false);
+                send(Msg::EditFailed(e.to_string()), false);
+            }
+        }
+        let live = want.live.load(Ordering::Relaxed);
+        if live != was_live {
+            was_live = live;
+            cursor = None;
+            mirror = WorldSnapshot::default();
+            snap_at = long_ago;
+        }
+        // the game is struggling: ask half as often
+        let slow = want.frame_x10.load(Ordering::Relaxed) as f32 > SLOW_FRAME_MS * 10.0;
+        let back_off = if slow { 2 } else { 1 };
+        if live {
+            let every = if watch { 100 } else { 1000 } * back_off;
+            if snap_at.elapsed() >= Duration::from_millis(every) {
+                snap_at = Instant::now();
+                if watch {
+                    match client.call(
+                        "prism.world.watch",
+                        json!({"cursor": cursor, "limit": SNAPSHOT_LIMIT}),
+                        Duration::from_secs(3),
+                    ) {
+                        Ok(v) => match apply_world(&mut mirror, &v) {
+                            Some(d) => {
+                                let first = cursor.is_none();
+                                cursor = Some(d.seq);
+                                if d.any() || first {
+                                    send(Msg::Snapshot(mirror.clone()), false);
+                                }
+                            }
+                            None => cursor = None,
+                        },
+                        Err(_) => cursor = None, // the supervisor says why
                     }
+                } else if let Ok(v) = client.call(
+                    "prism.world.snapshot",
+                    json!({"limit": SNAPSHOT_LIMIT}),
+                    Duration::from_secs(3),
+                ) && let Some(s) = WorldSnapshot::from_json(&v)
+                {
+                    send(Msg::Snapshot(s), false);
                 }
-                Err(ClientError::Io(_)) => {} // the supervisor says why
-                Err(_) => {}
             }
         }
         let selected = want.selected.load(Ordering::Relaxed);
-        if selected != NONE && ent_at.elapsed() >= Duration::from_millis(400) {
-            ent_at = Instant::now();
+        if selected != last_selected {
+            last_selected = selected;
+            held = WatchedEntity::default();
+            held_names.clear();
+            ent_at = long_ago;
+        }
+        if selected == NONE || !want.details.load(Ordering::Relaxed) {
+            continue;
+        }
+        let hz = want.rate.load(Ordering::Relaxed).max(1);
+        let every = (1000 / hz).max(40) as u64 * back_off;
+        if ent_at.elapsed() < Duration::from_millis(every) {
+            continue;
+        }
+        ent_at = Instant::now();
+        if !watch {
             if let Ok(v) = client.call(
                 "prism.world.entity",
                 json!({"id": selected}),
@@ -1354,6 +1671,33 @@ fn link_thread(
             {
                 send(Msg::Entity(e), false);
             }
+            continue;
+        }
+        let open = want.open.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let known: serde_json::Map<String, Json> = held
+            .hashes
+            .iter()
+            .map(|(k, h)| (k.clone(), Json::String(h.to_string())))
+            .collect();
+        let mut params = json!({"id": selected, "known": known});
+        if let Some(open) = open {
+            params["components"] = json!(open);
+        }
+        match client.call("prism.world.entity.watch", params, Duration::from_secs(3)) {
+            Ok(v) => {
+                let first = held.values.is_none();
+                if let Some(moved) = apply_entity(&mut held, &v)
+                    && let Some(e) = &held.values
+                {
+                    let names: Vec<String> = e.components.iter().map(|c| c.name.clone()).collect();
+                    if first || !moved.is_empty() || names != held_names {
+                        held_names = names;
+                        send(Msg::Entity(e.clone()), false);
+                    }
+                }
+            }
+            Err(ClientError::Rpc { .. }) => send(Msg::EntityGone(selected), false),
+            Err(_) => {}
         }
     }
     let _ = watcher.join();

@@ -10,6 +10,7 @@
 //! | `prism.hello` | who the game is: protocol, game, pid, Bevy and Prism versions, capabilities ([`Hello`]) |
 //! | `prism.ping`, `prism.log.recent` | liveness, the last log events |
 //! | `prism.world.snapshot`, `prism.world.entity` | answered by the game's main thread (the Bevy plugin) |
+//! | `prism.world.watch`, `prism.world.entity.watch` | the same as changes since the last call ([`watch`]): the Hierarchy's diff and Details' live values (PM1) |
 //! | anything else | BRP (`world.query`, `registry.schema`, …), forwarded to the game's BRP server |
 //! | `GET /watch?topics=log,profile,asset` | server-sent events: log events, profiler samples, asset reloads |
 //!
@@ -24,6 +25,7 @@ pub mod http;
 pub mod hub;
 pub mod model;
 pub mod server;
+pub mod watch;
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -33,7 +35,7 @@ use std::sync::Arc;
 pub use client::{Client, ClientError, Next, Watch, WatchItem};
 pub use hub::{Cursor, Hub, hub};
 pub use model::{
-    AssetReloaded, ComponentValue, EntityRow, EntityValues, Hello, Level, LogEvent, Sample,
+    AssetReloaded, ComponentValue, EntityRow, EntityValues, Hello, Level, LogEvent, Origin, Sample,
     WorldSnapshot, unix_ms,
 };
 pub use server::{Handler, RpcError, Server, ServerConfig};
