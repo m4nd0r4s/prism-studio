@@ -1,4 +1,4 @@
-# Prism Studio: the window, the asset browser, the scene model, the viewport, Play and the link (sessions S2 to S7)
+# Prism Studio: the window, the asset browser, the scene model, the viewport, Play, the link and Prism's panels hosted (sessions S2 to S7)
 
 The guide to what S2 built (and, from "The asset browser", S3, and from "The scene model", S4): the standalone window (`prism_studio`, binary `prism-studio`), the
 document manager and the generic lossless RON document (`prism_doc`). The design is in
@@ -66,6 +66,7 @@ app.register_group(GroupSpec::new("studio", "Studio", Icon::Cube).pillar(Pillar:
 |---|---|---|
 | **Assets** | `Ctrl+Shift+A` | real (S3): the asset browser, see "The asset browser" below |
 | **Hierarchy** | `Ctrl+Shift+H` | real (S4): the open scene's entities as a virtual tree, and Details of the selection below it, see "The scene model" below |
+| **Document** | `Ctrl+Shift+D` | real (S6): the active document's name, state, steps and the bridge's counters, Save, Undo, Redo, the shell's History tab; see "Hosted panels" below |
 | **Build** | `Ctrl+Shift+B` | real: Build, Check, Cancel, the state, the command line, every diagnostic with `file:line:col` (click opens the file at that line in the Text view), the last output when Cargo fails without one |
 | **Console** | `Ctrl+Shift+C` | real (S7): the game's output, filters, the profiler strip, see "Play and link" below |
 | **Live** | `Ctrl+Shift+L` | real (S7): the running game's entities, read-only, see "Play and link" below |
@@ -124,7 +125,7 @@ Bevy resource of closures over the `World` keyed by a closed `UndoScope` of insp
 
 ### The generic view
 
-There is no per-kind editor until S3 to S6; the generic one exercises the manager end to end.
+The generic view exercises the manager end to end; a scene has its own (S4), and a material, a graph and an effect are edited by Prism's panels (S6, "Hosted panels").
 A RON file is a tree of fields (**Values**): numbers are the kit's `NumberField` (scrub, type,
 reset), `true`/`false` a switch, strings a text field, containers collapse; anything else shows its
 text. **Text** shows the file with line numbers (read-only for RON). A plain-text file is a text
@@ -661,7 +662,36 @@ prism_studio_core --test volley -- --ignored --nocapture` opens Volley as a `Ses
 console, the profiler and the world, writes a probe script (and removes it), checks the confirmation and stops it.
 It is not in the gate (it needs the sibling repositories and a window).
 
-### Checks
+### Hosted panels (session S6)
+
+Opening a `.mat.ron` (with `shader:` or `graph:`), a `.pgraph` or a `.vfx.ron` from the asset
+browser opens it in **Prism's own panel**: Materials, Nodes (the graph workspace) or VFX. Compute and
+Problems are Prism's pages over the Edit World as they are. The **document is the truth**: the panel
+edits the asset the Edit World loaded from the document's text, and the bridge
+(`prism_studio::hosted`) keeps the two in step.
+
+```
+document text ─(overlay)─▶ AssetServer ─▶ the asset ─▶ Prism's panel
+      ▲                                                    │ an edit (a drag, a typed number, a node moved)
+      └─ replace_text: one undo step ◀─ DocStore ◀─ Prism's save-back, after 150 ms of quiet
+```
+
+| Piece | What it is |
+|---|---|
+| `project_assets` | The Edit World's **default asset source** (registered before `AssetPlugin`): `ProjectReader` serves the text of the open hosted documents (saved or not) and otherwise the file, under every mounted asset root, with directory listings (the `.pgraph` index scans through it). `DocStore` is Prism's `MatSaveStore`: save-back reads and writes the documents, never the disk |
+| `hosted::sync` | Once a frame: loads a hosted document's asset, selects it in its panel when it becomes the active document, commits the panel's unsaved edit to the document when it has been quiet for `QUIET` (150 ms: a drag is **one** step), and loads the asset again when the document changed some other way (the Studio's undo and redo, an external change, the Values or Text view). A file saved or changed on disk that the Edit World loaded (a shader, a graph, a texture) is read again |
+| Save | The document's: one atomic write by the document manager; a panel's own Save lands in the document. The file watcher's echo is not an external change (S3's rule) |
+| Undo | The Studio's pages that edit a document (Hierarchy and the new **Document** page, `Ctrl+Shift+D`) name the shell's host history `studio.doc`: `Cmd+Z`, `Cmd+Shift+Z` and the History tab take the active document's steps, whatever made them. On Prism's own pages the keys stay Prism's (its per-object stacks); an undo there is one more edit of the text. Bead for Prism: a history for built-in pages |
+| External change | The document manager's prompts and banner, unchanged: a clean document reloads and the panel follows, a dirty one asks (Keep mine, Take theirs as a step, Decide later) and the panel keeps the user's value meanwhile |
+| The preview | One `MaterialPreview` for every hosted material and graph, shown by Prism's panels |
+| Not hosted | A `.mat.ron` with `type:` names a Rust type the Studio does not have: the document view says so and keeps the Values and Text views |
+| Hot reload | Saving a hosted document while the game plays is the same event as any save: the game's watcher reloads it and the Studio shows `✓ … reloaded in the game` (S7). The scripted check does this with the fixture game standing in for a Bevy game that reports the reload |
+
+The strip above a hosted document says which panel edits it, whether the asset loaded (and why not)
+and has *Show in Materials*. Toasts now sit **inside the zone's bottom right**
+(`ToastPlacement::InsideZone`), no longer over the document area (bead `.52`).
+
+## Checks
 
 `crates/prism_studio_core/tests/play.rs` (the fixture game as a real process: hello, logs, stop, crash, signal,
 no link, hot reload, the Live questions, an orphan), `tests/play_session.rs` (real `cargo build`s: the feature,
@@ -873,7 +903,7 @@ the check both launch. Tests: 10 + 8 in `prism_slp`, 6 + 4 + 1 in the core's pla
 
 ### Sessions affected
 
-- **S6** was not done (the user went from S5 to S7): hosted panels are still the shell's own. S6's remote backend (`InspectorBackend::Remote`) would ride this link.
+- **S6** was done after S7 (see "Deviations (S6)"): its remote backend (`InspectorBackend::Remote`) would ride this link.
 - **S8**: live patches (`prism.asset.patch`, `prism.scene.apply`), the Keep/Discard change set and Play from an entity need the protocol methods of `nq1.70`.
 - **S13**: the data plane and the embedded game view reuse the port, the token and the supervisor of `Play`.
 - **S14**: the build for export is Play's build without `--features studio`.
@@ -882,3 +912,37 @@ the check both launch. Tests: 10 + 8 in `prism_slp`, 6 + 4 + 1 in the core's pla
 ### What remains
 
 Beads under `prism-studio-nq1`: `.69` (Play settings in `Prism.toml`), `.70` (the other `prism.*` methods), `.71` (render-app BRP port, schema hash, the Studio reading the schema dump), `.72` (Console follow-ups), `.73` (Live page follow-ups), `.74` (profiler beyond frame time), `.75` (**Prism**: hot-reload signals for its asset types; Volley's WESL), `.76` (Play and unsaved documents), `.77` (Play off unix), `.78` (the loop wakes while a game plays), `.79` (the pictures). Not tested in S7: Windows and Linux, a game with thousands of log lines a second, a world of 100,000 entities, a Studio killed with `kill -9` while a game runs (the orphan watch is tested with a fake parent), a game that hangs.
+
+## Deviations (S6)
+
+Session S6 (bead `prism-studio-nq1.11`, 2026-12-12). New: `project_assets`, `hosted`, `hosted_ui`
+(`prism_studio`), the Document page, `check/hosted.rs`. Tests: 5 unit tests for the project files,
+2 for the bridge's paths; the scripted check is **308 checks** (was 274), 34 of them new (and the hosted panels' steps run
+in isolation with `PRISM_STUDIO_CHECK_ONLY=hosted`; one more is inside the Play section). No picture of it
+was seen: the screen was locked and the shots came out black (bead `.79` family, new bead below).
+
+### What differed from the plan
+
+| Where | Plan | What S6 found or chose | Consequence |
+|---|---|---|---|
+| §4.2 `InspectorBackend` | panels read and write through a backend | There is none in v0.8. The seams that exist are the **asset source** (what the panels load) and **`MatSaveStore`** (where save-back writes: materials, effects and graphs alike). Both are Studio-owned now, so the panels are hosted with no change in Prism | The remote backend is still S7 follow-up work (`nq1.70`) |
+| "the panels edit the file" | file-first | The panels edit the **asset**, and the Studio commits what Prism's own save-back would write into the **document** after 150 ms of quiet. The text is Prism's (one line, comments kept), the step is the document's | A panel's *unsaved* mark clears at the commit; the dirty dot is the document's. *Reset to file value* is relative to the document's text, not the disk's |
+| one undo | per-document undo through the host scope | Through the host scope on the Studio's own pages (Hierarchy, Document). Prism's pages cannot name a history (`Page::history` is for host pages), so there Prism's stack runs and each undo becomes one more edit of the document | Bead: a `set_history` on built-in pages (Prism) |
+| one shared preview | the same preview everywhere | One `MaterialPreview` for all hosted documents, **in Prism's panels only**. A big preview in the document area would need a second `ViewportNode` on the same camera (they fight over its target size) | Bead |
+| §6 S6 scope | Materials, VFX, graph, Compute, Problems | Materials (dynamic `.mat.ron`) and the graph workspace are **exercised**. VFX is wired (asset, a looping `VfxPlayer` marked `HostedPreview`, selection, save-back) but **not exercised**: an effect names Rust modules the game registers, and there is no fixture. Compute and Problems are Prism's pages over the Edit World; Problems shows a hosted material's shader errors. Nothing hosts them against the game | Beads |
+| Rust-typed materials | all `.mat.ron` | Only `shader:` and `graph:` materials (data). `type:` needs the game's types | Bead (with `nq1.66`, `.67`) |
+| unsaved text | every open document | Only **hosted** documents are in the overlay; a `.wesl` edited in the text view reaches the Edit World when it is saved (the Studio reads it again on save) | Bead |
+| `.52` toasts | host-set anchor | `ToastPlacement::InsideZone`, set once | closed |
+| `.75` hot reload for Prism types | | Not solved here (it is Prism's): the check's confirmation uses the fixture game, which watches `materials/glow.mat.ron` itself | stays open |
+| a shader that reloads | the panel shows the new look | The asset server takes the old shader away for a moment: in a loaded world Prism logs one `prism_material_glow_main: shader could not be loaded` and the entry **stays in Problems** though the pipelines come back ready (the check waits for ready pipelines) | Prism bead: clear that entry when the pipeline compiles |
+| the picture | window shots | **Not seen** (locked screen) | Bead |
+
+### Sessions affected
+
+- **S8**: patches over a hosted material are one more edit of its text; `prism.asset.patch` would feed the same asset the panel edits.
+- **S10**: the document's history (labels from both origins) is what a recovery view shows.
+- **S11, S12**: a Gobo `.gobo` document is a document like the others; the overlay is where an unsaved script would be served.
+
+### What remains
+
+Beads under `prism-studio-nq1`: a Prism `set_history` for built-in pages, the big preview, `type:` materials, VFX fixture and a preview off the viewport, the overlay for every open document, Compute and Problems against the game over SLP, and the S6 pictures. Not tested: a project with several asset roots (the reader supports them, unit-tested), a graph that fails to compile, a hosted effect, Windows and Linux.

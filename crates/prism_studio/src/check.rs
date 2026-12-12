@@ -1583,7 +1583,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let registry = w.resource::<PageRegistry>();
         r.ok(
             pages::ALL.iter().all(|p| registry.has_page(*p)),
-            "the five Studio pages are registered in the shell",
+            "the Studio pages are registered in the shell",
         );
     });
 
