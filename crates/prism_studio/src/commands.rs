@@ -94,6 +94,8 @@ pub enum StudioCommand {
     ShowLive,
     /// Show the Prism panel that edits the active document (Materials, Nodes or VFX), S6.
     ShowHostedPanel,
+    /// Something on the layout: a dock, a tab, a preset (SH1).
+    Dock(crate::dock::DockCmd),
     /// Something on the Console's toolbar (S7).
     Console(crate::play_ui::ConsoleCmd),
     /// Something on the Live page (S7).
@@ -126,6 +128,8 @@ impl Studio {
     pub fn run(&mut self, cmd: StudioCommand, fx: &mut Vec<Effect>) {
         use StudioCommand as C;
         match cmd {
+            // the layout is the dock state's, not the model's (`apply_commands` takes these)
+            C::Dock(_) => {}
             C::OpenProjectDialog => self.start_dialog(DialogKind::OpenProject),
             C::NewProjectDialog => self.start_dialog(DialogKind::NewProject),
             C::OpenProject(path) => self.open_project(&path, fx),

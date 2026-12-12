@@ -38,7 +38,6 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
 use bevy::window::SystemCursorIcon;
-use bevy_prism::inspector::InspectorUi;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::theme::{PrismTheme, TextRole, layer, token};
 use bevy_prism::inspector::widgets::kit::common::inert;
@@ -194,6 +193,30 @@ pub fn build_page(world: &mut World, body: Entity) {
     build_root(world, root);
 }
 
+/// The Details page body (the right dock): the selected entity's components. It was a region of
+/// the Hierarchy page until SH1; the region and its refresh are the same.
+pub fn build_details_page(world: &mut World, body: Entity) {
+    if !world.resource::<Studio>().is_open() {
+        return;
+    }
+    world.resource_mut::<Studio>().sync_scene();
+    let revs = world.resource::<Studio>().scene.revs;
+    let e = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            HRegion::Details,
+            BuiltAt(rev_of(HRegion::Details, revs)),
+            ChildOf(body),
+        ))
+        .id();
+    build_region(world, e, HRegion::Details);
+}
+
 fn scene_paths(studio: &Studio) -> Vec<String> {
     studio
         .session()
@@ -270,24 +293,6 @@ fn build_root(world: &mut World, root: Entity) {
         build_region(world, e, region);
     }
     spawn_vlist(world, root);
-    let border = world.resource::<PrismTheme>().color(token::BORDER_SUBTLE);
-    let e = world
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.4,
-                flex_basis: Val::Px(0.0),
-                min_height: Val::Px(90.0),
-                border: UiRect::top(Val::Px(1.0)),
-                ..default()
-            },
-            BorderColor::all(border),
-            HRegion::Details,
-            BuiltAt(rev_of(HRegion::Details, revs)),
-            ChildOf(root),
-        ))
-        .id();
-    build_region(world, e, HRegion::Details);
 }
 
 fn rev_of(r: HRegion, revs: SceneRevs) -> u64 {
@@ -1524,14 +1529,15 @@ fn on_menu_button_chosen(
 /// `F2`, `Delete` and `Cmd+D` on the Hierarchy page, when no text field has the focus.
 pub fn keys(
     keys: Option<Res<ButtonInput<KeyCode>>>,
-    ui: Res<InspectorUi>,
+    dock: Option<Res<crate::dock::DockState>>,
     studio: Res<Studio>,
     focus: Option<Res<InputFocus>>,
     editables: Query<(), With<EditableText>>,
     mut out: MessageWriter<StudioCommand>,
 ) {
     let Some(keys) = keys else { return };
-    if !ui.open || ui.panel != pages::HIERARCHY || studio.scene.scene.is_none() {
+    let on = dock.is_some_and(|d| d.focused.as_deref() == Some(pages::HIERARCHY.id()));
+    if !on || studio.scene.scene.is_none() {
         return;
     }
     if focus

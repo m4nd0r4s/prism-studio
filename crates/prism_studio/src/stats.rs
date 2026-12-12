@@ -73,6 +73,7 @@ fn measure(
     frames: Res<FrameCount>,
     studio: Res<Studio>,
     ui: Res<InspectorUi>,
+    dock: Res<crate::dock::DockState>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if stats.first_frame.is_none() {
@@ -84,7 +85,11 @@ fn measure(
     }
     // Ready: the hub is built, or the project's shell page is.
     let ready = if studio.is_open() {
-        ui.open && ui.details(pages::ASSETS).is_some() && studio.revs.bar > 0
+        ui.open
+            && dock
+                .body(pages::ASSETS.id())
+                .is_some_and(|_| dock.shown(pages::ASSETS.id()))
+            && studio.revs.bar > 0
     } else {
         studio.revs.hub > 0 && frames.0 > 2 && !ui.open
     };

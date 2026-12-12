@@ -124,7 +124,7 @@ impl Dock {
         match self {
             Dock::Left => (220.0, 560.0),
             Dock::Bottom => (120.0, 720.0),
-            Dock::Right => (300.0, 720.0),
+            Dock::Right => (360.0, 720.0),
         }
     }
 
@@ -139,7 +139,13 @@ impl Dock {
 }
 
 /// The presets of *Layout ▾*, in menu order.
-pub const PRESETS: [&str; 5] = ["Default", "Tall viewport", "Assets bottom", "Debug", "Focus"];
+pub const PRESETS: [&str; 5] = [
+    "Default",
+    "Tall viewport",
+    "Assets bottom",
+    "Debug",
+    "Focus",
+];
 
 /// The window's layout.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -238,7 +244,11 @@ impl Layout {
         };
         let (root, bottom_collapsed, focus) = match name {
             "Tall viewport" => (
-                skeleton(both_left(260.0), child(Size::Px(272.0), tabs(&BOTTOM)), 372.0),
+                skeleton(
+                    both_left(260.0),
+                    child(Size::Px(272.0), tabs(&BOTTOM)),
+                    372.0,
+                ),
                 true,
                 false,
             ),
@@ -278,17 +288,29 @@ impl Layout {
                 false,
             ),
             "Focus" => (
-                skeleton(both_left(312.0), child(Size::Px(272.0), tabs(&BOTTOM)), 372.0),
+                skeleton(
+                    both_left(312.0),
+                    child(Size::Px(272.0), tabs(&BOTTOM)),
+                    372.0,
+                ),
                 false,
                 true,
             ),
             _ => (
-                skeleton(both_left(312.0), child(Size::Px(272.0), tabs(&BOTTOM)), 372.0),
+                skeleton(
+                    both_left(312.0),
+                    child(Size::Px(272.0), tabs(&BOTTOM)),
+                    372.0,
+                ),
                 false,
                 false,
             ),
         };
-        let name = if PRESETS.contains(&name) { name } else { "Default" };
+        let name = if PRESETS.contains(&name) {
+            name
+        } else {
+            "Default"
+        };
         Layout {
             version: VERSION,
             preset: name.to_string(),

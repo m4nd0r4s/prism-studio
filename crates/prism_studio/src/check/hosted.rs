@@ -532,7 +532,9 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         hosted(w).info(GRAPH).is_none()
     });
     p.act(2, "back to the Assets page", |w, _| {
-        w.write_message(InspectorUiCommand::Show(pages::ASSETS));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.assets".into(),
+        )));
     });
 }
 

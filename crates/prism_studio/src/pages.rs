@@ -9,6 +9,7 @@
 use bevy::prelude::*;
 use bevy_prism::inspector::Panel;
 use bevy_prism::inspector::fonts::Icon;
+use bevy_prism::inspector::shell::commands::{Command, RegisterCommand};
 use bevy_prism::inspector::shell::strip::Badge;
 use bevy_prism::inspector::shell::{
     Group, GroupSpec, HostPageBody, Page, PageStatus, RegisterPage,
@@ -31,47 +32,47 @@ pub const HIERARCHY: Panel = Panel::new("studio.hierarchy");
 pub const BUILD: Panel = Panel::new("studio.build");
 /// The console (S7).
 pub const CONSOLE: Panel = Panel::new("studio.console");
-/// The running game's entities (S7).
+/// The running game's entities (S7). It stays in the shell's zone until play mode is editor-wide
+/// (PM1).
 pub const LIVE: Panel = Panel::new("studio.live");
+/// Details of the selected entity (SH1: out of the Hierarchy page, a page of the right dock).
+pub const DETAILS: Panel = Panel::new("studio.details");
 
 /// The active document: its panel, state and steps (S6).
 pub const DOCUMENT: Panel = Panel::new("studio.document");
 
-/// Every page of the Studio, in tab order.
-pub const ALL: [Panel; 6] = [ASSETS, HIERARCHY, DOCUMENT, BUILD, CONSOLE, LIVE];
+/// The Studio's pages that are still pages of the shell's zone (the right dock), in tab order.
+pub const ALL: [Panel; 3] = [DETAILS, DOCUMENT, LIVE];
+
+/// The Studio's panels the dock tree draws (SH1): not pages of the shell any more.
+pub const DOCK_PANELS: [Panel; 4] = [HIERARCHY, ASSETS, CONSOLE, BUILD];
 
 /// Whether the shell's own `Cmd+Z` takes the document's steps on this page (it names the host
 /// history `studio.doc`), so the Studio's key handler leaves it alone.
 pub fn has_history(p: Panel) -> bool {
-    p == HIERARCHY || p == DOCUMENT
+    p == DETAILS || p == DOCUMENT
 }
 
 /// Whether a panel is one of the Studio's.
 pub fn is_studio_page(p: Panel) -> bool {
-    ALL.contains(&p)
+    ALL.contains(&p) || DOCK_PANELS.contains(&p)
 }
 
 /// The revision a page body was built at.
 #[derive(Component, Clone, Copy, Debug)]
 struct BuiltAt(u64);
 
-/// Registers the group and the five pages.
+/// Registers the group and the pages that stay in the zone, and the palette's entries that show
+/// the panels of the dock tree (`panel.studio.assets` is "Studio: Assets", as when it was a page).
 pub fn register(app: &mut App) {
     app.register_group(GroupSpec::new("studio", "Studio", Icon::Cube).pillar(Pillar::Tools))
         .register_page(
-            Page::new("studio.assets", "Assets", GROUP)
-                .icon(Icon::Folder)
-                .shortcut("Ctrl+Shift+A")
-                .keywords("files,browser,project")
-                .body(|w, b| body(w, b, ASSETS)),
-        )
-        .register_page(
-            Page::new("studio.hierarchy", "Hierarchy", GROUP)
-                .icon(Icon::Tree)
-                .shortcut("Ctrl+Shift+H")
-                .keywords("scene,entities,tree")
+            Page::new("studio.details", "Details", GROUP)
+                .icon(Icon::Sliders)
+                .shortcut("Ctrl+Shift+I")
+                .keywords("inspector,components,properties,entity")
                 .history(crate::hosted_ui::HISTORY)
-                .body(|w, b| body(w, b, HIERARCHY)),
+                .body(|w, b| body(w, b, DETAILS)),
         )
         .register_page(
             Page::new("studio.document", "Document", GROUP)
@@ -82,26 +83,45 @@ pub fn register(app: &mut App) {
                 .body(|w, b| body(w, b, DOCUMENT)),
         )
         .register_page(
-            Page::new("studio.build", "Build", GROUP)
-                .icon(Icon::Bolt)
-                .shortcut("Ctrl+Shift+B")
-                .keywords("cargo,compile,errors,diagnostics")
-                .body(|w, b| body(w, b, BUILD)),
-        )
-        .register_page(
-            Page::new("studio.console", "Console", GROUP)
-                .icon(Icon::Terminal)
-                .shortcut("Ctrl+Shift+C")
-                .keywords("log,output,play,game")
-                .body(|w, b| body(w, b, CONSOLE)),
-        )
-        .register_page(
             Page::new("studio.live", "Live", GROUP)
                 .icon(Icon::Eye)
                 .shortcut("Ctrl+Shift+L")
                 .keywords("game,entities,play,world,inspect")
                 .body(|w, b| body(w, b, LIVE)),
         );
+    for (panel, title, key, keywords) in [
+        (ASSETS, "Assets", "Ctrl+Shift+A", "files,browser,project"),
+        (
+            HIERARCHY,
+            "Hierarchy",
+            "Ctrl+Shift+H",
+            "scene,entities,tree",
+        ),
+        (
+            BUILD,
+            "Build",
+            "Ctrl+Shift+B",
+            "cargo,compile,errors,diagnostics",
+        ),
+        (CONSOLE, "Console", "Ctrl+Shift+C", "log,output,play,game"),
+    ] {
+        let id: &'static str = Box::leak(format!("panel.{}", panel.id()).into_boxed_str());
+        app.register_command(
+            Command::message(
+                id,
+                format!("Studio: {title}"),
+                StudioCommand::Dock(crate::dock::DockCmd::Open(panel.id().to_string())),
+            )
+            .shortcut(key)
+            .keywords(keywords),
+        );
+    }
+}
+
+/// Builds the Studio panel `p` into `body` (the dock tree calls it the way the shell called the
+/// page body, and marks `body` with [`HostPageBody`]).
+pub fn build_body(world: &mut World, body: Entity, p: Panel) {
+    self::body(world, body, p);
 }
 
 /// Builds the page `p` into `body`.
@@ -111,6 +131,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
     match p {
         ASSETS => crate::assets_ui::build_page(world, body),
         HIERARCHY => crate::scene_ui::build_page(world, body),
+        DETAILS => crate::scene_ui::build_details_page(world, body),
         DOCUMENT => crate::hosted_ui::build_page(world, body),
         BUILD => build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
@@ -128,6 +149,7 @@ pub fn refresh(world: &mut World) {
             is_studio_page(p.0)
                 && p.0 != ASSETS
                 && p.0 != HIERARCHY
+                && p.0 != DETAILS
                 && p.0 != DOCUMENT
                 && !crate::play_ui::own_regions(p.0)
                 && built.0 != rev

@@ -45,6 +45,7 @@ use bevy::ui_widgets::ValueChange;
 use bevy::window::SystemCursorIcon;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::shell::HostPageBody;
+use bevy_prism::inspector::theme::Pillar;
 use bevy_prism::inspector::theme::{PrismTheme, TextRole, layer, token};
 use bevy_prism::inspector::widgets::kit::common::inert;
 use bevy_prism::inspector::widgets::kit::notes::{NotesChanged, spawn_notes_field};
@@ -53,7 +54,6 @@ use bevy_prism::inspector::widgets::kit::{
     Tooltip, spawn_chip_button, spawn_empty_state, spawn_enum_field, spawn_search_field,
     spawn_skeleton, spawn_toggle_field,
 };
-use bevy_prism::inspector::{InspectorUi, theme::Pillar};
 use prism_studio_core::import::{ImportEdit, Sampler};
 use prism_studio_core::kind::{KindId, kinds};
 use prism_studio_core::session::LibraryStatus;
@@ -2502,7 +2502,7 @@ fn on_name_text(
 /// `F2`, `Delete` and `Enter` on the Assets page; `Enter` and `Esc` in the asset prompts.
 pub fn keys(
     keys: Option<Res<ButtonInput<KeyCode>>>,
-    ui: Res<InspectorUi>,
+    dock: Option<Res<crate::dock::DockState>>,
     studio: Res<Studio>,
     focus: Option<Res<InputFocus>>,
     editables: Query<(), With<EditableText>>,
@@ -2525,7 +2525,8 @@ pub fn keys(
         }
         return;
     }
-    if !ui.open || ui.panel != pages::ASSETS || !studio.is_open() || !studio.prompts.is_empty() {
+    let on = dock.is_some_and(|d| d.focused.as_deref() == Some(pages::ASSETS.id()));
+    if !on || !studio.is_open() || !studio.prompts.is_empty() {
         return;
     }
     if focus

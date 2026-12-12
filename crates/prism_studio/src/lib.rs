@@ -27,6 +27,7 @@ pub mod data_model;
 pub mod data_ui;
 pub mod details_ui;
 pub mod dialogs;
+pub mod dock;
 pub mod hosted;
 pub mod hosted_ui;
 pub mod hub;
@@ -52,7 +53,6 @@ use bevy::text::EditableText;
 use bevy::window::{PrimaryWindow, WindowCloseRequested, WindowResolution};
 use bevy::winit::{EventLoopProxyWrapper, WinitSettings, WinitUserEvent};
 use bevy_prism::PrismPlugins;
-use bevy_prism::inspector::shell::{STATUS_H, ShellLayout};
 use bevy_prism::inspector::theme::{PrismTheme, token};
 use bevy_prism::inspector::{InspectorPlugin, InspectorUi, InspectorUiCommand};
 use bevy_prism::inspector_core::RegisterHostHistory;
@@ -124,7 +124,10 @@ impl Plugin for StudioPlugin {
             .add_observer(workspace::on_number)
             .add_observer(workspace::on_toggle)
             .add_observer(workspace::on_text)
-            .add_systems(Startup, (setup, open_given(self.0.project.clone())))
+            .add_systems(
+                Startup,
+                (setup, dock::setup, open_given(self.0.project.clone())).chain(),
+            )
             .add_systems(
                 Update,
                 (
@@ -143,7 +146,6 @@ impl Plugin for StudioPlugin {
                     scene_ui::sync,
                     play_ui::sync,
                     (pages::status, play_ui::status, sync_title).run_if(resource_changed::<Studio>),
-                    layout_root,
                 )
                     .chain(),
             );
@@ -162,6 +164,7 @@ fn ui_plugin(app: &mut App) {
     play_ui::plugin(app);
     viewport::plugin(app);
     hosted::plugin(app);
+    dock::plugin(app);
     // One history for the active document: the Studio's pages that edit it name it, and the
     // shell's `Cmd+Z` and History tab take its steps (S6).
     app.register_host_history(hosted_ui::HISTORY, hosted_ui::DocHistory)
@@ -198,7 +201,7 @@ pub fn app(options: Options) -> App {
 
 // ---- systems ----------------------------------------------------------------------------------
 
-fn setup(mut commands: Commands) {
+pub(crate) fn setup(mut commands: Commands) {
     commands.spawn((
         Camera2d,
         bevy::ui::IsDefaultUiCamera,
@@ -295,6 +298,11 @@ fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
     for e in fx {
         match e {
             Effect::Toast(t) => commands.queue(move |w: &mut World| toasts::show(w, t)),
+            Effect::Ui(InspectorUiCommand::Show(p)) if dock::page_of(p.id()).is_some() => {
+                commands.queue(move |w: &mut World| {
+                    w.write_message(StudioCommand::Dock(dock::DockCmd::Open(p.id().to_string())));
+                });
+            }
             Effect::Ui(c) => commands.queue(move |w: &mut World| {
                 w.write_message(c);
             }),
@@ -310,6 +318,7 @@ fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
 pub fn apply_commands(
     mut reader: MessageReader<StudioCommand>,
     mut studio: ResMut<Studio>,
+    mut dock: Option<ResMut<dock::DockState>>,
     mut commands: Commands,
 ) {
     let batch: Vec<StudioCommand> = reader.read().cloned().collect();
@@ -317,6 +326,12 @@ pub fn apply_commands(
         return;
     }
     for cmd in batch {
+        if let StudioCommand::Dock(d) = cmd {
+            if let Some(dock) = dock.as_mut() {
+                dock.apply(d);
+            }
+            continue;
+        }
         let mut fx = Vec::new();
         studio.run(cmd, &mut fx);
         run_effects(fx, &mut commands);
@@ -332,11 +347,12 @@ fn close_requests(
     }
 }
 
-/// `Cmd+Z` and `Cmd+Shift+Z` act on the document while a Studio page is open (or the shell is
-/// closed); on a page of Prism's own the shell keeps them for that page's scope.
+/// `Cmd+Z` and `Cmd+Shift+Z` act on the document unless the pointer last pressed Prism's zone (the
+/// shell's own scopes take the keys there), or Assets (the project's stack).
 fn undo_keys(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     ui: Res<InspectorUi>,
+    dock: Option<Res<dock::DockState>>,
     focus: Option<Res<InputFocus>>,
     editables: Query<(), With<EditableText>>,
     mut out: MessageWriter<StudioCommand>,
@@ -355,12 +371,13 @@ fn undo_keys(
     if !command || alt {
         return;
     }
-    if ui.open && !pages::is_studio_page(ui.panel) {
-        return;
-    }
-    // A page that names a history (Hierarchy, Document) has the shell's host scope take the keys.
-    if ui.open && pages::has_history(ui.panel) {
-        return;
+    let focused = dock.as_ref().and_then(|d| d.focused.clone());
+    // The zone is the shell's: a page of Prism's own keeps the keys for its scope, and so do the
+    // Studio's pages that name the document's history (Details, Document).
+    if ui.open && focused.as_deref() == Some(prism_studio_core::dock::ZONE) {
+        if !pages::is_studio_page(ui.panel) || pages::has_history(ui.panel) {
+            return;
+        }
     }
     // A text field undoes its own typing.
     if focus
@@ -370,9 +387,9 @@ fn undo_keys(
         return;
     }
     let redo = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
-    // On the Assets page the keys act on the project's stack (a move, a rename, a delete are one
-    // group); everywhere else on the active document.
-    out.write(if ui.open && ui.panel == pages::ASSETS {
+    // On Assets the keys act on the project's stack (a move, a rename, a delete are one group);
+    // everywhere else on the active document.
+    out.write(if focused.as_deref() == Some(pages::ASSETS.id()) {
         StudioCommand::Assets(if redo {
             browser::AssetCmd::Redo
         } else {
@@ -447,37 +464,6 @@ fn sync_regions(world: &mut World) {
                 _ => {}
             });
         });
-    }
-}
-
-/// The root fills the window, left of the shell's zone and above its status bar.
-fn layout_root(
-    layout: Res<ShellLayout>,
-    ui: Res<InspectorUi>,
-    mut root: Query<&mut Node, With<StudioRoot>>,
-) {
-    if !(layout.is_changed() || ui.is_changed()) {
-        return;
-    }
-    let Ok(mut n) = root.single_mut() else { return };
-    let open = ui.open;
-    let (right, bottom, display) = if open {
-        if layout.maximized {
-            (0.0, STATUS_H, Display::None)
-        } else {
-            (layout.width, STATUS_H, Display::Flex)
-        }
-    } else {
-        (0.0, 0.0, Display::Flex)
-    };
-    if n.right != Val::Px(right) {
-        n.right = Val::Px(right);
-    }
-    if n.bottom != Val::Px(bottom) {
-        n.bottom = Val::Px(bottom);
-    }
-    if n.display != display {
-        n.display = display;
     }
 }
 

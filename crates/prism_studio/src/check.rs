@@ -74,6 +74,7 @@ const BROKEN: &str =
 const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{answer}\");\n}\n";
 
 mod data;
+mod dock;
 mod hosted;
 mod instances;
 mod play;
@@ -508,7 +509,23 @@ fn find_field(w: &mut World, rel: &str, path: &str) -> Option<Entity> {
         .map(|(e, _)| e)
 }
 
+/// Whether `p` is the panel the user is looking at: the shown tab of its dock, or the page of the zone.
+fn is_on(w: &World, p: Panel) -> bool {
+    if crate::dock::page_of(p.id()).is_some() {
+        return w.resource::<crate::dock::DockState>().shown(p.id());
+    }
+    w.resource::<InspectorUi>().panel == p
+}
+
+/// A Studio panel of the dock tree is on screen with its body built; a page of the shell's zone is
+/// the one the zone shows.
 fn page_ready(w: &World, p: Panel) -> bool {
+    if crate::dock::page_of(p.id()).is_some() {
+        let d = w.resource::<crate::dock::DockState>();
+        return d.shown(p.id())
+            && d.body(p.id())
+                .is_some_and(|b| w.get::<Children>(b).is_some());
+    }
     let ui = w.resource::<InspectorUi>();
     ui.panel == p && ui.details(p).is_some()
 }
@@ -1590,9 +1607,23 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let registry = w.resource::<PageRegistry>();
         r.ok(
             pages::ALL.iter().all(|p| registry.has_page(*p)),
-            "the Studio pages are registered in the shell",
+            "the Studio pages of the zone (Details, Document, Live) are registered in the shell",
+        );
+        r.ok(
+            pages::DOCK_PANELS.iter().all(|p| !registry.has_page(*p)),
+            "Hierarchy, Assets, Build and Console are panels of the dock tree, not pages of the zone",
         );
     });
+
+    // PRISM_STUDIO_CHECK_ONLY=dock: the shell frame's steps alone (SH1).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("dock") {
+        dock::sh1(&mut p, &shots, &root);
+        p.palette("Close project", "studio.close_project", |w, r| {
+            r.ok(!studio(w).is_open(), "Close project goes back to the hub");
+        });
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
 
     // PRISM_STUDIO_CHECK_ONLY=hosted: the hosted panels' steps alone, to work on them.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("hosted") {
@@ -1626,6 +1657,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     ] {
         p.act(2, "away from the page", |w, _| {
             w.write_message(InspectorUiCommand::Show(Panel::Materials));
+            w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+                "studio.profiler".into(),
+            )));
         });
         p.until("the Materials page", 10, |w| {
             page_ready(w, Panel::Materials)
@@ -1636,7 +1670,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             let open = w.resource::<PaletteState>().is_open();
             let ui = w.resource::<InspectorUi>();
             r.ok(
-                ui.panel == page,
+                is_on(w, page),
                 format!(
                     "the palette opens {title} ({:?} shows, palette open: {open})",
                     ui.panel
@@ -1665,6 +1699,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     ] {
         p.act(2, "away from the page", |w, _| {
             w.write_message(InspectorUiCommand::Show(Panel::Materials));
+            w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+                "studio.profiler".into(),
+            )));
         });
         p.until("the Materials page", 10, |w| {
             page_ready(w, Panel::Materials)
@@ -1672,10 +1709,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         p.keys(CS, key, 3);
         p.until("the page is ready", 10, move |w| page_ready(w, page));
         p.act(1, "shortcut check", move |w, r| {
-            r.ok(
-                w.resource::<InspectorUi>().panel == page,
-                format!("{name} opens {}", page.id()),
-            );
+            r.ok(is_on(w, page), format!("{name} opens {}", page.id()));
         });
     }
     // The group by Ctrl+7 too (the Studio is the seventh tab).
@@ -1706,8 +1740,8 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     });
     p.act(2, "the Build page opened itself", |w, r| {
         r.ok(
-            w.resource::<InspectorUi>().panel == pages::BUILD,
-            "starting a build shows the Build page",
+            is_on(w, pages::BUILD),
+            "starting a build shows the Build panel",
         );
     });
     p.until("the build to finish", 240, |w| {
@@ -2087,6 +2121,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9g. Play and the link (S7) -----------------------------------------------------------
     play::s7(&mut p, &shots, &root);
+
+    // ---- 9h. the shell frame (SH1) ------------------------------------------------------------
+    dock::sh1(&mut p, &shots, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {

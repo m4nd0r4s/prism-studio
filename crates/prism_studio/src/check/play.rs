@@ -91,10 +91,7 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             ),
             format!("Cmd+R starts Play ({s:?})"),
         );
-        r.ok(
-            w.resource::<InspectorUi>().panel == pages::CONSOLE,
-            "and shows the Console page",
-        );
+        r.ok(is_on(w, pages::CONSOLE), "and shows the Console panel");
     });
     p.until("the game answers prism.hello", 400, |w| running(w));
     {
