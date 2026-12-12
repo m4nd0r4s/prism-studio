@@ -22,6 +22,7 @@ use crate::import::{ImportEdit, TextureImport};
 use crate::kind::KindRegistry;
 use crate::library::Library;
 use crate::ops::{Applied, Assets, DeletePlan, MovePlan, OpError, ProjectUndo};
+use crate::play::{ChangeClass, Play, PlayChange, PlayOptions, PlayState};
 use crate::project::{Compat, Project};
 use crate::scaffold::{self, NewProject};
 use crate::thumbs::Thumbnailer;
@@ -47,6 +48,8 @@ pub enum SessionEvent {
     ManifestReloaded(std::result::Result<(), String>),
     /// Rust source or `Cargo.toml` changed since the last build.
     SourceChanged,
+    /// Play changed: the state, the console, the profiler, the live world or a hot-reload note.
+    Play(PlayChange),
 }
 
 /// Why a project did not open.
@@ -103,6 +106,14 @@ pub struct Session {
     thumbs: Thumbnailer,
     /// Grows with every change of the assets, the project stack or the library's state.
     assets_revision: u64,
+    /// The game: its process, its console, the link to it (S7).
+    play: Play,
+    /// The Cargo build that runs is Play's: when it ends the game starts.
+    play_build: bool,
+    /// The game is built with the link feature (so it will say hello).
+    play_linked: bool,
+    /// Stop was asked as the first half of Restart.
+    restart_after_stop: bool,
 }
 
 /// The open documents among `dirty` that an operation would lose edits in.
@@ -192,6 +203,12 @@ impl Session {
         crate::ops::prune_trash(&project, 14);
         let library = spawn_library(&project, &registry, wake.clone());
         let thumbs = Thumbnailer::new(project.cache_dir().join("thumbs"), wake.clone());
+        let play = Play::new(
+            project.root(),
+            // script paths in logs are relative to the scripts root (`game.gobo:17`) or the project
+            &[project.manifest().scripts.root.clone()],
+            wake.clone().unwrap_or_else(|| Waker::new(|| {})),
+        );
         Ok(Self {
             project,
             docs,
@@ -211,6 +228,10 @@ impl Session {
             project_undo: ProjectUndo::default(),
             thumbs,
             assets_revision: 1,
+            play,
+            play_build: false,
+            play_linked: false,
+            restart_after_stop: false,
         })
     }
 
@@ -327,11 +348,15 @@ impl Session {
         if self.build_running() {
             return Err(io::Error::other("a build is already running"));
         }
-        let mut options = if check {
+        let options = if check {
             CargoOptions::check()
         } else {
             CargoOptions::build()
         };
+        self.start_cargo(options, false)
+    }
+
+    fn start_cargo(&mut self, mut options: CargoOptions, for_play: bool) -> io::Result<()> {
         options.wake = self.wake.clone();
         options.target_dir = self.target_dir.clone();
         let handle = BuildRunner::spawn(&self.project, options)?;
@@ -341,10 +366,110 @@ impl Session {
             ..BuildState::default()
         };
         self.built = true;
+        self.play_build = for_play;
         self.source_stale = false;
         self.build_started = Some(std::time::SystemTime::now());
         self.build_revision += 1;
         Ok(())
+    }
+
+    // ---- play ----
+
+    /// The game: its state, console, profiler and live world.
+    pub fn play(&self) -> &Play {
+        &self.play
+    }
+
+    pub fn play_mut(&mut self) -> &mut Play {
+        &mut self.play
+    }
+
+    /// Builds the game (with the `studio` feature if its `Cargo.toml` has one) and starts it in its
+    /// own process when the build succeeds. `Err` if a build is running or Cargo cannot start.
+    pub fn start_play(&mut self) -> io::Result<()> {
+        if self.play.state().is_active() {
+            return Err(io::Error::other("the game is already running"));
+        }
+        if self.build_running() {
+            return Err(io::Error::other("a build is already running"));
+        }
+        let mut options = CargoOptions::build();
+        let feature = link_feature(&self.project);
+        self.play_linked = feature.is_some();
+        options.features.extend(feature);
+        self.start_cargo(options, true)?;
+        self.play.begin_build();
+        Ok(())
+    }
+
+    /// Ends Play: cancels the build, or stops the game (SIGTERM to its process group, then SIGKILL).
+    pub fn stop_play(&mut self) {
+        self.restart_after_stop = false;
+        match self.play.state() {
+            PlayState::Building => self.cancel_build(),
+            s if s.has_process() => self.play.stop(),
+            _ => {}
+        }
+    }
+
+    /// Stops the game and starts it again (building first if the source changed).
+    pub fn restart_play(&mut self) -> io::Result<()> {
+        if self.play.state().has_process() {
+            self.restart_after_stop = true;
+            self.play.stop();
+            Ok(())
+        } else {
+            self.start_play()
+        }
+    }
+
+    /// The executable of the Play build: the binary of the project's own package.
+    fn play_executable(&self) -> Option<PathBuf> {
+        let name = cargo_package_name(&self.project)
+            .unwrap_or_else(|| self.project.manifest().project.name.clone());
+        let bins: Vec<&crate::build::Artifact> = self
+            .build_state
+            .artifacts
+            .iter()
+            .filter(|a| a.executable.is_some() && a.kinds.iter().any(|k| k == "bin"))
+            .collect();
+        bins.iter()
+            .find(|a| a.package == name || a.target == name)
+            .or_else(|| bins.first())
+            .and_then(|a| a.executable.clone())
+    }
+
+    /// The Play build ended: start the game, or say why not.
+    fn after_play_build(&mut self) {
+        use crate::build::Outcome;
+        let Some(f) = self.build_state.finished.clone() else {
+            return;
+        };
+        if f.outcome != Outcome::Success {
+            let errors = self.build_state.errors();
+            self.play
+                .build_failed(f.outcome == Outcome::Cancelled, errors);
+            return;
+        }
+        self.play.build_took(f.duration);
+        match self.play_executable() {
+            Some(exe) => {
+                let _ = self.play.launch(PlayOptions {
+                    exe,
+                    cwd: self.project.root().to_path_buf(),
+                    env: Vec::new(),
+                    expect_link: self.play_linked,
+                });
+            }
+            None => {
+                self.play.build_failed(false, 0);
+                self.play.note(
+                    prism_slp::Level::Error,
+                    "Play: the build made no executable (is this project a binary crate?)",
+                    None,
+                );
+            }
+        }
     }
 
     /// Asks the running build to stop; the outcome arrives as `Finished { Cancelled }`.
@@ -365,6 +490,7 @@ impl Session {
     /// the manifest and the file list) and build events. Cheap when there is nothing.
     pub fn poll(&mut self) -> Vec<SessionEvent> {
         let mut events = Vec::new();
+        let mut play_notes = Vec::new();
         let batches: Vec<WatchBatch> = {
             let guard = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
             guard
@@ -382,6 +508,22 @@ impl Session {
             let mut files = false;
             let mut assets = batch.rescan;
             for c in &batch.changes {
+                if matches!(c.kind, ChangeKind::Modified | ChangeKind::Created) {
+                    let class = match &c.class {
+                        FileClass::RustSource => Some(ChangeClass::Rust),
+                        FileClass::Cargo if !c.rel.ends_with("Cargo.lock") => {
+                            Some(ChangeClass::Rust)
+                        }
+                        FileClass::Asset { .. } => Some(ChangeClass::Asset),
+                        FileClass::Other if c.rel.ends_with(".gobo") => Some(ChangeClass::Script),
+                        _ => None,
+                    };
+                    if let Some(class) = class
+                        && let Some(note) = self.play.note_changed(&c.rel, class)
+                    {
+                        play_notes.push(note);
+                    }
+                }
                 let asset_class = matches!(
                     c.class,
                     FileClass::Asset { .. }
@@ -431,6 +573,16 @@ impl Session {
         }
         if self.poll_build() {
             events.push(SessionEvent::Build);
+        }
+        let mut play = self.play.poll();
+        play.notes.extend(play_notes);
+        if self.restart_after_stop && !self.play.state().is_active() {
+            self.restart_after_stop = false;
+            let _ = self.start_play();
+            play.state = true;
+        }
+        if play.any() {
+            events.push(SessionEvent::Play(play));
         }
         if self.poll_library() {
             events.push(SessionEvent::LibraryReady);
@@ -702,6 +854,11 @@ impl Session {
             // Dropping a finished handle joins its supervisor, which has already returned.
             *guard = None;
         }
+        drop(guard);
+        if done && self.play_build {
+            self.play_build = false;
+            self.after_play_build();
+        }
         if changed {
             self.build_revision += 1;
         }
@@ -710,6 +867,8 @@ impl Session {
 
     /// Stops what runs in the background (a build) before the session is dropped.
     pub fn shutdown(&mut self) {
+        self.restart_after_stop = false;
+        self.play.shutdown();
         self.cancel_build();
         *self.watcher.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Dropping an unfinished handle cancels and joins it.
@@ -756,4 +915,24 @@ fn collect_text_files(root: &Path, dir: &Path, out: &mut Vec<String>, depth: usi
             );
         }
     }
+}
+
+/// The Cargo feature that adds the Studio link, if the project declares one: `studio`.
+pub fn link_feature(project: &Project) -> Option<String> {
+    let text = fs::read_to_string(project.cargo_toml()).ok()?;
+    let doc: toml_edit::DocumentMut = text.parse().ok()?;
+    doc.get("features")?
+        .as_table_like()?
+        .contains_key("studio")
+        .then(|| "studio".to_string())
+}
+
+/// `[package] name` of the project's `Cargo.toml`.
+fn cargo_package_name(project: &Project) -> Option<String> {
+    let text = fs::read_to_string(project.cargo_toml()).ok()?;
+    let doc: toml_edit::DocumentMut = text.parse().ok()?;
+    doc.get("package")?
+        .get("name")?
+        .as_str()
+        .map(str::to_string)
 }
