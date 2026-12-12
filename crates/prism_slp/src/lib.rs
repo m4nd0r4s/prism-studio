@@ -32,7 +32,10 @@ use std::sync::Arc;
 
 pub use client::{Client, ClientError, Next, Watch, WatchItem};
 pub use hub::{Cursor, Hub, hub};
-pub use model::{AssetReloaded, EntityRow, Hello, Level, LogEvent, Sample, WorldSnapshot, unix_ms};
+pub use model::{
+    AssetReloaded, ComponentValue, EntityRow, EntityValues, Hello, Level, LogEvent, Sample,
+    WorldSnapshot, unix_ms,
+};
 pub use server::{Handler, RpcError, Server, ServerConfig};
 
 /// The protocol version.

@@ -5167,6 +5167,7 @@ dependencies = [
  "notify-debouncer-full",
  "prism_doc",
  "prism_scene",
+ "prism_slp",
  "ron",
  "serde",
  "serde_json",

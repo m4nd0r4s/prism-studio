@@ -1,0 +1,1268 @@
+//! Play: the game as its own process, and the link to it (proposal §2.2 and §2.3, session S7).
+//!
+//! [`Play`] is a small state machine with no UI. The [`Session`](crate::session::Session) builds
+//! the game with Cargo (the build runner of S2), then hands the executable to [`Play::launch`],
+//! which starts it **in its own process group** with the link's port and token in its environment,
+//! and from then on:
+//!
+//! * two threads read the game's stdout and stderr into the [`Console`];
+//! * a supervisor thread waits for the exit (and kills the group on [`Play::stop`]);
+//! * a link thread asks `prism.hello` until the game answers, then keeps an event stream open
+//!   (logs, the profiler, asset reloads) and, while the Live page is on screen, asks for the
+//!   world snapshot and the selected entity's values.
+//!
+//! A game without the `studio` feature is not linked: it runs, its output is the Console, and the
+//! Studio says so. A refused connection means the game ended; a crash is told apart from a stop
+//! (exit code, signal, the last lines, the panic's place).
+//!
+//! [`Play::poll`] folds what the threads produced into the state and reports what changed.
+
+use std::collections::VecDeque;
+use std::io::{self, BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use prism_slp::{
+    Client, ClientError, EntityValues, Hello, Level, Next, Sample, WatchItem, WorldSnapshot,
+    unix_ms,
+};
+use serde_json::json;
+
+use crate::console::{Console, SourceRef};
+use crate::wake::Waker;
+
+/// How long a stop gets (SIGTERM) before the process group is killed.
+pub const STOP_GRACE: Duration = Duration::from_secs(2);
+/// How long a linked game may take to answer `prism.hello`.
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a saved file may take to show up as reloaded in the game.
+pub const RELOAD_TIMEOUT: Duration = Duration::from_secs(6);
+/// The frame times the strip keeps.
+pub const HISTORY: usize = 120;
+/// The most entities a snapshot asks for.
+pub const SNAPSHOT_LIMIT: usize = 3000;
+
+/// Where Play is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayState {
+    /// Nothing started in this session (or it was cleared).
+    Idle,
+    /// Cargo is building the game.
+    Building,
+    /// The build failed or was cancelled; nothing was launched.
+    BuildFailed { cancelled: bool, errors: usize },
+    /// The process runs and has not said hello yet.
+    Starting,
+    /// The game runs. `linked`: it answered `prism.hello`.
+    Running { linked: bool },
+    /// Stop was asked; the process has not gone yet.
+    Stopping,
+    /// The game ended without a fault, or Stop ended it.
+    Stopped { code: Option<i32>, by_user: bool },
+    /// The game ended with a non-zero code or a signal.
+    Crashed {
+        code: Option<i32>,
+        signal: Option<i32>,
+        summary: String,
+    },
+}
+
+impl PlayState {
+    /// Something is going on: Play is building, starting, running or stopping.
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self,
+            PlayState::Building
+                | PlayState::Starting
+                | PlayState::Running { .. }
+                | PlayState::Stopping
+        )
+    }
+
+    /// The game's process exists.
+    pub fn has_process(&self) -> bool {
+        matches!(
+            self,
+            PlayState::Starting | PlayState::Running { .. } | PlayState::Stopping
+        )
+    }
+
+    /// One short phrase for the bar and the status line.
+    pub fn label(&self) -> String {
+        match self {
+            PlayState::Idle => "not playing".into(),
+            PlayState::Building => "building…".into(),
+            PlayState::BuildFailed {
+                cancelled: true, ..
+            } => "build cancelled".into(),
+            PlayState::BuildFailed { errors: 0, .. } => "build failed".into(),
+            PlayState::BuildFailed { errors, .. } => format!(
+                "build failed ({errors} error{})",
+                if *errors == 1 { "" } else { "s" }
+            ),
+            PlayState::Starting => "starting…".into(),
+            PlayState::Running { linked: true } => "playing".into(),
+            PlayState::Running { linked: false } => "playing (no link)".into(),
+            PlayState::Stopping => "stopping…".into(),
+            PlayState::Stopped { by_user: true, .. } => "stopped".into(),
+            PlayState::Stopped { code, .. } => match code {
+                Some(c) => format!("exited ({c})"),
+                None => "exited".into(),
+            },
+            PlayState::Crashed { code, signal, .. } => match (code, signal) {
+                (_, Some(s)) => format!("crashed (signal {s})"),
+                (Some(c), _) => format!("crashed (exit {c})"),
+                _ => "crashed".into(),
+            },
+        }
+    }
+}
+
+/// How to start the game.
+#[derive(Clone, Debug)]
+pub struct PlayOptions {
+    pub exe: PathBuf,
+    /// The game's working directory (the project).
+    pub cwd: PathBuf,
+    /// More environment variables.
+    pub env: Vec<(String, String)>,
+    /// The game was built with the link: wait for its hello.
+    pub expect_link: bool,
+}
+
+/// What Play measured about the last start.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Timings {
+    /// When Play was pressed.
+    pub requested: Option<Instant>,
+    /// How long the build took.
+    pub build: Option<Duration>,
+    /// From the spawn of the process to its hello.
+    pub spawn_to_hello: Option<Duration>,
+    /// From Play to the hello: what the user waits.
+    pub total: Option<Duration>,
+    /// The latest log event's journey (game clock to receipt), ms.
+    pub log_latency_ms: Option<f64>,
+    /// The mean and the worst over the run, ms, and how many were measured.
+    pub log_latency_mean_ms: Option<f64>,
+    pub log_latency_max_ms: Option<f64>,
+    pub log_latency_count: u64,
+}
+
+/// What kind of file changed while the game runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeClass {
+    /// An asset Bevy's file watcher reloads.
+    Asset,
+    /// A Gobo script (the scripts plugin polls the directory).
+    Script,
+    /// Rust source: only a rebuild helps.
+    Rust,
+}
+
+/// The answer to "did the game reload what I saved?".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReloadOutcome {
+    /// The game reloaded it, `ms` after the file was written.
+    Reloaded { ms: u64 },
+    /// The game refused it (a script that does not compile); the old one keeps running.
+    Rejected(String),
+    /// Nothing came back in [`RELOAD_TIMEOUT`].
+    NotSeen,
+    /// Rust source: Restart to apply.
+    NeedsRestart,
+}
+
+/// A hot-reload confirmation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReloadNote {
+    pub rel: String,
+    pub outcome: ReloadOutcome,
+}
+
+/// What [`Play::poll`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayChange {
+    /// The state (or the hello) changed.
+    pub state: bool,
+    /// Console entries arrived.
+    pub console: bool,
+    /// A profiler sample arrived.
+    pub profile: bool,
+    /// A world snapshot or entity values arrived.
+    pub live: bool,
+    /// Hot-reload confirmations (the UI shows each as a toast).
+    pub notes: Vec<ReloadNote>,
+}
+
+impl PlayChange {
+    pub fn any(&self) -> bool {
+        self.state || self.console || self.profile || self.live || !self.notes.is_empty()
+    }
+}
+
+struct Pending {
+    rel: String,
+    class: ChangeClass,
+    at: Instant,
+    at_ms: u64,
+}
+
+enum Msg {
+    Line {
+        stderr: bool,
+        text: String,
+    },
+    Hello(Box<Hello>, Duration),
+    NoHello(String),
+    Event(WatchItem),
+    Snapshot(WorldSnapshot),
+    Entity(EntityValues),
+    LinkLost(String),
+    Exited {
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+}
+
+/// Wakes the UI, but not for every line of a chatty game: at most every 100 ms, with a trailing
+/// wake from the supervisor so the last lines of a burst are not left unseen.
+struct Notifier {
+    wake: Waker,
+    last: AtomicU64,
+    pending: AtomicBool,
+}
+
+impl Notifier {
+    fn notify(&self, urgent: bool) {
+        let now = unix_ms();
+        let last = self.last.load(Ordering::Relaxed);
+        if urgent || now.saturating_sub(last) >= 100 {
+            self.last.store(now, Ordering::Relaxed);
+            self.pending.store(false, Ordering::Relaxed);
+            self.wake.wake();
+        } else {
+            self.pending.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn pump(&self) {
+        if self.pending.load(Ordering::Relaxed)
+            && unix_ms().saturating_sub(self.last.load(Ordering::Relaxed)) >= 100
+        {
+            self.notify(true);
+        }
+    }
+}
+
+struct Control {
+    /// The link threads end when this is set.
+    stop_link: AtomicBool,
+    /// 0: nothing, 1: terminate the group, 2: kill it.
+    kill: AtomicU8,
+}
+
+struct Run {
+    pid: u32,
+    rx: Receiver<Msg>,
+    control: Arc<Control>,
+    expect_link: bool,
+    started: Instant,
+    threads: Vec<JoinHandle<()>>,
+}
+
+/// What the Live page asks the link for.
+#[derive(Clone)]
+struct Want {
+    live: Arc<AtomicBool>,
+    selected: Arc<AtomicU64>,
+}
+
+const NONE: u64 = u64::MAX;
+
+/// See the module's docs.
+pub struct Play {
+    notifier: Arc<Notifier>,
+    state: PlayState,
+    run: Option<Run>,
+    console: Console,
+    hello: Option<Hello>,
+    structured_logs: bool,
+    profile: Option<Sample>,
+    history: VecDeque<f32>,
+    snapshot: Option<WorldSnapshot>,
+    entity: Option<EntityValues>,
+    want: Want,
+    timings: Timings,
+    link_up_ms: u64,
+    latency_sum: f64,
+    stop_requested: bool,
+    pending: Vec<Pending>,
+    reload_timeout: Duration,
+    rust_noted: bool,
+    revision: u64,
+    live_revision: u64,
+    port: u16,
+}
+
+impl Play {
+    /// A Play for the project at `root`. `script_dirs` are project-relative directories that script
+    /// paths in logs are relative to.
+    pub fn new(root: &Path, script_dirs: &[String], wake: Waker) -> Self {
+        Self {
+            notifier: Arc::new(Notifier {
+                wake,
+                last: AtomicU64::new(0),
+                pending: AtomicBool::new(false),
+            }),
+            state: PlayState::Idle,
+            run: None,
+            console: Console::new(root, script_dirs),
+            hello: None,
+            structured_logs: false,
+            profile: None,
+            history: VecDeque::new(),
+            snapshot: None,
+            entity: None,
+            want: Want {
+                live: Arc::new(AtomicBool::new(false)),
+                selected: Arc::new(AtomicU64::new(NONE)),
+            },
+            timings: Timings::default(),
+            link_up_ms: 0,
+            latency_sum: 0.0,
+            stop_requested: false,
+            pending: Vec::new(),
+            reload_timeout: RELOAD_TIMEOUT,
+            rust_noted: false,
+            revision: 1,
+            live_revision: 1,
+            port: 0,
+        }
+    }
+
+    // ---- what the UI reads ----
+
+    pub fn state(&self) -> &PlayState {
+        &self.state
+    }
+
+    pub fn console(&self) -> &Console {
+        &self.console
+    }
+
+    pub fn console_mut(&mut self) -> &mut Console {
+        &mut self.console
+    }
+
+    /// The game's hello, once it has answered.
+    pub fn hello(&self) -> Option<&Hello> {
+        self.hello.as_ref()
+    }
+
+    /// The latest profiler sample.
+    pub fn profile(&self) -> Option<&Sample> {
+        self.profile.as_ref()
+    }
+
+    /// The mean frame time of the last samples, oldest first, ms.
+    pub fn history(&self) -> &VecDeque<f32> {
+        &self.history
+    }
+
+    pub fn snapshot(&self) -> Option<&WorldSnapshot> {
+        self.snapshot.as_ref()
+    }
+
+    /// The selected entity's live values.
+    pub fn entity(&self) -> Option<&EntityValues> {
+        self.entity.as_ref()
+    }
+
+    pub fn timings(&self) -> &Timings {
+        &self.timings
+    }
+
+    /// The game's process id while it runs.
+    pub fn pid(&self) -> Option<u32> {
+        self.run.as_ref().map(|r| r.pid)
+    }
+
+    /// The port the link listens on (0 before the first launch).
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Whether the game sent structured logs (so raw Bevy lines are not shown twice).
+    pub fn has_structured_logs(&self) -> bool {
+        self.structured_logs
+    }
+
+    /// Moves whenever the state, the hello or a profiler sample does.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Moves whenever the snapshot or the entity values do.
+    pub fn live_revision(&self) -> u64 {
+        self.live_revision
+    }
+
+    /// How long a saved file may take to show up as reloaded (tests shorten it).
+    pub fn set_reload_timeout(&mut self, d: Duration) {
+        self.reload_timeout = d;
+    }
+
+    /// The Live page is on screen: ask the game for the world.
+    pub fn set_live_wanted(&self, on: bool) {
+        self.want.live.store(on, Ordering::Relaxed);
+    }
+
+    /// The entity whose values the Live page shows (`None`: none).
+    pub fn select_entity(&mut self, id: Option<u64>) {
+        self.want
+            .selected
+            .store(id.unwrap_or(NONE), Ordering::Relaxed);
+        if self.entity.as_ref().map(|e| e.id) != id {
+            self.entity = None;
+            self.live_revision += 1;
+        }
+    }
+
+    pub fn selected_entity(&self) -> Option<u64> {
+        match self.want.selected.load(Ordering::Relaxed) {
+            NONE => None,
+            id => Some(id),
+        }
+    }
+
+    // ---- driving it ----
+
+    /// Play was pressed and Cargo starts.
+    pub fn begin_build(&mut self) {
+        self.timings = Timings {
+            requested: Some(Instant::now()),
+            ..Timings::default()
+        };
+        self.set_state(PlayState::Building);
+        self.note(Level::Info, "Play: building the game…", None);
+    }
+
+    /// The build ended without an executable to run.
+    pub fn build_failed(&mut self, cancelled: bool, errors: usize) {
+        self.set_state(PlayState::BuildFailed { cancelled, errors });
+        let text = if cancelled {
+            "Play: the build was cancelled".to_string()
+        } else {
+            format!(
+                "Play: the build failed ({errors} error{}); the game was not started",
+                if errors == 1 { "" } else { "s" }
+            )
+        };
+        self.note(
+            if cancelled { Level::Warn } else { Level::Error },
+            text,
+            None,
+        );
+    }
+
+    /// The build part took this long.
+    pub fn build_took(&mut self, d: Duration) {
+        self.timings.build = Some(d);
+    }
+
+    /// Starts the game. `Err` if the process cannot start (the state is then `BuildFailed`-like:
+    /// a Studio note says why).
+    pub fn launch(&mut self, opts: PlayOptions) -> io::Result<()> {
+        if self.state.has_process() {
+            return Err(io::Error::other("the game is already running"));
+        }
+        let port = prism_slp::free_port();
+        let token = prism_slp::new_token();
+        let mut cmd = Command::new(&opts.exe);
+        cmd.current_dir(&opts.cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env(prism_slp::ENV_PORT, port.to_string())
+            .env(prism_slp::ENV_TOKEN, &token)
+            .env(prism_slp::ENV_PARENT, std::process::id().to_string())
+            .env("PRISM_STUDIO", "1");
+        if std::env::var_os("RUST_BACKTRACE").is_none() {
+            cmd.env("RUST_BACKTRACE", "1");
+        }
+        for (k, v) in &opts.env {
+            cmd.env(k, v);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                self.set_state(PlayState::BuildFailed {
+                    cancelled: false,
+                    errors: 0,
+                });
+                self.note(
+                    Level::Error,
+                    format!("Play: cannot start {}: {e}", opts.exe.display()),
+                    None,
+                );
+                return Err(e);
+            }
+        };
+        let pid = child.id();
+        let stdout = child.stdout.take().expect("piped");
+        let stderr = child.stderr.take().expect("piped");
+        let (tx, rx) = mpsc::channel::<Msg>();
+        let control = Arc::new(Control {
+            stop_link: AtomicBool::new(false),
+            kill: AtomicU8::new(0),
+        });
+        let (out_done, err_done) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut threads = Vec::new();
+        for (stream, is_err, done) in [
+            (
+                Box::new(stdout) as Box<dyn io::Read + Send>,
+                false,
+                out_done.clone(),
+            ),
+            (Box::new(stderr), true, err_done.clone()),
+        ] {
+            let (tx, n) = (tx.clone(), self.notifier.clone());
+            threads.push(thread::spawn(move || {
+                for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
+                    let text = String::from_utf8_lossy(&line)
+                        .trim_end_matches('\r')
+                        .to_string();
+                    let _ = tx.send(Msg::Line {
+                        stderr: is_err,
+                        text,
+                    });
+                    n.notify(false);
+                }
+                done.store(true, Ordering::SeqCst);
+            }));
+        }
+        // the supervisor: wait, kill on request, then tell the others
+        {
+            let (tx, n, control) = (tx.clone(), self.notifier.clone(), control.clone());
+            threads.push(thread::spawn(move || {
+                let mut term_at: Option<Instant> = None;
+                let status = loop {
+                    match child.try_wait() {
+                        Ok(Some(s)) => break Some(s),
+                        Ok(None) => {}
+                        Err(_) => break None,
+                    }
+                    let want = control.kill.load(Ordering::SeqCst);
+                    if want >= 1 && term_at.is_none() {
+                        term_at = Some(Instant::now());
+                        signal_group(pid, false);
+                    }
+                    if want >= 2 || term_at.is_some_and(|t| t.elapsed() >= STOP_GRACE) {
+                        signal_group(pid, true);
+                    }
+                    n.pump();
+                    thread::sleep(Duration::from_millis(10));
+                };
+                // the last lines (a panic's message) are read before the exit is told
+                let t = Instant::now();
+                while !(out_done.load(Ordering::SeqCst) && err_done.load(Ordering::SeqCst))
+                    && t.elapsed() < Duration::from_secs(1)
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                control.stop_link.store(true, Ordering::SeqCst);
+                let (code, signal) = match status {
+                    Some(s) => (s.code(), exit_signal(&s)),
+                    None => (None, None),
+                };
+                let _ = tx.send(Msg::Exited { code, signal });
+                n.notify(true);
+            }));
+        }
+        if opts.expect_link {
+            let client = Client::new(port, token);
+            {
+                let (tx, n, control) = (tx.clone(), self.notifier.clone(), control.clone());
+                let started = Instant::now();
+                let want = self.want.clone();
+                threads.push(thread::spawn(move || {
+                    link_thread(client, tx, n, control, started, want)
+                }));
+            }
+        }
+        self.port = port;
+        self.hello = None;
+        self.structured_logs = false;
+        self.profile = None;
+        self.history.clear();
+        self.snapshot = None;
+        self.entity = None;
+        self.pending.clear();
+        self.rust_noted = false;
+        self.stop_requested = false;
+        self.latency_sum = 0.0;
+        self.timings.spawn_to_hello = None;
+        self.timings.total = None;
+        self.timings.log_latency_ms = None;
+        self.timings.log_latency_mean_ms = None;
+        self.timings.log_latency_max_ms = None;
+        self.timings.log_latency_count = 0;
+        self.link_up_ms = 0;
+        self.run = Some(Run {
+            pid,
+            rx,
+            control,
+            expect_link: opts.expect_link,
+            started: Instant::now(),
+            threads,
+        });
+        let name = opts
+            .exe
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.note(
+            Level::Info,
+            format!("Play: started {name} (pid {pid})"),
+            None,
+        );
+        if opts.expect_link {
+            self.set_state(PlayState::Starting);
+        } else {
+            self.set_state(PlayState::Running { linked: false });
+            self.timings.total = self.timings.requested.map(|t| t.elapsed());
+            self.note(
+                Level::Warn,
+                "The game was built without the Studio link: its output shows here, but there is no hierarchy, profiler or reload confirmation. Add the `studio` feature (docs/studio.md, \"Play\").",
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    /// Asks the game to end (SIGTERM to its process group, SIGKILL after [`STOP_GRACE`]).
+    pub fn stop(&mut self) {
+        if let Some(run) = &self.run {
+            self.stop_requested = true;
+            run.control.kill.store(1, Ordering::SeqCst);
+            if self.state != PlayState::Stopping {
+                self.set_state(PlayState::Stopping);
+            }
+        }
+    }
+
+    /// Kills the game at once and waits for the threads (the Studio is closing).
+    pub fn shutdown(&mut self) {
+        if let Some(run) = self.run.take() {
+            run.control.kill.store(2, Ordering::SeqCst);
+            run.control.stop_link.store(true, Ordering::SeqCst);
+            for t in run.threads {
+                let _ = t.join();
+            }
+        }
+    }
+
+    /// Forgets how the last run ended (Play is idle again).
+    pub fn reset(&mut self) {
+        if !self.state.is_active() {
+            self.set_state(PlayState::Idle);
+        }
+    }
+
+    /// A note from the Studio in the console.
+    pub fn note(&mut self, level: Level, text: impl Into<String>, at: Option<SourceRef>) {
+        self.console.push_studio(level, text, at, unix_ms());
+    }
+
+    /// A file changed while the game may be running: expect it to reload (or say it cannot).
+    pub fn note_changed(&mut self, rel: &str, class: ChangeClass) -> Option<ReloadNote> {
+        if !matches!(self.state, PlayState::Running { .. }) {
+            return None;
+        }
+        match class {
+            ChangeClass::Rust => {
+                if self.rust_noted {
+                    return None;
+                }
+                self.rust_noted = true;
+                self.note(
+                    Level::Info,
+                    format!("{rel} changed: restart the game to run the new code"),
+                    Some(SourceRef {
+                        rel: rel.to_string(),
+                        line: 1,
+                    }),
+                );
+                Some(ReloadNote {
+                    rel: rel.to_string(),
+                    outcome: ReloadOutcome::NeedsRestart,
+                })
+            }
+            _ => {
+                // a save is often several writes: one expectation per file
+                self.pending.retain(|p| p.rel != rel);
+                self.pending.push(Pending {
+                    rel: rel.to_string(),
+                    class,
+                    at: Instant::now(),
+                    at_ms: unix_ms(),
+                });
+                None
+            }
+        }
+    }
+
+    // ---- folding what the threads produced ----
+
+    /// Takes in the messages of the threads and the timeouts. Cheap when there is nothing.
+    pub fn poll(&mut self) -> PlayChange {
+        let mut ch = PlayChange::default();
+        self.notifier.pump();
+        let msgs: Vec<Msg> = match &self.run {
+            Some(r) => r.rx.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for m in msgs {
+            self.apply(m, &mut ch);
+        }
+        // a game that never says hello: it runs, unlinked
+        if let (PlayState::Starting, Some(run)) = (&self.state, &self.run)
+            && run.expect_link
+            && run.started.elapsed() > HELLO_TIMEOUT
+        {
+            self.link_missing(
+                "the game did not answer prism.hello in two minutes",
+                &mut ch,
+            );
+        }
+        // saved files that nothing confirmed
+        let now = Instant::now();
+        let mut i = 0;
+        while i < self.pending.len() {
+            if now.duration_since(self.pending[i].at) >= self.reload_timeout {
+                let p = self.pending.remove(i);
+                self.finish_reload(&p.rel, ReloadOutcome::NotSeen, &mut ch);
+            } else {
+                i += 1;
+            }
+        }
+        ch
+    }
+
+    fn set_state(&mut self, s: PlayState) {
+        if self.state != s {
+            self.state = s;
+            self.revision += 1;
+        }
+    }
+
+    fn link_missing(&mut self, why: &str, ch: &mut PlayChange) {
+        if matches!(self.state, PlayState::Starting) {
+            self.set_state(PlayState::Running { linked: false });
+            self.timings.total = self.timings.requested.map(|t| t.elapsed());
+        }
+        self.note(
+            Level::Warn,
+            format!("No link to the game: {why}. Its output still shows here."),
+            None,
+        );
+        ch.state = true;
+        ch.console = true;
+    }
+
+    fn apply(&mut self, m: Msg, ch: &mut PlayChange) {
+        match m {
+            Msg::Line { stderr, text } => {
+                self.console
+                    .push_line(stderr, &text, self.structured_logs, unix_ms());
+                ch.console = true;
+            }
+            Msg::Hello(h, took) => {
+                self.structured_logs = h.capabilities.iter().any(|c| c == "logs");
+                if self.structured_logs {
+                    self.console.drop_raw_bevy();
+                }
+                self.link_up_ms = unix_ms();
+                self.timings.spawn_to_hello = Some(took);
+                self.timings.total = self.timings.requested.map(|t| t.elapsed());
+                self.note(
+                    Level::Info,
+                    format!(
+                        "Linked: {} (pid {}, Bevy {}) answered prism.hello in {} ms",
+                        h.game,
+                        h.pid,
+                        h.bevy,
+                        took.as_millis()
+                    ),
+                    None,
+                );
+                self.hello = Some(*h);
+                if matches!(self.state, PlayState::Starting) {
+                    self.set_state(PlayState::Running { linked: true });
+                }
+                self.revision += 1;
+                ch.state = true;
+                ch.console = true;
+            }
+            Msg::NoHello(why) => self.link_missing(&why, ch),
+            Msg::Event(WatchItem::Log(_, ev)) => {
+                if ev.ts_ms >= self.link_up_ms && self.link_up_ms > 0 {
+                    let ms = unix_ms().saturating_sub(ev.ts_ms) as f64;
+                    let n = self.timings.log_latency_count + 1;
+                    self.latency_sum += ms;
+                    self.timings.log_latency_count = n;
+                    self.timings.log_latency_ms = Some(ms);
+                    self.timings.log_latency_mean_ms = Some(self.latency_sum / n as f64);
+                    self.timings.log_latency_max_ms =
+                        Some(self.timings.log_latency_max_ms.map_or(ms, |m| m.max(ms)));
+                }
+                self.script_reload_log(&ev, ch);
+                self.console.push_event(&ev);
+                ch.console = true;
+            }
+            Msg::Event(WatchItem::Profile(s)) => {
+                if self.history.len() == HISTORY {
+                    self.history.pop_front();
+                }
+                self.history.push_back(s.mean_ms);
+                self.profile = Some(s);
+                self.revision += 1;
+                ch.profile = true;
+            }
+            Msg::Event(WatchItem::Asset(a)) => {
+                let hit = self
+                    .pending
+                    .iter()
+                    .position(|p| p.rel == a.path || p.rel.ends_with(&format!("/{}", a.path)));
+                match hit {
+                    Some(i) => {
+                        let p = self.pending.remove(i);
+                        let ms = a.ts_ms.saturating_sub(p.at_ms);
+                        self.finish_reload(&p.rel, ReloadOutcome::Reloaded { ms }, ch);
+                    }
+                    None => {
+                        self.note(
+                            Level::Info,
+                            format!("The game reloaded {} ({})", a.path, a.kind),
+                            None,
+                        );
+                        ch.console = true;
+                    }
+                }
+            }
+            Msg::Snapshot(s) => {
+                self.snapshot = Some(s);
+                self.live_revision += 1;
+                ch.live = true;
+            }
+            Msg::Entity(e) => {
+                if Some(e.id) == self.selected_entity() {
+                    self.entity = Some(e);
+                    self.live_revision += 1;
+                    ch.live = true;
+                }
+            }
+            Msg::LinkLost(why) => {
+                if self.state.has_process() && !self.stop_requested {
+                    self.note(
+                        Level::Warn,
+                        format!("The link to the game dropped: {why}"),
+                        None,
+                    );
+                    ch.console = true;
+                }
+            }
+            Msg::Exited { code, signal } => self.exited(code, signal, ch),
+        }
+    }
+
+    /// Bevy's file watcher is not the only thing that reloads: the Gobo plugin says so in a log.
+    fn script_reload_log(&mut self, ev: &prism_slp::LogEvent, ch: &mut PlayChange) {
+        if !ev.target.contains("bevy_gobo") {
+            return;
+        }
+        let scripts: Vec<(String, u64)> = self
+            .pending
+            .iter()
+            .filter(|p| p.class == ChangeClass::Script)
+            .map(|p| (p.rel.clone(), p.at_ms))
+            .collect();
+        if scripts.is_empty() {
+            return;
+        }
+        let outcome = if ev.message.starts_with("reloaded:") {
+            Some(None)
+        } else if ev.message.starts_with("reload rejected") {
+            Some(Some(
+                ev.message
+                    .lines()
+                    .skip(1)
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("see the console")
+                    .trim()
+                    .to_string(),
+            ))
+        } else {
+            None
+        };
+        let Some(why) = outcome else { return };
+        for (rel, at_ms) in scripts {
+            self.pending.retain(|p| p.rel != rel);
+            let o = match &why {
+                None => ReloadOutcome::Reloaded {
+                    ms: ev.ts_ms.saturating_sub(at_ms),
+                },
+                Some(w) => ReloadOutcome::Rejected(w.clone()),
+            };
+            self.finish_reload(&rel, o, ch);
+        }
+    }
+
+    fn finish_reload(&mut self, rel: &str, outcome: ReloadOutcome, ch: &mut PlayChange) {
+        let (level, text) = match &outcome {
+            ReloadOutcome::Reloaded { ms } => (
+                Level::Info,
+                format!("✓ {rel} reloaded in the game ({ms} ms after the save)"),
+            ),
+            ReloadOutcome::Rejected(why) => (
+                Level::Error,
+                format!("✗ the game rejected {rel}: {why} (the old one keeps running)"),
+            ),
+            ReloadOutcome::NotSeen => (
+                Level::Warn,
+                format!(
+                    "{rel} was saved but the game has not reloaded it (is its file watcher on?)"
+                ),
+            ),
+            ReloadOutcome::NeedsRestart => {
+                (Level::Info, format!("{rel} changed: restart the game"))
+            }
+        };
+        let at = Some(SourceRef {
+            rel: rel.to_string(),
+            line: 1,
+        });
+        self.note(level, text, at);
+        ch.console = true;
+        ch.notes.push(ReloadNote {
+            rel: rel.to_string(),
+            outcome,
+        });
+    }
+
+    fn exited(&mut self, code: Option<i32>, signal: Option<i32>, ch: &mut PlayChange) {
+        let run = self.run.take();
+        if let Some(run) = run {
+            run.control.stop_link.store(true, Ordering::SeqCst);
+            for t in run.threads {
+                let _ = t.join();
+            }
+        }
+        // what the link kept for the last moments: the structured events that did not arrive yet
+        // are lost with the stream; the raw lines were all read before this message
+        self.snapshot = None;
+        self.entity = None;
+        self.pending.clear();
+        let by_user = self.stop_requested;
+        let clean = code == Some(0);
+        if by_user || clean {
+            let text = if by_user {
+                "Game stopped".to_string()
+            } else {
+                "Game exited (0)".to_string()
+            };
+            self.note(Level::Info, text, None);
+            self.set_state(PlayState::Stopped { code, by_user });
+        } else {
+            let summary = self.crash_summary(code, signal);
+            let at = self
+                .console
+                .iter()
+                .rev()
+                .take(60)
+                .find(|e| e.message.contains("panicked at") && e.at.is_some())
+                .and_then(|e| e.at.clone());
+            self.note(Level::Error, format!("Game crashed: {summary}"), at);
+            self.set_state(PlayState::Crashed {
+                code,
+                signal,
+                summary,
+            });
+        }
+        ch.state = true;
+        ch.console = true;
+        ch.live = true;
+    }
+
+    fn crash_summary(&self, code: Option<i32>, signal: Option<i32>) -> String {
+        let how = match (code, signal) {
+            (_, Some(s)) => format!("killed by signal {s}"),
+            (Some(c), _) => format!("exit code {c}"),
+            _ => "ended abnormally".into(),
+        };
+        // the panic's message is the line after "panicked at <place>:" (or on it, in newer Rust)
+        let lines = self.console.tail_text(60);
+        let panic = lines
+            .iter()
+            .position(|l| l.contains("panicked at"))
+            .map(|i| {
+                let first = lines[i].trim().to_string();
+                match lines.get(i + 1) {
+                    Some(next) if first.ends_with(':') && !next.trim().is_empty() => {
+                        format!("{first} {}", next.trim())
+                    }
+                    _ => first,
+                }
+            });
+        match panic {
+            Some(p) => format!("{how}; {p}"),
+            None => how,
+        }
+    }
+}
+
+impl Drop for Play {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[cfg(unix)]
+fn signal_group(pid: u32, hard: bool) {
+    let signal = if hard { libc::SIGKILL } else { libc::SIGTERM };
+    // SAFETY: `kill(2)` on a pid we spawned, which leads its own process group (`process_group(0)`).
+    let ok = unsafe { libc::kill(-(pid as i32), signal) } == 0;
+    if !ok {
+        // SAFETY: as above, the process itself.
+        unsafe { libc::kill(pid as i32, signal) };
+    }
+}
+
+#[cfg(not(unix))]
+fn signal_group(_pid: u32, _hard: bool) {}
+
+#[cfg(unix)]
+fn exit_signal(s: &std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+    s.signal()
+}
+
+#[cfg(not(unix))]
+fn exit_signal(_s: &std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
+/// The link thread: hello, then the event stream, then (while wanted) the world.
+fn link_thread(
+    client: Client,
+    tx: Sender<Msg>,
+    n: Arc<Notifier>,
+    control: Arc<Control>,
+    started: Instant,
+    want: Want,
+) {
+    let send = |m: Msg, urgent: bool| {
+        let _ = tx.send(m);
+        n.notify(urgent);
+    };
+    // 1. hello
+    let hello = loop {
+        if control.stop_link.load(Ordering::SeqCst) {
+            return;
+        }
+        match client.hello(Duration::from_millis(800)) {
+            Ok(h) => break h,
+            Err(ClientError::Status(401)) => {
+                send(
+                    Msg::NoHello("the game refused the session token".into()),
+                    true,
+                );
+                return;
+            }
+            Err(_) => {}
+        }
+        if started.elapsed() > HELLO_TIMEOUT {
+            send(
+                Msg::NoHello("the game did not answer in two minutes".into()),
+                true,
+            );
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    };
+    send(Msg::Hello(Box::new(hello), started.elapsed()), true);
+    // 2. the event stream, on its own thread (it blocks)
+    let watcher = {
+        let (client, tx, n, control) = (client.clone(), tx.clone(), n.clone(), control.clone());
+        thread::spawn(move || {
+            let mut log_cursor = 0u64;
+            let mut asset_cursor = 0u64;
+            while !control.stop_link.load(Ordering::SeqCst) {
+                let query =
+                    format!("topics=log,profile,asset&log={log_cursor}&asset={asset_cursor}");
+                let mut w = match client.watch(&query) {
+                    Ok(w) => w,
+                    Err(_) => {
+                        thread::sleep(Duration::from_millis(200));
+                        continue;
+                    }
+                };
+                let mut idle = 0;
+                while !control.stop_link.load(Ordering::SeqCst) {
+                    match w.next() {
+                        Ok(Next::Item(item)) => {
+                            idle = 0;
+                            match &item {
+                                WatchItem::Log(seq, _) => log_cursor = *seq,
+                                WatchItem::Asset(_) => asset_cursor += 1,
+                                WatchItem::Profile(_) => {}
+                            }
+                            let _ = tx.send(Msg::Event(item));
+                            n.notify(false);
+                        }
+                        Ok(Next::Idle) => {
+                            idle += 1;
+                            if idle > 5 {
+                                break;
+                            }
+                        }
+                        Ok(Next::Closed) | Err(_) => break,
+                    }
+                }
+                if !control.stop_link.load(Ordering::SeqCst) {
+                    let _ = tx.send(Msg::LinkLost("the event stream ended".into()));
+                    n.notify(true);
+                    thread::sleep(Duration::from_millis(500));
+                }
+            }
+        })
+    };
+    // 3. requests while the Live page is on screen
+    let long_ago = Instant::now() - Duration::from_secs(60);
+    let (mut snap_at, mut ent_at) = (long_ago, long_ago);
+    while !control.stop_link.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(40));
+        if !want.live.load(Ordering::Relaxed) {
+            continue;
+        }
+        if snap_at.elapsed() >= Duration::from_millis(1000) {
+            snap_at = Instant::now();
+            match client.call(
+                "prism.world.snapshot",
+                json!({"limit": SNAPSHOT_LIMIT}),
+                Duration::from_secs(3),
+            ) {
+                Ok(v) => {
+                    if let Some(s) = WorldSnapshot::from_json(&v) {
+                        send(Msg::Snapshot(s), false);
+                    }
+                }
+                Err(ClientError::Io(_)) => {} // the supervisor says why
+                Err(_) => {}
+            }
+        }
+        let selected = want.selected.load(Ordering::Relaxed);
+        if selected != NONE && ent_at.elapsed() >= Duration::from_millis(400) {
+            ent_at = Instant::now();
+            if let Ok(v) = client.call(
+                "prism.world.entity",
+                json!({"id": selected}),
+                Duration::from_secs(3),
+            ) && let Some(e) = EntityValues::from_json(&v)
+            {
+                send(Msg::Entity(e), false);
+            }
+        }
+    }
+    let _ = watcher.join();
+}
+
+#[cfg(test)]
+mod tests {
+    use prism_slp::LogEvent;
+
+    use super::*;
+
+    fn playing() -> Play {
+        let mut p = Play::new(Path::new("/nonexistent"), &[], Waker::new(|| {}));
+        p.state = PlayState::Running { linked: true };
+        p
+    }
+
+    fn gobo(message: &str) -> Msg {
+        Msg::Event(WatchItem::Log(
+            1,
+            LogEvent::new(Level::Info, "bevy_gobo::scripts", message),
+        ))
+    }
+
+    #[test]
+    fn a_gobo_reload_log_confirms_the_saved_scripts() {
+        let mut p = playing();
+        p.note_changed("scripts/game.gobo", ChangeClass::Script);
+        p.note_changed("assets/rock.mat.ron", ChangeClass::Asset);
+        let mut ch = PlayChange::default();
+        p.apply(gobo("scripts changed on disk: queueing a reload"), &mut ch);
+        assert!(ch.notes.is_empty(), "the queueing line is not the reload");
+        p.apply(gobo("reloaded: 4 modules in 3 ms"), &mut ch);
+        assert_eq!(ch.notes.len(), 1);
+        assert_eq!(ch.notes[0].rel, "scripts/game.gobo");
+        assert!(matches!(
+            ch.notes[0].outcome,
+            ReloadOutcome::Reloaded { .. }
+        ));
+        // the asset is still waiting for Bevy's watcher
+        assert_eq!(p.pending.len(), 1);
+    }
+
+    #[test]
+    fn a_rejected_script_says_why_and_the_old_one_keeps_running() {
+        let mut p = playing();
+        p.note_changed("scripts/ship.gobo", ChangeClass::Script);
+        let mut ch = PlayChange::default();
+        p.apply(gobo("reload rejected, the old scripts keep running:\nship.gobo:12:5: unknown name `speeed`"), &mut ch);
+        assert_eq!(ch.notes.len(), 1);
+        assert!(
+            matches!(&ch.notes[0].outcome, ReloadOutcome::Rejected(w) if w.contains("unknown name"))
+        );
+        let note = p
+            .console
+            .iter()
+            .rev()
+            .find(|e| e.source == crate::console::Source::Studio)
+            .unwrap();
+        assert_eq!(note.level, Level::Error);
+    }
+
+    #[test]
+    fn changes_are_only_tracked_while_the_game_runs() {
+        let mut p = Play::new(Path::new("/nonexistent"), &[], Waker::new(|| {}));
+        assert!(p.note_changed("src/main.rs", ChangeClass::Rust).is_none());
+        p.note_changed("scripts/a.gobo", ChangeClass::Script);
+        assert!(p.pending.is_empty());
+        assert_eq!(PlayState::Idle.label(), "not playing");
+        assert_eq!(
+            PlayState::BuildFailed {
+                cancelled: false,
+                errors: 2
+            }
+            .label(),
+            "build failed (2 errors)"
+        );
+        assert!(PlayState::Building.is_active() && !PlayState::Building.has_process());
+    }
+}

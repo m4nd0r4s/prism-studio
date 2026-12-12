@@ -325,6 +325,57 @@ impl WorldSnapshot {
     }
 }
 
+/// One component of an entity as the game reflects it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComponentValue {
+    /// The short name (`Transform`).
+    pub name: String,
+    /// The full type path.
+    pub path: String,
+    /// The value as reflection serialises it; `None` for a component that is not reflected.
+    pub value: Option<Value>,
+}
+
+/// `prism.world.entity`: the live values of one entity (read-only).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntityValues {
+    pub id: u64,
+    pub name: Option<String>,
+    pub components: Vec<ComponentValue>,
+}
+
+impl EntityValues {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id, "name": self.name,
+            "components": self.components.iter().map(|c| json!({"name": c.name, "path": c.path, "value": c.value})).collect::<Vec<_>>(),
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<EntityValues> {
+        Some(EntityValues {
+            id: v.get("id")?.as_u64()?,
+            name: v.get("name").and_then(Value::as_str).map(str::to_string),
+            components: v
+                .get("components")?
+                .as_array()?
+                .iter()
+                .filter_map(|c| {
+                    Some(ComponentValue {
+                        name: c.get("name")?.as_str()?.to_string(),
+                        path: c
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        value: c.get("value").filter(|v| !v.is_null()).cloned(),
+                    })
+                })
+                .collect(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

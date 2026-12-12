@@ -1,0 +1,336 @@
+//! Play against a real process: the fixture game, launched the way the Studio launches a game.
+
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use prism_slp::Level;
+use prism_studio_core::Waker;
+use prism_studio_core::console::{Filter, Source};
+use prism_studio_core::play::{
+    ChangeClass, Play, PlayChange, PlayOptions, PlayState, ReloadOutcome,
+};
+
+const GAME: &str = env!("CARGO_BIN_EXE_slp_fixture_game");
+
+fn play(dir: &Path) -> Play {
+    Play::new(dir, &[], Waker::new(|| {}))
+}
+
+fn options(dir: &Path, link: bool) -> PlayOptions {
+    PlayOptions {
+        exe: GAME.into(),
+        cwd: dir.to_path_buf(),
+        env: if link {
+            vec![]
+        } else {
+            vec![("FIXTURE_NO_LINK".into(), "1".into())]
+        },
+        expect_link: link,
+    }
+}
+
+/// Polls until `done` holds; gives every change to `each`.
+fn until(p: &mut Play, secs: u64, mut done: impl FnMut(&Play) -> bool, each: &mut Vec<PlayChange>) {
+    let t = Instant::now();
+    loop {
+        each.push(p.poll());
+        if done(&*p) {
+            return;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(secs),
+            "timed out; state {:?}",
+            p.state()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Polls until a hot-reload note arrives and returns it.
+fn next_note(p: &mut Play, secs: u64) -> prism_studio_core::play::ReloadNote {
+    let t = Instant::now();
+    loop {
+        if let Some(n) = p.poll().notes.into_iter().next() {
+            return n;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(secs),
+            "no note; state {:?}",
+            p.state()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn running(p: &Play) -> bool {
+    matches!(p.state(), PlayState::Running { linked: true })
+}
+
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists.
+    unsafe { libc_kill(pid as i32, 0) == 0 }
+}
+
+unsafe extern "C" {
+    #[link_name = "kill"]
+    fn libc_kill(pid: i32, sig: i32) -> i32;
+}
+
+#[test]
+fn a_game_is_launched_linked_and_its_logs_arrive_as_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = play(dir.path());
+    p.begin_build();
+    p.launch(options(dir.path(), true)).unwrap();
+    assert_eq!(*p.state(), PlayState::Starting);
+    let mut changes = Vec::new();
+    until(&mut p, 30, running, &mut changes);
+    let h = p.hello().unwrap();
+    assert_eq!(
+        (h.game.as_str(), h.slp, h.pid),
+        ("fixture", 1, p.pid().unwrap())
+    );
+    assert!(p.timings().total.is_some() && p.timings().spawn_to_hello.is_some());
+    // structured events, the raw output, and the profiler
+    until(
+        &mut p,
+        20,
+        |p| {
+            let (v, _) = p.console().visible(&Filter::default(), 100);
+            v.iter().any(|e| e.message == "fixture started")
+                && v.iter().any(|e| e.message.contains("low fuel"))
+                && p.profile().is_some()
+        },
+        &mut changes,
+    );
+    let (v, _) = p.console().visible(
+        &Filter {
+            levels: [true; 5],
+            ..Filter::default()
+        },
+        200,
+    );
+    let started = v.iter().find(|e| e.message == "fixture started").unwrap();
+    assert_eq!((started.source, started.level), (Source::Game, Level::Info));
+    assert!(
+        v.iter()
+            .any(|e| e.source == Source::Stdout && e.message.contains("hello from stdout"))
+    );
+    assert!(v.iter().any(|e| e.source == Source::Stderr
+        && e.level == Level::Warn
+        && e.message.contains("warning on stderr")));
+    assert!(
+        v.iter()
+            .any(|e| e.source == Source::Studio && e.message.contains("Linked: fixture"))
+    );
+    assert!(p.profile().unwrap().fps > 0.0);
+    assert!(!p.history().is_empty());
+    assert!(changes.iter().any(|c| c.profile) && changes.iter().any(|c| c.console && c.state));
+    // the latency of an event that is made after the link is up
+    until(
+        &mut p,
+        10,
+        |p| p.timings().log_latency_count > 0,
+        &mut changes,
+    );
+    assert!(
+        p.timings().log_latency_mean_ms.unwrap() < 1000.0,
+        "{:?}",
+        p.timings()
+    );
+    // stop: a user's stop is not a crash, and the process is gone
+    let pid = p.pid().unwrap();
+    p.stop();
+    assert_eq!(*p.state(), PlayState::Stopping);
+    until(&mut p, 10, |p| !p.state().is_active(), &mut changes);
+    assert_eq!(
+        *p.state(),
+        PlayState::Stopped {
+            code: None,
+            by_user: true
+        }
+    );
+    assert!(!alive(pid));
+    assert!(p.pid().is_none());
+}
+
+#[test]
+fn a_crash_is_a_crash_with_the_panic_and_where_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("crash.flag"), "").unwrap();
+    let mut p = play(dir.path());
+    p.begin_build();
+    p.launch(options(dir.path(), true)).unwrap();
+    let mut changes = Vec::new();
+    until(
+        &mut p,
+        30,
+        |p| matches!(p.state(), PlayState::Crashed { .. }),
+        &mut changes,
+    );
+    let PlayState::Crashed {
+        code,
+        signal,
+        summary,
+    } = p.state().clone()
+    else {
+        unreachable!()
+    };
+    assert_eq!((code, signal), (Some(101), None));
+    assert!(summary.contains("fixture crash on purpose"), "{summary}");
+    assert!(summary.contains("exit code 101"));
+    let (v, _) = p.console().visible(
+        &Filter {
+            levels: [true; 5],
+            ..Filter::default()
+        },
+        200,
+    );
+    let note = v.iter().rev().find(|e| e.source == Source::Studio).unwrap();
+    assert_eq!(note.level, Level::Error);
+    assert!(note.message.starts_with("Game crashed"));
+    assert!(
+        v.iter()
+            .any(|e| e.level == Level::Error && e.message.contains("panicked at"))
+    );
+    // Restart after a crash is just Play again
+    fs::remove_file(dir.path().join("crash.flag")).unwrap();
+    p.begin_build();
+    p.launch(options(dir.path(), true)).unwrap();
+    until(&mut p, 30, running, &mut changes);
+    p.shutdown();
+}
+
+#[test]
+fn a_signal_is_reported_as_one() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("abort.flag"), "").unwrap();
+    let mut p = play(dir.path());
+    p.launch(options(dir.path(), true)).unwrap();
+    let mut changes = Vec::new();
+    until(
+        &mut p,
+        30,
+        |p| matches!(p.state(), PlayState::Crashed { .. }),
+        &mut changes,
+    );
+    let PlayState::Crashed { code, signal, .. } = p.state().clone() else {
+        unreachable!()
+    };
+    assert_eq!((code, signal), (None, Some(6)));
+    assert_eq!(p.state().label(), "crashed (signal 6)");
+}
+
+#[test]
+fn a_game_without_the_link_runs_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = play(dir.path());
+    p.launch(options(dir.path(), false)).unwrap();
+    assert_eq!(*p.state(), PlayState::Running { linked: false });
+    let mut changes = Vec::new();
+    until(
+        &mut p,
+        20,
+        |p| {
+            p.console()
+                .iter()
+                .any(|e| e.message.contains("hello from stdout"))
+        },
+        &mut changes,
+    );
+    assert!(p.hello().is_none());
+    assert!(p.console().iter().any(|e| e.source == Source::Studio
+        && e.level == Level::Warn
+        && e.message.contains("without the Studio link")));
+    p.stop();
+    until(&mut p, 10, |p| !p.state().is_active(), &mut changes);
+}
+
+#[test]
+fn a_saved_asset_is_confirmed_when_the_game_reloads_it_and_flagged_when_not() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("hot.txt"), "one").unwrap();
+    let mut p = play(dir.path());
+    p.set_reload_timeout(Duration::from_millis(1500));
+    p.launch(options(dir.path(), true)).unwrap();
+    let mut changes = Vec::new();
+    until(&mut p, 30, running, &mut changes);
+    // a file the game watches: the confirmation carries how long the reload took
+    std::thread::sleep(Duration::from_millis(1100)); // the file system's mtime granularity
+    p.note_changed("assets/hot.txt", ChangeClass::Asset);
+    fs::write(dir.path().join("hot.txt"), "two").unwrap();
+    let note = next_note(&mut p, 10);
+    assert_eq!(note.rel, "assets/hot.txt");
+    assert!(
+        matches!(note.outcome, ReloadOutcome::Reloaded { ms } if ms < 3000),
+        "{note:?}"
+    );
+    assert!(
+        p.console()
+            .iter()
+            .any(|e| e.source == Source::Studio
+                && e.message.starts_with("✓ assets/hot.txt reloaded"))
+    );
+    // a file the game does not watch is flagged after the timeout
+    p.note_changed("assets/other.txt", ChangeClass::Asset);
+    let note = next_note(&mut p, 10);
+    assert_eq!(
+        note,
+        prism_studio_core::play::ReloadNote {
+            rel: "assets/other.txt".into(),
+            outcome: ReloadOutcome::NotSeen
+        }
+    );
+    // Rust source needs a restart, said once
+    let first = p.note_changed("src/main.rs", ChangeClass::Rust);
+    assert_eq!(first.map(|n| n.outcome), Some(ReloadOutcome::NeedsRestart));
+    assert!(p.note_changed("src/main.rs", ChangeClass::Rust).is_none());
+    p.shutdown();
+}
+
+#[test]
+fn the_world_is_asked_for_only_while_the_live_page_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = play(dir.path());
+    p.launch(options(dir.path(), true)).unwrap();
+    let mut changes = Vec::new();
+    until(&mut p, 30, running, &mut changes);
+    let t = Instant::now();
+    until(
+        &mut p,
+        5,
+        |_| t.elapsed() > Duration::from_millis(1300),
+        &mut changes,
+    );
+    assert!(p.snapshot().is_none(), "nobody asked for the world");
+    p.set_live_wanted(true);
+    p.select_entity(Some(2));
+    until(
+        &mut p,
+        10,
+        |p| p.snapshot().is_some() && p.entity().is_some(),
+        &mut changes,
+    );
+    let s = p.snapshot().unwrap();
+    assert_eq!(s.total, 3);
+    assert_eq!(s.rows[1].name.as_deref(), Some("Player"));
+    assert_eq!(s.rows[1].parent, Some(1));
+    let e = p.entity().unwrap();
+    assert_eq!((e.id, e.name.as_deref()), (2, Some("Player")));
+    assert_eq!(e.components[0].name, "Transform");
+    assert_eq!(
+        e.components[0].value.as_ref().unwrap()["translation"][0],
+        2.0
+    );
+    // another selection drops the old values at once and fills in the new ones
+    p.select_entity(Some(3));
+    assert!(p.entity().is_none());
+    until(
+        &mut p,
+        10,
+        |p| p.entity().is_some_and(|e| e.id == 3),
+        &mut changes,
+    );
+    p.shutdown();
+}
