@@ -625,9 +625,23 @@ pub fn clean(doc: &mut Document, target: &Target, addrs: &[Address]) -> Result<u
 
 // ---- making an instance ---------------------------------------------------------------------
 
-/// Adds an instance of the prefab `of` to the scene (`host_asset` is this scene's own asset path:
-/// a prefab cannot contain itself, directly or through its variants). `at` is the placement.
-/// Returns the id. One undo step.
+/// Whether an instance of the prefab `of` can be put in the scene `host_asset`: it must load, and
+/// must not contain the scene (directly or through its variants): a prefab cannot contain
+/// itself.
+pub fn check_instantiate(host_asset: &str, of: &str, loader: &dyn SceneLoader) -> Result<()> {
+    if would_cycle(host_asset, of, loader) {
+        return Err(SceneOpError::Refused(format!(
+            "{of} contains this scene (directly or through its variants): an instance of it here would be a loop"
+        )));
+    }
+    loader
+        .load(of)
+        .map_err(|why| SceneOpError::Refused(format!("{of} cannot be used as a prefab: {why}")))?;
+    Ok(())
+}
+
+/// Adds an instance of the prefab `of` to the scene ([`check_instantiate`] first). `at` is the
+/// placement. Returns the id. One undo step.
 pub fn instantiate(
     doc: &mut Document,
     host_asset: &str,
@@ -637,18 +651,23 @@ pub fn instantiate(
     at: Option<[f32; 3]>,
     loader: &dyn SceneLoader,
 ) -> Result<String> {
+    check_instantiate(host_asset, of, loader)?;
+    instantiate_unchecked(doc, of, name, parent, at)
+}
+
+/// [`instantiate`] without the checks (the caller made them: they need the documents, which the
+/// caller has borrowed).
+pub fn instantiate_unchecked(
+    doc: &mut Document,
+    of: &str,
+    name: &str,
+    parent: Option<&str>,
+    at: Option<[f32; 3]>,
+) -> Result<String> {
     let scene = read(doc)?;
     if let Some(p) = parent {
         entity_of(&scene, p)?;
     }
-    if would_cycle(host_asset, of, loader) {
-        return Err(SceneOpError::Refused(format!(
-            "{of} contains this scene (directly or through its variants): an instance of it here would be a loop"
-        )));
-    }
-    loader
-        .load(of)
-        .map_err(|why| SceneOpError::Refused(format!("{of} cannot be used as a prefab: {why}")))?;
     let mut patch = Patch::default();
     if let Some(p) = at {
         let v = Value::Tuple(

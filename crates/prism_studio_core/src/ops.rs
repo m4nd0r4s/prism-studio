@@ -632,6 +632,42 @@ impl Assets<'_> {
         )
     }
 
+    /// A new material `name` that inherits `parent_material` and says nothing yet (**Make unique**
+    /// writes one beside the scene so one instance can differ without losing its batch).
+    pub fn create_material_child(
+        &mut self,
+        parent: &str,
+        name: &str,
+        parent_material: &str,
+        why: &str,
+    ) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".mat.ron",
+            crate::kind::kinds::MATERIAL,
+            "material",
+            |_| crate::matfields::child_material_text(parent_material, why),
+        )
+    }
+
+    /// A new variant `name` of the prefab `base` (a scene with `base:` and an empty patch).
+    pub fn create_variant(
+        &mut self,
+        parent: &str,
+        name: &str,
+        base: &str,
+    ) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".scene.ron",
+            crate::kind::kinds::SCENE,
+            "variant",
+            |stem| prism_scene::format::variant_template(stem, base),
+        )
+    }
+
     /// A new empty level `name` (`.scene.ron` is added if missing) in `parent`, tracked in the
     /// catalog. Its display name is the file's stem.
     pub fn create_scene(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {

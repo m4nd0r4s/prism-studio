@@ -306,7 +306,6 @@ pub fn duplicate(doc: &mut Document, id: &str) -> Result<String> {
         let mut c = e.clone();
         c.id = new_id;
         c.name = name;
-        c.instance = None;
         if i != sub[0] {
             c.parent = c
                 .parent
@@ -496,19 +495,11 @@ fn vec3_items(v: [f32; 3], places: i32) -> Vec<Value> {
 /// moves a selection, committed on release). An entity with no `Transform` component gets one.
 /// Nothing in here opens a group of its own, so the step is one whatever the number of entities.
 pub fn set_transforms(doc: &mut Document, label: &str, edits: &[TransformEdit]) -> Result<()> {
+    use crate::instance::{Target, set_override, target_of};
     doc.group(label, |d| {
         for e in edits {
             // Read again per entity: the text moved under the one before.
             let scene = read(d)?;
-            let ent = entity_of(&scene, &e.id)?;
-            if component_key(ent, "Transform").is_none() {
-                let comps = components_path(&e.id);
-                if d.ron().is_some_and(|r| r.contains(&comps)) {
-                    d.set_entry(&comps, "Transform", "()")?;
-                } else {
-                    d.set_entry(&entity_path(&e.id), "components", "{ \"Transform\": () }")?;
-                }
-            }
             let fields = [
                 (
                     "translation",
@@ -524,6 +515,27 @@ pub fn set_transforms(doc: &mut Document, label: &str, edits: &[TransformEdit]) 
                     e.scale.map(|v| Value::Tuple(None, vec3_items(v, 4))),
                 ),
             ];
+            // An instance, or an entity inside one, is moved by an override (`at:` for the root).
+            let target = target_of(&scene, &e.id);
+            let plain = matches!(&target, Target::Entity(id)
+                if scene.get(id).is_some_and(|x| x.instance.is_none()));
+            if !plain {
+                for (field, value) in fields {
+                    if let Some(value) = value {
+                        set_override(d, &target, "Transform", &[field.to_string()], &value, None)?;
+                    }
+                }
+                continue;
+            }
+            let ent = entity_of(&scene, &e.id)?;
+            if component_key(ent, "Transform").is_none() {
+                let comps = components_path(&e.id);
+                if d.ron().is_some_and(|r| r.contains(&comps)) {
+                    d.set_entry(&comps, "Transform", "()")?;
+                } else {
+                    d.set_entry(&entity_path(&e.id), "components", "{ \"Transform\": () }")?;
+                }
+            }
             for (field, value) in fields {
                 if let Some(value) = value {
                     set_field(d, &e.id, "Transform", &[field.to_string()], &value, None)?;

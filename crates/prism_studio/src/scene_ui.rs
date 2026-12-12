@@ -499,12 +499,16 @@ fn build_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             }
         ),
     );
-    let n = scene.problems.len() + st.spawn.problems.len() + usize::from(st.error.is_some());
+    let n = scene.problems.len()
+        + st.spawn.problems.len()
+        + st.resolution.problems.len()
+        + usize::from(st.error.is_some());
     if n > 0 {
         let why = st
             .error
             .clone()
             .or_else(|| scene.problems.first().map(ToString::to_string))
+            .or_else(|| st.resolution.problems.first().map(ToString::to_string))
             .or_else(|| st.spawn.problems.first().map(|(e, m)| format!("{e}: {m}")))
             .unwrap_or_default();
         let w = ui::hbox(c, row, 4.0);
@@ -876,6 +880,25 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
         let parts = world.get::<HCell>(cell).expect("a cell").parts;
         (parts, row, e, sel)
     };
+    // S8: a row inside an instance is the prefab's (dimmer, its edits are overrides); an
+    // instance's own row shows how many overrides it has, and its menu has the instance actions.
+    let (inside, chain, problems) = {
+        let st = &world.resource::<Studio>().scene;
+        (
+            st.resolution.inside.contains_key(&entity.id),
+            st.resolution
+                .chains
+                .get(&entity.id)
+                .cloned()
+                .unwrap_or_default(),
+            st.resolution.problems_of(&entity.id).count(),
+        )
+    };
+    let overrides = entity
+        .instance
+        .as_ref()
+        .filter(|_| !inside)
+        .map_or(0, |i| i.overrides());
     if let Some(mut c) = world.get_mut::<HCell>(cell) {
         c.index = i;
     }
@@ -912,10 +935,23 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
             token::ACCENT_TOOLS
         },
     );
-    set_text(world, parts.name, &entity.name);
+    let mut label = entity.name.clone();
+    if entity.instance.is_some() && !inside {
+        if overrides > 0 {
+            label.push_str(&format!("   \u{25cf} {overrides}"));
+        }
+        if problems > 0 {
+            label.push_str("   \u{26a0}");
+        }
+    }
+    set_text(world, parts.name, &label);
     if let Some(mut c) = world.get_mut::<TextColor>(parts.name) {
         c.0 = theme.color(if hidden {
             token::TEXT_DISABLED
+        } else if inside {
+            token::TEXT_SECONDARY
+        } else if entity.instance.is_some() {
+            token::ACCENT_TOOLS
         } else {
             token::TEXT_PRIMARY
         });
@@ -954,17 +990,29 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
         };
     }
     world.entity_mut(cell).insert((
-        ContextMenu::new(menu_for()),
+        ContextMenu::new(menu_for(
+            entity
+                .instance
+                .as_ref()
+                .filter(|_| !inside)
+                .map(|_| &chain[..]),
+            inside,
+            overrides > 0,
+        )),
         ui::tid(format!("studio.hierarchy.row.{i}")),
     ));
 }
 
-fn menu_for() -> Vec<MenuItem> {
+fn menu_for(
+    chain: Option<&[prism_scene::resolve::Link]>,
+    inside: bool,
+    has_overrides: bool,
+) -> Vec<MenuItem> {
     let create: Vec<MenuItem> = Preset::ALL
         .iter()
         .map(|p| MenuEntry::new(format!("new.{}", p.id()), p.label()).into())
         .collect();
-    vec![
+    let mut items: Vec<MenuItem> = vec![
         MenuEntry::new("rename", "Rename")
             .icon(Icon::Edit)
             .shortcut("F2")
@@ -973,16 +1021,61 @@ fn menu_for() -> Vec<MenuItem> {
             .icon(Icon::Copy)
             .shortcut("\u{2318}D")
             .into(),
-        MenuEntry::new("delete", "Delete")
-            .icon(Icon::Trash)
-            .shortcut("\u{232b}")
-            .into(),
+        MenuEntry::new(
+            "delete",
+            if inside {
+                "Remove from the instance"
+            } else {
+                "Delete"
+            },
+        )
+        .icon(Icon::Trash)
+        .shortcut("\u{232b}")
+        .into(),
         MenuItem::Separator,
         MenuEntry::new("create", "Create child")
             .icon(Icon::Plus)
             .submenu(create)
             .into(),
-    ]
+    ];
+    // An instance: open its prefab, put its overrides back or down the chain.
+    if let Some(chain) = chain {
+        items.push(MenuItem::Separator);
+        if let Some(top) = chain.last() {
+            items.push(
+                MenuEntry::new(format!("open:{}", top.path), "Open prefab")
+                    .icon(Icon::ExternalLink)
+                    .into(),
+            );
+        }
+        if has_overrides {
+            let apply: Vec<MenuItem> = chain
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(n, l)| {
+                    let role = if n == 0 { "prefab" } else { "variant" };
+                    MenuEntry::new(
+                        format!("apply:{}", l.path),
+                        format!("{} ({role})", crate::details_ui::link_name(l)),
+                    )
+                    .into()
+                })
+                .collect();
+            items.push(
+                MenuEntry::new("apply", "Apply all overrides to")
+                    .icon(Icon::Save)
+                    .submenu(apply)
+                    .into(),
+            );
+            items.push(
+                MenuEntry::new("revert_all", "Revert all overrides")
+                    .icon(Icon::Reset)
+                    .into(),
+            );
+        }
+    }
+    items
 }
 
 fn set_text(world: &mut World, e: Entity, s: &str) {
@@ -1125,13 +1218,29 @@ fn on_menu_chosen(
         "rename" => SceneCmd::BeginRename(id),
         "duplicate" => SceneCmd::Duplicate,
         "delete" => SceneCmd::Delete,
-        other => match other.strip_prefix("new.").and_then(Preset::from_id) {
-            Some(preset) => SceneCmd::Create {
-                preset,
-                parent: Some(id),
-            },
-            None => return,
+        "revert_all" => SceneCmd::Revert {
+            id,
+            what: prism_studio_core::instance::Revert::All,
         },
+        other => {
+            if let Some(path) = other.strip_prefix("open:") {
+                SceneCmd::OpenPrefab(path.to_string())
+            } else if let Some(link) = other.strip_prefix("apply:") {
+                SceneCmd::Apply {
+                    id,
+                    scope: prism_studio_core::instance::Scope::All,
+                    link: link.to_string(),
+                }
+            } else {
+                match other.strip_prefix("new.").and_then(Preset::from_id) {
+                    Some(preset) => SceneCmd::Create {
+                        preset,
+                        parent: Some(id),
+                    },
+                    None => return,
+                }
+            }
+        }
     };
     out.write(cmd(command));
 }
@@ -1322,15 +1431,21 @@ fn on_menu_button(ev: On<Activate>, buttons: Query<&MenuButton>, mut commands: C
                     .collect(),
                 false,
             ),
+            MenuButton::Apply => (details_ui::apply_menu(w), false),
         };
         details_ui::open_below(w, target, items, search);
     });
 }
 
-fn on_menu_button_chosen(ev: On<MenuChosen>, buttons: Query<&MenuButton>, mut commands: Commands) {
-    let Ok(kind) = buttons.get(ev.entity).copied() else {
+fn on_menu_button_chosen(
+    ev: On<MenuChosen>,
+    buttons: Query<(&MenuButton, Option<&details_ui::ApplyScope>)>,
+    mut commands: Commands,
+) {
+    let Ok((kind, scope)) = buttons.get(ev.entity) else {
         return;
     };
+    let (kind, scope) = (*kind, scope.cloned());
     let id = ev.id.to_string();
     commands.queue(move |w: &mut World| match kind {
         MenuButton::Create => {
@@ -1345,6 +1460,21 @@ fn on_menu_button_chosen(ev: On<MenuChosen>, buttons: Query<&MenuButton>, mut co
             if let Some((ty, value)) = details_ui::add_choice(w, &id) {
                 w.write_message(cmd(SceneCmd::AddComponent { ty, value }));
             }
+        }
+        MenuButton::Apply => {
+            // The id of an entry is the asset path of the link.
+            let Some(target) = w.resource::<Studio>().scene.primary().map(str::to_string) else {
+                return;
+            };
+            let scope = match scope.and_then(|s| s.0) {
+                Some(comp) => prism_studio_core::instance::Scope::Component(comp),
+                None => prism_studio_core::instance::Scope::All,
+            };
+            w.write_message(cmd(SceneCmd::Apply {
+                id: target,
+                scope,
+                link: id,
+            }));
         }
     });
 }

@@ -49,6 +49,7 @@ pub mod instance;
 pub mod kind;
 pub mod library;
 pub mod manifest;
+pub mod matfields;
 pub mod ops;
 pub mod play;
 pub mod project;

@@ -6,14 +6,16 @@
 //! (`scene_ui`) only sends commands and draws what is here, so the behaviour is tested with no
 //! window (the tests below, and the scripted check on the real binary).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
+use prism_scene::resolve::{self, Inside, Link, MemLoader, ResolveProblem};
 use prism_scene::spawn::SpawnReport;
 use prism_scene::{Row, Scene, Value};
+use prism_studio_core::instance::{self, Revert, SceneCache, Scope, Stamp, Target};
 use prism_studio_core::scene::{self as ops, Place, SceneOpError};
 
-use crate::commands::{Effect, toast_err};
+use crate::commands::{Effect, toast_err, toast_ok};
 use crate::model::Studio;
 
 /// What the Hierarchy and the Details ask for.
@@ -103,6 +105,52 @@ pub enum SceneCmd {
     },
     /// Open a scene as the one the Hierarchy shows.
     Show(String),
+    /// Add an instance of the prefab at this asset path (under `parent`, or at the root).
+    Instantiate {
+        /// The prefab's asset path.
+        of: String,
+        /// Where; `None` means at the root.
+        parent: Option<String>,
+    },
+    /// Take overrides of an instance (or of something inside it) back.
+    Revert {
+        /// The entity (an instance, or inside one).
+        id: String,
+        /// What.
+        what: Revert,
+    },
+    /// **Apply to prefab**: move overrides down the chain into the scene `link`.
+    Apply {
+        /// The entity.
+        id: String,
+        /// Which overrides.
+        scope: Scope,
+        /// The asset path of the link of the chain they move into.
+        link: String,
+    },
+    /// Set an exposed parameter of an instance.
+    SetParam {
+        /// The instance.
+        id: String,
+        /// The parameter.
+        name: String,
+        /// Its value.
+        value: Value,
+        /// `Some(is_final)` while a control is dragged.
+        gesture: Option<bool>,
+    },
+    /// Remove the overrides whose target is gone.
+    CleanOrphans(String),
+    /// **Make unique**: a material of its own (a child of the entity's material) for this one
+    /// instance, referenced by an override.
+    MakeUnique {
+        /// The entity.
+        id: String,
+        /// The material component.
+        comp: String,
+    },
+    /// Open the prefab or variant an instance is of, in a tab.
+    OpenPrefab(String),
     /// Open or close a component's section in Details (`"<entity>/<component>"`).
     ToggleSection(String),
     /// The result of a gizmo drag: the new transform of every entity it moved, written as **one**
@@ -217,6 +265,12 @@ pub struct SceneState {
     pub scene: Option<Scene>,
     /// Why the document does not read as a scene (it still shows its text).
     pub error: Option<String>,
+    /// The scene as the document says it, before the instances are resolved (what edits address).
+    pub source: Option<Scene>,
+    /// What resolving the instances found out.
+    pub resolution: Resolution,
+    /// The scenes the resolver read, parsed once.
+    pub cache: SceneCache,
     /// `(document, revision)` the scene was read at.
     pub(crate) read_at_: Option<(String, u64)>,
     /// The selected entity ids; the last one is the primary (the one Details shows).
@@ -250,6 +304,32 @@ pub struct SceneState {
     /// How many times the world was spawned: a respawn of the same revision is a new one (the
     /// viewport's tables of entities are keyed on it).
     pub spawn_gen: u64,
+}
+
+/// What resolving the instances of the shown scene found out (S8).
+#[derive(Default)]
+pub struct Resolution {
+    /// Entities inside an instance or a variant, by resolved id.
+    pub inside: HashMap<String, Inside>,
+    /// What went wrong: missing prefabs, loops, orphans, sealed fields.
+    pub problems: Vec<ResolveProblem>,
+    /// The scenes it read and what they were like: a change to one resolves again.
+    pub deps: Vec<(String, Stamp)>,
+    /// The chain of every instance entity (and of a variant's base under `""`), base-most first.
+    pub chains: HashMap<String, Vec<Link>>,
+}
+
+impl Resolution {
+    /// The problems of the instance `host` (`""`: of a variant's own patch).
+    pub fn problems_of<'a>(
+        &'a self,
+        host: &'a str,
+    ) -> impl Iterator<Item = &'a ResolveProblem> + 'a {
+        self.problems.iter().filter(move |p| match &p.host {
+            Some(h) => h == host,
+            None => host.is_empty(),
+        })
+    }
 }
 
 /// One counter per region of the page.
@@ -353,20 +433,46 @@ impl Studio {
             return changed;
         };
         let at = (rel.clone(), doc.revision());
-        if self.scene.read_at_.as_ref() == Some(&at) {
+        let abs = |a: &str| s.project().resolve_asset(a);
+        let loader = self.scene.cache.loader(s.docs(), &abs);
+        // Up to date: the document is the revision it was read at, and so is every scene it
+        // instances (editing a prefab, saved or not, changes what the instances are).
+        if self.scene.read_at_.as_ref() == Some(&at) && loader.fresh(&self.scene.resolution.deps) {
             return changed;
         }
-        match ops::read(doc) {
-            Ok(scene) => {
-                self.scene.scene = Some(scene);
+        let read = ops::read(doc).map(|raw| {
+            let r = resolve::resolve(&raw, &loader);
+            let mut chains = HashMap::new();
+            for e in &raw.entities {
+                if let Some(i) = &e.instance
+                    && let Ok(c) = resolve::chain_of(&i.of, &loader)
+                {
+                    chains.insert(e.id.clone(), c);
+                }
+            }
+            if let Some(b) = &raw.base
+                && let Ok(c) = resolve::chain_of(b, &loader)
+            {
+                chains.insert(String::new(), c);
+            }
+            let deps = loader.stamps(&r.deps);
+            (raw, r, chains, deps)
+        });
+        match read {
+            Ok((raw, r, chains, deps)) => {
+                self.scene.scene = Some(r.scene);
+                self.scene.source = Some(raw);
+                self.scene.resolution = Resolution {
+                    inside: r.inside,
+                    problems: r.problems,
+                    deps,
+                    chains,
+                };
                 self.scene.error = None;
             }
             Err(e) => {
                 // A half-edited text keeps the last good scene on screen and says why.
                 self.scene.error = Some(e.to_string());
-                if self.scene.scene.is_none() {
-                    self.scene.scene = None;
-                }
             }
         }
         self.scene.read_at_ = Some(at.clone());
@@ -483,14 +589,78 @@ impl Studio {
         self.scene.renaming = None;
     }
 
-    /// The scene operations that change the document.
+    /// The scene operations that change the document. An entity that is an instance, or is inside
+    /// one, is edited by overrides on the instance (S8): the same commands, another write.
     fn edit_scene(&mut self, cmd: SceneCmd, fx: &mut Vec<Effect>) {
         use SceneCmd as C;
         let Some(rel) = self.scene.current.clone() else {
             return;
         };
+        if matches!(
+            cmd,
+            C::Instantiate { .. } | C::Apply { .. } | C::MakeUnique { .. } | C::OpenPrefab(_)
+        ) {
+            return self.instance_cmd(cmd, &rel, fx);
+        }
         let selection = self.scene.selection.clone();
         let primary = self.scene.primary().map(str::to_string);
+        let raw = self.scene.source.clone().unwrap_or_default();
+        let tgt = |id: &str| instance::target_of(&raw, id);
+        // A plain entity of the document: edited as before.
+        let plain = |id: &str| matches!(tgt(id), Target::Entity(e) if raw.get(&e).is_some_and(|x| x.instance.is_none()));
+        // An entity of the document's own list (plain, or an instance's root).
+        let in_doc = |id: &str| matches!(tgt(id), Target::Entity(_));
+        let inside_why = |what: &str| {
+            SceneOpError::Refused(format!(
+                "{what} an entity inside a prefab is a change to the prefab: open it from the instance's menu (Open prefab)"
+            ))
+        };
+        // Ids already used inside an instance, for a new entity there.
+        let taken: HashSet<String> = match (&cmd, self.scene.scene.as_ref()) {
+            (
+                C::Create {
+                    parent: Some(p), ..
+                },
+                Some(sc),
+            ) if !plain(p) => {
+                let host = match tgt(p) {
+                    Target::Entity(e) | Target::Inside { host: Some(e), .. } => Some(e),
+                    Target::Inside { host: None, .. } => None,
+                };
+                sc.entities
+                    .iter()
+                    .filter_map(|e| match &host {
+                        Some(h) => e.id.strip_prefix(&format!("{h}.")).map(str::to_string),
+                        None => Some(e.id.clone()),
+                    })
+                    .collect()
+            }
+            _ => HashSet::new(),
+        };
+        // What the primary's component is made of, to know whether a removal is a tombstone.
+        let only_top = match (&cmd, primary.as_deref()) {
+            (C::RemoveComponent(ty), Some(id)) if !plain(id) => self
+                .inspect(id)
+                .map(|i| i.layers_of(ty).iter().all(|l| l.src == resolve::Src::Top)),
+            _ => None,
+        };
+        // A field the prefab sealed cannot be overridden.
+        let sealed = match &cmd {
+            C::SetField { id, ty, path, .. } if !plain(id) => self.sealed_by(id, ty, path),
+            _ => None,
+        };
+        let orphans: Vec<prism_scene::Address> = match &cmd {
+            C::CleanOrphans(id) => self
+                .scene
+                .resolution
+                .problems_of(id)
+                .filter_map(|p| match &p.kind {
+                    resolve::ProblemKind::Orphan { address, .. } => Some(address.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let Some(s) = &mut self.session else { return };
         let Some(doc) = s.docs_mut().get_mut(&rel) else {
             return;
@@ -499,32 +669,86 @@ impl Studio {
         let mut structural = true;
         let mut own_edit = false;
         let result: Result<(), SceneOpError> = match cmd {
-            C::Create { preset, parent } => {
-                ops::create_entity(doc, preset.label(), parent.as_deref(), preset.components()).map(
-                    |id| {
-                        select_after = Some(vec![id.clone()]);
-                        // The parent must be open to show the new row.
-                        if let Some(p) = &parent {
-                            self.scene.collapsed.remove(p);
-                        }
-                        self.scene.renaming = Some(id);
-                    },
-                )
-            }
+            C::Create { preset, parent } => match parent.as_deref() {
+                Some(p) if !plain(p) => {
+                    let (host, path) = match tgt(p) {
+                        Target::Entity(e) => (Some(e), Vec::new()),
+                        Target::Inside { host, path } => (host, path),
+                    };
+                    instance::add_inside(
+                        doc,
+                        host.as_deref(),
+                        &path,
+                        preset.label(),
+                        preset.components(),
+                        &taken,
+                    )
+                    .map(|id| {
+                        let full = match &host {
+                            Some(h) => format!("{h}.{id}"),
+                            None => id,
+                        };
+                        select_after = Some(vec![full]);
+                        self.scene.collapsed.remove(p);
+                    })
+                }
+                _ => {
+                    ops::create_entity(doc, preset.label(), parent.as_deref(), preset.components())
+                        .map(|id| {
+                            select_after = Some(vec![id.clone()]);
+                            // The parent must be open to show the new row.
+                            if let Some(p) = &parent {
+                                self.scene.collapsed.remove(p);
+                            }
+                            self.scene.renaming = Some(id);
+                        })
+                }
+            },
             C::Rename { id, name } => {
                 self.scene.renaming = None;
                 if name.trim().is_empty() {
                     Ok(())
+                } else if !in_doc(&id) {
+                    Err(inside_why("Renaming"))
                 } else {
                     ops::rename(doc, &id, name.trim())
                 }
             }
-            C::Reparent { id, parent, place } => ops::reparent(doc, &id, parent.as_deref(), place),
-            C::Delete => ops::delete(doc, &selection).map(|_| select_after = Some(vec![])),
+            C::Reparent { id, parent, place } => {
+                if in_doc(&id) && parent.as_deref().is_none_or(in_doc) {
+                    ops::reparent(doc, &id, parent.as_deref(), place)
+                } else {
+                    Err(inside_why("Moving"))
+                }
+            }
+            C::Delete => {
+                // What is inside an instance is taken out of the instance (a tombstone); the rest
+                // is deleted from the scene.
+                let (inside, own): (Vec<String>, Vec<String>) =
+                    selection.iter().cloned().partition(|i| !in_doc(i));
+                let mut r = Ok(());
+                for id in &inside {
+                    r = instance::remove_inside(doc, &tgt(id), None);
+                    if r.is_err() {
+                        break;
+                    }
+                }
+                if r.is_ok() && !own.is_empty() {
+                    r = ops::delete(doc, &own).map(|_| ());
+                }
+                if r.is_ok() {
+                    select_after = Some(vec![]);
+                }
+                r
+            }
             C::Duplicate => {
                 let mut last = Ok(());
                 let mut made = Vec::new();
                 for id in &selection {
+                    if !in_doc(id) {
+                        last = Err(inside_why("Duplicating"));
+                        break;
+                    }
                     match ops::duplicate(doc, id) {
                         Ok(n) => made.push(n),
                         Err(e) => {
@@ -538,18 +762,60 @@ impl Studio {
             }
             C::SetHidden { id, hidden } => {
                 structural = false;
-                ops::set_hidden(doc, &id, hidden)
+                if plain(&id) {
+                    ops::set_hidden(doc, &id, hidden)
+                } else {
+                    let t = tgt(&id);
+                    if hidden {
+                        instance::set_override(
+                            doc,
+                            &t,
+                            "Visibility",
+                            &[],
+                            &Value::Ident("Hidden".into()),
+                            None,
+                        )
+                    } else {
+                        // Show: the override goes; if the prefab itself hides it, say Inherited.
+                        instance::revert(doc, &t, &Revert::Component("Visibility".into())).and_then(
+                            |n| {
+                                if n == 0 {
+                                    instance::set_override(
+                                        doc,
+                                        &t,
+                                        "Visibility",
+                                        &[],
+                                        &Value::Ident("Inherited".into()),
+                                        None,
+                                    )
+                                } else {
+                                    Ok(())
+                                }
+                            },
+                        )
+                    }
+                }
             }
             C::SetLocked { id, locked } => {
                 structural = false;
-                ops::set_locked(doc, &id, locked)
+                if in_doc(&id) {
+                    ops::set_locked(doc, &id, locked)
+                } else {
+                    Ok(())
+                }
             }
             C::AddComponent { ty, value } => match primary.as_deref() {
-                Some(id) => ops::add_component(doc, id, &ty, &value),
+                Some(id) if plain(id) => ops::add_component(doc, id, &ty, &value),
+                Some(id) => instance::add_component_inside(doc, &tgt(id), &ty, &value),
                 None => Ok(()),
             },
             C::RemoveComponent(ty) => match primary.as_deref() {
-                Some(id) => ops::remove_component(doc, id, &ty),
+                Some(id) if plain(id) => ops::remove_component(doc, id, &ty),
+                // Added by this instance alone: the override goes. The prefab's: a tombstone.
+                Some(id) if only_top == Some(true) => {
+                    instance::revert(doc, &tgt(id), &Revert::Component(ty)).map(|_| ())
+                }
+                Some(id) => instance::remove_inside(doc, &tgt(id), Some(&ty)),
                 None => Ok(()),
             },
             C::SetField {
@@ -561,11 +827,49 @@ impl Studio {
             } => {
                 structural = false;
                 own_edit = true;
-                ops::set_field(doc, &id, &ty, &path, &value, gesture)
+                if plain(&id) {
+                    ops::set_field(doc, &id, &ty, &path, &value, gesture)
+                } else if let Some(by) = &sealed {
+                    Err(SceneOpError::Refused(format!(
+                        "{} is sealed by {by}: a sealed field cannot be overridden",
+                        path.join(".")
+                    )))
+                } else {
+                    instance::set_override(doc, &tgt(&id), &ty, &path, &value, gesture)
+                }
             }
             C::SetTransforms { label, edits } => {
                 structural = false;
                 ops::set_transforms(doc, &label, &edits)
+            }
+            C::Revert { id, what } => instance::revert(doc, &tgt(&id), &what).map(|_| ()),
+            C::SetParam {
+                id,
+                name,
+                value,
+                gesture,
+            } => {
+                structural = false;
+                own_edit = true;
+                let t = match tgt(&id) {
+                    Target::Inside { host: None, .. } => Target::Inside {
+                        host: None,
+                        path: vec![prism_scene::patch::ROOT.to_string()],
+                    },
+                    Target::Entity(e) | Target::Inside { host: Some(e), .. } => Target::Entity(e),
+                };
+                instance::set_param(doc, &t, &name, &value, gesture)
+            }
+            C::CleanOrphans(id) => {
+                let t = if id.is_empty() {
+                    Target::Inside {
+                        host: None,
+                        path: vec![prism_scene::patch::ROOT.to_string()],
+                    }
+                } else {
+                    Target::Entity(id)
+                };
+                instance::clean(doc, &t, &orphans).map(|_| ())
             }
             _ => Ok(()),
         };
@@ -592,6 +896,280 @@ impl Studio {
             }
         }
         let _ = self.scene_doc_error();
+    }
+
+    /// What Details shows for the resolved entity `id`: its components' layers, the chain, the
+    /// parameters. `None` for a plain entity.
+    pub fn inspect(&self, id: &str) -> Option<resolve::Inspected> {
+        let s = self.session.as_ref()?;
+        let raw = self.scene.source.as_ref()?;
+        if matches!(instance::target_of(raw, id), Target::Entity(e) if raw.get(&e).is_some_and(|x| x.instance.is_none()))
+        {
+            return None;
+        }
+        let abs = |a: &str| s.project().resolve_asset(a);
+        let loader = self.scene.cache.loader(s.docs(), &abs);
+        resolve::inspect(raw, id, &loader)
+    }
+
+    /// What the chain behind the instance of `id` seals, for the entity `id`: `(component, field
+    /// path, who sealed it)`; a sealed field cannot be overridden.
+    pub fn seals_for(&self, id: &str) -> Vec<(Option<String>, Vec<String>, String)> {
+        let (Some(s), Some(raw)) = (self.session.as_ref(), self.scene.source.as_ref()) else {
+            return Vec::new();
+        };
+        let target = instance::target_of(raw, id);
+        let (of, entity) = match &target {
+            Target::Entity(e) => (
+                raw.get(e)
+                    .and_then(|x| x.instance.as_ref())
+                    .map(|i| i.of.clone()),
+                vec![prism_scene::patch::ROOT.to_string()],
+            ),
+            Target::Inside {
+                host: Some(h),
+                path,
+            } => (
+                raw.get(h)
+                    .and_then(|x| x.instance.as_ref())
+                    .map(|i| i.of.clone()),
+                path.clone(),
+            ),
+            Target::Inside { host: None, path } => (raw.base.clone(), path.clone()),
+        };
+        let Some(of) = of else { return Vec::new() };
+        let abs = |a: &str| s.project().resolve_asset(a);
+        let loader = self.scene.cache.loader(s.docs(), &abs);
+        resolve::seals_of(&of, &loader)
+            .into_iter()
+            .filter_map(|(a, by)| match a {
+                prism_scene::Address::Path {
+                    entity: e,
+                    component,
+                    field,
+                } if e == entity => Some((component, field, by)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Who sealed the field, if it is sealed.
+    pub fn sealed_by(&self, id: &str, comp: &str, field: &[String]) -> Option<String> {
+        self.seals_for(id).into_iter().find_map(|(c, f, by)| {
+            let comp_hit = c
+                .as_deref()
+                .is_none_or(|c| prism_scene::sdm::same_type(c, comp));
+            (comp_hit && field.starts_with(&f)).then_some(by)
+        })
+    }
+
+    /// The instance commands that need the documents and the loader together.
+    fn instance_cmd(&mut self, cmd: SceneCmd, rel: &str, fx: &mut Vec<Effect>) {
+        use SceneCmd as C;
+        let raw = self.scene.source.clone().unwrap_or_default();
+        let Some(s) = &mut self.session else { return };
+        let result: Result<String, SceneOpError> = match cmd {
+            C::OpenPrefab(of) => {
+                let Some(abs) = s.project().resolve_asset(&of) else {
+                    fx.push(toast_err(
+                        "Could not open the prefab",
+                        format!("{of} is not in the project"),
+                    ));
+                    return;
+                };
+                match s.docs_mut().open(&abs) {
+                    Ok(key) => {
+                        s.docs_mut().activate(&key);
+                        self.revs.bar += 1;
+                        self.revs.doc += 1;
+                        self.sync_scene();
+                        return;
+                    }
+                    Err(e) => Err(e.into()),
+                }
+            }
+            C::Instantiate { of, parent } => {
+                let host_asset = s
+                    .project()
+                    .asset_path_of(&s.project().root().join(rel))
+                    .map(|(_, p)| p)
+                    .unwrap_or_default();
+                let abs = |a: &str| s.project().resolve_asset(a);
+                let checked = {
+                    let loader = self.scene.cache.loader(s.docs(), &abs);
+                    instance::check_instantiate(&host_asset, &of, &loader)
+                };
+                match checked {
+                    Err(e) => Err(e),
+                    Ok(()) => {
+                        let name = pretty_name(&of);
+                        match s.docs_mut().get_mut(rel) {
+                            Some(doc) => instance::instantiate_unchecked(
+                                doc,
+                                &of,
+                                &name,
+                                parent.as_deref(),
+                                None,
+                            )
+                            .map(|id| {
+                                self.scene.selection = vec![id.clone()];
+                                self.scene.anchor = Some(id);
+                                String::new()
+                            }),
+                            None => return,
+                        }
+                    }
+                }
+            }
+            C::Apply { id, scope, link } => {
+                let target = instance::target_of(&raw, &id);
+                let link_path = s.project().resolve_asset(&link);
+                let abs = |a: &str| s.project().resolve_asset(a);
+                // The chain as it is now, so the documents can be borrowed for the writes.
+                let mut mem = MemLoader::new();
+                {
+                    let loader = self.scene.cache.loader(s.docs(), &abs);
+                    for (path, _) in &self.scene.resolution.deps {
+                        if let Ok(sc) = prism_scene::resolve::SceneLoader::load(&loader, path) {
+                            mem.add_scene(path, (*sc).clone());
+                        }
+                    }
+                }
+                let wanted = link.clone();
+                let link_abs = move |a: &str| (a == wanted).then(|| link_path.clone()).flatten();
+                let applied =
+                    instance::apply_to(s.docs_mut(), rel, &target, &scope, &link, &link_abs, &mem);
+                // The prefab opened as a tab; the user stays where they were.
+                s.docs_mut().activate(rel);
+                applied.map(|a| {
+                    format!(
+                        "{} override{} moved into {}",
+                        a.moved,
+                        if a.moved == 1 { "" } else { "s" },
+                        a.files.last().cloned().unwrap_or_default()
+                    )
+                })
+            }
+            C::MakeUnique { id, comp } => self.make_unique(rel, &raw, &id, &comp),
+            _ => return,
+        };
+        match result {
+            Ok(msg) => {
+                self.revs.bar += 1;
+                self.revs.doc += 1;
+                self.sync_scene();
+                self.scene.revs.details += 1;
+                self.scene.revs.rows += 1;
+                if !msg.is_empty() {
+                    fx.push(toast_ok("Applied to prefab", msg));
+                }
+            }
+            Err(e) => {
+                warn!("instance command refused: {e}");
+                fx.push(toast_err("Could not change the scene", e.to_string()));
+            }
+        }
+    }
+}
+
+impl Studio {
+    /// **Make unique** (§1.4.1): a plain `params:` value of a material cannot be a per-instance
+    /// value without its own material, so the instance gets a child of its material beside the
+    /// scene (`hall.mats/pedestal_a_crystal.mat.ron`), referenced by an override.
+    fn make_unique(
+        &mut self,
+        rel: &str,
+        raw: &Scene,
+        id: &str,
+        comp: &str,
+    ) -> Result<String, SceneOpError> {
+        let current = self
+            .scene
+            .scene
+            .as_ref()
+            .and_then(|s| s.get(id))
+            .and_then(|e| e.component(comp))
+            .map(|c| c.value.clone())
+            .ok_or_else(|| SceneOpError::Refused(format!("`{id}` has no {comp}")))?;
+        let asset = match &current {
+            Value::Str(p) => Some(p.clone()),
+            v => v.field("asset").and_then(Value::as_str).map(String::from),
+        }
+        .ok_or_else(|| SceneOpError::Refused(format!("{comp} of `{id}` names no material file")))?;
+        let Some(s) = &mut self.session else {
+            return Err(SceneOpError::Refused("no project".into()));
+        };
+        let host_asset = s
+            .project()
+            .asset_path_of(&s.project().root().join(rel))
+            .map(|(_, p)| p)
+            .unwrap_or_default();
+        let (dir, file) = match host_asset.rsplit_once('/') {
+            Some((d, f)) => (d.to_string(), f.to_string()),
+            None => (String::new(), host_asset.clone()),
+        };
+        let stem = file.split('.').next().unwrap_or(&file).to_string();
+        let mats = if dir.is_empty() {
+            format!("{stem}.mats")
+        } else {
+            format!("{dir}/{stem}.mats")
+        };
+        let name = id.replace('.', "_");
+        let why = format!("{id} in {stem}");
+        let made = s
+            .create_material_child(&mats, &name, &asset, &why)
+            .map_err(|e| SceneOpError::Refused(e.to_string()))?;
+        let _ = made;
+        let new_asset = format!("{mats}/{name}.mat.ron");
+        let target = instance::target_of(raw, id);
+        let doc = s
+            .docs_mut()
+            .get_mut(rel)
+            .ok_or_else(|| SceneOpError::Refused("the scene is not open".into()))?;
+        // The component says the new material and keeps the per-instance values it had.
+        let whole = match current {
+            Value::Struct(name, mut fields) => {
+                match fields.iter_mut().find(|(k, _)| k == "asset") {
+                    Some(slot) => slot.1 = Value::Str(new_asset.clone()),
+                    None => fields.insert(0, ("asset".into(), Value::Str(new_asset.clone()))),
+                }
+                Value::Struct(name, fields)
+            }
+            _ => Value::Str(new_asset.clone()),
+        };
+        doc.group("Make unique", |d| {
+            instance::revert(d, &target, &Revert::Component(comp.to_string()))?;
+            instance::set_override(d, &target, comp, &[], &whole, None)
+        })?;
+        self.bump_assets();
+        Ok(format!("{id} has its own material {new_asset}"))
+    }
+}
+
+/// `crystal_pedestal.scene.ron` as `Crystal pedestal`.
+fn pretty_name(asset: &str) -> String {
+    let stem = asset
+        .rsplit('/')
+        .next()
+        .unwrap_or(asset)
+        .split('.')
+        .next()
+        .unwrap_or(asset);
+    let mut out = String::new();
+    for (i, w) in stem.split(['_', '-']).filter(|w| !w.is_empty()).enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let mut c = w.chars();
+        if let Some(f) = c.next() {
+            out.extend(f.to_uppercase());
+            out.push_str(c.as_str());
+        }
+    }
+    if out.is_empty() {
+        "Instance".into()
+    } else {
+        out
     }
 }
 
@@ -952,5 +1530,189 @@ mod tests {
         doc.replace_text(SCENE, "fix").unwrap();
         s.sync_scene();
         assert!(s.scene.error.is_none());
+    }
+
+    const PREFAB: &str = "(\n    version: 1,\n    role: Prefab,\n    name: \"Lamp post\",\n    sealed: [ \"post:PointLight.range\" ],\n    entities: [\n        ( id: \"base\", name: \"Base\" ),\n        ( id: \"post\", name: \"Post\", parent: \"base\", components: { \"PointLight\": ( intensity: 800.0, range: 5.0 ) } ),\n    ],\n)\n";
+    const LEVEL: &str = "(\n    version: 1,\n    role: Level,\n    name: \"Lv\",\n    entities: [\n        ( id: \"a\", name: \"A\", of: \"prefabs/post.scene.ron\" ),\n        ( id: \"b\", name: \"B\", of: \"prefabs/post.scene.ron\" ),\n    ],\n)\n";
+
+    #[test]
+    fn an_instance_is_edited_by_overrides_and_applied_to_its_prefab() {
+        let (dir, mut s) = rig();
+        let root = dir.path().join("demo");
+        fs::create_dir_all(root.join("assets/prefabs")).unwrap();
+        fs::create_dir_all(root.join("assets/levels")).unwrap();
+        fs::write(root.join("assets/prefabs/post.scene.ron"), PREFAB).unwrap();
+        fs::write(root.join("assets/levels/lv.scene.ron"), LEVEL).unwrap();
+        let lv = "assets/levels/lv.scene.ron";
+        let post = "assets/prefabs/post.scene.ron";
+        let mut fx = Vec::new();
+        s.run(
+            StudioCommand::OpenDocument {
+                rel: lv.into(),
+                line: None,
+            },
+            &mut fx,
+        );
+        s.sync_scene();
+        // The Hierarchy shows the resolved scene: each instance and what is inside it.
+        assert_eq!(rows(&s), ["a", " a.post", "b", " b.post"]);
+        assert!(s.scene.resolution.inside.contains_key("a.post"));
+        assert!(!s.scene.resolution.inside.contains_key("a"));
+        // An edit of something inside an instance is one override line of the instance.
+        let set = |id: &str, v: f64| SceneCmd::SetField {
+            id: id.into(),
+            ty: "PointLight".into(),
+            path: vec!["intensity".into()],
+            value: Value::Float(v),
+            gesture: None,
+        };
+        let before = doc_text(&s, lv);
+        let fx = go(&mut s, set("a.post", 9000.0));
+        assert!(fx.is_empty(), "{:?}", fx.len());
+        let after = doc_text(&s, lv);
+        assert!(
+            after.contains("\"post:PointLight.intensity\": 9000.0"),
+            "{after}"
+        );
+        assert_eq!(
+            prism_doc::diff_lines(&before, &after),
+            (1, 1),
+            "an entity on one line: that line"
+        );
+        let sc = s.scene.scene.as_ref().unwrap();
+        let v = |id: &str| {
+            sc.get(id)
+                .unwrap()
+                .component("PointLight")
+                .unwrap()
+                .value
+                .field("intensity")
+                .cloned()
+        };
+        assert_eq!(
+            (v("a.post"), v("b.post")),
+            (Some(Value::Float(9000.0)), Some(Value::Float(800.0)))
+        );
+        // The inspected entity says where each field is from.
+        let ins = s.inspect("a.post").unwrap();
+        let layers = ins.layers_of("PointLight");
+        use prism_scene::resolve::{Source, source_of};
+        assert_eq!(
+            source_of(layers, &["intensity".to_string()]),
+            Source::Overridden
+        );
+        assert!(matches!(
+            source_of(layers, &["range".to_string()]),
+            Source::Inherited(_)
+        ));
+        assert!(s.inspect("a").is_some() && s.inspect("lamp").is_none());
+        // A sealed field is refused, with the reason.
+        let fx = go(
+            &mut s,
+            SceneCmd::SetField {
+                id: "a.post".into(),
+                ty: "PointLight".into(),
+                path: vec!["range".into()],
+                value: Value::Float(1.0),
+                gesture: None,
+            },
+        );
+        assert!(fx.iter().any(|e| matches!(e, Effect::Toast(_))));
+        assert_eq!(doc_text(&s, lv), after);
+        assert_eq!(
+            s.sealed_by("a.post", "PointLight", &["range".to_string()])
+                .as_deref(),
+            Some("prefabs/post.scene.ron")
+        );
+        // Renaming or moving what is inside a prefab is refused (it is the prefab's structure).
+        let fx = go(
+            &mut s,
+            SceneCmd::Rename {
+                id: "a.post".into(),
+                name: "x".into(),
+            },
+        );
+        assert!(fx.iter().any(|e| matches!(e, Effect::Toast(_))));
+        // Apply the override to the prefab: one group across both files; undo takes both back.
+        go(
+            &mut s,
+            SceneCmd::Select {
+                id: "a.post".into(),
+                extend: false,
+                range: false,
+            },
+        );
+        let fx = go(
+            &mut s,
+            SceneCmd::Apply {
+                id: "a.post".into(),
+                scope: Scope::All,
+                link: "prefabs/post.scene.ron".into(),
+            },
+        );
+        assert!(
+            fx.iter()
+                .all(|e| !matches!(e, Effect::Toast(t) if format!("{t:?}").contains("Could not")))
+        );
+        assert_eq!(doc_text(&s, lv), before, "the override left the level");
+        assert!(doc_text(&s, post).contains("intensity: 9000.0"));
+        s.sync_scene();
+        let sc = s.scene.scene.as_ref().unwrap();
+        assert_eq!(
+            sc.get("b.post")
+                .unwrap()
+                .component("PointLight")
+                .unwrap()
+                .value
+                .field("intensity"),
+            Some(&Value::Float(9000.0)),
+            "every instance follows the prefab"
+        );
+        let mut fx = Vec::new();
+        s.run(StudioCommand::ActivateDocument(lv.into()), &mut fx);
+        assert!(s.session.as_mut().unwrap().docs_mut().undo_active());
+        assert_eq!(doc_text(&s, lv), after);
+        assert!(!doc_text(&s, post).contains("9000"));
+        // Revert is one line, and the field goes back to the prefab's.
+        go(
+            &mut s,
+            SceneCmd::Revert {
+                id: "a".into(),
+                what: Revert::All,
+            },
+        );
+        assert_eq!(doc_text(&s, lv), before);
+        // An instance of a prefab that contains this scene is a loop and is refused.
+        let fx = go(
+            &mut s,
+            SceneCmd::Instantiate {
+                of: "levels/lv.scene.ron".into(),
+                parent: None,
+            },
+        );
+        assert!(fx.iter().any(|e| matches!(e, Effect::Toast(_))));
+        // Instantiate adds one entity, selected.
+        go(
+            &mut s,
+            SceneCmd::Instantiate {
+                of: "prefabs/post.scene.ron".into(),
+                parent: None,
+            },
+        );
+        assert!(
+            s.scene.scene.as_ref().unwrap().get("lamp_post").is_some()
+                || s.scene.scene.as_ref().unwrap().get("post").is_some()
+        );
+    }
+
+    fn doc_text(s: &Studio, rel: &str) -> String {
+        s.session
+            .as_ref()
+            .unwrap()
+            .docs()
+            .get(rel)
+            .unwrap()
+            .text()
+            .to_string()
     }
 }

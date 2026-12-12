@@ -2058,11 +2058,34 @@ fn folder_of(f: &str) -> &str {
 }
 
 fn menu_for(r: &Row, _selected: bool) -> Vec<MenuItem> {
-    vec![
+    let mut scene_items: Vec<MenuItem> = Vec::new();
+    if !r.is_dir && r.path.ends_with(".scene.ron") {
+        // A scene is a prefab to whoever instances it (§1.8).
+        scene_items.push(
+            MenuEntry::new("add_to_scene", "Add to the scene")
+                .icon(Icon::Link)
+                .into(),
+        );
+        scene_items.push(
+            MenuEntry::new("new_variant", "New variant")
+                .icon(Icon::Copy)
+                .into(),
+        );
+        scene_items.push(MenuItem::Separator);
+    }
+    let mut items = vec![
         MenuEntry::new("open", if r.is_dir { "Open folder" } else { "Open" })
             .icon(Icon::File)
             .into(),
         MenuItem::Separator,
+    ];
+    items.extend(scene_items);
+    items.extend(menu_rest());
+    items
+}
+
+fn menu_rest() -> Vec<MenuItem> {
+    vec![
         MenuEntry::new("rename", "Rename")
             .icon(Icon::Edit)
             .shortcut("F2")
@@ -2234,6 +2257,8 @@ fn on_cell_menu(
     };
     let command = match ev.id.as_ref() {
         "open" => AssetCmd::Open(path),
+        "add_to_scene" => AssetCmd::AddToScene(path),
+        "new_variant" => AssetCmd::NewVariant(path),
         "rename" => AssetCmd::Rename,
         "delete" => AssetCmd::Delete,
         "finder" => AssetCmd::ShowInFinder(path),
@@ -2536,6 +2561,14 @@ pub fn build_prompt(
                     "Create",
                     format!(
                         "in {} (the .scene.ron is added)",
+                        if parent.is_empty() { "assets" } else { parent }
+                    ),
+                ),
+                NameAction::NewVariant { parent, base } => (
+                    format!("New variant of {}", name_of(base)),
+                    "Create",
+                    format!(
+                        "in {} (a scene with a base and a patch; the .scene.ron is added)",
                         if parent.is_empty() { "assets" } else { parent }
                     ),
                 ),

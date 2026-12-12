@@ -29,11 +29,14 @@ use bevy_prism::inspector::widgets::kit::{
     spawn_property_row, spawn_toggle_field, spawn_vector_field,
 };
 use prism_scene::Value;
+use prism_scene::patch::{Address, ROOT};
 use prism_scene::reflect::{default_value, find_type};
+use prism_scene::resolve::{Layer, Link, Source, below_top, source_of};
 use prism_scene::schema::{
     ComponentInfo, FieldTy, Ty, VariantShape, VariantTy, component, components,
 };
 use prism_scene::spawn::adapters;
+use prism_studio_core::instance::Revert;
 
 use crate::commands::StudioCommand;
 use crate::model::Studio;
@@ -55,6 +58,11 @@ pub struct SceneField {
     pub sub: Option<Sub>,
     /// The value at `path` when the control was built (used when the file does not have it).
     pub base: Option<Value>,
+    /// On an instance: what a revert of this field gives (the value below the top layer, else the
+    /// type's default). Setting exactly this value reverts the override instead of writing one.
+    pub revert_to: Option<Value>,
+    /// The control is an exposed parameter of the instance, not a component field.
+    pub param: Option<String>,
 }
 
 /// A place inside an enum or option value.
@@ -114,6 +122,75 @@ pub struct CompView {
     pub default: Option<Value>,
     /// A Studio adapter stands in for it.
     pub adapter: bool,
+    /// On an instance: what each link of the chain sets, base-most first.
+    pub layers: Vec<Layer>,
+    /// The entity is an instance (or inside one): fields have sources and revert.
+    pub instance: bool,
+    /// The material of the entity, for the per-instance fields.
+    pub material: Option<MaterialView>,
+}
+
+impl CompView {
+    /// Whether the instance's own patch sets something in this component.
+    pub fn overridden(&self) -> bool {
+        self.layers
+            .iter()
+            .any(|l| l.src == prism_scene::resolve::Src::Top)
+    }
+}
+
+/// A material of an instance: which of its fields are free per instance (§1.4.1).
+pub struct MaterialView {
+    /// The asset path.
+    pub asset: String,
+    /// `instances:` fields with their effective values.
+    pub instances: Vec<(String, Value)>,
+    /// `params:` fields: a different value needs its own material.
+    pub params: Vec<(String, Value)>,
+    /// The material is already the instance's own (made unique).
+    pub unique: bool,
+    /// The root of the chain is a Rust material whose `#[instance]` fields the Studio cannot see.
+    pub typed: bool,
+}
+
+/// An exposed parameter of the instance's prefab.
+pub struct ParamView {
+    /// Its name (`tint`).
+    pub name: String,
+    /// The type as the prefab says (`Color`, `Float`).
+    pub ty: String,
+    /// Its documentation.
+    pub doc: Option<String>,
+    /// A range for a number.
+    pub range: Option<(f64, f64)>,
+    /// A unit.
+    pub unit: Option<String>,
+    /// Its value now.
+    pub value: Option<Value>,
+    /// Its source.
+    pub source: Source,
+    /// What a revert gives.
+    pub below: Option<Value>,
+}
+
+/// What Details shows of an instance (or of the entity of a variant).
+pub struct InstanceView {
+    /// The instance entity's id, or `""` for a variant's own scene.
+    pub host: String,
+    /// The entity is the instance's root (the placement is its own).
+    pub is_root: bool,
+    /// The chain, base-most first (the prefab, then its variants).
+    pub chain: Vec<Link>,
+    /// How many overrides the instance has.
+    pub overrides: usize,
+    /// The prefab's exposed parameters.
+    pub params: Vec<ParamView>,
+    /// What went wrong with the instance.
+    pub problems: Vec<String>,
+    /// How many orphaned overrides it has.
+    pub orphans: usize,
+    /// What the prefab sealed on this entity: `(component, field path, by)`.
+    pub sealed: Vec<(Option<String>, Vec<String>, String)>,
 }
 
 /// Everything Details draws, read once (the builder has no `World`).
@@ -130,10 +207,24 @@ pub struct DetailsView {
     pub closed: HashSet<String>,
     /// The scene an instance comes from.
     pub instance: Option<String>,
+    /// The instance data, when the entity is an instance or inside one.
+    pub inst: Option<InstanceView>,
     /// What spawning the entity reported.
     pub problems: Vec<String>,
     /// The name field takes the focus when it is built (a rename was asked for).
     pub focus_name: bool,
+}
+
+/// The text of an asset: an open document's, else the file's.
+fn asset_text(studio: &Studio, asset: &str) -> Option<String> {
+    let s = studio.session()?;
+    let abs = s.project().resolve_asset(asset)?;
+    if let Ok(rel) = s.docs().rel_of(&abs)
+        && let Some(d) = s.docs().get(&rel)
+    {
+        return Some(d.text().to_string());
+    }
+    std::fs::read_to_string(abs).ok()
 }
 
 /// Reads what Details needs from the Studio and the type registry.
@@ -144,10 +235,20 @@ pub fn view(world: &World) -> Option<DetailsView> {
     let e = scene.get(st.primary()?)?;
     let registry = world.resource::<AppTypeRegistry>().read();
     let adapters = adapters();
+    // An instance, or something inside one: what each link of the chain sets, and the chain.
+    let ins = studio.inspect(&e.id);
     let comps = e
         .components
         .iter()
         .map(|c| {
+            let layers: Vec<Layer> = ins
+                .as_ref()
+                .map(|i| i.layers_of(&c.ty).to_vec())
+                .unwrap_or_default();
+            let instance = ins.is_some();
+            let material = (instance && prism_scene::sdm::same_type(&c.ty, "Material"))
+                .then(|| material_view(studio, &c.value))
+                .flatten();
             if let Some(a) = adapters.iter().find(|a| a.name == c.ty) {
                 return CompView {
                     key: c.ty.clone(),
@@ -157,6 +258,9 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     value: c.value.clone(),
                     default: Some(a.default.clone()),
                     adapter: true,
+                    layers,
+                    instance,
+                    material,
                 };
             }
             match component(&registry, &c.ty) {
@@ -168,6 +272,9 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     value: c.value.clone(),
                     default: find_type(&registry, &c.ty).ok().and_then(default_value),
                     adapter: false,
+                    layers,
+                    instance,
+                    material,
                 },
                 Err(err) => CompView {
                     key: c.ty.clone(),
@@ -177,6 +284,9 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     value: c.value.clone(),
                     default: None,
                     adapter: false,
+                    layers,
+                    instance,
+                    material,
                 },
             }
         })
@@ -188,6 +298,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
         .filter(|(id, _)| *id == e.id)
         .map(|(_, m)| m.clone())
         .collect();
+    let inst = ins.as_ref().map(|ins| instance_view(studio, &e.id, ins));
     Some(DetailsView {
         id: e.id.clone(),
         name: e.name.clone(),
@@ -195,9 +306,132 @@ pub fn view(world: &World) -> Option<DetailsView> {
         comps,
         closed: st.closed_sections.clone(),
         instance: e.instance.as_ref().map(|i| i.of.clone()),
+        inst,
         problems,
         focus_name: st.renaming.as_deref() == Some(&e.id),
     })
+}
+
+fn material_view(studio: &Studio, value: &Value) -> Option<MaterialView> {
+    let asset = match value {
+        Value::Str(p) => p.clone(),
+        v => v.field("asset").and_then(Value::as_str)?.to_string(),
+    };
+    let fields = prism_studio_core::matfields::material_fields(&asset, &|p| asset_text(studio, p))?;
+    // Per-instance values as they are now: the entity's own over the material's default.
+    let own = value.field("instance");
+    let instances = fields
+        .instances
+        .iter()
+        .map(|(k, d)| (k.clone(), own.and_then(|o| o.field(k)).unwrap_or(d).clone()))
+        .collect();
+    Some(MaterialView {
+        unique: asset.contains(".mats/"),
+        asset,
+        instances,
+        params: fields.params.clone(),
+        typed: fields.typed,
+    })
+}
+
+fn instance_view(studio: &Studio, id: &str, ins: &prism_scene::resolve::Inspected) -> InstanceView {
+    let st = &studio.scene;
+    let raw = st.source.as_ref();
+    let target = raw.map(|r| prism_studio_core::instance::target_of(r, id));
+    use prism_studio_core::instance::Target;
+    let (host, is_root) = match &target {
+        Some(Target::Entity(e)) => (e.clone(), true),
+        Some(Target::Inside { host: Some(h), .. }) => (h.clone(), false),
+        _ => (
+            String::new(),
+            raw.is_some_and(|r| r.base.is_some())
+                && st
+                    .scene
+                    .as_ref()
+                    .is_some_and(|s| s.get(id).is_some_and(|e| e.parent.is_none())),
+        ),
+    };
+    let overrides = match (raw, host.as_str()) {
+        (Some(r), "") => r.patch.len(),
+        (Some(r), h) => r
+            .get(h)
+            .and_then(|e| e.instance.as_ref())
+            .map_or(0, |i| i.overrides()),
+        _ => 0,
+    };
+    let problems: Vec<String> = st
+        .resolution
+        .problems_of(&host)
+        .map(|p| p.kind.to_string())
+        .collect();
+    let orphans = st
+        .resolution
+        .problems_of(&host)
+        .filter(|p| matches!(p.kind, prism_scene::resolve::ProblemKind::Orphan { .. }))
+        .count();
+    let resolved = st.scene.as_ref();
+    let params = ins
+        .params
+        .iter()
+        .map(|p| {
+            // The value and source of a parameter are those of the first field it binds.
+            let probe = p.binds.first().and_then(|b| match b {
+                Address::Path {
+                    entity,
+                    component: Some(comp),
+                    field,
+                } => {
+                    let rid = if host.is_empty() {
+                        if entity.first().map(String::as_str) == Some(ROOT) && entity.len() == 1 {
+                            resolved?
+                                .entities
+                                .iter()
+                                .find(|e| e.parent.is_none())
+                                .map(|e| e.id.clone())?
+                        } else {
+                            entity.join(".")
+                        }
+                    } else if entity.first().map(String::as_str) == Some(ROOT) && entity.len() == 1
+                    {
+                        host.clone()
+                    } else {
+                        format!("{host}.{}", entity.join("."))
+                    };
+                    let value = resolved?
+                        .get(&rid)?
+                        .component(comp)?
+                        .value
+                        .at(field)
+                        .cloned();
+                    let bound = studio.inspect(&rid)?;
+                    let layers = bound.layers_of(comp).to_vec();
+                    Some((value, source_of(&layers, field), below_top(&layers, field)))
+                }
+                _ => None,
+            });
+            let (value, source, below) = probe.unwrap_or((None, Source::Default, None));
+            ParamView {
+                name: p.name.clone(),
+                ty: p.ty.clone(),
+                doc: p.doc.clone(),
+                range: p.range,
+                unit: p.unit.clone(),
+                value,
+                source,
+                below,
+            }
+        })
+        .collect();
+    InstanceView {
+        host,
+        is_root,
+        chain: ins.chain.clone(),
+        overrides,
+        params,
+        problems,
+        orphans,
+        sealed: studio.seals_for(id),
+    }
 }
 
 /// The components the Add menu offers for the entity: not already on it, with a default (or an
@@ -246,7 +480,14 @@ pub enum MenuButton {
     Add,
     /// Create an entity.
     Create,
+    /// Apply an instance's overrides to a link of its chain (the scope is the `ApplyScope` beside
+    /// it).
+    Apply,
 }
+
+/// What an Apply menu moves: one component's overrides, or all (`None`).
+#[derive(Component, Clone, Debug)]
+pub struct ApplyScope(pub Option<String>);
 
 /// The name field: take the focus when built.
 #[derive(Component, Clone, Copy, Debug)]
@@ -276,6 +517,8 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             kind: FieldKind::Name,
             sub: None,
             base: None,
+            revert_to: None,
+            param: None,
         },
         NameFocus(v.focus_name),
     ));
@@ -298,14 +541,16 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             format!("{} selected: showing the last", v.selected),
         );
     }
-    if let Some(of) = &v.instance {
+    if let Some(i) = &v.inst {
+        instance_header(c, theme, parent, head, v, i);
+    } else if let Some(of) = &v.instance {
         ui::label(
             c,
             theme,
             meta,
             TextRole::Caption,
             token::ACCENT_TOOLS,
-            format!("instance of {of} (overrides arrive with S8)"),
+            format!("instance of {of}"),
         );
     }
     for p in &v.problems {
@@ -342,6 +587,229 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
     c.entity(b)
         .remove::<crate::ui::StudioButton>()
         .insert(MenuButton::Add);
+}
+
+/// The name of a link of a chain: its own name, or its file's.
+pub fn link_name(l: &Link) -> String {
+    if l.name.is_empty() {
+        l.path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&l.path)
+            .split('.')
+            .next()
+            .unwrap_or(&l.path)
+            .to_string()
+    } else {
+        l.name.clone()
+    }
+}
+
+/// The header of an instance: what it is of, what it overrides, what is wrong, and the actions
+/// (open the prefab, apply to it, revert everything), then the prefab's parameters.
+fn instance_header(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    head: Entity,
+    v: &DetailsView,
+    i: &InstanceView,
+) {
+    let names: Vec<String> = i.chain.iter().rev().map(link_name).collect();
+    let line = ui::hbox(c, head, 6.0);
+    ui::icon(c, theme, line, Icon::Link, 12.0, token::ACCENT_TOOLS);
+    let what = if i.is_root {
+        format!("Instance of {}", names.join(" \u{2190} "))
+    } else if i.host.is_empty() {
+        format!("In {}", names.join(" \u{2190} "))
+    } else {
+        format!("Inside {} (a prefab: fields here are overrides)", i.host)
+    };
+    ui::label(c, theme, line, TextRole::Caption, token::ACCENT_TOOLS, what);
+    if i.overrides > 0 {
+        let n = ui::label(
+            c,
+            theme,
+            line,
+            TextRole::Caption,
+            token::TEXT_SECONDARY,
+            format!(
+                "{} override{}",
+                i.overrides,
+                if i.overrides == 1 { "" } else { "s" }
+            ),
+        );
+        c.entity(n).insert(ui::tid("studio.details.override_count"));
+    }
+    for p in &i.problems {
+        let row = ui::hbox(c, head, 6.0);
+        ui::icon(c, theme, row, Icon::Warning, 12.0, token::STATUS_WARNING);
+        ui::label(c, theme, row, TextRole::Caption, token::STATUS_WARNING, p);
+    }
+    let actions = ui::hbox(c, head, 6.0);
+    if let Some(top) = i.chain.last() {
+        ui::button(
+            c,
+            theme,
+            actions,
+            "studio.details.open_prefab",
+            "Open prefab",
+            Some(Icon::ExternalLink),
+            None,
+            ButtonKind::Secondary,
+            StudioCommand::Scene(SceneCmd::OpenPrefab(top.path.clone())),
+            true,
+        );
+    }
+    if i.overrides > 0 {
+        let b = ui::button(
+            c,
+            theme,
+            actions,
+            "studio.details.apply",
+            "Apply to prefab",
+            Some(Icon::Save),
+            None,
+            ButtonKind::Secondary,
+            StudioCommand::Scene(SceneCmd::Deselect),
+            true,
+        );
+        c.entity(b)
+            .remove::<crate::ui::StudioButton>()
+            .insert((MenuButton::Apply, ApplyScope(None)));
+        ui::button(
+            c,
+            theme,
+            actions,
+            "studio.details.revert_all",
+            "Revert all",
+            Some(Icon::Reset),
+            None,
+            ButtonKind::Secondary,
+            StudioCommand::Scene(SceneCmd::Revert {
+                id: i.host_id(&v.id),
+                what: Revert::All,
+            }),
+            true,
+        );
+    }
+    if i.orphans > 0 {
+        ui::button(
+            c,
+            theme,
+            actions,
+            "studio.details.clean_orphans",
+            &format!("Clean up {} orphaned", i.orphans),
+            Some(Icon::Trash),
+            None,
+            ButtonKind::Secondary,
+            StudioCommand::Scene(SceneCmd::CleanOrphans(i.host.clone())),
+            true,
+        );
+    }
+    if i.is_root && !i.params.is_empty() {
+        // The front panel of the prefab: shown first (§1.4).
+        ui::label(
+            c,
+            theme,
+            parent,
+            TextRole::SmallStrong,
+            token::TEXT_SECONDARY,
+            "   Parameters",
+        );
+        let cx = Cx {
+            id: v.id.clone(),
+            comp: String::new(),
+            short: "$".to_string(),
+            layers: Vec::new(),
+            instance: true,
+            param: Some(String::new()),
+            sealed: Vec::new(),
+        };
+        for p in &i.params {
+            param_row(c, theme, parent, &cx, p);
+        }
+    }
+}
+
+impl InstanceView {
+    /// The id to revert or apply on: the instance's own entity (`""` for a variant, which the
+    /// model reads as its own patch).
+    fn host_id(&self, selected: &str) -> String {
+        if self.host.is_empty() {
+            selected.to_string()
+        } else {
+            self.host.clone()
+        }
+    }
+}
+
+fn param_ty(p: &ParamView) -> Ty {
+    match p.ty.as_str() {
+        "Float" => Ty::Float,
+        "Int" => Ty::Int { signed: true },
+        "Bool" => Ty::Bool,
+        "Color" => Ty::Color,
+        "String" | "Str" => Ty::Str,
+        "Vec3" => Ty::Vector {
+            n: 3,
+            integer: false,
+        },
+        "Vec2" => Ty::Vector {
+            n: 2,
+            integer: false,
+        },
+        _ => Ty::Opaque { path: p.ty.clone() },
+    }
+}
+
+/// One exposed parameter: a control like a field's, whose edits are `SetParam`.
+fn param_row(c: &mut Commands, theme: &PrismTheme, parent: Entity, cx: &Cx, p: &ParamView) {
+    let mut cx = Cx {
+        id: cx.id.clone(),
+        comp: String::new(),
+        short: format!("${}", p.name),
+        layers: Vec::new(),
+        instance: true,
+        param: Some(p.name.clone()),
+        sealed: Vec::new(),
+    };
+    cx.param = Some(p.name.clone());
+    let f = FieldTy {
+        name: p.name.clone(),
+        ty: param_ty(p),
+        docs: p.doc.clone(),
+        range: p.range,
+    };
+    // The source and the value a revert gives come from the first field the parameter binds.
+    let layers = vec![
+        p.below.clone().map(|v| Layer {
+            src: prism_scene::resolve::Src::File(String::new()),
+            value: v,
+        }),
+        (p.source == Source::Overridden).then(|| Layer {
+            src: prism_scene::resolve::Src::Top,
+            value: p.value.clone().unwrap_or(Value::Unit),
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    cx.layers = layers;
+    field(
+        c,
+        theme,
+        parent,
+        &cx,
+        &[],
+        &f,
+        Cur {
+            file: p.value.as_ref(),
+            default: None,
+        },
+        None,
+        0,
+    );
 }
 
 fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView, comp: &CompView) {
@@ -406,6 +874,56 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
         },
         ChildOf(head),
     ));
+    if comp.instance && comp.overridden() {
+        // The instance changes something here: a dot, and a way back (and down the chain).
+        ui::icon(c, theme, head, Icon::Sliders, 11.0, token::ACCENT_TOOLS);
+        let rv = ui::clickable_row(
+            c,
+            theme,
+            head,
+            Node {
+                width: Val::Px(22.0),
+                height: Val::Px(22.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            StudioCommand::Scene(SceneCmd::Revert {
+                id: v
+                    .inst
+                    .as_ref()
+                    .map_or_else(|| v.id.clone(), |i| i.host_id(&v.id)),
+                what: Revert::Component(comp.key.clone()),
+            }),
+        );
+        c.entity(rv).insert((
+            ui::tid(id_of(&["studio.details.revert", &comp.short])),
+            Tooltip::new(format!("Revert {} to the prefab", comp.short)),
+        ));
+        ui::icon(c, theme, rv, Icon::Reset, 12.0, token::TEXT_SECONDARY);
+        let ap = ui::clickable_row(
+            c,
+            theme,
+            head,
+            Node {
+                width: Val::Px(22.0),
+                height: Val::Px(22.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            StudioCommand::Scene(SceneCmd::Deselect),
+        );
+        c.entity(ap).remove::<crate::ui::StudioButton>().insert((
+            MenuButton::Apply,
+            ApplyScope(Some(comp.key.clone())),
+            ui::tid(id_of(&["studio.details.apply", &comp.short])),
+            Tooltip::new(format!("Apply {} to the prefab", comp.short)),
+        ));
+        ui::icon(c, theme, ap, Icon::Save, 12.0, token::TEXT_SECONDARY);
+    }
     let rm = ui::clickable_row(
         c,
         theme,
@@ -444,7 +962,23 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
         id: v.id.clone(),
         comp: comp.key.clone(),
         short: comp.short.clone(),
+        layers: comp.layers.clone(),
+        instance: comp.instance,
+        param: None,
+        sealed: v
+            .inst
+            .iter()
+            .flat_map(|i| i.sealed.iter())
+            .filter(|(c, _, _)| {
+                c.as_deref()
+                    .is_none_or(|c| prism_scene::sdm::same_type(c, &comp.key))
+            })
+            .map(|(_, f, by)| (f.clone(), by.clone()))
+            .collect(),
     };
+    if let Some(m) = &comp.material {
+        material_rows(c, theme, body, &cx, m);
+    }
     match &comp.ty {
         Err(why) => {
             ui::label(
@@ -519,10 +1053,165 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
     }
 }
 
+/// A material of an instance: the fields that are free per instance (`#[instance]`, the batch
+/// stays one draw, a bolt says so) and the ones that need the instance's own material (§1.4.1).
+fn material_rows(c: &mut Commands, theme: &PrismTheme, body: Entity, cx: &Cx, m: &MaterialView) {
+    let line = ui::hbox(c, body, 6.0);
+    c.entity(line).insert(Node {
+        padding: UiRect::axes(Val::Px(12.0), Val::Px(2.0)),
+        column_gap: Val::Px(6.0),
+        align_items: AlignItems::Center,
+        flex_shrink: 0.0,
+        ..default()
+    });
+    ui::label(
+        c,
+        theme,
+        line,
+        TextRole::MonoSmall,
+        token::TEXT_TERTIARY,
+        &m.asset,
+    );
+    if m.unique {
+        ui::label(
+            c,
+            theme,
+            line,
+            TextRole::Caption,
+            token::ACCENT_TOOLS,
+            "its own material",
+        );
+    }
+    for (name, value) in &m.instances {
+        let row = ui::hbox(c, body, 6.0);
+        c.entity(row).insert(Node {
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(0.0)),
+            flex_shrink: 0.0,
+            ..default()
+        });
+        ui::icon(c, theme, row, Icon::Bolt, 11.0, token::ACCENT_TOOLS);
+        ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Caption,
+            token::TEXT_SECONDARY,
+            "per-instance, batched",
+        );
+        let ty = match value {
+            Value::Bool(_) => Ty::Bool,
+            Value::Tuple(None, items) if items.len() >= 2 && items.len() <= 4 => Ty::Vector {
+                n: items.len(),
+                integer: false,
+            },
+            Value::Str(_) => Ty::Str,
+            _ => Ty::Float,
+        };
+        let f = FieldTy {
+            name: format!("instance {name}"),
+            ty,
+            docs: Some("A per-entity value of the material: free, the entities that share the material and the mesh stay one draw.".into()),
+            range: None,
+        };
+        let path = vec!["instance".to_string(), name.clone()];
+        let mut cx2 = Cx {
+            id: cx.id.clone(),
+            comp: cx.comp.clone(),
+            short: cx.short.clone(),
+            layers: cx.layers.clone(),
+            instance: cx.instance,
+            param: None,
+            sealed: cx.sealed.clone(),
+        };
+        cx2.short = format!("{}.{name}", cx.short);
+        field(
+            c,
+            theme,
+            body,
+            &cx2,
+            &path,
+            &f,
+            Cur {
+                file: Some(value),
+                default: None,
+            },
+            None,
+            1,
+        );
+    }
+    if !m.params.is_empty() {
+        let row = ui::hbox(c, body, 6.0);
+        c.entity(row).insert(Node {
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(2.0)),
+            column_gap: Val::Px(6.0),
+            align_items: AlignItems::Center,
+            flex_shrink: 0.0,
+            ..default()
+        });
+        let names: Vec<&str> = m.params.iter().map(|(k, _)| k.as_str()).collect();
+        ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            format!("Needs its own material: {}", names.join(", ")),
+        );
+        if m.unique {
+            ui::button(
+                c,
+                theme,
+                row,
+                "studio.details.open_material",
+                "Edit material",
+                Some(Icon::ExternalLink),
+                None,
+                ButtonKind::Secondary,
+                StudioCommand::Scene(SceneCmd::OpenPrefab(m.asset.clone())),
+                true,
+            );
+        } else {
+            ui::button(
+                c,
+                theme,
+                row,
+                "studio.details.make_unique",
+                "Make unique",
+                Some(Icon::Copy),
+                None,
+                ButtonKind::Secondary,
+                StudioCommand::Scene(SceneCmd::MakeUnique {
+                    id: cx.id.clone(),
+                    comp: cx.comp.clone(),
+                }),
+                true,
+            );
+        }
+    }
+    if m.typed {
+        ui::label(
+            c,
+            theme,
+            body,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            "   A Rust material: its #[instance] fields are not visible to the Studio yet.",
+        );
+    }
+}
+
 struct Cx {
     id: String,
     comp: String,
     short: String,
+    /// On an instance: what each link sets in this component.
+    layers: Vec<Layer>,
+    /// The entity is an instance (or inside one).
+    instance: bool,
+    /// The controls are an exposed parameter's (`Some(name)`).
+    param: Option<String>,
+    /// Sealed by the prefab: `(field path, by)`; such a row is locked.
+    sealed: Vec<(Vec<String>, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -675,6 +1364,22 @@ fn field(
     sub: Option<Sub>,
     depth: usize,
 ) {
+    // On an instance a field has a source (a revert goes to what is below the instance's patch),
+    // and its reset arrow writes that; a parent struct keeps passing the type's defaults down.
+    let outer = cur;
+    let inst_src = cx.instance.then(|| source_of(&cx.layers, path));
+    let revert_to: Option<Value> = if cx.instance {
+        below_top(&cx.layers, path).or_else(|| cur.default.cloned())
+    } else {
+        None
+    };
+    let cur = match (&inst_src, &revert_to) {
+        (Some(_), r) => Cur {
+            file: cur.file,
+            default: r.as_ref(),
+        },
+        _ => cur,
+    };
     let eff = cur.effective();
     let label = f.name.replace('_', " ");
     let row_id = id_of(&[
@@ -683,17 +1388,26 @@ fn field(
         &path.join("."),
         &sub.as_ref().map_or(String::new(), |s| format!("{s:?}")),
     ]);
-    let modified = match (cur.file, cur.default) {
-        (Some(a), Some(b)) => a != b,
-        (Some(_), None) => true,
+    let modified = match (&inst_src, cur.file, cur.default) {
+        (Some(src), _, _) => *src == Source::Overridden,
+        (None, Some(a), Some(b)) => a != b,
+        (None, Some(_), None) => true,
         _ => false,
     };
+    let sealed_by = cx
+        .sealed
+        .iter()
+        .find(|(f, _)| path.starts_with(f))
+        .map(|(_, by)| by.clone());
     let init = RowInit {
+        disabled: sealed_by.map(|by| format!("sealed by {by}")),
         modified: Some(modified),
-        source: Some(if cur.file.is_some() {
-            ValueSource::File
-        } else {
-            ValueSource::Default
+        source: Some(match &inst_src {
+            Some(Source::Overridden) => ValueSource::Overridden,
+            Some(Source::Inherited(_)) => ValueSource::Inherited,
+            Some(Source::Default) => ValueSource::Default,
+            None if cur.file.is_some() => ValueSource::File,
+            None => ValueSource::Default,
         }),
         path: Some(format!("{}/{}", cx.short, path.join("."))),
         wide: matches!(f.ty, Ty::Color),
@@ -707,6 +1421,8 @@ fn field(
         kind,
         sub: sub.clone(),
         base,
+        revert_to: revert_to.clone(),
+        param: cx.param.clone(),
     };
     let row = |c: &mut Commands| {
         spawn_property_row(
@@ -742,7 +1458,7 @@ fn field(
                     cx,
                     &p,
                     sf,
-                    nested(cur, &sf.name),
+                    nested(outer, &sf.name),
                     sub.clone(),
                     depth + 1,
                 );
@@ -1007,6 +1723,34 @@ fn edit(
             whole
         }
     };
+    // Setting what the prefab already says is not an override: it takes the override back.
+    let back = f.revert_to.as_ref() == Some(&value) && gesture != Some(false);
+    if let Some(name) = &f.param {
+        out.write(StudioCommand::Scene(if back {
+            SceneCmd::Revert {
+                id: f.id.clone(),
+                what: Revert::Param(name.clone()),
+            }
+        } else {
+            SceneCmd::SetParam {
+                id: f.id.clone(),
+                name: name.clone(),
+                value,
+                gesture,
+            }
+        }));
+        return;
+    }
+    if back {
+        out.write(StudioCommand::Scene(SceneCmd::Revert {
+            id: f.id.clone(),
+            what: Revert::Field {
+                comp: f.comp.clone(),
+                field: f.path.clone(),
+            },
+        }));
+        return;
+    }
     out.write(StudioCommand::Scene(SceneCmd::SetField {
         id: f.id.clone(),
         ty: f.comp.clone(),
@@ -1187,6 +1931,25 @@ pub fn on_text(
 }
 
 // ---- the menus --------------------------------------------------------------------------------
+
+/// The Apply menu: one entry per link of the chain below the instance, top-most first. `comp` is
+/// the component whose overrides move (`None`: all of them).
+pub fn apply_menu(world: &World) -> Vec<MenuItem> {
+    let Some(v) = view(world) else {
+        return Vec::new();
+    };
+    let Some(i) = v.inst else { return Vec::new() };
+    // The chain is base-most first; the instance's own scene is not in it (it is the instance's).
+    i.chain
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(n, l)| {
+            let role = if n == 0 { "prefab" } else { "variant" };
+            MenuEntry::new(l.path.clone(), format!("{} ({role})", link_name(l))).into()
+        })
+        .collect()
+}
 
 /// Opens `items` under `target`.
 pub fn open_below(world: &mut World, target: Entity, items: Vec<MenuItem>, search: bool) {

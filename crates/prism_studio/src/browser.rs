@@ -72,6 +72,10 @@ pub enum AssetCmd {
     NewMaterial,
     /// Ask for the name of a new scene.
     NewScene,
+    /// Ask for the name of a new variant of this prefab (a scene with a `base:`).
+    NewVariant(String),
+    /// Add an instance of this prefab to the scene the Hierarchy shows.
+    AddToScene(String),
     /// Ask for the new name of the selected asset.
     Rename,
     /// The name being typed in the name prompt.
@@ -125,6 +129,13 @@ pub enum NameAction {
     NewScene {
         /// The folder it goes in.
         parent: String,
+    },
+    /// A new variant of the prefab `base`, in `parent`.
+    NewVariant {
+        /// The folder it goes in.
+        parent: String,
+        /// The prefab it varies.
+        base: String,
     },
     /// Rename `path`, keeping `ext`.
     Rename {
@@ -744,6 +755,27 @@ impl Studio {
                 },
                 "new_scene".into(),
             ),
+            A::NewVariant(base) => {
+                let stem = base
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&base)
+                    .split('.')
+                    .next()
+                    .unwrap_or("variant")
+                    .to_string();
+                self.ask_name(
+                    NameAction::NewVariant {
+                        parent: ops_parent(&base).to_string(),
+                        base,
+                    },
+                    format!("{stem}_variant"),
+                )
+            }
+            A::AddToScene(of) => self.run_scene(
+                crate::scene_model::SceneCmd::Instantiate { of, parent: None },
+                fx,
+            ),
             A::Rename => {
                 let Some(path) = self.browser.single().map(str::to_string) else {
                     return;
@@ -858,6 +890,7 @@ impl Studio {
             NameAction::NewFolder { parent } => s.create_folder(parent, &name),
             NameAction::NewMaterial { parent } => s.create_material(parent, &name),
             NameAction::NewScene { parent } => s.create_scene(parent, &name),
+            NameAction::NewVariant { parent, base } => s.create_variant(parent, &name, base),
             NameAction::Rename { path, ext } => s.rename_asset(path, &format!("{name}{ext}")),
         };
         match result {
@@ -875,7 +908,7 @@ impl Studio {
                         };
                         join(parent, &file)
                     }
-                    NameAction::NewScene { parent } => {
+                    NameAction::NewScene { parent } | NameAction::NewVariant { parent, .. } => {
                         let file = if name.ends_with(".scene.ron") {
                             name.clone()
                         } else {
@@ -1287,4 +1320,9 @@ mod tests {
         assert_eq!(kind_name(&kinds::SHADER_GRAPH), "Shader graph");
         assert_eq!("Move rock".to_lowercase_first(), "move rock");
     }
+}
+
+/// The folder of an asset path (`""` at the root).
+fn ops_parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(d, _)| d)
 }

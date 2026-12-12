@@ -719,6 +719,27 @@ impl Session {
         self.asset_op(|a, _| a.create_material(parent, name))
     }
 
+    /// A new material that inherits `parent_material` (Make unique).
+    pub fn create_material_child(
+        &mut self,
+        parent: &str,
+        name: &str,
+        parent_material: &str,
+        why: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_material_child(parent, name, parent_material, why))
+    }
+
+    /// A new variant of a prefab.
+    pub fn create_variant(
+        &mut self,
+        parent: &str,
+        name: &str,
+        base: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_variant(parent, name, base))
+    }
+
     /// A new empty scene.
     pub fn create_scene(
         &mut self,

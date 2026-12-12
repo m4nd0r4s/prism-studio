@@ -927,6 +927,36 @@ pub fn chain_of(of: &str, loader: &dyn SceneLoader) -> Result<Vec<Link>, Problem
     eng.flat(of).map(|f| f.chain.clone())
 }
 
+/// What the chain behind `of` seals, as addresses in the prefab's own space (`root` is its root),
+/// each with the scene that sealed it.
+pub fn seals_of(of: &str, loader: &dyn SceneLoader) -> Vec<(Address, String)> {
+    let mut eng = Engine::new(loader, false);
+    let Ok(f) = eng.flat(of) else {
+        return Vec::new();
+    };
+    f.seals
+        .iter()
+        .map(|s| {
+            if let Some(p) = &s.param {
+                return (Address::Param(p.clone()), s.by.clone());
+            }
+            let entity: Vec<String> = if s.key == f.root {
+                vec![ROOT.to_string()]
+            } else {
+                s.key.split('.').map(String::from).collect()
+            };
+            (
+                Address::Path {
+                    entity,
+                    component: s.component.clone(),
+                    field: s.field.clone(),
+                },
+                s.by.clone(),
+            )
+        })
+        .collect()
+}
+
 /// The parameters a prefab (or variant) exposes, with those of its base chain.
 pub fn params_of(of: &str, loader: &dyn SceneLoader) -> Vec<Param> {
     let mut eng = Engine::new(loader, false);
@@ -1445,6 +1475,19 @@ mod tests {
         assert!(would_cycle("a.scene.ron", "b.scene.ron", &l));
         assert!(would_cycle("a.scene.ron", "a.scene.ron", &l));
         assert!(!would_cycle("c.scene.ron", "b.scene.ron", &l));
+    }
+
+    #[test]
+    fn what_a_chain_seals_is_listed_with_who_sealed_it() {
+        let l = loader();
+        let seals = seals_of("prefabs/pedestal_red.scene.ron", &l);
+        assert_eq!(
+            seals,
+            vec![(
+                Address::parse("root:Mesh3d").unwrap(),
+                "prefabs/pedestal.scene.ron".to_string()
+            )]
+        );
     }
 
     #[test]
