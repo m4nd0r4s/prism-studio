@@ -118,8 +118,9 @@ fn a_game_is_launched_linked_and_its_logs_arrive_as_events() {
         v.iter()
             .any(|e| e.source == Source::Stdout && e.message.contains("hello from stdout"))
     );
+    // stderr alone is not a warning: the line is plain output
     assert!(v.iter().any(|e| e.source == Source::Stderr
-        && e.level == Level::Warn
+        && e.level == Level::Info
         && e.message.contains("warning on stderr")));
     assert!(
         v.iter()

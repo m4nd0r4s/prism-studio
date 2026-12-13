@@ -155,10 +155,10 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         r.ok(
             c.iter().any(|e| {
                 e.source == Source::Stderr
-                    && e.level == Level::Warn
+                    && e.level == Level::Info
                     && e.message.contains("warning on stderr")
             }),
-            "and its stderr, as a warning",
+            "and its stderr, as plain output (stderr alone is not a warning)",
         );
         let started = c.iter().find(|e| e.message == "fixture started");
         r.ok(
