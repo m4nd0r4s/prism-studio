@@ -79,6 +79,7 @@ mod dock;
 mod h1;
 mod hosted;
 mod i1;
+mod i2;
 mod instances;
 mod play;
 mod s11;
@@ -1676,6 +1677,16 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=i2: the I2 steps that need no Volley build, alone.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i2") {
+        i2::tools(&mut p, &shots, &root);
+        p.palette("Close project", "studio.close_project", |w, r| {
+            r.ok(!studio(w).is_open(), "Close project goes back to the hub");
+        });
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=play: Play and the link, and play mode (S7, PM1) alone.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("play") {
         play::s7(&mut p, &shots, &root);
@@ -2306,6 +2317,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9h. the shell frame (SH1) ------------------------------------------------------------
     dock::sh1(&mut p, &shots, &root);
+    i2::tools(&mut p, &shots, &root);
 
     // ---- 9i. the stage: viewport toolbar, Game tab (SH3) ---------------------------------------
     sh3::run(&mut p);
