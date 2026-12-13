@@ -51,8 +51,8 @@ use bevy::math::{Affine3A, Isometry3d};
 use bevy::pbr::MaterialPlugin;
 use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
 use bevy::picking::events::{
-    PointerDrag, PointerDragEnd, PointerMove, PointerOut, PointerPress, PointerRelease,
-    PointerScroll,
+    PointerDrag, PointerDragDrop, PointerDragEnd, PointerMove, PointerOut, PointerPress,
+    PointerRelease, PointerScroll,
 };
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -141,6 +141,11 @@ pub enum ViewportInput {
     },
     /// The pointer moved over the viewport.
     Hover {
+        /// Where.
+        pos: Vec2,
+    },
+    /// A drag from Assets (or the Hierarchy) was dropped here.
+    Drop {
         /// Where.
         pos: Vec2,
     },
@@ -277,6 +282,7 @@ pub fn plugin(app: &mut App) {
     .add_observer(on_drag)
     .add_observer(on_release)
     .add_observer(on_drag_end)
+    .add_observer(on_drop)
     .add_observer(on_move)
     .add_observer(on_out)
     .add_observer(on_scroll)
@@ -497,6 +503,12 @@ fn on_release(ev: On<PointerRelease>, q: SurfaceQ, mut out: MessageWriter<Viewpo
 fn on_drag_end(ev: On<PointerDragEnd>, q: SurfaceQ, mut out: MessageWriter<ViewportInput>) {
     if let Some(pos) = local(&q, ev.entity, ev.pointer.position) {
         out.write(ViewportInput::Release { pos });
+    }
+}
+
+fn on_drop(ev: On<PointerDragDrop>, q: SurfaceQ, mut out: MessageWriter<ViewportInput>) {
+    if let Some(pos) = local(&q, ev.event_target(), ev.pointer.position) {
+        out.write(ViewportInput::Drop { pos });
     }
 }
 
@@ -777,6 +789,30 @@ fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
                     rt.hot = hot;
                     rt.redraw = true;
                 }
+            }
+        }
+        ViewportInput::Drop { pos } => {
+            // The point under the cursor on the ground; the camera's focus when the ray misses it.
+            let focus = world.resource::<Studio>().viewport.focus;
+            let at = gizmo::ray_plane(rt.view().ray(pos), Vec3::ZERO, Vec3::Y).unwrap_or(focus);
+            let at = at.to_array().map(|x| (x * 100.0).round() / 100.0);
+            match world
+                .resource::<Studio>()
+                .drop_plan(&crate::drag::Target::Viewport(at))
+            {
+                Some(Ok(cmds)) => {
+                    for c in cmds {
+                        world.write_message(c);
+                    }
+                }
+                Some(Err(why)) => crate::toasts::show(
+                    world,
+                    bevy_prism::inspector::widgets::kit::toast::ShowToast::warning(
+                        "Cannot drop here",
+                        why,
+                    ),
+                ),
+                None => {}
             }
         }
         ViewportInput::Leave => {

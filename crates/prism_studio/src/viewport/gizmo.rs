@@ -316,7 +316,7 @@ fn axis_param(ray: (Vec3, Vec3), origin: Vec3, dir: Vec3) -> Option<f32> {
 }
 
 /// Where the ray meets the plane through `origin` with `normal`.
-fn ray_plane(ray: (Vec3, Vec3), origin: Vec3, normal: Vec3) -> Option<Vec3> {
+pub(super) fn ray_plane(ray: (Vec3, Vec3), origin: Vec3, normal: Vec3) -> Option<Vec3> {
     let (ro, rd) = ray;
     let denom = rd.dot(normal);
     if denom.abs() < 1e-5 {

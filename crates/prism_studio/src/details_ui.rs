@@ -824,19 +824,9 @@ pub fn on_asset_clear(ev: On<Activate>, clears: Query<&AssetClear>, mut commands
     commands.queue(move |w: &mut World| set_asset(w, field, ""));
 }
 
-/// What is dragged from Assets, if it is one asset that fits `asset`.
+/// What is dragged, if it is one asset that fits `asset`.
 fn dragged_for(studio: &Studio, asset: &str) -> Option<String> {
-    let paths = studio.browser.drag.as_ref()?;
-    let [one] = paths.as_slice() else { return None };
-    let kind = studio
-        .session()?
-        .with_library(|lib| {
-            lib.catalog()
-                .by_path(one)
-                .map(|(_, e)| e.kind.as_str().to_string())
-        })
-        .flatten()?;
-    kind_fits(asset, &kind).then(|| one.clone())
+    studio.field_drop(asset)?.ok()
 }
 
 /// A drag from Assets enters an asset field that takes it: the field lights up.

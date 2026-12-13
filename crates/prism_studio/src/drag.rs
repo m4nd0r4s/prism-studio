@@ -1,0 +1,359 @@
+//! Typed drag and drop (H1, §6.9 and §9.5): one **payload** for every drag in the Studio, and one
+//! table that says what each target does with it.
+//!
+//! Sources: a row of the Hierarchy (entities, the selection if the row is selected) and a cell of
+//! Assets (assets, with their kind from the library). Targets: a Hierarchy row, the Hierarchy's
+//! empty area, the Scene view (a point on the ground) and an asset field of Details. The panels
+//! keep the raw drag where they started it ([`crate::browser::Browser::drag`],
+//! [`crate::scene_model::SceneState::drag`]); [`Studio::payload`] makes it a [`DragPayload`] and
+//! [`plan`] turns a payload and a target into commands, or into the reason the target refuses it.
+
+use prism_scene::Value;
+use prism_studio_core::scene::Place;
+
+use crate::commands::StudioCommand;
+use crate::model::Studio;
+use crate::scene_model::{SceneCmd, pretty_name};
+
+/// What is being dragged.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DragPayload {
+    /// Entities of the scene (ids).
+    Entities(Vec<String>),
+    /// Assets of the project: `(path, kind)`, the kind as the library says (`Scene`, `Model`,
+    /// `Material`, `Texture`, `Audio`, `Script`, …).
+    Assets(Vec<(String, String)>),
+}
+
+impl DragPayload {
+    /// What the drag ghost says: a name, or a count.
+    pub fn label(&self) -> String {
+        match self {
+            DragPayload::Entities(v) if v.len() > 1 => format!("{} entities", v.len()),
+            DragPayload::Entities(v) => v.first().cloned().unwrap_or_default(),
+            DragPayload::Assets(v) if v.len() > 1 => format!("{} items", v.len()),
+            DragPayload::Assets(v) => v.first().map(|a| a.0.clone()).unwrap_or_default(),
+        }
+    }
+}
+
+/// Where a drag is dropped in the scene.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// A row of the Hierarchy (it becomes the new parent).
+    Row(String),
+    /// The Hierarchy's empty area (the root).
+    Root,
+    /// The Scene view, at this point on the ground.
+    Viewport([f32; 3]),
+}
+
+/// What the scene knows about the entities a plan looks at.
+pub struct Context<'a> {
+    /// The selection (a dragged row that is selected drags all of it).
+    pub selection: &'a [String],
+    /// The type names of the components of an entity.
+    pub components: &'a dyn Fn(&str) -> Vec<String>,
+    /// Where the edit camera looks, for a drop that has no point of its own.
+    pub focus: [f32; 3],
+}
+
+impl Studio {
+    /// What is being dragged now, if anything.
+    pub fn payload(&self) -> Option<DragPayload> {
+        if let Some(id) = &self.scene.drag {
+            let ids = if self.scene.is_selected(id) {
+                self.scene.selection.clone()
+            } else {
+                vec![id.clone()]
+            };
+            return Some(DragPayload::Entities(ids));
+        }
+        let paths = self.browser.drag.as_ref()?;
+        let session = self.session()?;
+        let assets = session
+            .with_library(|lib| {
+                paths
+                    .iter()
+                    .map(|p| {
+                        let kind = lib
+                            .catalog()
+                            .by_path(p)
+                            .map(|(_, e)| e.kind.as_str().to_string())
+                            .unwrap_or_default();
+                        (p.clone(), kind)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Some(DragPayload::Assets(assets))
+    }
+
+    /// What dropping the drag on `target` does, or why it cannot (`None`: nothing is dragged).
+    pub fn drop_plan(&self, target: &Target) -> Option<Result<Vec<StudioCommand>, String>> {
+        let payload = self.payload()?;
+        if self.bound() {
+            // PM1: the running world is not the scene; its structure waits for Stop
+            return Some(Err(
+                "The game is running: switch Source to the scene document to edit the scene".into(),
+            ));
+        }
+        let comps = |id: &str| -> Vec<String> {
+            self.scene
+                .scene
+                .as_ref()
+                .and_then(|s| s.get(id))
+                .map(|e| e.components.iter().map(|c| c.ty.clone()).collect())
+                .unwrap_or_default()
+        };
+        let ctx = Context {
+            selection: &self.scene.selection,
+            components: &comps,
+            focus: self.viewport.focus.to_array(),
+        };
+        Some(plan(&payload, target, &ctx))
+    }
+
+    /// The asset an asset field of handle type `handle` takes from the drag, or why not.
+    pub fn field_drop(&self, handle: &str) -> Option<Result<String, String>> {
+        Some(field_drop(&self.payload()?, handle))
+    }
+}
+
+/// The asset an asset field of handle type `handle` takes from `payload`.
+pub fn field_drop(payload: &DragPayload, handle: &str) -> Result<String, String> {
+    match payload {
+        DragPayload::Entities(_) => Err("Entity references are not built yet".into()),
+        DragPayload::Assets(a) => {
+            let [(path, kind)] = a.as_slice() else {
+                return Err("A field takes one asset".into());
+            };
+            if crate::details_ui::kind_fits(handle, kind) {
+                Ok(path.clone())
+            } else {
+                Err(format!("A {handle} field does not take a {kind}"))
+            }
+        }
+    }
+}
+
+fn scene(c: SceneCmd) -> StudioCommand {
+    StudioCommand::Scene(c)
+}
+
+/// A position worth writing: not the origin.
+fn point(p: [f32; 3]) -> Option<[f32; 3]> {
+    (p.iter().map(|x| x * x).sum::<f32>() > 1e-4).then_some(p)
+}
+
+fn is_mesh(ty: &str) -> bool {
+    let short = ty.rsplit("::").next().unwrap_or(ty);
+    matches!(
+        short,
+        "PrimitiveMesh" | "ShapeMesh" | "Mesh3d" | "DynamicMaterial3d"
+    )
+}
+
+/// What dropping `payload` on `target` does.
+pub fn plan(
+    payload: &DragPayload,
+    target: &Target,
+    ctx: &Context,
+) -> Result<Vec<StudioCommand>, String> {
+    match payload {
+        DragPayload::Entities(ids) => match target {
+            Target::Row(parent) => Ok(reparent(ids, Some(parent))),
+            Target::Root => Ok(reparent(ids, None)),
+            Target::Viewport(_) => Err(
+                "Entities are moved with the gizmo; drop them on the Hierarchy to reparent".into(),
+            ),
+        },
+        DragPayload::Assets(assets) => {
+            let mut out = Vec::new();
+            let mut why = None;
+            for (path, kind) in assets {
+                match asset_on(path, kind, target, ctx) {
+                    Ok(mut c) => out.append(&mut c),
+                    Err(e) => why = Some(e),
+                }
+            }
+            match (out.is_empty(), why) {
+                (true, Some(e)) => Err(e),
+                _ => Ok(out),
+            }
+        }
+    }
+}
+
+fn reparent(ids: &[String], parent: Option<&String>) -> Vec<StudioCommand> {
+    ids.iter()
+        .filter(|id| Some(*id) != parent)
+        .map(|id| {
+            scene(SceneCmd::Reparent {
+                id: id.clone(),
+                parent: parent.cloned(),
+                place: Place::Last,
+            })
+        })
+        .collect()
+}
+
+/// One asset dropped on a row, the empty area or the viewport.
+fn asset_on(
+    path: &str,
+    kind: &str,
+    target: &Target,
+    ctx: &Context,
+) -> Result<Vec<StudioCommand>, String> {
+    let (parent, at) = match target {
+        Target::Row(id) => (Some(id.clone()), None),
+        Target::Root => (None, point(ctx.focus)),
+        Target::Viewport(p) => (None, point(*p)),
+    };
+    let name = pretty_name(path);
+    match kind {
+        // a prefab, a variant or a scene: an instance
+        "Scene" => Ok(vec![scene(SceneCmd::Instantiate {
+            of: path.to_string(),
+            parent,
+            at,
+        })]),
+        "Model" => Ok(vec![scene(SceneCmd::CreateFrom {
+            name,
+            components: vec![(
+                "SceneRoot".into(),
+                Value::Tuple(None, vec![Value::Str(format!("{path}#Scene0"))]),
+            )],
+            parent,
+            at,
+        })]),
+        "Texture" => match target {
+            Target::Row(id) => {
+                if (ctx.components)(id).iter().any(|t| t.ends_with("Sprite")) {
+                    Ok(vec![scene(SceneCmd::SetField {
+                        id: id.clone(),
+                        ty: "Sprite".into(),
+                        path: vec!["image".into()],
+                        value: Value::Str(path.to_string()),
+                        gesture: None,
+                    })])
+                } else {
+                    Err("A texture goes on an entity that has a Sprite".into())
+                }
+            }
+            _ => Ok(vec![scene(SceneCmd::CreateFrom {
+                name,
+                components: vec![(
+                    "Sprite".into(),
+                    Value::Struct(None, vec![("image".into(), Value::Str(path.to_string()))]),
+                )],
+                parent,
+                at,
+            })]),
+        },
+        "Material" => match target {
+            Target::Row(id) => {
+                let ids: Vec<String> = if ctx.selection.contains(id) {
+                    ctx.selection.to_vec()
+                } else {
+                    vec![id.clone()]
+                };
+                let ids: Vec<String> = ids
+                    .into_iter()
+                    .filter(|i| (ctx.components)(i).iter().any(|t| is_mesh(t)))
+                    .collect();
+                if ids.is_empty() {
+                    return Err("A material goes on an entity with a mesh".into());
+                }
+                let value = Value::Tuple(None, vec![Value::Str(path.to_string())]);
+                Ok(vec![
+                    scene(SceneCmd::AddComponentTo {
+                        ids: ids.clone(),
+                        ty: "DynamicMaterial3d".into(),
+                        value: value.clone(),
+                    }),
+                    scene(SceneCmd::SetComponent {
+                        ids,
+                        ty: "DynamicMaterial3d".into(),
+                        value,
+                        label: format!("Set Material to {name}"),
+                    }),
+                ])
+            }
+            _ => Err("Drop a material on a row of the Hierarchy".into()),
+        },
+        "" => Err("That asset is not in the library yet".into()),
+        other => Err(format!("A {other} cannot be dropped here")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assets(kind: &str) -> DragPayload {
+        DragPayload::Assets(vec![("a/b.thing".into(), kind.into())])
+    }
+
+    #[test]
+    fn each_target_takes_what_fits_and_says_why_it_does_not() {
+        let comps = |id: &str| match id {
+            "ship" => vec!["PrimitiveMesh".to_string()],
+            "icon" => vec!["Sprite".to_string()],
+            _ => vec![],
+        };
+        let sel = vec!["ship".to_string()];
+        let c = Context {
+            selection: &sel,
+            components: &comps,
+            focus: [0.0; 3],
+        };
+        let row = |s: &str| Target::Row(s.into());
+        // a prefab becomes an instance under the row, at a point in the viewport
+        assert!(matches!(
+            plan(&assets("Scene"), &row("ship"), &c).unwrap()[..],
+            [StudioCommand::Scene(SceneCmd::Instantiate {
+                parent: Some(_),
+                at: None,
+                ..
+            })]
+        ));
+        assert!(matches!(
+            plan(&assets("Scene"), &Target::Viewport([1.0, 0.0, 2.0]), &c).unwrap()[..],
+            [StudioCommand::Scene(SceneCmd::Instantiate {
+                parent: None,
+                at: Some(_),
+                ..
+            })]
+        ));
+        // a material needs a mesh
+        assert!(plan(&assets("Material"), &row("ship"), &c).is_ok());
+        assert!(plan(&assets("Material"), &row("icon"), &c).is_err());
+        assert!(plan(&assets("Material"), &Target::Viewport([1.0; 3]), &c).is_err());
+        // a texture sets a Sprite's image, or makes a Sprite entity
+        assert!(plan(&assets("Texture"), &row("icon"), &c).is_ok());
+        assert!(plan(&assets("Texture"), &row("ship"), &c).is_err());
+        assert!(matches!(
+            plan(&assets("Texture"), &Target::Root, &c).unwrap()[..],
+            [StudioCommand::Scene(SceneCmd::CreateFrom { .. })]
+        ));
+        // audio goes nowhere in the scene
+        assert!(plan(&assets("Audio"), &Target::Root, &c).is_err());
+        // entities reparent, are not placed in the viewport and are not a field's value
+        let ents = DragPayload::Entities(vec!["ship".into(), "icon".into()]);
+        assert_eq!(
+            plan(&ents, &row("ship"), &c).unwrap().len(),
+            1,
+            "not onto itself"
+        );
+        assert_eq!(plan(&ents, &Target::Root, &c).unwrap().len(), 2);
+        assert!(plan(&ents, &Target::Viewport([0.0; 3]), &c).is_err());
+        assert!(field_drop(&ents, "Image").is_err());
+        // a field takes one asset of its type
+        assert_eq!(
+            field_drop(&assets("Texture"), "Image"),
+            Ok("a/b.thing".into())
+        );
+        assert!(field_drop(&assets("Audio"), "Image").is_err());
+    }
+}

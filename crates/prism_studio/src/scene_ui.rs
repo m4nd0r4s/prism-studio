@@ -50,10 +50,10 @@ use bevy_prism::inspector::widgets::kit::{
 };
 use prism_scene::spawn::{SpawnOptions, SpawnedScene, spawn_scene};
 use prism_studio_core::kind::kinds;
-use prism_studio_core::scene::Place;
 
 use crate::commands::StudioCommand;
 use crate::details_ui::{self, MenuButton};
+use crate::drag::Target;
 use crate::model::Studio;
 use crate::pages;
 use crate::play_ui::{HierSource, LiveCmd};
@@ -1858,10 +1858,18 @@ fn on_drag_enter(
     studio: Res<Studio>,
     theme: Res<PrismTheme>,
 ) {
-    if studio.scene.drag.is_none() || cells.get(ev.event_target()).is_err() {
+    let Ok(cell) = cells.get(ev.event_target()) else {
         return;
-    }
-    if let Ok(mut bg) = colors.get_mut(ev.event_target()) {
+    };
+    let Some(id) = id_of(&studio, cell) else {
+        return;
+    };
+    // a row lights up only when it takes the drag (§6.9: a target that cannot is not lit)
+    if studio
+        .drop_plan(&Target::Row(id))
+        .is_some_and(|plan| plan.is_ok())
+        && let Ok(mut bg) = colors.get_mut(ev.event_target())
+    {
         bg.0 = theme.color_a(token::ACCENT_TOOLS, 0.4);
     }
 }
@@ -1884,26 +1892,16 @@ fn on_drag_leave(
     }
 }
 
-/// What dropping the dragged entity on `target` (a row, or `None` for the empty area) does.
+/// What dropping the drag on `target` (a row, or `None` for the empty area) does.
 pub fn drop_commands(studio: &Studio, target: Option<&str>) -> Vec<StudioCommand> {
-    let Some(dragged) = studio.scene.drag.clone() else {
-        return vec![];
+    let t = match target {
+        Some(id) => Target::Row(id.to_string()),
+        None => Target::Root,
     };
-    let ids = if studio.scene.is_selected(&dragged) {
-        studio.scene.selection.clone()
-    } else {
-        vec![dragged]
-    };
-    ids.into_iter()
-        .filter(|id| Some(id.as_str()) != target)
-        .map(|id| {
-            cmd(SceneCmd::Reparent {
-                id,
-                parent: target.map(String::from),
-                place: Place::Last,
-            })
-        })
-        .collect()
+    studio
+        .drop_plan(&t)
+        .and_then(Result::ok)
+        .unwrap_or_default()
 }
 
 fn on_drop(
@@ -1912,6 +1910,7 @@ fn on_drop(
     lists: Query<(), With<HList>>,
     studio: Res<Studio>,
     mut out: MessageWriter<StudioCommand>,
+    mut commands: Commands,
 ) {
     let target = ev.event_target();
     let id = if let Ok(cell) = cells.get(target) {
@@ -1924,8 +1923,28 @@ fn on_drop(
     } else {
         return;
     };
-    for c in drop_commands(&studio, id.as_deref()) {
-        out.write(c);
+    let t = match &id {
+        Some(id) => Target::Row(id.clone()),
+        None => Target::Root,
+    };
+    match studio.drop_plan(&t) {
+        Some(Ok(cmds)) => {
+            for c in cmds {
+                out.write(c);
+            }
+        }
+        Some(Err(why)) => {
+            commands.queue(move |w: &mut World| {
+                crate::toasts::show(
+                    w,
+                    bevy_prism::inspector::widgets::kit::toast::ShowToast::warning(
+                        "Cannot drop here",
+                        why,
+                    ),
+                )
+            });
+        }
+        None => {}
     }
 }
 

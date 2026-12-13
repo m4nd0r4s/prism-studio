@@ -30,6 +30,7 @@ pub mod data_ui;
 pub mod details_ui;
 pub mod dialogs;
 pub mod dock;
+pub mod drag;
 pub mod game_ui;
 pub mod game_view;
 pub mod hosted;
