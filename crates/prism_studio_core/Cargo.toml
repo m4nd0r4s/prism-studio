@@ -15,6 +15,7 @@ prism_slp = { path = "../prism_slp" }
 gobo-syntax.workspace = true
 gobo-core.workspace = true
 gobo-lsp.workspace = true
+gobo-dap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ron.workspace = true

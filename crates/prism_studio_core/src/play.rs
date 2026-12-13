@@ -185,6 +185,8 @@ pub enum ReloadOutcome {
 pub struct ReloadNote {
     pub rel: String,
     pub outcome: ReloadOutcome,
+    /// What the reload changed (S12), when the game said.
+    pub report: Option<crate::reload::ReloadReport>,
 }
 
 /// What [`Play::poll`] found.
@@ -420,6 +422,8 @@ const NONE: u64 = u64::MAX;
 
 /// See the module's docs.
 pub struct Play {
+    /// The last reload report the game logged (S12).
+    last_report: Option<crate::reload::ReloadReport>,
     notifier: Arc<Notifier>,
     state: PlayState,
     run: Option<Run>,
@@ -489,6 +493,7 @@ impl Play {
             stop_requested: false,
             pending: Vec::new(),
             recent: Vec::new(),
+            last_report: None,
             root: root.to_path_buf(),
             reload_timeout: RELOAD_TIMEOUT,
             rust_noted: false,
@@ -1072,6 +1077,7 @@ impl Play {
                 Some(ReloadNote {
                     rel: rel.to_string(),
                     outcome: ReloadOutcome::NeedsRestart,
+                    report: None,
                 })
             }
             _ => {
@@ -1340,6 +1346,9 @@ impl Play {
             .filter(|p| p.class == ChangeClass::Script)
             .map(|p| (p.rel.clone(), p.at_ms))
             .collect();
+        if let Some(r) = crate::reload::parse(&ev.message) {
+            self.last_report = Some(r);
+        }
         let outcome = if ev.message.starts_with("reloaded:") {
             Some(None)
         } else if ev.message.starts_with("reload rejected") {
@@ -1410,9 +1419,17 @@ impl Play {
             line: 1,
         });
         self.note(level, text, at);
+        let report = match outcome {
+            ReloadOutcome::Reloaded { .. } | ReloadOutcome::Rejected(_) => self.last_report.clone(),
+            _ => None,
+        };
+        if let Some(r) = report.as_ref().filter(|r| r.rejected.is_none()) {
+            self.note(Level::Info, format!("  {}", r.summary()), None);
+        }
         ReloadNote {
             rel: rel.to_string(),
             outcome,
+            report,
         }
     }
 

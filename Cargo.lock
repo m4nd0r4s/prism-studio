@@ -3179,6 +3179,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gobo-dap"
+version = "0.0.0"
+dependencies = [
+ "gobo-core",
+ "gobo-lsp",
+ "gobo-syntax",
+]
+
+[[package]]
 name = "gobo-lsp"
 version = "0.0.0"
 dependencies = [
@@ -5229,6 +5238,7 @@ version = "0.0.0"
 dependencies = [
  "globset",
  "gobo-core",
+ "gobo-dap",
  "gobo-lsp",
  "gobo-syntax",
  "image",

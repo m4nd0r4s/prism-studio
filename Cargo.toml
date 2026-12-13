@@ -40,6 +40,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 gobo-syntax = { path = "/Users/diogoleite/dev/.personal/gobo/crates/gobo-syntax" }
 gobo-core = { path = "/Users/diogoleite/dev/.personal/gobo/crates/gobo-core" }
 gobo-lsp = { path = "/Users/diogoleite/dev/.personal/gobo/crates/gobo-lsp" }
+# S12: the debugger adapter (the Studio is its client; the fixture game for the checks hosts it).
+gobo-dap = { path = "/Users/diogoleite/dev/.personal/gobo/crates/gobo-dap" }
 # S2: native Open and New dialogs of the hub.
 rfd = { version = "0.15", default-features = false }
 
