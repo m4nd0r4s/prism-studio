@@ -177,6 +177,10 @@ pub enum PKey {
     AllEnter,
 }
 
+/// Where the project search's answer comes from.
+pub type SearchAnswer =
+    std::sync::Mutex<std::sync::mpsc::Receiver<Result<Vec<editor::Hit>, String>>>;
+
 /// Which find field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
@@ -320,10 +324,7 @@ pub struct Popup {
     /// The text of the last rename: the worker is computing its edits.
     pub renaming: Option<(String, u64)>,
     /// The project search on its thread: what it was for and where its answer comes.
-    pub search: Option<(
-        u64,
-        std::sync::Mutex<std::sync::mpsc::Receiver<Result<Vec<editor::Hit>, String>>>,
-    )>,
+    pub search: Option<(u64, SearchAnswer)>,
 }
 
 static BLINKING: AtomicBool = AtomicBool::new(false);
@@ -584,7 +585,7 @@ pub fn after_edit(world: &mut World, rel: &str, typed: Option<&str>) {
     }
     let Some(st) = state(world, rel) else { return };
     let (caret, rev) = (st.primary().head, st.rev);
-    let before = st.text[..caret].chars().rev().next();
+    let before = st.text[..caret].chars().next_back();
     let before2 = st.text[..caret].chars().rev().nth(1);
     let single = typed.filter(|t| t.chars().count() == 1);
     let c = single.and_then(|s| s.chars().next());
@@ -846,7 +847,6 @@ pub fn escape(world: &mut World, rel: &str) -> bool {
         p.sig = None;
         return true;
     }
-    drop(p);
     if let Some(st) = state(world, rel)
         && st.find.open
     {
@@ -1420,7 +1420,8 @@ fn find_tick(world: &mut World, rel: &str) {
     }
     if focus {
         let mut q = world.query::<(Entity, &FindField)>();
-        let which = if replace { Which::Query } else { Which::Query };
+        // opening the bar (with or without the replace row) puts the caret in the query
+        let which = Which::Query;
         if let Some(e) = q
             .iter(world)
             .find(|(_, f)| f.rel == rel && f.which == which)

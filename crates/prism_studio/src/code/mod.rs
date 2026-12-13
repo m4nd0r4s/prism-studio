@@ -1735,8 +1735,11 @@ pub mod testing {
             .unwrap_or_default()
     }
 
-    /// The prompt open: its kind, the rows shown (label, detail) and the note.
-    pub fn prompt(w: &World) -> Option<(String, Vec<(String, String)>, String)> {
+    /// An open prompt: its kind, the rows shown (label, detail) and the note.
+    pub type PromptView = (String, Vec<(String, String)>, String);
+
+    /// The prompt open.
+    pub fn prompt(w: &World) -> Option<PromptView> {
         let p = w.resource::<popups::Popup>().prompt.as_ref()?;
         Some((
             format!("{:?}", p.kind),
