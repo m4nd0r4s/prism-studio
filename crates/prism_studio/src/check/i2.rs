@@ -812,6 +812,18 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.act(2, "close", |w, _| {
         w.write_message(StudioCommand::CloseProject);
     });
+    // the typing of the I3 hand test left `ship.gobo` unsaved: closing asks, the check discards
+    p.act(
+        4,
+        "I3: closing asks about the typed script; discard it",
+        |w, r| {
+            r.ok(
+                matches!(studio(w).prompts.front(), Some(Prompt::CloseProject)),
+                "closing the project asks about the unsaved script",
+            );
+            w.write_message(StudioCommand::Answer(Answer::Discard));
+        },
+    );
     p.until("back at the hub", 20, |w| !studio(w).is_open());
 }
 

@@ -66,6 +66,8 @@ fn target_image(size: UVec2) -> Image {
     let mut image = Image::new_target_texture(size.x.max(1), size.y.max(1), FORMAT, None);
     // uninitialised on the GPU (every frame is drawn over); readable for the stream
     image.data = None;
+    // a resized target is drawn over, never copied from (Bevy warns when it has nothing to copy)
+    image.copy_on_resize = false;
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     image
 }

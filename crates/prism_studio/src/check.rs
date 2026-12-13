@@ -1859,8 +1859,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         });
         p.until("back at the hub", 20, |w| !studio(w).is_open());
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        // (`volley::run` closes its project at the end; the editor on Volley's own script is the
+        // `i3volley` and `i3play` scenarios, which open it themselves)
         volley::run(&mut p, &shots, &tmp);
-        i3::on_volley(&mut p);
         i1::run(&mut p, &shots, &tmp);
         i2::play(&mut p, &shots, &tmp);
         p.act(8, "done", |_, _| {});
