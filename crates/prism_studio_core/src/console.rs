@@ -275,13 +275,7 @@ impl Console {
         let (level, target, message, raw_bevy) = match parsed {
             Some((l, t, m)) => (l, t, m, true),
             None => {
-                let level = if text.contains("panicked at") {
-                    Level::Error
-                } else if stderr {
-                    Level::Warn
-                } else {
-                    Level::Info
-                };
+                let level = plain_level(&text);
                 (level, String::new(), text.trim_end().to_string(), false)
             }
         };
@@ -404,6 +398,25 @@ pub fn strip_ansi(s: &str) -> String {
         }
     }
     out
+}
+
+/// The level of a line that is not in Bevy's log format. Being on stderr says nothing: Cargo,
+/// the OS (Metal, `objc[…]`) and plain `eprintln!` all write progress and notices there, so only
+/// the words of the line count.
+fn plain_level(text: &str) -> Level {
+    let t = text.trim_start();
+    let lower = t.to_ascii_lowercase();
+    if text.contains("panicked at")
+        || lower.starts_with("error")
+        || lower.starts_with("fatal")
+        || lower.starts_with("thread '") && lower.contains("panicked")
+    {
+        Level::Error
+    } else if lower.starts_with("warn") {
+        Level::Warn
+    } else {
+        Level::Info
+    }
 }
 
 /// A line in Bevy's default log format
@@ -583,6 +596,19 @@ mod tests {
         c.push_line(false, "2026-12-12T10:00:00.1Z  INFO volley: again", true, 3);
         c.push_line(true, "stderr text", true, 4);
         assert_eq!(c.len(), 2);
+    }
+
+    #[test]
+    fn stderr_is_not_a_warning_by_itself() {
+        let (_d, mut c) = console();
+        c.push_line(true, "   Compiling volley v0.1.0", false, 1);
+        c.push_line(true, "objc[1]: Class X is implemented in both", false, 2);
+        c.push_line(true, "warning: unused variable: `x`", false, 3);
+        c.push_line(true, "error[E0425]: cannot find value", false, 4);
+        c.push_line(true, "thread 'main' panicked at src/main.rs:3:5:", false, 5);
+        assert_eq!(c.counts()[Level::Info as usize], 2);
+        assert_eq!(c.counts()[Level::Warn as usize], 1);
+        assert_eq!(c.counts()[Level::Error as usize], 2);
     }
 
     #[test]
