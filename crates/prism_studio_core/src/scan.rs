@@ -68,10 +68,13 @@ impl Scan {
         let ignore = project.ignore_matcher();
         let mut scan = Scan::default();
         for root in project.asset_roots() {
-            if !root.path.is_dir() {
+            if !root.base().is_dir() {
                 continue;
             }
-            let mut stack = vec![root.path.clone()];
+            if let Some(only) = &root.only {
+                scan.dirs.insert(only.clone());
+            }
+            let mut stack = vec![root.base()];
             while let Some(dir) = stack.pop() {
                 let entries = fs::read_dir(&dir).map_err(|e| Error::io(&dir, e))?;
                 for entry in entries {
@@ -129,6 +132,7 @@ impl Scan {
             let found = project
                 .asset_roots()
                 .into_iter()
+                .filter(|r| r.holds(rel))
                 .map(|r| (r.index, r.path.join(rel)))
                 .find(|(_, p)| p.is_file());
             let kind = registry.kind_of(rel);

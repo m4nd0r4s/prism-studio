@@ -11,6 +11,7 @@ use prism_studio_core::embed::EmbedStatus;
 
 use super::volley::{copy_dir, find};
 use super::*;
+use crate::browser::AssetCmd;
 use crate::game_view::GameView;
 use crate::play_ui::LiveCmd;
 
@@ -66,6 +67,93 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.until("the project", 60, |w| {
         studio(w).is_open() && page_ready(w, crate::pages::ASSETS)
     });
+    p.keys(CS, KeyCode::KeyA, 2);
+    p.until("the Assets page", 10, |w| {
+        page_ready(w, crate::pages::ASSETS)
+    });
+    p.act(6, "item 4: the scripts are assets", |w, r| {
+        let chips = crate::browser::chip_kinds(&studio(w).browser);
+        let n = chips
+            .iter()
+            .find(|(k, _)| *k == prism_studio_core::kind::kinds::SCRIPT)
+            .map_or(0, |c| c.1);
+        r.ok(
+            n >= 5,
+            &format!("the Assets filter has a Script chip with a count ({n})"),
+        );
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, &format!("Scripts {n}")),
+            "and it is on screen",
+        );
+        acmd(w, AssetCmd::GoTo("scripts".into()));
+    });
+    p.act(6, "item 4: the script rows", |w, r| {
+        let rows = rows(w);
+        r.ok(
+            rows.contains(&"scripts/ship.gobo".to_string()),
+            &format!("scripts/ship.gobo is listed ({} rows)", rows.len()),
+        );
+        acmd(w, AssetCmd::Open("scripts/ship.gobo".into()));
+    });
+    p.until("double-click opens the script editor", 30, |w| {
+        studio(w).view.mode == crate::model::ViewMode::Script
+            && studio(w)
+                .session()
+                .and_then(|s| s.docs().active().map(str::to_string))
+                .as_deref()
+                == Some("scripts/ship.gobo")
+    });
+    // (not in the user's real Volley: the check writes a script)
+    if !real {
+        p.act(2, "item 4: + Script", |w, r| {
+            r.ok(
+                crate::play_ui::support::text_on_screen(w, "Script"),
+                "the toolbar has a + Script button",
+            );
+            acmd(w, AssetCmd::NewScript);
+        });
+        name_prompt(p, "drifter");
+        p.keys(&[], KeyCode::Enter, 2);
+        {
+            let dir = dir.clone();
+            p.act(8, "the new script", move |w, r| {
+                let text = fs::read_to_string(dir.join("scripts/drifter.gobo")).unwrap_or_default();
+                r.ok(
+                    text.contains("struct Drifter") && text.contains("@behaviour"),
+                    "+ Script writes a behaviour named after the file into the scripts folder",
+                );
+                let cat = fs::read_to_string(dir.join("assets/catalog.ron")).unwrap_or_default();
+                r.ok(
+                    cat.contains("scripts/drifter.gobo") && cat.contains("Script"),
+                    "and tracks it in the catalog",
+                );
+                r.ok(
+                    rows(w).contains(&"scripts/drifter.gobo".to_string()),
+                    "the browser lists it",
+                );
+            });
+        }
+        p.until("it opens and analyses clean", 40, |w| {
+            studio(w).scripts.report("scripts/drifter.gobo").is_some()
+        });
+        p.act(4, "item 4: the template is a valid behaviour", |w, r| {
+            let s = studio(w);
+            let errors = s.scripts.report("scripts/drifter.gobo").map_or(99, |r| {
+                r.diagnostics
+                    .iter()
+                    .filter(|d| d.severity == prism_studio_core::script::Sev::Error)
+                    .count()
+            });
+            r.ok(
+                errors == 0,
+                &format!("the new script has no errors ({errors})"),
+            );
+            r.ok(
+                s.scripts.table.behaviour("drifter::Drifter").is_some(),
+                "and Details can offer it as a component (drifter::Drifter)",
+            );
+        });
+    }
     p.act(3, "the Game tab, then Play", |w, _| {
         w.write_message(StudioCommand::ShowGame);
     });

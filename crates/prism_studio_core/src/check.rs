@@ -309,7 +309,7 @@ fn check_layout(project: &Project, report: &mut CheckReport) {
         );
     }
     for root in project.asset_roots() {
-        if !root.path.is_dir() {
+        if !root.base().is_dir() {
             report.problems.push(
                 Problem::new(
                     Severity::Error,
@@ -503,8 +503,15 @@ fn check_references(
     let roots = project.asset_roots();
     let file_of = |asset_path: &str| {
         let root = scan.files.get(asset_path).map_or(0, |f| f.root);
-        let name = roots.get(root).map_or("assets", |r| r.name.as_str());
-        format!("{}/{asset_path}", name.trim_end_matches('/'))
+        match roots.get(root) {
+            // the scripts mounted from outside the asset roots: the path already says where
+            Some(r) if r.only.is_some() => asset_path.to_string(),
+            r => format!(
+                "{}/{asset_path}",
+                r.map_or("assets", |r| r.name.as_str())
+                    .trim_end_matches('/')
+            ),
+        }
     };
     for d in index.dangling() {
         let r = &d.reference;

@@ -186,6 +186,7 @@ impl Library {
         project
             .asset_roots()
             .into_iter()
+            .filter(|r| r.holds(path))
             .map(|r| r.path.join(path))
             .find(|p| p.exists())
     }

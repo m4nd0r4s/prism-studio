@@ -343,7 +343,7 @@ impl Session {
             }
         }
         let mut dirs: Vec<PathBuf> = vec![root.join("src")];
-        dirs.extend(self.project.asset_roots().into_iter().map(|r| r.path));
+        dirs.extend(self.project.asset_roots().into_iter().map(|r| r.base()));
         dirs.extend(self.project.layout().extension_roots);
         for dir in dirs {
             collect_text_files(&root, &dir, &mut out, 0);
@@ -847,6 +847,15 @@ impl Session {
         name: &str,
     ) -> std::result::Result<Applied, OpError> {
         self.asset_op(|a, _| a.create_scene(parent, name))
+    }
+
+    /// A new Gobo script in `parent`.
+    pub fn create_script(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_script(parent, name))
     }
 
     /// A new data asset of the type `ty` (S9), or a child of the data asset `inherits`.

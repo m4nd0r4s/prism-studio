@@ -150,7 +150,7 @@ impl WatchBatch {
 pub struct Classifier {
     root: PathBuf,
     ignore_dirs: Vec<String>,
-    asset_roots: Vec<PathBuf>,
+    asset_roots: Vec<crate::project::AssetRoot>,
     extension_roots: Vec<PathBuf>,
     ignore: IgnoreMatcher,
     registry: Arc<KindRegistry>,
@@ -166,7 +166,7 @@ impl Classifier {
         Self {
             root: project.root().to_path_buf(),
             ignore_dirs: config.ignore_dirs.clone(),
-            asset_roots: project.asset_roots().into_iter().map(|r| r.path).collect(),
+            asset_roots: project.asset_roots(),
             extension_roots: project.layout().extension_roots,
             ignore: project.ignore_matcher(),
             registry,
@@ -204,11 +204,11 @@ impl Classifier {
             _ => {}
         }
         for (index, root) in self.asset_roots.iter().enumerate() {
-            let Ok(under) = abs.strip_prefix(root) else {
+            let Ok(under) = abs.strip_prefix(&root.path) else {
                 continue;
             };
             let asset_path = slash(under);
-            if asset_path.is_empty() {
+            if asset_path.is_empty() || !root.holds(&asset_path) {
                 continue;
             }
             if self.ignore.is_ignored(&asset_path) {
@@ -269,8 +269,13 @@ impl Classifier {
             }
         };
         visit(&self.root, false);
-        for root in self.asset_roots.iter().chain(&self.extension_roots) {
-            visit(root, true);
+        for root in self
+            .asset_roots
+            .iter()
+            .map(|r| r.base())
+            .chain(self.extension_roots.iter().cloned())
+        {
+            visit(&root, true);
         }
         visit(&self.root.join("src"), true);
         found
@@ -482,7 +487,11 @@ impl ProjectWatcher {
         };
         // the root itself, shallow: Prism.toml, Cargo.toml
         watch(&mut debouncer, project.root(), RecursiveMode::NonRecursive)?;
-        let mut deep: Vec<PathBuf> = project.asset_roots().into_iter().map(|r| r.path).collect();
+        let mut deep: Vec<PathBuf> = project
+            .asset_roots()
+            .into_iter()
+            .map(|r| r.base())
+            .collect();
         deep.push(project.root().join("src"));
         deep.extend(project.layout().extension_roots);
         // the Gobo scripts' root: a game's scripts reload while it plays, and the Studio says so

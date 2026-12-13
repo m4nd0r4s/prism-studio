@@ -493,6 +493,7 @@ impl Assets<'_> {
         }
         roots
             .into_iter()
+            .filter(|r| r.holds(path))
             .map(|r| r.path)
             .find(|p| p.join(path).is_dir())
     }
@@ -681,6 +682,19 @@ impl Assets<'_> {
         )
     }
 
+    /// A new Gobo script `name` (`.gobo` is added if missing) in `parent`: a behaviour with one
+    /// exported field and an `update`, tracked in the catalog.
+    pub fn create_script(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".gobo",
+            crate::kind::kinds::SCRIPT,
+            "script",
+            script_template,
+        )
+    }
+
     /// A new data asset `name` (`.data.ron` is added if missing) of the type `ty` in `parent`,
     /// tracked in the catalog; with `inherits` it is a child of that data asset (S9).
     pub fn create_data(
@@ -722,7 +736,16 @@ impl Assets<'_> {
             reason,
         })?;
         let path = join(parent, &file);
-        let root = self.primary()?;
+        // a mounted root (the scripts outside the asset roots) holds what is under its directory
+        let root = match self
+            .project
+            .asset_roots()
+            .into_iter()
+            .find(|r| r.only.is_some() && r.holds(parent))
+        {
+            Some(r) => r.path,
+            None => self.primary()?,
+        };
         if self.lib.get(&path).is_some() || root.join(&path).exists() {
             return Err(OpError::Exists(path));
         }
@@ -1712,4 +1735,40 @@ mod tests {
             .unwrap();
         assert!(lib.catalog().by_path("textures/newer.png").is_some());
     }
+}
+
+/// The text of a new script: a behaviour named after the file, ready to attach to an entity.
+fn script_template(stem: &str) -> String {
+    let name: String = stem
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
+        })
+        .collect();
+    let name = if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("Script{name}")
+    } else {
+        name
+    };
+    format!(
+        "// A behaviour: attach it to an entity in the Studio (Details, Add component, Scripts).\n\
+         use ecs::{{@behaviour, @on}}\n\
+         use bevy::Transform\n\
+         \n\
+         @behaviour(requires: [Transform])\n\
+         struct {name} {{\n\
+         \x20   export speed: float = 1.0\n\
+         }}\n\
+         \n\
+         impl {name} {{\n\
+         \x20   @on(update)\n\
+         \x20   fn update(var self, dt: float, var t: Transform) {{\n\
+         \x20       t.translation.x += self.speed * dt\n\
+         \x20   }}\n\
+         }}\n"
+    )
 }

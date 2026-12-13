@@ -72,6 +72,8 @@ pub enum AssetCmd {
     NewMaterial,
     /// Ask for the name of a new scene.
     NewScene,
+    /// Ask for the name of a new Gobo script.
+    NewScript,
     /// Ask for the name of a new variant of this prefab (a scene with a `base:`).
     NewVariant(String),
     /// Ask for the name of a new data asset of this type (a type path or name), S9.
@@ -133,6 +135,11 @@ pub enum NameAction {
     },
     /// A new scene in `parent`.
     NewScene {
+        /// The folder it goes in.
+        parent: String,
+    },
+    /// A new Gobo script in `parent`.
+    NewScript {
         /// The folder it goes in.
         parent: String,
     },
@@ -793,6 +800,17 @@ impl Studio {
                 },
                 "new_scene".into(),
             ),
+            A::NewScript => {
+                // a script goes in the scripts folder unless the user is already inside one
+                let here = self.browser.dir.clone();
+                let scripts = self.session().and_then(|s| s.project().scripts_asset_dir());
+                let parent = match scripts {
+                    Some(d) if here == d || here.starts_with(&format!("{d}/")) => here,
+                    Some(d) => d,
+                    None => here,
+                };
+                self.ask_name(NameAction::NewScript { parent }, "new_behaviour".into())
+            }
             A::NewVariant(base) => {
                 let stem = base
                     .rsplit('/')
@@ -981,6 +999,7 @@ impl Studio {
             NameAction::NewFolder { parent } => s.create_folder(parent, &name),
             NameAction::NewMaterial { parent } => s.create_material(parent, &name),
             NameAction::NewScene { parent } => s.create_scene(parent, &name),
+            NameAction::NewScript { parent } => s.create_script(parent, &name),
             NameAction::NewVariant { parent, base } => s.create_variant(parent, &name, base),
             NameAction::NewData {
                 parent,
@@ -1009,6 +1028,14 @@ impl Studio {
                             name.clone()
                         } else {
                             format!("{name}.scene.ron")
+                        };
+                        join(parent, &file)
+                    }
+                    NameAction::NewScript { parent } => {
+                        let file = if name.ends_with(".gobo") {
+                            name.clone()
+                        } else {
+                            format!("{name}.gobo")
                         };
                         join(parent, &file)
                     }

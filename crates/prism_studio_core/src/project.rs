@@ -41,6 +41,34 @@ pub struct AssetRoot {
     pub path: PathBuf,
     /// The first root: it holds the catalog.
     pub primary: bool,
+    /// The root holds only this directory (an asset path prefix, `scripts`): the project's own
+    /// root mounted for the Gobo scripts when they lie outside every asset root (S11 left them
+    /// out of the browser). Asset paths under it keep the prefix, so `path.join(asset path)` is
+    /// still the file.
+    pub only: Option<String>,
+}
+
+impl AssetRoot {
+    /// The directory a scan walks.
+    pub fn base(&self) -> PathBuf {
+        match &self.only {
+            Some(d) => self.path.join(d),
+            None => self.path.clone(),
+        }
+    }
+
+    /// Whether the asset path `rel` (or a directory) can live in this root.
+    pub fn holds(&self, rel: &str) -> bool {
+        match &self.only {
+            Some(d) => {
+                rel == d
+                    || rel
+                        .strip_prefix(d.as_str())
+                        .is_some_and(|r| r.starts_with('/'))
+            }
+            None => true,
+        }
+    }
 }
 
 /// Every well-known location of a project, for a UI that wants to show or open them.
@@ -157,7 +185,8 @@ impl Project {
 
     /// The mounted asset roots, primary first.
     pub fn asset_roots(&self) -> Vec<AssetRoot> {
-        self.manifest()
+        let mut roots: Vec<AssetRoot> = self
+            .manifest()
             .assets
             .roots
             .iter()
@@ -167,8 +196,26 @@ impl Project {
                 name: name.clone(),
                 path: normalize(&self.root.join(name)),
                 primary: index == 0,
+                only: None,
             })
-            .collect()
+            .collect();
+        // the Gobo scripts outside every asset root (`scripts/` beside `src/`): an extra root
+        // so the Assets browser lists them like any asset
+        let scripts = self.scripts_root();
+        if scripts.is_dir()
+            && !roots.iter().any(|r| scripts.starts_with(&r.path))
+            && let Ok(rel) = scripts.strip_prefix(&self.root)
+            && !slash(rel).is_empty()
+        {
+            roots.push(AssetRoot {
+                index: roots.len(),
+                name: slash(rel),
+                path: normalize(&self.root),
+                primary: false,
+                only: Some(slash(rel)),
+            });
+        }
+        roots
     }
 
     pub fn primary_root(&self) -> Option<AssetRoot> {
@@ -194,6 +241,17 @@ impl Project {
             let rel = scripts.strip_prefix(&root.path).ok()?;
             let rel = slash(rel);
             (!rel.is_empty()).then_some(rel)
+        })
+    }
+
+    /// The folder a new script goes in, as an asset path: the scripts root inside an asset root,
+    /// or the mounted one outside them; `None` when there is no scripts directory.
+    pub fn scripts_asset_dir(&self) -> Option<String> {
+        self.scripts_asset_prefix().or_else(|| {
+            self.asset_roots()
+                .into_iter()
+                .find(|r| r.only.is_some() && r.base() == self.scripts_root())
+                .and_then(|r| r.only)
         })
     }
 
@@ -306,7 +364,7 @@ impl Project {
         self.asset_roots().into_iter().find_map(|root| {
             let rel = abs.strip_prefix(&root.path).ok()?;
             let rel = slash(rel);
-            (!rel.is_empty()).then_some((root.index, rel))
+            (!rel.is_empty() && root.holds(&rel)).then_some((root.index, rel))
         })
     }
 
@@ -314,6 +372,7 @@ impl Project {
     pub fn resolve_asset(&self, asset_path: &str) -> Option<PathBuf> {
         self.asset_roots()
             .into_iter()
+            .filter(|r| r.holds(asset_path))
             .map(|r| r.path.join(asset_path))
             .find(|p| p.is_file())
     }

@@ -238,6 +238,7 @@ fn snapshot(studio: &Studio) -> Option<Snapshot> {
         .project()
         .asset_roots()
         .into_iter()
+        .filter(|r| r.only.is_none())
         .map(|r| r.path)
         .collect();
     let root = s.root().to_path_buf();

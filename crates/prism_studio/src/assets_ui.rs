@@ -713,6 +713,13 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             AssetCmd::NewScene,
             "New scene here",
         ),
+        (
+            Icon::Code,
+            "studio.assets.new_script",
+            "Script",
+            AssetCmd::NewScript,
+            "New Gobo script (a behaviour) in the scripts folder",
+        ),
     ] {
         let btn = ui::button(
             c,
@@ -2667,6 +2674,14 @@ pub fn build_prompt(
                     "Create",
                     format!(
                         "in {} (the .scene.ron is added)",
+                        if parent.is_empty() { "assets" } else { parent }
+                    ),
+                ),
+                NameAction::NewScript { parent } => (
+                    "New script".to_string(),
+                    "Create",
+                    format!(
+                        "in {} (a behaviour; the .gobo is added)",
                         if parent.is_empty() { "assets" } else { parent }
                     ),
                 ),
