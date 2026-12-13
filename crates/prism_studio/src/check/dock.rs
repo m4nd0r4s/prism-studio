@@ -619,6 +619,9 @@ fn main_scene(p: &mut Prog, root: &Path) {
             "with nothing to restore, the project opens its main scene",
         );
     });
+    p.until("the main scene is starred in Assets", 30, |w| {
+        crate::play_ui::support::text_on_screen(w, "\u{2605} start")
+    });
 }
 
 #[derive(Resource)]

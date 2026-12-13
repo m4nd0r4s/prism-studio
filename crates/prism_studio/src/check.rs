@@ -1206,9 +1206,6 @@ fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             );
         });
     }
-    p.until("the main scene is starred in Assets", 30, |w| {
-        crate::play_ui::support::text_on_screen(w, "\u{2605} hall.scene.ron")
-    });
     // A small scene with commands: a room with a cube and a lamp; a sun; a camera.
     p.act(3, "rename the room", |w, _| {
         scmd(
