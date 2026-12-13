@@ -1574,6 +1574,8 @@ check; `PRISM_STUDIO_I1_REAL=1` plays Volley's own directory with a real build i
 | 5 | scripts are not components | a running Gobo behaviour is a dynamic component `gobo::behaviour::ship::Ship` with no Rust type, shown as "not reflected"; no drop target for `.gobo` | Details names the behaviour after its script (`ship.gobo:13`, one click opens it at the line), live and in a scene; `⋮ → Remove component`, **Add component → Scripts** and a drop of a `.gobo` on a Hierarchy row or on Details attach/remove it in the scene; a drop on a row no longer also bubbles to the list |
 | 6 | Console "Warn 1 / Error 1" after a normal Play | **not reproduced** (13 entries, all Info, with and without a real build) | every line on stderr was classified Warn: Cargo's progress, macOS notices (`objc[…]`) and any `eprintln!` count as warnings. Plain lines are now classified by their words (`error`, `panicked at` → Error; `warning`/`warn` → Warn; else Info). The check asserts a plain Play leaves no Warn or Error |
 
+Picture (taken by the check on an unlocked screen, Volley playing: the Hierarchy with origins and the hidden count, Details of the running Ship with its `ship.gobo:13` chip, the Assets filter with Scripts): `docs/img/i1/play_hierarchy_details.png`.
+
 ### What remains
 
 - **Volley does not attach scene behaviours.** The Studio authors `"ship::Ship": ()` into a scene (Add component,
