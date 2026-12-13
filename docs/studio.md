@@ -1558,3 +1558,30 @@ respawn on data change; the Play check of Volley in the scripted check (it needs
 with `--features studio`, so it stays a manual step). **Not seen**: Play from the Studio after this session's
 changes was checked by Volley's own headless and window runs and by the link's existing check on the fixture game,
 not by a scripted Play of Volley.
+
+## Deviations (I1, integration fixes found by hand-testing Volley)
+
+Clicking Play on the real Volley showed six half-wired things. Each is now covered by the scripted check against
+the real game: `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=i1` (or `=volley`, which runs it after the Volley
+check; `PRISM_STUDIO_I1_REAL=1` plays Volley's own directory with a real build instead of a copy).
+
+| # | What the user saw | Cause | Fix |
+|---|---|---|---|
+| 1 | the Game tab black while the game runs (140 fps) | on macOS a window with `visible = false` gets all-zero swap-chain screenshots; S13's check never looked at pixels (deviation 7 above: "pixels never machine verified") | the embedded game's window stays *visible* but is moved to (-30000, -30000) and put back on unsubscribe (`prism_studio_link/embed.rs::conceal`); `GameView.lit` (share of lit pixels of the newest picture) is what the check asserts (> 20 %; 85 % on Volley) |
+| 2 | "Running world · volley 0 entities" over a full list; engine and plugin entities in the list; scene entities only "runtime" | the header only rebuilt on `revs.header`, which a world change never bumped; no filter; Volley never inserted `SpawnedScene`, so no row had an origin | the header counts the list and says how many are hidden; an Eye toggle in the header shows the internal entities (Screenshot, GPU bookkeeping, BRP systems, `material:…`, `prism_particles…`; hidden by default); unnamed entities are named by their last meaningful component; every row has an origin tag (`enemy_0_0 · arena`, `runtime`). **Volley commit `2433c21`** tags the level and round roots with `SpawnedScene` |
+| 3 | Details empty for a running entity | a selected entity that is not in the world any more stayed on the loading skeleton; engine bookkeeping filled the first screen | Details says "gone from the running world"; Transform, Name and the game's components come before GlobalTransform/ChildOf/visibility caches; the check selects a row with a real pointer click and edits a field live |
+| 4 | no Gobo scripts in Assets | Volley's `scripts/` is outside the asset root `assets/` (the Script kind, chip and icon existed) | `Project::asset_roots()` mounts a scripts root outside every asset root as an extra root that holds only that directory (`AssetRoot::only`): the browser, the catalog (`scripts/ship.gobo` entries in `assets/catalog.ron`), the watcher and Open treat the files as assets. **+ Script** (toolbar) writes a behaviour template into the scripts folder |
+| 5 | scripts are not components | a running Gobo behaviour is a dynamic component `gobo::behaviour::ship::Ship` with no Rust type, shown as "not reflected"; no drop target for `.gobo` | Details names the behaviour after its script (`ship.gobo:13`, one click opens it at the line), live and in a scene; `⋮ → Remove component`, **Add component → Scripts** and a drop of a `.gobo` on a Hierarchy row or on Details attach/remove it in the scene; a drop on a row no longer also bubbles to the list |
+| 6 | Console "Warn 1 / Error 1" after a normal Play | **not reproduced** (13 entries, all Info, with and without a real build) | every line on stderr was classified Warn: Cargo's progress, macOS notices (`objc[…]`) and any `eprintln!` count as warnings. Plain lines are now classified by their words (`error`, `panicked at` → Error; `warning`/`warn` → Warn; else Info). The check asserts a plain Play leaves no Warn or Error |
+
+### What remains
+
+- **Volley does not attach scene behaviours.** The Studio authors `"ship::Ship": ()` into a scene (Add component,
+  drop), but Volley attaches `Ship` and `Director` from Rust (`world.add_behaviour` in `level.rs`/`logic.rs`) and
+  ignores the entry. Attaching every behaviour a scene names is a loader change in `bevy_gobo`/the game (a follow-up;
+  the Studio side is done).
+- A running behaviour's **values** are not read (the link reports no value for a dynamic component): Details names
+  the script and says so; the exports are edited in the scene.
+- The mounted scripts root adds catalog entries under `assets/catalog.ron` the first time a project is opened.
+- The embedded game's picture is checked on an **unlocked** screen only; on a locked one every window picture is
+  black and the check will fail "the Game tab shows a lit picture".
