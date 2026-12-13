@@ -870,6 +870,17 @@ prism_studio_core --test volley -- --ignored --nocapture` opens Volley as a `Ses
 console, the profiler and the world, writes a probe script (and removes it), checks the confirmation and stops it.
 It is not in the gate (it needs the sibling repositories and a window).
 
+**The embedded game (S13).** The Game tab shows the running game's picture (a frame stream over POSIX shared
+memory, Unix only) and forwards the keyboard and mouse while the tab holds the input (click captures, `Esc`
+releases). The game needs the `studio` feature and a `prism_studio_link` with `frame.stream` and `input`; its
+window is hidden while embedded (`PRISM_EMBED=1` hides it from the first frame; *Pop out* shows it).
+`PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=embed cargo run -p prism_studio` plays the built Volley
+(`target/debug/volley`, built with `--features studio`) inside the Studio and measures size, rate, delay and input
+(through BRP `ButtonInput`); the full check runs it after the Volley part. Without Volley, or a binary, it is
+skipped. `cargo run -p prism_studio_core --example embed_probe -- <exe> <cwd> [WxH] [secs] [png]` is the same
+stream without the UI and prints fps, delay and input latency. A locked screen gives black pictures (size, rate and
+latency stay valid).
+
 ### Hosted panels (session S6)
 
 Opening a `.mat.ron` (with `shader:` or `graph:`), a `.pgraph` or a `.vfx.ron` from the asset
