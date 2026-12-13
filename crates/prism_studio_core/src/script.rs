@@ -266,7 +266,7 @@ impl ScriptHost {
         gobo_core::project::module_name(&self.root, file).unwrap_or_default()
     }
 
-    fn with_doc<T>(&self, file: &Path, f: impl FnOnce(&Workspace, &Document) -> T) -> Option<T> {
+    pub(crate) fn with_doc<T>(&self, file: &Path, f: impl FnOnce(&Workspace, &Document) -> T) -> Option<T> {
         let uri = path_to_uri(file);
         if let Some(d) = self.ws.doc(&uri) {
             return Some(f(&self.ws, d));

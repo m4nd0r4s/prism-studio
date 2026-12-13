@@ -67,6 +67,7 @@ pub mod scaffold;
 pub mod scan;
 pub mod scene;
 pub mod script;
+pub mod script_lsp;
 pub mod script_service;
 pub mod session;
 pub mod testrun;
