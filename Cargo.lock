@@ -5248,6 +5248,7 @@ dependencies = [
  "prism_doc",
  "prism_scene",
  "prism_slp",
+ "regex",
  "ron",
  "serde",
  "serde_json",
