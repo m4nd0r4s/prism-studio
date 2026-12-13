@@ -225,14 +225,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                     && crate::details_ui::add_choice(w, "drifter::Drifter").is_some(),
                 "Add component lists the project's behaviours (ship::Ship, drifter::Drifter)",
             );
-            let (ty, value) = crate::details_ui::add_choice(w, "ship::Ship").unwrap();
-            scmd(
-                w,
-                SceneCmd::AddComponentTo {
-                    ids: vec!["ship".into()],
-                    ty,
-                    value,
-                },
+            // Volley's ship prefab already carries its behaviour: it is the scene's, not the game's
+            r.ok(
+                scene_text(w).contains("ship::Ship"),
+                "Volley's Ship prefab has the `ship::Ship` behaviour in the file",
             );
         });
         p.until("the behaviour is a component", 20, |w| {
@@ -588,6 +584,22 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         r.ok(
             crate::play_ui::support::text_on_screen(w, "ship.gobo:"),
             "and the script is on screen, one click from opening it",
+        );
+    });
+    p.act(4, "the scene's behaviours run in Play", |w, r| {
+        let snap = studio(w).session().unwrap().play().snapshot().unwrap();
+        let has = |name: &str, comp: &str| {
+            snap.rows
+                .iter()
+                .any(|r| r.name.as_deref() == Some(name) && r.components.iter().any(|c| c == comp))
+        };
+        r.ok(
+            has("Director", "Director"),
+            "Play: the scene's Director entity runs its `Director` behaviour (attached by the game from the scene)",
+        );
+        r.ok(
+            has("Ship", "Ship"),
+            "Play: the scene's Ship (a prefab instance) runs its `Ship` behaviour",
         );
     });
     p.shot(shots, "i1_game");

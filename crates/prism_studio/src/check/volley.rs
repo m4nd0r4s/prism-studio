@@ -187,8 +187,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         let s = st(w);
         let n = s.scene.as_ref().map_or(0, |x| x.entities.len());
         r.ok(
-            n == 44,
-            format!("the arena resolves to {n} entities (camera, backdrop, ship, group, 40 enemies)"),
+            n == 45,
+            format!("the arena resolves to {n} entities (camera, backdrop, ship, director, group, 40 enemies)"),
         );
         r.ok(
             s.resolution.problems.is_empty(),
@@ -199,9 +199,9 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             format!("nothing failed to spawn ({:?})", s.spawn.problems),
         );
         r.ok(
-            s.spawn.foreign.len() == 41,
+            s.spawn.foreign.len() == 43,
             format!(
-                "the game's own components (40 Enemy and the ship's Pad) are kept and counted, not reported ({})",
+                "the game's own components (40 Enemy, the ship's Pad, the Ship and Director behaviours) are kept and counted, not reported ({})",
                 s.spawn.foreign.len()
             ),
         );
@@ -215,6 +215,30 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             format!("the gems, the ship and the backdrop have a mesh and a material ({meshes}, {materials})"),
         );
     });
+    // the scene is where the behaviours are: the ship has its `Ship` from the prefab, the director
+    // entity its `Director`, and Details shows both with their script
+    for (id, short) in [("ship", "Ship"), ("director", "Director")] {
+        p.act(
+            2,
+            "select an entity that carries a behaviour",
+            move |w, _| select(w, id),
+        );
+        p.until("Details shows its behaviour", 20, move |w| {
+            details_ui::view(w).is_some_and(|v| v.comps.iter().any(|c| c.short == short))
+        });
+        p.act(4, "the behaviour is the scene's", move |w, r| {
+            let v = details_ui::view(w).unwrap();
+            let site = v
+                .comps
+                .iter()
+                .find(|c| c.short == short)
+                .and_then(|c| c.script.clone());
+            r.ok(
+                site.as_ref().is_some_and(|s| s.rel.ends_with(".gobo")),
+                format!("{id}: Details shows the behaviour `{short}` the scene gives it, with its script ({site:?})"),
+            );
+        });
+    }
     p.act(6, "the bars and the toolbar keep to their lines", |w, r| {
         // the visual nits of the first Volley session: the snap steps on a loose line, the view
         // bar's Frame on a second line, the project bar's Build cut short
