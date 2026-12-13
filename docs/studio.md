@@ -872,14 +872,26 @@ It is not in the gate (it needs the sibling repositories and a window).
 
 **The embedded game (S13).** The Game tab shows the running game's picture (a frame stream over POSIX shared
 memory, Unix only) and forwards the keyboard and mouse while the tab holds the input (click captures, `Esc`
-releases). The game needs the `studio` feature and a `prism_studio_link` with `frame.stream` and `input`; its
-window is hidden while embedded (`PRISM_EMBED=1` hides it from the first frame; *Pop out* shows it).
+releases). The game needs the `studio` feature and a `prism_studio_link` with `frame.stream` and `input`; while
+embedded (`PRISM_EMBED=1`) it has **no OS window at all** (I3b): the link plugin replaces winit's runner with a plain
+loop, keeps the primary window entity as a virtual window the Studio resizes through the stream, renders to an
+offscreen target and copies it into the ring from the render thread (no Dock icon, nothing off-screen, nothing to
+close; there is no *Pop out*, Run Standalone is the way to a window).
 `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=embed cargo run -p prism_studio` plays the built Volley
 (`target/debug/volley`, built with `--features studio`) inside the Studio and measures size, rate, delay and input
 (through BRP `ButtonInput`); the full check runs it after the Volley part. Without Volley, or a binary, it is
 skipped. `cargo run -p prism_studio_core --example embed_probe -- <exe> <cwd> [WxH] [secs] [png]` is the same
-stream without the UI and prints fps, delay and input latency. A locked screen gives black pictures (size, rate and
-latency stay valid).
+stream without the UI and prints fps, delay, input latency and the time to the first picture after a resize. The
+picture is the game's own offscreen render, so a locked screen does not blacken it.
+
+**Script analysis is off the main thread (I3b).** `prism_studio_core::worker` is a request/response channel to one
+worker thread with versioning, coalescing and cancellation (commands are ordered and never dropped; the latest query
+of a *slot* is the only one that counts; an answer made for an older state is dropped; `cancel` and a `Cancel` flag
+for long queries). `script_service` puts `ScriptHost` behind it (`Refresh` for the analysis, `Definition`, `Hover`);
+`scripts::sync` only sends the text of the open scripts, asks for an analysis 300 ms after the typing paused and
+applies the answers that arrive and are still current. Hover, completion and references are more slots of the same
+channel. `PRISM_STUDIO_ANALYSIS_DELAY_MS=500` (or `ScriptRuntime::set_delay`) makes every query slow on purpose; the
+check types with it and asserts the keystroke frames stay under 30 ms.
 
 ### Hosted panels (session S6)
 
