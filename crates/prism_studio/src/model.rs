@@ -32,6 +32,9 @@ pub enum ViewMode {
     /// A data asset's fields with their source tags, its parent and where it is used (S9). Other
     /// documents show their values in this mode.
     Data,
+    /// A script's editor (S11): highlighting, diagnostics, go to. Other documents show their
+    /// values in this mode.
+    Script,
 }
 
 /// A question the user has to answer before the Studio goes on.
@@ -116,6 +119,8 @@ pub struct DocView {
     pub toggled: HashMap<String, bool>,
     /// A line to show and mark in the text view: `(rel, line)`.
     pub focus_line: Option<(String, usize)>,
+    /// A place the script editor moves its caret to once it exists: `(rel, line, column)` (S11).
+    pub goto: Option<(String, usize, usize)>,
     /// The pinned Game tab is the active one (SH3), rather than a document.
     pub game: bool,
     /// A click on the Game view captured input: the keyboard and mouse go to the game, `Esc`
@@ -177,6 +182,8 @@ pub struct Studio {
     pub viewport: crate::viewport::model::ViewportSettings,
     /// Data assets (S9): the parsed chains.
     pub data: crate::data_model::DataState,
+    /// The analysis of the project's Gobo scripts: diagnostics, tokens, the type table (S11).
+    pub scripts: crate::scripts::ScriptsView,
     /// The Console's filter and the Live page's folding (S7).
     pub play_view: crate::play_ui::PlayView,
     /// The Build output's filter, selection and folds (SH2).
@@ -223,6 +230,7 @@ impl Studio {
             opening: None,
             scene: Default::default(),
             data: Default::default(),
+            scripts: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),
             build_ui: Default::default(),

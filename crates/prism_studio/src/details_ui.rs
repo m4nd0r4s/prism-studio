@@ -296,6 +296,9 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     others: Vec::new(),
                 };
             }
+            if let Some(b) = studio.scripts.behaviour(&c.ty) {
+                return script_comp(studio, b, &c.ty, &c.value, e, layers, instance, material);
+            }
             match component(&registry, &c.ty) {
                 Ok((info, ty)) => CompView {
                     key: c.ty.clone(),
@@ -373,6 +376,67 @@ pub fn view(world: &World) -> Option<DetailsView> {
         focus_name: false,
         live: None,
     })
+}
+
+/// A script behaviour as a component section: the type table of the script is its schema, the
+/// exports are its fields (S11). The file keeps only what differs from the script's defaults.
+#[allow(clippy::too_many_arguments)]
+fn script_comp(
+    studio: &Studio,
+    b: &prism_studio_core::script::Behaviour,
+    key: &str,
+    value: &Value,
+    entity: &prism_scene::sdm::SceneEntity,
+    layers: Vec<Layer>,
+    instance: bool,
+    material: Option<MaterialView>,
+) -> CompView {
+    let table = &studio.scripts.table;
+    let missing: Vec<&String> = b
+        .requires
+        .iter()
+        .filter(|r| {
+            !entity
+                .components
+                .iter()
+                .any(|c| prism_scene::sdm::same_type(&c.ty, r))
+        })
+        .collect();
+    let mut docs = if b.doc.is_empty() {
+        format!("Gobo behaviour {}.", b.name)
+    } else {
+        b.doc.clone()
+    };
+    if !b.requires.is_empty() {
+        docs.push_str(&format!("\nRequires {}", b.requires.join(", ")));
+        if !missing.is_empty() {
+            docs.push_str(&format!(
+                " (missing: {})",
+                missing
+                    .iter()
+                    .map(|m| m.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        docs.push('.');
+    }
+    CompView {
+        key: key.to_string(),
+        short: b.short.clone(),
+        docs: Some(docs),
+        ty: Ok(crate::scripts::behaviour_ty(b, table)),
+        value: match value {
+            Value::Unit => Value::Struct(None, Vec::new()),
+            v => v.clone(),
+        },
+        default: Some(crate::scripts::behaviour_default(b)),
+        adapter: false,
+        layers,
+        instance,
+        material,
+        others: Vec::new(),
+    }
 }
 
 /// With several entities selected: the components every one of them has (in the primary's
@@ -2934,6 +2998,18 @@ pub fn component_menu(world: &mut World, key: &str) -> Vec<MenuItem> {
     if comp.is_some_and(|c| c.instance && c.overridden()) {
         items.push(MenuEntry::new("revert", "Revert to prefab").into());
     }
+    if world
+        .resource::<Studio>()
+        .scripts
+        .behaviour(key)
+        .is_some_and(|b| b.file.is_some())
+    {
+        items.push(
+            MenuEntry::new("edit_script", "Edit script")
+                .icon(Icon::File)
+                .into(),
+        );
+    }
     items.push(MenuItem::Separator);
     items.push(
         MenuEntry::new("copy", "Copy component")
@@ -2981,6 +3057,27 @@ pub fn component_choice(world: &mut World, key: &str, choice: &str) {
         return;
     };
     let short = comp.short.clone();
+    if choice == "edit_script" {
+        let studio = world.resource::<Studio>();
+        let site = studio.scripts.behaviour(key).and_then(|b| {
+            let file = b.file.as_ref()?;
+            let root = studio.session()?.project().root().to_path_buf();
+            Some((
+                file.strip_prefix(&root)
+                    .ok()?
+                    .to_string_lossy()
+                    .into_owned(),
+                b.line,
+            ))
+        });
+        if let Some((rel, line)) = site {
+            world.write_message(StudioCommand::OpenDocument {
+                rel,
+                line: Some(line),
+            });
+        }
+        return;
+    }
     let cmd = match choice {
         "reset" => comp.default.clone().map(|value| SceneCmd::SetComponent {
             ids,
@@ -3198,6 +3295,16 @@ pub fn picker_entries(world: &World) -> Vec<AddEntry> {
             value,
         })
         .collect();
+    // The behaviours of the project's scripts (S11): their exports are Details' fields.
+    for b in &world.resource::<Studio>().scripts.table.behaviours {
+        out.push(AddEntry {
+            short: b.short.clone(),
+            category: "Scripts".to_string(),
+            doc: (!b.doc.is_empty()).then(|| b.doc.clone()),
+            value: Value::Struct(None, Vec::new()),
+            path: b.name.clone(),
+        });
+    }
     let registry = world.resource::<AppTypeRegistry>().read();
     for (path, krate) in game_types(world) {
         if out

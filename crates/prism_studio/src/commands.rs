@@ -40,6 +40,16 @@ pub enum StudioCommand {
         /// A 1-based line to show in the text view.
         line: Option<usize>,
     },
+    /// Open a script and move its editor's caret to a place (S11): a diagnostic, a definition,
+    /// *Edit script*. 1-based line and column.
+    ScriptGoto {
+        /// Project-relative path.
+        rel: String,
+        /// Line.
+        line: usize,
+        /// Column, in characters.
+        col: usize,
+    },
     /// Make an open document the active one.
     ActivateDocument(String),
     /// Close a document (the active one if `None`).
@@ -150,6 +160,14 @@ impl Studio {
             C::NewProject(dir) => self.new_project(&dir, fx),
             C::CloseProject => self.close_project(None, fx),
             C::OpenDocument { rel, line } => self.open_document(&rel, line, fx),
+            C::ScriptGoto { rel, line, col } => {
+                let active = self.session.as_ref().and_then(|s| s.docs().active());
+                if active != Some(rel.as_str()) || self.view.game {
+                    self.open_document(&rel, None, fx);
+                }
+                self.view.mode = ViewMode::Script;
+                self.view.goto = Some((rel, line, col));
+            }
             C::ShowGame => {
                 if self.session.is_some() && !self.view.game {
                     self.view.game = true;
@@ -549,7 +567,12 @@ impl Studio {
             self.view.mode = ViewMode::Viewport;
         } else if prism_studio_core::data::is_data(doc) {
             self.view.mode = ViewMode::Data;
-        } else if matches!(self.view.mode, ViewMode::Viewport | ViewMode::Data) {
+        } else if doc.rel().ends_with(".gobo") {
+            self.view.mode = ViewMode::Script;
+        } else if matches!(
+            self.view.mode,
+            ViewMode::Viewport | ViewMode::Data | ViewMode::Script
+        ) {
             self.view.mode = ViewMode::Values;
         }
     }
@@ -559,7 +582,11 @@ impl Studio {
         match s.docs_mut().open(rel) {
             Ok(key) => {
                 self.view.game = false;
-                if let Some(line) = line {
+                if let Some(line) = line.filter(|_| key.ends_with(".gobo")) {
+                    // a script opens in its editor at the line
+                    self.view.mode = ViewMode::Script;
+                    self.view.goto = Some((key, line, 1));
+                } else if let Some(line) = line {
                     self.view.mode = ViewMode::Text;
                     self.view.focus_line = Some((key, line));
                 } else {

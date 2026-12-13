@@ -351,7 +351,11 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         if prism_studio_core::data::is_data(doc) {
             seg(c, "Data", ViewMode::Data, "studio.view.data");
         }
-        seg(c, "Values", ViewMode::Values, "studio.view.values");
+        if doc.rel().ends_with(".gobo") {
+            seg(c, "Script", ViewMode::Script, "studio.view.script");
+        } else {
+            seg(c, "Values", ViewMode::Values, "studio.view.values");
+        }
         seg(c, "Text", ViewMode::Text, "studio.view.text");
     }
     let save = ui::button(
@@ -487,7 +491,7 @@ pub fn build_doc(
     banner(c, theme, parent, doc);
     // A panel of Prism's edits this file, or no panel can (S6).
     crate::hosted_ui::header(c, theme, parent, studio, doc);
-    let mode = if doc.is_ron() {
+    let mode = if doc.is_ron() || doc.rel().ends_with(".gobo") {
         studio.view.mode
     } else {
         ViewMode::Values
@@ -499,6 +503,8 @@ pub fn build_doc(
         // The data view is a data asset's; any other document in that mode shows its values.
         ViewMode::Data if prism_studio_core::data::is_data(doc) => ViewMode::Data,
         ViewMode::Data => ViewMode::Values,
+        // The editor is a script's; any other document in that mode shows its values.
+        ViewMode::Script if !doc.rel().ends_with(".gobo") => ViewMode::Values,
         m => m,
     };
     match mode {
@@ -507,6 +513,7 @@ pub fn build_doc(
             Some(v) => crate::data_ui::build(c, theme, parent, v),
             None => plain_text(c, theme, parent, doc),
         },
+        ViewMode::Script => crate::script_ui::build(c, theme, parent, studio, doc.rel()),
         ViewMode::Text => {
             let focus = studio
                 .view

@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use gobo_core::schema::{EnumDesc, FieldDesc, TypeDesc, TypeTable};
+pub use gobo_core::schema::{EnumDesc, FieldDesc, TypeDesc, TypeRef, TypeTable, Value};
 use gobo_lsp::json::Json;
 use gobo_lsp::text::Encoding;
 use gobo_lsp::workspace::{Document, Workspace, path_to_uri, uri_to_path};
@@ -428,6 +428,178 @@ impl ScriptHost {
     }
 }
 
+// ---- `@was`: scenes written with an old name read with the new one ---------------------------
+
+/// One rename a scene needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Renamed {
+    /// The type (`ship::Ship`).
+    pub ty: String,
+    /// What the scene says.
+    pub from: String,
+    /// What the script says now.
+    pub to: String,
+}
+
+/// Rewrites a scene (RON text) so that what a script renamed with `@was("old")` reads with its new
+/// name: an export of a behaviour, a field of a struct inside it, and an enum variant. Only the
+/// renamed names are spliced (one line each, comments and order survive). `None` when the scene
+/// needs nothing. Lists and maps inside a value are not followed (recorded as a limit).
+pub fn migrate_scene(text: &str, table: &ScriptTable) -> Option<(String, Vec<Renamed>)> {
+    use prism_doc::{Kind, RonDoc, Seg};
+    let doc = RonDoc::parse(text).ok()?;
+    let types = table.gobo();
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut notes: Vec<Renamed> = Vec::new();
+
+    /// The span of the key written before the value at `value_start`.
+    fn key_before(src: &str, value_start: usize) -> Option<std::ops::Range<usize>> {
+        let b = src.as_bytes();
+        let mut i = value_start;
+        while i > 0 && b[i - 1].is_ascii_whitespace() {
+            i -= 1;
+        }
+        if i == 0 || b[i - 1] != b':' {
+            return None;
+        }
+        i -= 1;
+        while i > 0 && b[i - 1].is_ascii_whitespace() {
+            i -= 1;
+        }
+        let end = i;
+        while i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_') {
+            i -= 1;
+        }
+        (i < end).then_some(i..end)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_struct(
+        doc: &RonDoc,
+        types: &TypeTable,
+        path: &[Seg],
+        ty: &str,
+        owner: &str,
+        edits: &mut Vec<(std::ops::Range<usize>, String)>,
+        notes: &mut Vec<Renamed>,
+        depth: usize,
+    ) {
+        let Some(t) = types.find(ty) else { return };
+        let Ok((Kind::Struct, entries)) = doc.entries(path) else {
+            return;
+        };
+        for e in entries {
+            let Seg::Key(key) = &e.seg else { continue };
+            let field = t.fields.iter().find(|f| &f.name == key).or_else(|| {
+                t.fields
+                    .iter()
+                    .find(|f| f.attrs.was.as_deref() == Some(key.as_str()))
+            });
+            let Some(f) = field else { continue };
+            if &f.name != key
+                && let Some(k) = key_before(doc.text(), e.span.start)
+            {
+                edits.push((k, f.name.clone()));
+                notes.push(Renamed {
+                    ty: owner.to_string(),
+                    from: key.clone(),
+                    to: f.name.clone(),
+                });
+            }
+            let mut inner = path.to_vec();
+            inner.push(Seg::Key(key.clone()));
+            walk_value(
+                doc,
+                types,
+                &inner,
+                &f.ty,
+                &e,
+                owner,
+                edits,
+                notes,
+                depth + 1,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_value(
+        doc: &RonDoc,
+        types: &TypeTable,
+        path: &[Seg],
+        ty: &TypeRef,
+        entry: &prism_doc::Entry,
+        owner: &str,
+        edits: &mut Vec<(std::ops::Range<usize>, String)>,
+        notes: &mut Vec<Renamed>,
+        depth: usize,
+    ) {
+        if depth > 6 {
+            return;
+        }
+        match ty {
+            TypeRef::Struct(n) | TypeRef::Data(n) => {
+                walk_struct(doc, types, path, n, owner, edits, notes, depth);
+            }
+            TypeRef::Enum(n) => {
+                let Some(en) = types.find_enum(n) else { return };
+                let word: String = entry
+                    .text
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if let Some(v) = en
+                    .variants
+                    .iter()
+                    .find(|v| v.was.as_deref() == Some(word.as_str()))
+                    && !en.variants.iter().any(|x| x.name == word)
+                {
+                    let at = entry.span.start;
+                    edits.push((at..at + word.len(), v.name.clone()));
+                    notes.push(Renamed {
+                        ty: owner.to_string(),
+                        from: word,
+                        to: v.name.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let (_, entities) = doc.entries(&[Seg::key("entities")]).ok()?;
+    for ent in entities {
+        let base = [
+            Seg::key("entities"),
+            ent.seg.clone(),
+            Seg::key("components"),
+        ];
+        let Ok((_, comps)) = doc.entries(&base) else {
+            continue;
+        };
+        for c in comps {
+            let Seg::Key(name) = &c.seg else { continue };
+            let Some(b) = table.behaviour(name) else {
+                continue;
+            };
+            let mut path = base.to_vec();
+            path.push(c.seg.clone());
+            walk_struct(
+                &doc, &types, &path, &b.name, &b.name, &mut edits, &mut notes, 0,
+            );
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    let mut out = text.to_string();
+    for (r, with) in edits {
+        out.replace_range(r, &with);
+    }
+    Some((out, notes))
+}
+
 fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > 8 {
         return;
@@ -611,6 +783,38 @@ impl Ship {
         let t = host.table().unwrap();
         let m = t.behaviour("enemies::mine::Mine").expect("qualified name");
         assert!(m.file.as_ref().unwrap().ends_with("enemies/mine.gobo"));
+    }
+
+    #[test]
+    fn a_scene_with_old_names_is_rewritten_with_the_new_ones() {
+        let renamed = SHIP.replace(
+            "var cd: float = 0.0",
+            "export @was(\"pace\") cooldown: float = 0.28\n    var cd: float = 0.0",
+        );
+        let (_dir, mut host) = project(&[("ship.gobo", &renamed)]);
+        let f = _dir.path().join("ship.gobo");
+        let t = host.analyse(&f).unwrap().table;
+        let scene = r#"(
+    version: 1,
+    role: Level,
+    name: "S",
+    entities: [
+        ( id: "a", name: "A", components: { "ship::Ship": ( speed: 12.0, pace: 0.5, mode: Angry ), "Transform": () } ),
+        ( id: "b", name: "B", components: { "ship::Ship": ( speed: 3.0 ) } ),
+        ( id: "c", name: "C" ),
+    ],
+)
+"#;
+        let (out, notes) = migrate_scene(scene, &t).expect("renames");
+        assert_eq!(
+            out,
+            scene
+                .replace("pace: 0.5", "cooldown: 0.5")
+                .replace("Angry", "Furious")
+        );
+        assert_eq!(notes.len(), 2);
+        // nothing left to do
+        assert!(migrate_scene(&out, &t).is_none());
     }
 
     #[test]

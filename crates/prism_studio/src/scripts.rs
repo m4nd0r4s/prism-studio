@@ -1,0 +1,419 @@
+//! Gobo scripts in the Studio (S11): what the analysis says, kept where the UI reads it.
+//!
+//! * [`ScriptRuntime`] (a non-send resource: Gobo's workspace is not `Send`) owns the
+//!   [`ScriptHost`] and feeds it the project's script files and the text of the open script
+//!   documents; [`sync`] runs it once a frame, cheaply (a script is analysed again only when its
+//!   document's revision or its file changed);
+//! * [`ScriptsView`] (in [`Studio`]) is the plain data the UI draws: the diagnostics and tokens of
+//!   every script, the type table of the project;
+//! * the **type table becomes Details**: [`behaviour_ty`] turns a behaviour's exports into the
+//!   same [`Ty`] a reflected component has, so Details, the Add picker, multi-edit, reset and
+//!   undo treat a script behaviour like any other component.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
+
+use bevy::prelude::*;
+use prism_scene::schema::{FieldTy, Ty, VariantShape, VariantTy};
+use prism_scene::value::Value;
+use prism_studio_core::script::{
+    Behaviour, FieldDesc, ScriptHost, ScriptReport, ScriptTable, Sev, TypeRef, Value as GValue,
+};
+
+use crate::model::Studio;
+
+/// How often the script directory is looked at for changes made outside the Studio.
+const POLL: Duration = Duration::from_millis(500);
+
+/// What the analysis of the project's scripts says, for the UI.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptsView {
+    /// The script root, absolute (`None`: the project has no scripts directory).
+    pub root: Option<PathBuf>,
+    /// The type table of the project: its behaviours with their exports.
+    pub table: ScriptTable,
+    /// The latest analysis of each script, by project-relative path (`scripts/ship.gobo`).
+    pub reports: BTreeMap<String, ScriptReport>,
+    /// The revision of the open document each report was made from (0: the file on disk).
+    pub revs: BTreeMap<String, u64>,
+    /// Bumped when anything above changed.
+    pub rev: u64,
+}
+
+impl ScriptsView {
+    /// The analysis of the script `rel`.
+    pub fn report(&self, rel: &str) -> Option<&ScriptReport> {
+        self.reports.get(rel)
+    }
+
+    /// `(errors, warnings)` over every script.
+    pub fn counts(&self) -> (usize, usize) {
+        let mut e = 0;
+        let mut w = 0;
+        for r in self.reports.values() {
+            for d in &r.diagnostics {
+                match d.severity {
+                    Sev::Error => e += 1,
+                    Sev::Warning => w += 1,
+                }
+            }
+        }
+        (e, w)
+    }
+
+    /// The behaviour a scene's component key names.
+    pub fn behaviour(&self, key: &str) -> Option<&Behaviour> {
+        self.table.behaviour(key)
+    }
+}
+
+type Finger = Vec<(PathBuf, Option<SystemTime>, u64)>;
+
+/// Owns the analysis host (not `Send`).
+#[derive(Default)]
+pub struct ScriptRuntime {
+    host: Option<ScriptHost>,
+    /// The project the host was made for.
+    project: Option<PathBuf>,
+    /// The revision of each open script document the host has seen.
+    seen: HashMap<String, u64>,
+    /// `(path, modified, length)` of the script files at the last look.
+    finger: Finger,
+    checked: Option<Instant>,
+    dirty: bool,
+}
+
+impl ScriptRuntime {
+    /// Where the name at byte `offset` of `file` is declared.
+    pub fn definition(
+        &self,
+        file: &std::path::Path,
+        offset: usize,
+    ) -> Option<prism_studio_core::script::Site> {
+        self.host.as_ref()?.definition(file, offset)
+    }
+}
+
+fn fingerprint(host: &ScriptHost) -> Finger {
+    host.files()
+        .into_iter()
+        .map(|f| {
+            let m = std::fs::metadata(&f).ok();
+            (
+                f,
+                m.as_ref().and_then(|m| m.modified().ok()),
+                m.map_or(0, |m| m.len()),
+            )
+        })
+        .collect()
+}
+
+/// Looks at the project's scripts once a frame: opens the host for a new project, feeds it what
+/// changed (open documents, files on disk) and keeps [`ScriptsView`] current.
+pub fn sync(mut rt: NonSendMut<ScriptRuntime>, mut studio: ResMut<Studio>) {
+    let studio = studio.bypass_change_detection();
+    let Some(s) = studio.session.as_ref() else {
+        if rt.host.is_some() {
+            *rt = ScriptRuntime::default();
+            studio.scripts = ScriptsView::default();
+        }
+        return;
+    };
+    let root = s.project().root().to_path_buf();
+    let scripts_root = s.project().scripts_root();
+    if rt.project.as_ref() != Some(&root) {
+        let host = ScriptHost::open(&scripts_root);
+        let finger = host.as_ref().map(fingerprint).unwrap_or_default();
+        studio.scripts = ScriptsView {
+            root: host.as_ref().map(|_| scripts_root.clone()),
+            ..Default::default()
+        };
+        *rt = ScriptRuntime {
+            host,
+            project: Some(root.clone()),
+            finger,
+            dirty: true,
+            ..Default::default()
+        };
+    }
+    let rt = &mut *rt;
+    // A directory that appears later (a first script made by hand).
+    if rt.host.is_none() {
+        if rt.checked.is_none_or(|t| t.elapsed() >= POLL) {
+            rt.checked = Some(Instant::now());
+            if let Some(h) = ScriptHost::open(&scripts_root) {
+                rt.finger = fingerprint(&h);
+                studio.scripts.root = Some(scripts_root);
+                rt.host = Some(h);
+                rt.dirty = true;
+            }
+        }
+        if rt.host.is_none() {
+            return;
+        }
+    }
+    let host = rt.host.as_mut().expect("a host");
+    // Open script documents: their text, saved or not, is what the project says.
+    let mut open: HashMap<String, u64> = HashMap::new();
+    for d in s.docs().iter() {
+        if d.rel().ends_with(".gobo") {
+            open.insert(d.rel().to_string(), d.revision());
+            if rt.seen.get(d.rel()) != Some(&d.revision()) {
+                host.set_text(&root.join(d.rel()), d.text());
+                rt.seen.insert(d.rel().to_string(), d.revision());
+                rt.dirty = true;
+            }
+        }
+    }
+    let closed: Vec<String> = rt
+        .seen
+        .keys()
+        .filter(|k| !open.contains_key(*k))
+        .cloned()
+        .collect();
+    for rel in closed {
+        host.close(&root.join(&rel));
+        rt.seen.remove(&rel);
+        rt.dirty = true;
+    }
+    // Files that changed on disk (an editor outside, a `git checkout`, a new file).
+    if rt.checked.is_none_or(|t| t.elapsed() >= POLL) {
+        rt.checked = Some(Instant::now());
+        let now = fingerprint(host);
+        if now != rt.finger {
+            for (f, ..) in now.iter().chain(rt.finger.iter()) {
+                host.file_changed(f);
+            }
+            rt.finger = now;
+            rt.dirty = true;
+        }
+    }
+    if !rt.dirty {
+        return;
+    }
+    rt.dirty = false;
+    let mut reports = BTreeMap::new();
+    let mut revs = BTreeMap::new();
+    let mut table = None;
+    for f in host.files() {
+        let Some(r) = host.analyse(&f) else { continue };
+        if table.is_none() {
+            table = Some(r.table.clone());
+        }
+        let rel = f.strip_prefix(&root).map_or_else(
+            |_| f.to_string_lossy().into_owned(),
+            |p| p.to_string_lossy().into_owned(),
+        );
+        revs.insert(rel.clone(), rt.seen.get(&rel).copied().unwrap_or(0));
+        reports.insert(rel, r);
+    }
+    let table = table.unwrap_or_default();
+    if studio.scripts.reports == reports
+        && studio.scripts.table == table
+        && studio.scripts.revs == revs
+    {
+        return;
+    }
+    let table_changed = studio.scripts.table != table;
+    studio.scripts.revs = revs;
+    studio.scripts.reports = reports;
+    studio.scripts.table = table;
+    studio.scripts.rev += 1;
+    if table_changed {
+        // Details and the Add picker read the table.
+        studio.scene.revs.details += 1;
+    }
+}
+
+// ---- the type table as Details --------------------------------------------------------------
+
+/// The deepest a nested type is followed (a recursive struct stops as [`Ty::Recursive`]).
+const MAX_DEPTH: usize = 6;
+
+/// A Gobo field type as the Studio's [`Ty`].
+///
+/// Vectors are tuples of numbers like Bevy's. `Quat`, `Color`, `Entity`, `Curve` and `Gradient` are
+/// [`Ty::Opaque`] (the RON text control): Gobo's scene grammar for them (`Rgba(..)`, `Ref("id")`,
+/// `(x, y, z, w)`) is not what the Studio's colour and rotation controls write.
+pub fn ty_of(t: &TypeRef, table: &ScriptTable, depth: usize) -> Ty {
+    let opaque = |what: &str| Ty::Opaque { path: what.into() };
+    if depth > MAX_DEPTH {
+        return Ty::Recursive {
+            path: "a recursive type".into(),
+        };
+    }
+    let vector = |n| Ty::Vector { n, integer: false };
+    match t {
+        TypeRef::Bool => Ty::Bool,
+        TypeRef::Int => Ty::Int { signed: true },
+        TypeRef::Float => Ty::Float,
+        TypeRef::String => Ty::Str,
+        TypeRef::Vec2 => vector(2),
+        TypeRef::Vec3 => vector(3),
+        TypeRef::Vec4 => vector(4),
+        TypeRef::Quat => opaque("Quat"),
+        TypeRef::Color => opaque("Color"),
+        TypeRef::Entity => opaque("Entity"),
+        TypeRef::Curve => opaque("Curve"),
+        TypeRef::Gradient => opaque("Gradient"),
+        TypeRef::Unit => Ty::Unit,
+        TypeRef::Asset(kind) => Ty::Handle {
+            asset: kind.clone(),
+        },
+        TypeRef::List(t) | TypeRef::Set(t) => Ty::List(Box::new(ty_of(t, table, depth + 1))),
+        TypeRef::Option(t) => Ty::Option(Box::new(ty_of(t, table, depth + 1))),
+        TypeRef::Map(k, v) => Ty::Map(
+            Box::new(ty_of(k, table, depth + 1)),
+            Box::new(ty_of(v, table, depth + 1)),
+        ),
+        TypeRef::Tuple(ts) => Ty::Tuple {
+            path: String::new(),
+            items: ts.iter().map(|t| ty_of(t, table, depth + 1)).collect(),
+        },
+        TypeRef::Struct(n) | TypeRef::Data(n) => match table.types.iter().find(|t| &t.name == n) {
+            Some(d) => Ty::Struct {
+                path: n.clone(),
+                fields: field_tys(d.fields.iter().filter(|f| f.export), table, depth + 1),
+            },
+            None => opaque(n),
+        },
+        TypeRef::Enum(n) => match table.enums.iter().find(|e| &e.name == n) {
+            Some(e) => Ty::Enum {
+                path: n.clone(),
+                variants: e
+                    .variants
+                    .iter()
+                    .map(|v| VariantTy {
+                        name: v.name.clone(),
+                        shape: if v.fields.is_empty() {
+                            VariantShape::Unit
+                        } else if v.named {
+                            VariantShape::Struct(
+                                v.fields
+                                    .iter()
+                                    .map(|(n, t)| FieldTy {
+                                        name: n.clone(),
+                                        ty: ty_of(t, table, depth + 1),
+                                        docs: None,
+                                        range: None,
+                                    })
+                                    .collect(),
+                            )
+                        } else {
+                            VariantShape::Tuple(
+                                v.fields
+                                    .iter()
+                                    .map(|(_, t)| ty_of(t, table, depth + 1))
+                                    .collect(),
+                            )
+                        },
+                        docs: (!v.doc.is_empty()).then(|| v.doc.clone()),
+                    })
+                    .collect(),
+            },
+            None => opaque(n),
+        },
+    }
+}
+
+fn field_tys<'a>(
+    fields: impl Iterator<Item = &'a FieldDesc>,
+    table: &ScriptTable,
+    depth: usize,
+) -> Vec<FieldTy> {
+    fields
+        .filter(|f| !f.attrs.hidden)
+        .map(|f| FieldTy {
+            name: f.name.clone(),
+            ty: ty_of(&f.ty, table, depth),
+            docs: (!f.doc.is_empty())
+                .then(|| f.doc.clone())
+                .or_else(|| f.attrs.tooltip.clone()),
+            range: f.attrs.range.map(|(a, b, _)| (a, b)),
+        })
+        .collect()
+}
+
+/// The schema of a behaviour's exports: what Details draws.
+pub fn behaviour_ty(b: &Behaviour, table: &ScriptTable) -> Ty {
+    Ty::Struct {
+        path: b.name.clone(),
+        fields: field_tys(b.exports(), table, 0),
+    }
+}
+
+/// A Gobo constant as the Studio's [`Value`].
+pub fn value_of(v: &GValue) -> Value {
+    let floats = |xs: &[f64]| xs.iter().map(|x| Value::Float(*x)).collect::<Vec<_>>();
+    match v {
+        GValue::Bool(b) => Value::Bool(*b),
+        GValue::Int(i) => Value::Int(*i),
+        GValue::Float(f) => Value::Float(*f),
+        GValue::Str(s) => Value::Str(s.clone()),
+        GValue::None => Value::Option(None),
+        GValue::Some(x) => Value::Option(Some(Box::new(value_of(x)))),
+        GValue::List(xs) | GValue::Set(xs) => Value::List(xs.iter().map(value_of).collect()),
+        GValue::Vec(xs) => Value::Tuple(None, floats(xs)),
+        GValue::Color(c) => Value::Tuple(Some("Rgba".into()), floats(c)),
+        GValue::Struct(fs) => Value::Struct(
+            None,
+            fs.iter().map(|(n, v)| (n.clone(), value_of(v))).collect(),
+        ),
+        GValue::Enum {
+            variant,
+            fields,
+            named,
+        } => {
+            if fields.is_empty() {
+                Value::Ident(variant.clone())
+            } else if *named {
+                Value::Struct(
+                    Some(variant.clone()),
+                    fields
+                        .iter()
+                        .map(|(n, v)| (n.clone(), value_of(v)))
+                        .collect(),
+                )
+            } else {
+                Value::Tuple(
+                    Some(variant.clone()),
+                    fields.iter().map(|(_, v)| value_of(v)).collect(),
+                )
+            }
+        }
+        GValue::Tuple(xs) => Value::Tuple(None, xs.iter().map(value_of).collect()),
+        GValue::Map(kv) => Value::Map(kv.iter().map(|(k, v)| (value_of(k), value_of(v))).collect()),
+        GValue::Ref(p) => Value::Tuple(Some("Ref".into()), vec![Value::Str(p.clone())]),
+        GValue::Curve(keys) => Value::List(
+            keys.iter()
+                .map(|(t, v)| Value::Tuple(None, vec![Value::Float(*t), Value::Float(*v)]))
+                .collect(),
+        ),
+        GValue::Gradient(stops) => Value::List(
+            stops
+                .iter()
+                .map(|(t, c)| {
+                    Value::Tuple(
+                        None,
+                        vec![
+                            Value::Float(*t),
+                            Value::Tuple(Some("Rgba".into()), floats(c)),
+                        ],
+                    )
+                })
+                .collect(),
+        ),
+    }
+}
+
+/// The values every export has when a scene sets nothing (a field without a default is left
+/// out: the script requires it).
+pub fn behaviour_default(b: &Behaviour) -> Value {
+    Value::Struct(
+        None,
+        b.exports()
+            .filter_map(|f| Some((f.name.clone(), value_of(f.default.as_ref()?))))
+            .collect(),
+    )
+}

@@ -45,6 +45,8 @@ pub mod play_ui;
 pub mod project_assets;
 pub mod scene_model;
 pub mod scene_ui;
+pub mod script_ui;
+pub mod scripts;
 pub mod stats;
 pub mod toasts;
 pub mod topbar;
@@ -125,6 +127,7 @@ impl Plugin for StudioPlugin {
                 let _ = p.send_event(WinitUserEvent::WakeUp);
             }
         });
+        app.init_non_send::<scripts::ScriptRuntime>();
         app.insert_resource(Studio::new(self.0.config_dir.clone(), wake))
             .insert_resource(ClearColor(Color::srgb_u8(0x16, 0x18, 0x1d)))
             .add_message::<StudioCommand>()
@@ -145,6 +148,7 @@ impl Plugin for StudioPlugin {
                     release_capture,
                     close_requests,
                     apply_commands,
+                    scripts::sync,
                     sync_regions,
                     pages::refresh,
                     ui::middle_ellipsis,
@@ -159,6 +163,13 @@ impl Plugin for StudioPlugin {
                 )
                     .chain(),
             );
+        // The script editor follows the analysis and the regions (S11).
+        app.add_systems(
+            Update,
+            (script_ui::sync, script_ui::apply_goto, script_ui::keys)
+                .chain()
+                .after(sync_regions),
+        );
         // After the frame's commands and regions, outside their chain: the Studio's problems go to
         // Prism's page once a frame at most (and only when the project or a data document changed).
         app.add_systems(PostUpdate, data_model::sync_problems);
