@@ -5,6 +5,7 @@
 use gobo_core::project::{self, ProjectSource};
 use gobo_core::testing::{self, TestEvent, TestOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +58,8 @@ pub struct Tests {
     /// `None` until a run has been asked for.
     pub ran: bool,
     pub rev: u64,
-    rx: Option<Receiver<Msg>>,
+    // a Mutex only so that the Studio resource is `Sync`
+    rx: Option<Mutex<Receiver<Msg>>>,
 }
 
 impl Tests {
@@ -88,7 +90,7 @@ impl Tests {
         self.running = true;
         self.ran = true;
         self.filter = filter.to_string();
-        self.rx = Some(rx);
+        self.rx = Some(Mutex::new(rx));
         self.rev += 1;
         std::thread::spawn(move || run_thread(&root, &flt, &tx));
     }
@@ -100,12 +102,13 @@ impl Tests {
 
     /// Folds in what the worker has sent; `true` if the panel changed.
     pub fn poll(&mut self) -> bool {
-        let Some(rx) = self.rx.as_ref() else {
+        let Some(rx) = self.rx.as_mut() else {
             return false;
         };
+        let msgs: Vec<Msg> = std::iter::from_fn(|| rx.get_mut().unwrap().try_recv().ok()).collect();
         let mut changed = false;
         let mut finished = false;
-        while let Ok(m) = rx.try_recv() {
+        for m in msgs {
             changed = true;
             match m {
                 Msg::Total(n) => self.total = n,
@@ -201,20 +204,35 @@ fn run_thread(root: &Path, filter: &str, tx: &std::sync::mpsc::Sender<Msg>) {
         }
         TestEvent::SuiteEnd { .. } => {}
     };
-    if let Err(e) = testing::run_project_tests(&sources, filter, &opts, &mut on) {
-        let errors = e
-            .diagnostics
-            .iter()
-            .map(|d| {
-                let (f, l, c) = e.map.line_col(d.span.start);
-                CompileError {
-                    file: PathBuf::from(f),
-                    line: l as u32,
-                    column: c as u32,
-                    message: d.message.clone(),
-                }
-            })
-            .collect();
+    // `gobo test` has no host interface: a script that names a game's types (`bevy::Transform`)
+    // does not compile here. Such files are left out, with their errors listed, and the tests
+    // of the rest still run (a Gobo ask: the runner taking the project's `.goboi`).
+    let mut srcs = sources;
+    let mut errors: Vec<CompileError> = Vec::new();
+    loop {
+        let Err(e) = testing::run_project_tests(&srcs, filter, &opts, &mut on) else {
+            break;
+        };
+        let mut bad: Vec<String> = Vec::new();
+        for d in &e.diagnostics {
+            let (f, l, c) = e.map.line_col(d.span.start);
+            if !bad.iter().any(|b| b == f) {
+                bad.push(f.to_string());
+            }
+            errors.push(CompileError {
+                file: PathBuf::from(f),
+                line: l as u32,
+                column: c as u32,
+                message: d.message.clone(),
+            });
+        }
+        let before = srcs.len();
+        srcs.retain(|s| !bad.contains(&s.path));
+        if srcs.len() == before || srcs.is_empty() {
+            break;
+        }
+    }
+    if !errors.is_empty() {
         let _ = tx.send(Msg::Errors(errors));
     }
     done(tx);

@@ -214,12 +214,19 @@ fn skeleton(left: Child, bottom: Child, right_px: f32) -> Node {
     }
 }
 
-const BOTTOM: [&str; 4] = [
+const BOTTOM: [&str; 7] = [
     "studio.console",
     "studio.build",
     "studio.problems",
     "studio.profiler",
+    "studio.debugger",
+    "studio.repl",
+    "studio.tests",
 ];
+
+/// Panels that a layout saved before they existed does not hold: `open` adds them to the bottom
+/// dock's group (S12).
+const LATE_BOTTOM: [&str; 3] = ["studio.debugger", "studio.repl", "studio.tests"];
 
 impl Default for Layout {
     fn default() -> Self {
@@ -263,6 +270,9 @@ impl Layout {
                             "studio.build",
                             "studio.problems",
                             "studio.profiler",
+                            "studio.debugger",
+                            "studio.repl",
+                            "studio.tests",
                         ]),
                     ),
                     372.0,
@@ -276,7 +286,10 @@ impl Layout {
                     child(
                         Size::Px(420.0),
                         tabs(&[
+                            "studio.debugger",
                             "studio.console",
+                            "studio.repl",
+                            "studio.tests",
                             "studio.profiler",
                             "studio.build",
                             "studio.problems",
@@ -452,6 +465,14 @@ impl Layout {
     /// mode, uncollapsing the bottom) and ends a maximise of another panel. `false` if no group
     /// holds it.
     pub fn open(&mut self, panel: &str) -> bool {
+        if self.find(panel).is_none() && LATE_BOTTOM.contains(&panel) {
+            // a layout saved before S12: the panel joins the group that holds the Console
+            if let Some(p) = self.find("studio.console")
+                && let Some(Node::Tabs { panels, .. }) = self.node_mut(&p)
+            {
+                panels.push(panel.to_string());
+            }
+        }
         let Some(path) = self.find(panel) else {
             return false;
         };

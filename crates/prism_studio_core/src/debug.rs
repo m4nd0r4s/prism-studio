@@ -16,6 +16,7 @@ use gobo_lsp::server::{read_message, write_message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::BufReader;
 use std::net::TcpStream;
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// The address a game opts into with `PRISM_STUDIO_GOBO_DEBUG` (see `Debugger::DEFAULT_ADDR`).
@@ -24,7 +25,8 @@ pub const ENV_ADDR: &str = "PRISM_STUDIO_GOBO_DEBUG";
 /// The TCP connection to the adapter.
 pub struct DapLink {
     stream: TcpStream,
-    rx: Receiver<Json>,
+    // a Mutex only so that the Studio resource is `Sync`
+    rx: Mutex<Receiver<Json>>,
 }
 
 impl DapLink {
@@ -41,7 +43,10 @@ impl DapLink {
                 }
             }
         });
-        Ok(DapLink { stream, rx })
+        Ok(DapLink {
+            stream,
+            rx: Mutex::new(rx),
+        })
     }
 
     fn send(&mut self, j: &Json) -> bool {
@@ -50,7 +55,7 @@ impl DapLink {
 
     /// The next message, and whether the connection is gone.
     fn next(&mut self) -> (Option<Json>, bool) {
-        match self.rx.try_recv() {
+        match self.rx.get_mut().unwrap().try_recv() {
             Ok(m) => (Some(m), false),
             Err(TryRecvError::Empty) => (None, false),
             Err(TryRecvError::Disconnected) => (None, true),

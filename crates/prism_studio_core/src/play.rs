@@ -839,7 +839,9 @@ impl Play {
             .env(prism_slp::ENV_PORT, port.to_string())
             .env(prism_slp::ENV_TOKEN, &token)
             .env(prism_slp::ENV_PARENT, std::process::id().to_string())
-            .env("PRISM_STUDIO", "1");
+            .env("PRISM_STUDIO", "1")
+            // a Gobo game that opts in listens here for the debugger (S12)
+            .env(crate::debug::ENV_ADDR, crate::debug::Debugger::DEFAULT_ADDR);
         if opts.expect_link && self.embed.wants_embedded() {
             // the game's window never shows: the Game view has its picture (S13)
             cmd.env("PRISM_EMBED", "1");
@@ -1792,6 +1794,29 @@ mod tests {
         ));
         // the asset is still waiting for Bevy's watcher
         assert_eq!(p.pending.len(), 1);
+    }
+
+    #[test]
+    fn a_reload_note_carries_the_report_of_what_changed() {
+        let mut p = playing();
+        p.note_changed("scripts/ship.gobo", ChangeClass::Script);
+        let mut ch = PlayChange::default();
+        p.apply(
+            gobo("reloaded: reloaded · 1 behaviours · 5 instances · 1 systems · 1 fields migrated · 0 defaults · 0 dropped · 2 tasks restarted · 4.1 ms"),
+            &mut ch,
+        );
+        let r = ch.notes[0].report.clone().expect("the report");
+        assert_eq!(
+            (r.instances, r.tasks_restarted, r.fields_migrated),
+            (5, 2, 1)
+        );
+        let mut ch = PlayChange::default();
+        p.note_changed("scripts/ship.gobo", ChangeClass::Script);
+        p.apply(
+            gobo("reload rejected, the old scripts keep running:\nship.gobo:3:1: bad"),
+            &mut ch,
+        );
+        assert!(ch.notes[0].report.as_ref().unwrap().rejected.is_some());
     }
 
     #[test]
