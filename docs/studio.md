@@ -1587,3 +1587,33 @@ Picture (taken by the check on an unlocked screen, Volley playing: the Hierarchy
 - The mounted scripts root adds catalog entries under `assets/catalog.ron` the first time a project is opened.
 - The embedded game's picture is checked on an **unlocked** screen only; on a locked one every window picture is
   black and the check will fail "the Game tab shows a lit picture".
+
+## Deviations (I2, the Studio feels like an editor)
+
+Second hand-test of Volley. Everything is covered by the scripted check (`PRISM_STUDIO_CHECK_ONLY=i2`, `=volley`;
+the Play scenarios need Volley's debug build with the link: `cargo build --features studio` in Volley, and it must
+be the last build there: a plain `cargo test`/`cargo run` replaces the binary with one that has no link and the
+embed/i2 scenarios then wait for a stream that never comes).
+
+| # | Ask | What it is now |
+|---|---|---|
+| 1 | Add Component dialog | Studio-owned (`add_dialog.rs`): Prism's generic menu has `overflow: scroll_y` but no `ScrollArea`, so the wheel did nothing. Search on top, ↑↓/PgUp/PgDn/Enter/Cmd+Enter/Esc, categories (Transform & Core, Rendering, Physics, Game, Scripts, Prism, Engine; Engine is folded until searched), recents first, a one-line description per row, components already on the entity are skipped by the keys |
+| 2 | One contextual Properties | the right dock's tab `studio.properties` shows the entity (components + Add Component), a material (its properties + "Open the Materials tool"), a `.gobo` (path, behaviour, hooks, requires, exports, Open), a data asset (fields), a prefab/scene (summary), or a hint. Every Prism page stays reachable: **Window > Prism** (grouped by category) and the palette "Open <tool>"; opening docks a tab next to Properties (Errors and Graph at the bottom), movable, closable, reopenable, kept per project in `.prism/studio/session.ron` (`tools`, `tool_active`) |
+| 4 | Launch modes | **Play (debug)**: debug build with the link, embedded in the Game tab, debugger attached. **Run Standalone (release)**: release build without the link, own window, none of the Studio's variables (`PlayOptions.standalone`). Top-bar dropdown, Build menu, palette, shortcuts that do not collide (check) |
+| 5 | Game view aspect | the game renders at the Game tab's size (debounced 250 ms; the last stage size is remembered while the tab is hidden), else letterboxed, never stretched. Fit menu: Fit, **1:1** (one game pixel per screen pixel), 800×600 … fixed sizes. The reported stretch was not reproducible; the check asserts that the picture's aspect equals the game's in every preset and that Fit follows a resize |
+| 6 | Debugger | auto-attach with backoff (0.3 … 4 s, 25 s grace) and a status line ("Waiting for the game's debugger", "Attached to …", "Paused at ship.gobo:24"). Checked against the real Volley: a breakpoint in `scripts/ship.gobo` stops the running game, Continue resumes it |
+| A | Components from code | Play: every live component of the selected entity has a row; those without reflection are read-only with "Not reflected: add #[derive(Reflect)] + register to edit". Edit: components implied by `#[require]` are listed in a collapsed "Implied by the components (N)" section, each "required by X". **The Edit World does not run the game's systems** (it does not link the game's code), so what a system adds at spawn is absent; Properties says so and points to Play. Game types are known from `.prism/schema/game.json`, which the Studio dumps after every build with the link (`PRISM_DUMP_SCHEMA`), so Add Component > Game lists them |
+
+Check: the full run has 800+ checks; the zone-based older steps now open `studio.properties`/`studio.document`
+instead of switching Prism's inspector page.
+
+### What Prism must change
+
+- `kit/menu.rs`: generic menus should get a `ScrollArea` (wheel scroll); the Studio's own dialog goes then.
+- Pages hosted with `mount_panel` keep the shell's Cmd+Z scope tied to `ui.panel`; a panel-scoped history would
+  let the Studio drop its focus rules in `undo_keys`.
+
+### What remains
+
+- The macOS Dock icon of the concealed embedded game window is not addressed.
+- Burst particles and the camera shake maths stay in Rust (Volley README says why).

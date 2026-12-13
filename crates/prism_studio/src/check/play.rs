@@ -287,7 +287,9 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
 
     // ---- play mode: the Hierarchy and Details bind to the running game (PM1) -----------------------
     p.act(2, "show Details and the Console tab", |w, _| {
-        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.properties".into(),
+        )));
     });
     p.until("the Hierarchy lists the running world", 60, |w| {
         studio(w).bound() && studio(w).play_view.live_rows.len() == 3

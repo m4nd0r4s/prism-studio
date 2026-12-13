@@ -187,8 +187,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         let s = st(w);
         let n = s.scene.as_ref().map_or(0, |x| x.entities.len());
         r.ok(
-            n == 45,
-            format!("the arena resolves to {n} entities (camera, backdrop, ship, director, group, 40 enemies)"),
+            n == 48,
+            format!("the arena resolves to {n} entities (camera, backdrop, ship, director, group, 40 enemies, the 3 HUD texts)"),
         );
         r.ok(
             s.resolution.problems.is_empty(),
@@ -199,9 +199,9 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             format!("nothing failed to spawn ({:?})", s.spawn.problems),
         );
         r.ok(
-            s.spawn.foreign.len() == 43,
+            s.spawn.foreign.len() == 48,
             format!(
-                "the game's own components (40 Enemy, the ship's Pad, the Ship and Director behaviours) are kept and counted, not reported ({})",
+                "the game's own components (40 Enemy, the ship's Pad, the Ship and Director behaviours, the camera and HUD markers) are kept and counted, not reported ({})",
                 s.spawn.foreign.len()
             ),
         );

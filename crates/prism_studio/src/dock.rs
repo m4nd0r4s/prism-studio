@@ -776,7 +776,6 @@ fn project_changed(world: &mut World, key: Option<PathBuf>) {
             st.layout.close(&t);
         }
         if st.mounted.take().is_some() {
-            drop(st);
             world.write_message(bevy_prism::inspector::InspectorUiCommand::Show(pages::VOID));
             st = world.resource_mut::<DockState>();
         }

@@ -117,7 +117,9 @@ pub fn run(p: &mut Prog, root: &Path) {
     });
 
     p.act(1, "Details in the zone", |w, _| {
-        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.properties".into(),
+        )));
         w.resource_mut::<crate::dock::DockState>().focused = None;
     });
     p.until("the Details page", 10, |w| page_ready(w, pages::DETAILS));

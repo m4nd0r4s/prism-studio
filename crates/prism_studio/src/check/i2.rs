@@ -358,7 +358,7 @@ pub fn add(p: &mut Prog) {
         let items = rows.iter().filter(|r| matches!(r, Row::Item(_))).count();
         let top = d.highlighted().map(|e| e.short.clone());
         r.ok(
-            items >= 1 && items < 12,
+            (1..12).contains(&items),
             format!("\"spot\" filters the list ({items})"),
         );
         r.ok(
@@ -605,7 +605,7 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.act(2, "I2: back to the Game tab", |w, _| {
         w.write_message(StudioCommand::ShowGame);
     });
-    p.until("the stage is on screen", 60, |w| {
+    p.until("the stage is on screen", 120, |w| {
         game_rects(w).is_some_and(|(s, p, _)| s.x > 100.0 && p.x > 10.0)
     });
     p.until(

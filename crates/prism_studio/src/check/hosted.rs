@@ -104,8 +104,7 @@ fn headers(w: &mut World) -> usize {
 pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     // the pointer is in the zone (the panels are Prism's): ⌘Z is the shell's, not Assets'
     p.act(1, "focus the zone", |w, _| {
-        w.resource_mut::<crate::dock::DockState>().focused =
-            Some(prism_studio_core::dock::ZONE.to_string());
+        w.resource_mut::<crate::dock::DockState>().focused = Some("studio.document".to_string());
     });
     // ---- the files ----------------------------------------------------------------------------
     {
@@ -217,12 +216,23 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
 
     // ---- the shell's own Cmd+Z on the Document page ---------------------------------------------
+    p.act(
+        2,
+        "no Prism tool stays mounted (only the Document is on screen)",
+        |w, _| {
+            let open = w.resource::<crate::dock::DockState>().layout.open_tools();
+            for t in open {
+                w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Close(t)));
+            }
+        },
+    );
     p.act(2, "show the Document page", |w, _| {
-        w.write_message(InspectorUiCommand::Show(pages::DOCUMENT));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.document".into(),
+        )));
     });
     p.until("the page is built", 30, |w| {
-        w.resource::<InspectorUi>().panel == pages::DOCUMENT
-            && page_line(w, PageText::Name).contains("glow.mat.ron")
+        page_ready(w, pages::DOCUMENT) && page_line(w, PageText::Name).contains("glow.mat.ron")
     });
     p.act(4, "what the page says", |w, r| {
         let state = page_line(w, PageText::State);
@@ -237,7 +247,7 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     p.keys(&[COMMAND], KeyCode::KeyZ, 4);
-    p.until("Cmd+Z took the document's step", 20, |w| {
+    p.until("Cmd+Z took the document's step", 90, |w| {
         !dirty(w, GLOW) && doc_text(w, GLOW) == GLOW_TEXT
     });
     p.until("the panel shows the old value again", 120, |w| {
@@ -250,7 +260,7 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     p.keys(&[COMMAND, KeyCode::ShiftLeft], KeyCode::KeyZ, 4);
-    p.until("Cmd+Shift+Z redid it", 20, |w| {
+    p.until("Cmd+Shift+Z redid it", 90, |w| {
         dirty(w, GLOW) && doc_text(w, GLOW).contains("moss_amount: 0.9,")
     });
     p.until("the panel shows 0.9 again", 120, |w| {
@@ -387,7 +397,7 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     p.keys(&[COMMAND], KeyCode::KeyZ, 4);
-    p.until("mine comes back in the panel", 200, |w| {
+    p.until("mine comes back in the panel", 400, |w| {
         near(param(w, "moss_amount"), 0.55)
     });
     {

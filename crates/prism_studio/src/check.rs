@@ -960,7 +960,9 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
 
     // The dependency view: Details shows the selected asset (the Assets panel has no strip).
     p.act(2, "Details in the zone", |w, _| {
-        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.properties".into(),
+        )));
     });
     p.until("the Details page", 10, |w| page_ready(w, pages::DETAILS));
     p.act(2, "select the rock material", |w, _| {
@@ -1021,6 +1023,10 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         });
     }
     p.shot(shots, "import_settings");
+    // The project's stack answers when the Assets panel has the focus.
+    p.act(2, "focus the Assets panel", |w, _| {
+        w.resource_mut::<crate::dock::DockState>().focused = Some(pages::ASSETS.id().to_string());
+    });
     p.keys(&[COMMAND], KeyCode::KeyZ, 2);
     {
         let root = root.clone();
@@ -1285,7 +1291,9 @@ fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     // Select the lamp: Details shows its components from the registry's schema.
     p.act(3, "select the lamp", |w, _| {
         // Details is a page of the right dock now: show it
-        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.properties".into(),
+        )));
         // the zone's Details answers Cmd+Z with the document's history, not Assets'
         w.resource_mut::<crate::dock::DockState>().focused = None;
         select(w, "lamp");
@@ -1659,7 +1667,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let registry = w.resource::<PageRegistry>();
         r.ok(
             pages::ALL.iter().all(|p| registry.has_page(*p)),
-            "the Studio pages of the zone (Details, Document) are registered in the shell",
+            "the shell has one hidden page (the zone is gone: Properties and Document are dock panels)",
         );
         r.ok(
             pages::DOCK_PANELS.iter().all(|p| !registry.has_page(*p)),
