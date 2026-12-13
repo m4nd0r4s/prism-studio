@@ -2073,7 +2073,6 @@ fn vec4_of(v: Option<&Value>) -> Vec4 {
     Vec4::new(g(0), g(1), g(2), g(3))
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The em dash over a control that is mixed across the selection.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct MixedMark;
@@ -2111,6 +2110,7 @@ fn mixed_overlay(c: &mut Commands, theme: &PrismTheme, slot: Entity) {
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn field(
     c: &mut Commands,
     theme: &PrismTheme,

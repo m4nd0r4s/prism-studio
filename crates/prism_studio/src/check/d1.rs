@@ -437,7 +437,7 @@ pub fn run(p: &mut Prog, root: &Path) {
                 _ => None,
             });
             r.ok(
-                first.is_some_and(|e| e.label.starts_with("PointLight") && e.enabled == false),
+                first.is_some_and(|e| e.label.starts_with("PointLight") && !e.enabled),
                 "the recent one is first, and dimmed because lamp_c has it",
             );
         },

@@ -1489,6 +1489,23 @@ fn pretty_name(asset: &str) -> String {
     }
 }
 
+/// The last segment of a type path.
+pub fn short_name(ty: &str) -> &str {
+    ty.rsplit("::").next().unwrap_or(ty)
+}
+
+/// The clipboard text of a copied component: `prism:component Type`, then the value as RON.
+pub fn component_clip(ty: &str, value: &Value) -> String {
+    format!("prism:component {ty}\n{}", value.to_ron_pretty(14, 100))
+}
+
+/// Reads [`component_clip`] back: the type and the value.
+pub fn parse_component_clip(text: &str) -> Option<(String, Value)> {
+    let rest = text.strip_prefix("prism:component ")?;
+    let (ty, body) = rest.split_once('\n')?;
+    Some((ty.trim().to_string(), Value::parse(body).ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2031,21 +2048,4 @@ mod tests {
             .text()
             .to_string()
     }
-}
-
-/// The last segment of a type path.
-pub fn short_name(ty: &str) -> &str {
-    ty.rsplit("::").next().unwrap_or(ty)
-}
-
-/// The clipboard text of a copied component: `prism:component Type`, then the value as RON.
-pub fn component_clip(ty: &str, value: &Value) -> String {
-    format!("prism:component {ty}\n{}", value.to_ron_pretty(14, 100))
-}
-
-/// Reads [`component_clip`] back: the type and the value.
-pub fn parse_component_clip(text: &str) -> Option<(String, Value)> {
-    let rest = text.strip_prefix("prism:component ")?;
-    let (ty, body) = rest.split_once('\n')?;
-    Some((ty.trim().to_string(), Value::parse(body).ok()?))
 }
