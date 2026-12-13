@@ -164,6 +164,17 @@ pub fn chip_view(s: &prism_studio_core::session::Session) -> ChipView {
             Some(LineTone::Play),
             StudioCommand::ShowConsole,
         ),
+        PlayState::Running { linked: false }
+            if play.mode() == prism_studio_core::play::PlayMode::Standalone =>
+        {
+            v(
+                "Standalone · release".into(),
+                Icon::Success,
+                token::STATUS_SUCCESS,
+                Some(LineTone::Play),
+                StudioCommand::ShowConsole,
+            )
+        }
         PlayState::Running { linked: false } => v(
             "Running · no link".into(),
             Icon::Warning,
@@ -495,7 +506,8 @@ fn play_group(
     );
     tip(c, p, "Play", Some(kbd("R")));
     c.entity(p).insert(Name::new("studio.top.play"));
-    if failed && has_good {
+    let _ = (failed, has_good);
+    {
         let more = ui::button(
             c,
             theme,
@@ -508,9 +520,10 @@ fn play_group(
             StudioCommand::PlayLastGood,
             true,
         );
-        c.entity(more)
-            .remove::<ui::StudioButton>()
-            .insert((PlayMoreButton, Tooltip::new("More ways to play")));
+        c.entity(more).remove::<ui::StudioButton>().insert((
+            PlayMoreButton,
+            Tooltip::new("Play (debug) · Run Standalone (release)"),
+        ));
     }
     // Pause / Resume, and Step while paused.
     let pause_on = running && can_control;
@@ -745,17 +758,40 @@ fn on_more_button(
     if buttons.get(ev.entity).is_err() {
         return;
     }
-    let age = studio
+    let good = studio
         .session()
         .and_then(|s| s.last_good_build())
-        .map(|g| age_text(prism_studio_core::config::now().saturating_sub(g.at_secs)))
-        .unwrap_or_default();
+        .map(|g| age_text(prism_studio_core::config::now().saturating_sub(g.at_secs)));
+    let running = studio
+        .session()
+        .is_some_and(|s| s.play().state().is_active());
     let target = ev.entity;
     commands.queue(move |w: &mut World| {
-        let items: Vec<MenuItem> =
-            vec![MenuEntry::new("last_good", format!("Play last good build · {age}")).into()];
+        let mut items: Vec<MenuItem> = vec![
+            off(
+                MenuEntry::new("play", "Play (debug) · embedded, with the debugger")
+                    .shortcut(crate::commands::kbd("R")),
+                running,
+            ),
+            off(
+                MenuEntry::new("standalone", "Run Standalone (release) · its own window")
+                    .shortcut(crate::commands::kbd("Alt+R")),
+                running,
+            ),
+        ];
+        if let Some(age) = good {
+            items.push(MenuItem::Separator);
+            items.push(off(
+                MenuEntry::new("last_good", format!("Play last good build · {age}")),
+                running,
+            ));
+        }
         crate::details_ui::open_below(w, target, items, false);
     });
+}
+
+fn off(e: MenuEntry, disabled: bool) -> MenuItem {
+    if disabled { e.disabled() } else { e }.into()
 }
 
 fn on_more_chosen(
@@ -763,8 +799,20 @@ fn on_more_chosen(
     buttons: Query<(), With<PlayMoreButton>>,
     mut out: MessageWriter<StudioCommand>,
 ) {
-    if buttons.get(ev.entity).is_ok() && &*ev.id == "last_good" {
-        out.write(StudioCommand::PlayLastGood);
+    if buttons.get(ev.entity).is_err() {
+        return;
+    }
+    match &*ev.id {
+        "play" => {
+            out.write(StudioCommand::Play);
+        }
+        "standalone" => {
+            out.write(StudioCommand::RunStandalone);
+        }
+        "last_good" => {
+            out.write(StudioCommand::PlayLastGood);
+        }
+        _ => {}
     }
 }
 

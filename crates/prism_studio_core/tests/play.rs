@@ -20,6 +20,7 @@ fn play(dir: &Path) -> Play {
 
 fn options(dir: &Path, link: bool) -> PlayOptions {
     PlayOptions {
+        standalone: false,
         exe: GAME.into(),
         cwd: dir.to_path_buf(),
         env: if link {

@@ -22,7 +22,7 @@ use crate::import::{ImportEdit, TextureImport};
 use crate::kind::KindRegistry;
 use crate::library::Library;
 use crate::ops::{Applied, Assets, DeletePlan, MovePlan, OpError, ProjectUndo};
-use crate::play::{ChangeClass, Play, PlayChange, PlayOptions, PlayState};
+use crate::play::{ChangeClass, Play, PlayChange, PlayMode, PlayOptions, PlayState};
 use crate::project::{Compat, Project};
 use crate::scaffold::{self, NewProject};
 use crate::thumbs::Thumbnailer;
@@ -122,6 +122,8 @@ pub struct Session {
     play_build: bool,
     /// The game is built with the link feature (so it will say hello).
     play_linked: bool,
+    /// How Play launches the game (the last choice; Restart repeats it).
+    play_mode: PlayMode,
     last_good: Option<LastGood>,
     /// Stop was asked as the first half of Restart.
     restart_after_stop: bool,
@@ -242,6 +244,7 @@ impl Session {
             play,
             play_build: false,
             play_linked: false,
+            play_mode: PlayMode::Debug,
             last_good: None,
             restart_after_stop: false,
         };
@@ -432,6 +435,12 @@ impl Session {
     /// Builds the game (with the `studio` feature if its `Cargo.toml` has one) and starts it in its
     /// own process when the build succeeds. `Err` if a build is running or Cargo cannot start.
     pub fn start_play(&mut self) -> io::Result<()> {
+        self.start_play_mode(PlayMode::Debug)
+    }
+
+    /// [`Session::start_play`], or **Run Standalone** (`PlayMode::Standalone`): a release build
+    /// without the Studio link, in the game's own window.
+    pub fn start_play_mode(&mut self, mode: PlayMode) -> io::Result<()> {
         if self.play.state().is_active() {
             return Err(io::Error::other("the game is already running"));
         }
@@ -439,12 +448,26 @@ impl Session {
             return Err(io::Error::other("a build is already running"));
         }
         let mut options = CargoOptions::build();
-        let feature = link_feature(&self.project);
-        self.play_linked = feature.is_some();
-        options.features.extend(feature);
+        match mode {
+            PlayMode::Debug => {
+                let feature = link_feature(&self.project);
+                self.play_linked = feature.is_some();
+                options.features.extend(feature);
+            }
+            PlayMode::Standalone => {
+                self.play_linked = false;
+                options.profile = Some("release".into());
+            }
+        }
+        self.play_mode = mode;
         self.start_cargo(options, true)?;
         self.play.begin_build();
         Ok(())
+    }
+
+    /// How the last Play was (or the next will be) launched.
+    pub fn play_mode(&self) -> PlayMode {
+        self.play_mode
     }
 
     /// Ends Play: cancels the build, or stops the game (SIGTERM to its process group, then SIGKILL).
@@ -464,7 +487,7 @@ impl Session {
             self.play.stop();
             Ok(())
         } else {
-            self.start_play()
+            self.start_play_mode(self.play_mode)
         }
     }
 
@@ -506,8 +529,12 @@ impl Session {
         self.play.build_took(f.duration);
         match self.play_executable() {
             Some(exe) => {
-                self.remember_good_build(&exe);
+                let standalone = self.play_mode == PlayMode::Standalone;
+                if !standalone {
+                    self.remember_good_build(&exe);
+                }
                 let _ = self.play.launch(PlayOptions {
+                    standalone,
                     exe,
                     cwd: self.project.root().to_path_buf(),
                     env: Vec::new(),
@@ -569,7 +596,9 @@ impl Session {
             .last_good_build()
             .ok_or_else(|| io::Error::other("there is no earlier good build"))?;
         self.play_linked = good.linked;
+        self.play_mode = PlayMode::Debug;
         self.play.launch(PlayOptions {
+            standalone: false,
             exe: good.exe,
             cwd: self.project.root().to_path_buf(),
             env: Vec::new(),
@@ -691,7 +720,7 @@ impl Session {
         play.notes.extend(play_notes);
         if self.restart_after_stop && !self.play.state().is_active() {
             self.restart_after_stop = false;
-            let _ = self.start_play();
+            let _ = self.start_play_mode(self.play_mode);
             play.state = true;
         }
         if play.any() {

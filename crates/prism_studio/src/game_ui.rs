@@ -274,7 +274,17 @@ fn build_card(
     let state = s.play().state();
     let running = state.has_process();
     let fps = s.play().profile().map(|p| p.fps);
-    let (title, line) = card_text(state, fps, embed, studio.view.game_popout);
+    let (title, line) = if s.play().mode() == prism_studio_core::play::PlayMode::Standalone
+        && matches!(state, PlayState::Running { .. })
+    {
+        (
+            "Running standalone".to_string(),
+            "A release build in its own window, as it ships. Stop closes it; Play (debug) embeds it here."
+                .to_string(),
+        )
+    } else {
+        card_text(state, fps, embed, studio.view.game_popout)
+    };
     // a game that runs in its own window: a click here is not input for it
     let card = c
         .spawn((

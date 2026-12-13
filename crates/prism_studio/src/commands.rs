@@ -13,6 +13,7 @@ use bevy_prism::inspector::shell::commands::{Command, RegisterCommand};
 use bevy_prism::inspector::shell::registry::Chord;
 use bevy_prism::inspector::widgets::kit::toast::ShowToast;
 use prism_studio_core::document::{CloseMode, Closed, DocEvent, DocumentError, Saved};
+use prism_studio_core::play::PlayMode;
 use prism_studio_core::scaffold::{self, NewProject};
 use prism_studio_core::session::{Session, SessionEvent};
 
@@ -93,8 +94,10 @@ pub enum StudioCommand {
     Data(crate::data_model::DataCmd),
     /// Something on the viewport's toolbar or keys (S5).
     Viewport(crate::viewport::model::ViewportCmd),
-    /// Build the game and run it in its own process (S7).
+    /// Build the game (debug, with the Studio link) and run it embedded in the Game tab (S7).
     Play,
+    /// Build the game in release and run it in its own window, as it ships (I2).
+    RunStandalone,
     /// End the game (or the build that precedes it).
     Stop,
     /// Stop the game and start it again.
@@ -280,7 +283,8 @@ impl Studio {
                     GameCmd::Refresh => self.revs.doc += 1,
                 }
             }
-            C::Play => self.play(fx),
+            C::Play => self.play(PlayMode::Debug, fx),
+            C::RunStandalone => self.play(PlayMode::Standalone, fx),
             C::Stop => {
                 if self.live_edits() > 0 {
                     // the change set is not lost silently: keep it or discard it first
@@ -730,10 +734,10 @@ impl Studio {
         }
     }
 
-    fn play(&mut self, fx: &mut Vec<Effect>) {
+    fn play(&mut self, mode: PlayMode, fx: &mut Vec<Effect>) {
         self.save_before_play(fx);
         let Some(s) = &mut self.session else { return };
-        match s.start_play() {
+        match s.start_play_mode(mode) {
             Ok(()) => {
                 self.revs.bar += 1;
                 self.revs.pages += 1;
@@ -993,6 +997,7 @@ pub fn keymap() -> Vec<(Chord, StudioCommand)> {
         (k("Shift+B"), StudioCommand::Check),
         (k("Period"), StudioCommand::CancelBuild),
         (k("Shift+R"), StudioCommand::Restart),
+        (k("Alt+R"), StudioCommand::RunStandalone),
         (k("R"), StudioCommand::TogglePlay),
         (k("Shift+P"), StudioCommand::Pause),
         (k("Alt+P"), StudioCommand::Step),
@@ -1101,10 +1106,20 @@ pub fn register(app: &mut App) {
         .keywords("game,view,tab"),
     )
     .register_command(
-        Command::message("studio.play", "Play the game", StudioCommand::Play)
+        Command::message("studio.play", "Play (debug)", StudioCommand::Play)
             .shortcut(key("R"))
             .enabled_if(|w| open(w) && !playing(w))
-            .keywords("run,start,game,launch"),
+            .keywords("run,start,game,launch,embedded,debugger"),
+    )
+    .register_command(
+        Command::message(
+            "studio.run_standalone",
+            "Run Standalone (release)",
+            StudioCommand::RunStandalone,
+        )
+        .shortcut(key("Alt+R"))
+        .enabled_if(|w| open(w) && !playing(w))
+        .keywords("run,start,game,launch,release,window,build,ship"),
     )
     .register_command(
         Command::message(

@@ -125,9 +125,33 @@ impl PlayState {
     }
 }
 
+/// The two ways to launch the game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlayMode {
+    /// **Play**: a debug build with the Studio link, embedded in the Game tab (no window of its
+    /// own), the Gobo debugger attached.
+    #[default]
+    Debug,
+    /// **Run Standalone**: a release build, its own window, no embed and no Studio link: the
+    /// game as it ships.
+    Standalone,
+}
+
+impl PlayMode {
+    /// The name in menus and in the chip.
+    pub fn label(self) -> &'static str {
+        match self {
+            PlayMode::Debug => "Play (debug)",
+            PlayMode::Standalone => "Run Standalone (release)",
+        }
+    }
+}
+
 /// How to start the game.
 #[derive(Clone, Debug)]
 pub struct PlayOptions {
+    /// Launched by Run Standalone: no link, no embed, no debugger, none of the Studio's variables.
+    pub standalone: bool,
     pub exe: PathBuf,
     /// The game's working directory (the project).
     pub cwd: PathBuf,
@@ -454,6 +478,8 @@ pub struct Play {
     paused: bool,
     embed: Embed,
     token: String,
+    /// How the current (or last) run was launched.
+    mode: PlayMode,
 }
 
 impl Play {
@@ -502,6 +528,7 @@ impl Play {
             world_revision: 1,
             port: 0,
             paused: false,
+            mode: PlayMode::Debug,
             embed: Embed::new(wake),
             token: String::new(),
         }
@@ -520,6 +547,10 @@ impl Play {
     }
 
     /// The game's virtual time is paused (it asked `prism.play.control`).
+    pub fn mode(&self) -> PlayMode {
+        self.mode
+    }
+
     pub fn paused(&self) -> bool {
         self.paused && self.state.has_process()
     }
@@ -837,12 +868,19 @@ impl Play {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env(prism_slp::ENV_PORT, port.to_string())
-            .env(prism_slp::ENV_TOKEN, &token)
-            .env(prism_slp::ENV_PARENT, std::process::id().to_string())
-            .env("PRISM_STUDIO", "1")
-            // a Gobo game that opts in listens here for the debugger (S12)
-            .env(crate::debug::ENV_ADDR, crate::debug::Debugger::DEFAULT_ADDR);
-        if opts.expect_link && self.embed.wants_embedded() {
+            .env(prism_slp::ENV_TOKEN, &token);
+        if !opts.standalone {
+            cmd.env(prism_slp::ENV_PARENT, std::process::id().to_string())
+                .env("PRISM_STUDIO", "1")
+                // a Gobo game that opts in listens here for the debugger (S12)
+                .env(crate::debug::ENV_ADDR, crate::debug::Debugger::DEFAULT_ADDR);
+        }
+        self.mode = if opts.standalone {
+            PlayMode::Standalone
+        } else {
+            PlayMode::Debug
+        };
+        if opts.expect_link && !opts.standalone && self.embed.wants_embedded() {
             // the game's window never shows: the Game view has its picture (S13)
             cmd.env("PRISM_EMBED", "1");
         }
@@ -1011,6 +1049,14 @@ impl Play {
         );
         if opts.expect_link {
             self.set_state(PlayState::Starting);
+        } else if opts.standalone {
+            self.set_state(PlayState::Running { linked: false });
+            self.timings.total = self.timings.requested.map(|t| t.elapsed());
+            self.note(
+                Level::Info,
+                "Run Standalone: a release build in its own window, as it ships (no Studio link, no debugger).",
+                None,
+            );
         } else {
             self.set_state(PlayState::Running { linked: false });
             self.timings.total = self.timings.requested.map(|t| t.elapsed());
