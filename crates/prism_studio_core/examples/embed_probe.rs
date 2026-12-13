@@ -121,6 +121,34 @@ fn main() {
         percentile(&mut inp, 0.5),
         percentile(&mut inp, 0.95)
     );
+    // resizing from the tab: the time from asking for a size to the first picture of that size
+    for (rw, rh) in [(800u32, 600u32), (1920, 1080), (w, h)] {
+        let at = Instant::now();
+        embed.set_want(EmbedWant {
+            width: rw,
+            height: rh,
+            scale: 1.0,
+            fps: 60,
+            embedded: true,
+        });
+        let mut got = None;
+        while at.elapsed() < Duration::from_secs(5) {
+            if let Some(info) = embed.poll_frame(&mut buf)
+                && (info.width, info.height) == (rw, rh)
+            {
+                got = Some(at.elapsed());
+                break;
+            }
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        match got {
+            Some(t) => println!(
+                "resize to {rw}x{rh}: first picture of that size after {:.0} ms",
+                t.as_secs_f32() * 1000.0
+            ),
+            None => println!("resize to {rw}x{rh}: no picture of that size within 5 s"),
+        }
+    }
     if let (Some(path), Some(info)) = (out, last) {
         let mut rgba = buf.clone();
         if info.format == PixelFormat::Bgra8 {
