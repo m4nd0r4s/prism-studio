@@ -97,6 +97,10 @@ struct Frames {
 impl Plugin for StudioLink {
     fn build(&self, app: &mut App) {
         if let Some(path) = std::env::var_os(prism_slp::ENV_DUMP_SCHEMA) {
+            // the registry export reads the plugin's schema metadata: it is part of the dump
+            if !app.is_plugin_added::<RemotePlugin>() {
+                app.add_plugins(RemotePlugin::default());
+            }
             app.set_runner(move |app| dump_schema_and_exit(app, path.into()));
             return;
         }

@@ -463,7 +463,7 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     };
     let dir = tmp.join("i2");
     {
-        let (dir, src) = (dir.clone(), src.clone());
+        let (dir, src, exe) = (dir.clone(), src.clone(), exe.clone());
         p.act(2, "I2: open a copy of Volley", move |w, _| {
             copy_dir(&src.join("assets"), &dir.join("assets"));
             copy_dir(&src.join("scripts"), &dir.join("scripts"));
@@ -482,6 +482,42 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     }
     p.until("the project", 60, |w| {
         studio(w).is_open() && studio(w).scripts.table.behaviour("ship::Ship").is_some()
+    });
+    // the game's types: a build with the link dumps its registry, Add Component > Game lists them
+    {
+        let exe = exe.clone();
+        p.act(2, "I2: the build's schema dump", move |w, _| {
+            if let Some(s) = studio(w).session() {
+                s.dump_schema(&exe);
+            }
+        });
+    }
+    {
+        let dir = dir.clone();
+        p.until("the schema file is written", 600, move |_| {
+            dir.join(".prism/schema/game.json").is_file()
+        });
+    }
+    p.act(4, "I2: every game component is under Game", |w, r| {
+        let entries = crate::details_ui::picker_entries(w);
+        for name in [
+            "Pad",
+            "Enemy",
+            "Bullet",
+            "GameCamera",
+            "ScoreText",
+            "LivesText",
+            "BannerText",
+        ] {
+            let e = entries.iter().find(|e| e.short == name);
+            r.ok(
+                e.is_some_and(|e| crate::add_dialog::group_of(e) == "Game"),
+                format!(
+                    "{name} is in Add Component > Game ({:?})",
+                    e.map(|e| e.category.clone())
+                ),
+            );
+        }
     });
     // the breakpoint is set while nothing runs: the debugger sends it when it attaches
     {

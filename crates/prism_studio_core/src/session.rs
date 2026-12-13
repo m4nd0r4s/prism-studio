@@ -532,6 +532,9 @@ impl Session {
                 let standalone = self.play_mode == PlayMode::Standalone;
                 if !standalone {
                     self.remember_good_build(&exe);
+                    if self.play_linked {
+                        self.dump_schema(&exe);
+                    }
                 }
                 let _ = self.play.launch(PlayOptions {
                     standalone,
@@ -550,6 +553,37 @@ impl Session {
                 );
             }
         }
+    }
+
+    /// The game's types for Add Component > Game: a build with the link writes its type registry
+    /// (`PRISM_DUMP_SCHEMA`, no window, a moment) to `.prism/schema/game.json`, which the picker and
+    /// Properties read. It runs beside the game's launch and never blocks it.
+    pub fn dump_schema(&self, exe: &Path) {
+        let dir = self.project.schema_dir();
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let (exe, root, file) = (
+            exe.to_path_buf(),
+            self.project.root().to_path_buf(),
+            dir.join("game.json"),
+        );
+        std::thread::spawn(move || {
+            let tmp = file.with_extension("json.tmp");
+            let ok = std::process::Command::new(&exe)
+                .current_dir(&root)
+                .env(prism_slp::ENV_DUMP_SCHEMA, &tmp)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if ok {
+                let _ = std::fs::rename(&tmp, &file);
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        });
     }
 
     fn last_good_file(&self) -> PathBuf {
