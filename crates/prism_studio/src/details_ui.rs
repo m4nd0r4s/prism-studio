@@ -239,6 +239,8 @@ pub struct LiveHead {
     pub runtime: bool,
     /// The values have not arrived yet.
     pub loading: bool,
+    /// The entity is not in the running world any more (it was despawned since it was selected).
+    pub gone: bool,
     /// The change set: one line per live edit, and whether Keep could write it into the scene.
     pub edits: Vec<(String, bool)>,
 }
@@ -507,6 +509,7 @@ fn live_view(world: &World) -> Option<DetailsView> {
         origin,
         runtime: row.is_some_and(|r| r.origin.is_none()),
         loading: play.entity().is_none_or(|e| e.id != id),
+        gone: play.snapshot().is_some() && row.is_none(),
         edits,
     };
     let registry = world.resource::<AppTypeRegistry>().read();
@@ -555,7 +558,11 @@ fn live_view(world: &World) -> Option<DetailsView> {
                         others: Vec::new(),
                     }
                 })
-                .collect()
+                .collect::<Vec<_>>()
+        })
+        .map(|mut comps| {
+            comps.sort_by_key(|c| crate::play_ui::detail_rank(&c.short));
+            comps
         })
         .unwrap_or_default();
     Some(DetailsView {
@@ -1147,7 +1154,16 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
         section(c, theme, parent, v, comp);
     }
     if let Some(l) = &v.live {
-        if l.loading && v.comps.is_empty() {
+        if l.gone {
+            ui::label(
+                c,
+                theme,
+                parent,
+                TextRole::Caption,
+                token::STATUS_WARNING,
+                "This entity is gone from the running world (the game despawned it).",
+            );
+        } else if l.loading && v.comps.is_empty() {
             ui::label(
                 c,
                 theme,

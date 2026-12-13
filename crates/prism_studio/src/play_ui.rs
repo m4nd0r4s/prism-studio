@@ -70,6 +70,9 @@ pub enum LiveCmd {
     Toggle(u64),
     /// `Source ▾`.
     Source(HierSource),
+    /// Show or hide the engine's and the plugins' own entities (the screenshot in flight, GPU
+    /// bookkeeping, BRP's systems): hidden by default.
+    ToggleInternal,
     /// A control of Details wrote a field of a running entity: `comp` is the component's type
     /// path, `field` the BRP path (`.translation`), `value` what the field holds (`None`: that
     /// kind of control cannot write live), `leaf` the document form of the value (for Keep).
@@ -104,6 +107,8 @@ pub struct LiveEntry {
     pub runtime: bool,
     /// The scene entity it was made from.
     pub scene_id: Option<String>,
+    /// Where it came from, short: the scene file (`arena`) and the entity's id in it, or `runtime`.
+    pub origin: String,
     pub components: usize,
 }
 
@@ -133,6 +138,11 @@ pub struct PlayView {
     pub source: HierSource,
     /// The running world as the Hierarchy lists it (rebuilt when the world or the folding moves).
     pub live_rows: Vec<LiveEntry>,
+    /// Show the engine's and the plugins' own entities (off by default).
+    pub show_internal: bool,
+    /// How many entities of the world there are, and how many of them are internal.
+    pub live_total: usize,
+    pub live_internal: usize,
     /// What the Hierarchy and Details were last built for: `(bound, a game is linked)`.
     pub(crate) mode: (bool, bool),
     seen_world: u64,
@@ -164,6 +174,9 @@ impl Default for PlayView {
             collapsed: HashSet::new(),
             source: HierSource::Running,
             live_rows: Vec::new(),
+            show_internal: false,
+            live_total: 0,
+            live_internal: 0,
             mode: (false, false),
             seen_world: 0,
             seen_live: 0,
@@ -291,6 +304,11 @@ impl Studio {
                     self.play_view.collapsed.insert(id);
                 }
                 self.play_view.seen_world = 0;
+            }
+            LiveCmd::ToggleInternal => {
+                self.play_view.show_internal = !self.play_view.show_internal;
+                self.play_view.seen_world = 0;
+                self.scene.revs.header += 1;
             }
             LiveCmd::Source(s) => {
                 self.play_view.source = s;
@@ -1024,32 +1042,47 @@ pub fn sync_bound(world: &mut World) {
         let (world_rev, live_rev) = (play.world_revision(), play.live_revision());
         if world_rev != studio.play_view.seen_world {
             studio.play_view.seen_world = world_rev;
-            let rows = studio
+            let show_internal = studio.play_view.show_internal;
+            let (rows, total, internal) = studio
                 .session
                 .as_ref()
                 .and_then(|s| s.play().snapshot())
                 .map(|snap| {
-                    tree_order(&snap.rows, &studio.play_view.collapsed, LIVE_LIMIT)
-                        .into_iter()
-                        .map(|(i, depth, has_kids)| {
-                            let r = &snap.rows[i];
-                            LiveEntry {
-                                id: r.id,
-                                depth,
-                                has_kids,
-                                expanded: !studio.play_view.collapsed.contains(&r.id),
-                                name: r
-                                    .name
-                                    .clone()
-                                    .unwrap_or_else(|| format!("Entity {}", entity_label(r.id))),
-                                runtime: r.origin.is_none(),
-                                scene_id: r.origin.as_ref().map(|o| o.id.clone()),
-                                components: r.components.len(),
-                            }
-                        })
-                        .collect()
+                    let kept: Vec<prism_slp::EntityRow> = snap
+                        .rows
+                        .iter()
+                        .filter(|r| show_internal || !is_internal(r))
+                        .cloned()
+                        .collect();
+                    let internal =
+                        snap.rows.len() - snap.rows.iter().filter(|r| !is_internal(r)).count();
+                    let rows: Vec<LiveEntry> =
+                        tree_order(&kept, &studio.play_view.collapsed, LIVE_LIMIT)
+                            .into_iter()
+                            .map(|(i, depth, has_kids)| {
+                                let r = &kept[i];
+                                LiveEntry {
+                                    id: r.id,
+                                    depth,
+                                    has_kids,
+                                    expanded: !studio.play_view.collapsed.contains(&r.id),
+                                    name: display_name(r),
+                                    runtime: r.origin.is_none(),
+                                    scene_id: r.origin.as_ref().map(|o| o.id.clone()),
+                                    origin: origin_label(r),
+                                    components: r.components.len(),
+                                }
+                            })
+                            .collect();
+                    (rows, kept.len(), internal)
                 })
                 .unwrap_or_default();
+            if (studio.play_view.live_total, studio.play_view.live_internal) != (total, internal) {
+                // the header says how many there are
+                studio.scene.revs.header += 1;
+            }
+            studio.play_view.live_total = total;
+            studio.play_view.live_internal = internal;
             studio.play_view.live_rows = rows;
             studio.scene.revs.rows += 1;
             dirty = true;
@@ -1492,6 +1525,143 @@ pub fn short_target(t: &str) -> String {
 // ---- the Live page ---------------------------------------------------------------------------
 
 /// `4v2` for entity index 4, generation 2.
+/// Components that only the engine, its renderer and the plugins put on entities of their own: an
+/// entity that has one is the machinery's, not the game's (a screenshot in flight, a GPU
+/// resource, a monitor, a pointer, BRP's registered systems).
+const INTERNAL_COMPONENTS: &[&str] = &[
+    "Screenshot",
+    "Capturing",
+    "Captured",
+    "Monitor",
+    "PointerId",
+    "Window",
+    "PrimaryWindow",
+    "SystemIdMarker",
+    "GpuLabel",
+    "GpuConsumer",
+    "MaterialConsumer",
+    "BatchMirror",
+    "GpuInstances",
+    "ParticleDraw",
+    "InstancedMaterial",
+    "Observer",
+    "ObserverState",
+    "IsResource",
+    "Resource",
+];
+
+/// Names the plugins give the entities they own.
+const INTERNAL_PREFIXES: &[&str] = &["material:", "prism_particles:"];
+
+/// Whether `row` is the machinery's and not the game's.
+pub fn is_internal(row: &prism_slp::EntityRow) -> bool {
+    row.origin.is_none()
+        && (row.components.iter().any(|c| {
+            INTERNAL_COMPONENTS.contains(&c.as_str()) || c.starts_with("RegisteredSystem")
+        }) || row
+            .name
+            .as_deref()
+            .is_some_and(|n| INTERNAL_PREFIXES.iter().any(|p| n.starts_with(p))))
+}
+
+/// Components that say nothing about what an unnamed entity is.
+const BOOKKEEPING: &[&str] = &[
+    "GlobalTransform",
+    "Transform",
+    "TransformTreeChanged",
+    "Visibility",
+    "InheritedVisibility",
+    "ViewVisibility",
+    "VisibilityClass",
+    "PreviousGlobalTransform",
+    "Aabb",
+    "ChildOf",
+    "Children",
+    "Name",
+    "SceneEntityId",
+    "SceneInstance",
+    "ComputedNode",
+    "ComputedStackIndex",
+    "ComputedUiRenderTargetInfo",
+    "ComputedUiTargetCamera",
+    "ComputedTextBlock",
+    "UiGlobalTransform",
+    "UiTransform",
+    "ContentSize",
+    "BackgroundColor",
+    "BorderColor",
+    "FocusPolicy",
+    "ScrollPosition",
+    "ZIndex",
+    "EmSize",
+    "TextNodeFlags",
+    "LetterSpacing",
+    "LineHeight",
+    "FontHinting",
+    "TextLayout",
+    "TextLayoutInfo",
+    "TextFont",
+    "TextColor",
+    "Node",
+];
+
+/// What the Hierarchy calls an entity: its `Name`, else the last component that says something
+/// (a game's marker comes after the engine's, `BannerText`), else its id.
+pub fn display_name(row: &prism_slp::EntityRow) -> String {
+    if let Some(n) = row.name.as_deref().filter(|n| !n.is_empty()) {
+        return n.to_string();
+    }
+    row.components
+        .iter()
+        .rev()
+        .find(|c| {
+            !BOOKKEEPING.contains(&c.as_str())
+                && !c.starts_with("Inherited<")
+                && !c.starts_with("Propagate<")
+                && !c.starts_with("SyncToSubWorld")
+        })
+        .cloned()
+        .unwrap_or_else(|| format!("Entity {}", entity_label(row.id)))
+}
+
+/// Where a component sits in Details of a running entity: its Transform and Name first, the
+/// game's own components next, the engine's bookkeeping (GlobalTransform, ChildOf, visibility
+/// caches…) last.
+pub fn detail_rank(name: &str) -> u8 {
+    match name {
+        "Transform" => 0,
+        "Name" => 1,
+        n if BOOKKEEPING.contains(&n)
+            || n.starts_with("Inherited<")
+            || n.starts_with("Propagate<")
+            || n.starts_with("SyncToSubWorld") =>
+        {
+            3
+        }
+        _ => 2,
+    }
+}
+
+/// Where an entity came from, short: `enemy_0_0 · arena` for a scene entity, `runtime` otherwise.
+pub fn origin_label(row: &prism_slp::EntityRow) -> String {
+    match &row.origin {
+        Some(o) => {
+            let file = o.scene.as_deref().map(|s| {
+                let name = s.rsplit('/').next().unwrap_or(s);
+                name.strip_suffix(".scene.ron")
+                    .or_else(|| name.strip_suffix(".ron"))
+                    .unwrap_or(name)
+                    .to_string()
+            });
+            match file {
+                Some(f) => format!("{} \u{b7} {f}", o.id),
+                None => o.id.clone(),
+            }
+        }
+        None => "runtime".to_string(),
+    }
+}
+
 pub fn entity_label(id: u64) -> String {
     format!("{}v{}", id & 0xffff_ffff, id >> 32)
 }

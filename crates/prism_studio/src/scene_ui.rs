@@ -111,6 +111,8 @@ struct Parts {
     chevron: Entity,
     icon: Entity,
     name: Entity,
+    /// After the name, small: where a running entity came from (play mode only).
+    tag: Entity,
     eye: Entity,
     lock: Entity,
 }
@@ -547,15 +549,19 @@ fn build_live_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studi
         .id();
     ui::label(c, theme, pill, TextRole::SmallStrong, tone, text);
     if bound {
-        let n = play.and_then(|p| p.snapshot()).map_or(0, |s| s.total);
-        ui::label(
-            c,
-            theme,
-            row,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            format!("{n} entit{}", if n == 1 { "y" } else { "ies" }),
-        );
+        // what the list shows: the game's entities, and how many of the world's are hidden
+        let n = studio.play_view.live_total;
+        let hidden = if studio.play_view.show_internal {
+            0
+        } else {
+            studio.play_view.live_internal
+        };
+        let mut text = format!("{n} entit{}", if n == 1 { "y" } else { "ies" });
+        if hidden > 0 {
+            text.push_str(&format!(" \u{b7} {hidden} hidden"));
+        }
+        let count = ui::label(c, theme, row, TextRole::Caption, token::TEXT_TERTIARY, text);
+        c.entity(count).insert(ui::tid("studio.hierarchy.count"));
     }
     c.spawn((
         Node {
@@ -564,6 +570,31 @@ fn build_live_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studi
         },
         ChildOf(row),
     ));
+    if bound {
+        let on = studio.play_view.show_internal;
+        let t = ui::button(
+            c,
+            theme,
+            row,
+            "studio.hierarchy.internal",
+            "",
+            Some(if on { Icon::Eye } else { Icon::EyeOff }),
+            None,
+            if on {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Ghost
+            },
+            StudioCommand::Live(LiveCmd::ToggleInternal),
+            true,
+        );
+        c.entity(t).insert(Tooltip::new(if on {
+            "Showing the engine's and the plugins' own entities: click to hide them"
+        } else {
+            "Hiding the engine's and the plugins' own entities (screenshots in flight, GPU \
+             bookkeeping, BRP systems): click to show them"
+        }));
+    }
     let b = ui::button(
         c,
         theme,
@@ -1136,6 +1167,28 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, width: f32) -
             ChildOf(root),
         ))
         .id();
+    let tag = world
+        .spawn((
+            Text::new(""),
+            theme.text(TextRole::Caption),
+            TextColor(theme.color(token::TEXT_TERTIARY)),
+            TextLayout {
+                linebreak: LineBreak::NoWrap,
+                ..default()
+            },
+            Node {
+                display: Display::None,
+                flex_shrink: 1.0,
+                min_width: Val::Px(0.0),
+                max_width: Val::Percent(55.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            Ellipsis::new(""),
+            inert(),
+            ChildOf(root),
+        ))
+        .id();
     let eye = glyph(world, Icon::Eye, 13.0, 1);
     let lock = glyph(world, Icon::Unlock, 13.0, 2);
     world.entity_mut(root).insert(HCell {
@@ -1145,6 +1198,7 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, width: f32) -
             chevron,
             icon,
             name,
+            tag,
             eye,
             lock,
         },
@@ -1231,19 +1285,19 @@ fn fill_live_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize)
             token::ACCENT_TOOLS
         },
     );
-    // a runtime entity says so: spawned by code, nothing in a document to keep an edit into
-    let label = if row.runtime {
-        format!("{}   runtime", row.name)
-    } else {
-        row.name.clone()
-    };
-    set_text(world, parts.name, &label);
+    // where it came from, said after the name: a scene entity by its id and scene file, a
+    // runtime one (spawned by code, nothing in a document to keep an edit into) as `runtime`
+    set_text(world, parts.name, &row.name);
     if let Some(mut c) = world.get_mut::<TextColor>(parts.name) {
         c.0 = theme.color(if row.runtime {
             token::TEXT_SECONDARY
         } else {
             token::TEXT_PRIMARY
         });
+    }
+    set_text(world, parts.tag, &row.origin);
+    if let Some(mut n) = world.get_mut::<Node>(parts.tag) {
+        n.display = Display::Flex;
     }
     // no hide or lock buttons in the running world (hide would be a live `Visibility` edit: later)
     for part in [parts.eye, parts.lock] {
@@ -1270,6 +1324,11 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
     }
     // a cell that showed the running world gets its buttons back
     let parts = world.get::<HCell>(cell).expect("a cell").parts;
+    if let Some(mut n) = world.get_mut::<Node>(parts.tag)
+        && n.display != Display::None
+    {
+        n.display = Display::None;
+    }
     for part in [parts.eye, parts.lock] {
         if let Some(mut n) = world.get_mut::<Node>(part)
             && n.display == Display::None

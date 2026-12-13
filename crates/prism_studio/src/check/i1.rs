@@ -1,0 +1,312 @@
+//! The scripted check of **integration fixes (I1)**: the real Studio window plays the real Volley
+//! (built with its `studio` feature) and what the user sees in play mode is checked against it.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bevy::picking::backend::HitData;
+use bevy::picking::events::{Pointer, PointerClick};
+use bevy::picking::pointer::PointerButton;
+use bevy::picking::pointer::{Location, PointerId};
+use prism_studio_core::embed::EmbedStatus;
+
+use super::volley::{copy_dir, find};
+use super::*;
+use crate::game_view::GameView;
+use crate::play_ui::LiveCmd;
+
+const CS: &[KeyCode] = &[KeyCode::ControlLeft, KeyCode::ShiftLeft];
+static HIDDEN_BASE: AtomicUsize = AtomicUsize::new(0);
+
+fn exe() -> Option<PathBuf> {
+    let p = std::env::var_os("PRISM_STUDIO_VOLLEY_EXE")
+        .map(PathBuf::from)
+        .or_else(|| find().map(|d| d.join("target/debug/volley")))?;
+    p.is_file().then_some(p)
+}
+
+pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
+    let (Some(src), Some(exe)) = (find(), exe()) else {
+        p.act(1, "no Volley build with the studio feature", |_, r| {
+            r.ok(true, "no Volley binary: I1's scenario is skipped");
+        });
+        return;
+    };
+    let real = std::env::var_os("PRISM_STUDIO_I1_REAL").is_some();
+    let dir = if real { src.clone() } else { tmp.join("i1") };
+    if real {
+        let src = src.clone();
+        p.act(
+            1,
+            "I1 (real): the build goes to Volley's own target",
+            move |w, _| {
+                // SAFETY: a check step runs on the main thread between frames; nothing reads the
+                // environment concurrently
+                unsafe { std::env::set_var("CARGO_TARGET_DIR", src.join("target")) };
+                w.write_message(StudioCommand::OpenProject(src.clone()));
+            },
+        );
+    } else {
+        let dir = dir.clone();
+        p.act(2, "I1: open a copy of Volley", move |w, _| {
+            copy_dir(&src.join("assets"), &dir.join("assets"));
+            copy_dir(&src.join("scripts"), &dir.join("scripts"));
+            let _ = fs::copy(src.join("Prism.toml"), dir.join("Prism.toml"));
+            let _ = fs::write(
+                dir.join("Cargo.toml"),
+                "[package]\nname = \"volley\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            );
+            let _ = fs::create_dir_all(dir.join(".prism"));
+            let _ = fs::write(
+                dir.join(".prism/last_good_build.json"),
+                serde_json::json!({"exe": exe, "linked": true, "at": 1}).to_string(),
+            );
+            w.write_message(StudioCommand::OpenProject(dir.clone()));
+        });
+    }
+    p.until("the project", 60, |w| {
+        studio(w).is_open() && page_ready(w, crate::pages::ASSETS)
+    });
+    p.act(3, "the Game tab, then Play", |w, _| {
+        w.write_message(StudioCommand::ShowGame);
+    });
+    p.act(4, "Play", move |w, _| {
+        w.write_message(if real {
+            StudioCommand::Play
+        } else {
+            StudioCommand::PlayLastGood
+        });
+    });
+    p.until("the game streams", 900, |w| {
+        studio(w)
+            .session()
+            .is_some_and(|s| s.play().embed().status() == EmbedStatus::Streaming)
+            && w.resource::<GameView>().showing()
+    });
+    p.act(60, "item 1: the Game tab shows the game", |w, r| {
+        let lit = w.resource::<GameView>().lit;
+        r.ok(
+            lit > 0.2,
+            &format!(
+                "the Game tab is not black ({:.0}% of the picture is lit)",
+                lit * 100.0
+            ),
+        );
+        let hidden = studio(w)
+            .session()
+            .and_then(|s| s.play().embed().window_hidden());
+        r.ok(
+            hidden == Some(true),
+            "the game's own window is hidden from the user",
+        );
+    });
+    p.keys(CS, KeyCode::KeyH, 2);
+    p.until("the Hierarchy page", 10, |w| {
+        page_ready(w, crate::pages::HIERARCHY)
+    });
+    p.until("the running world is listed", 30, |w| {
+        let s = studio(w);
+        s.bound() && s.play_view.live_rows.len() > 20
+    });
+    p.act(30, "item 2: the Hierarchy", |w, r| {
+        let s = studio(w);
+        let total = s.play_view.live_rows.len();
+        let names: Vec<String> = s
+            .play_view
+            .live_rows
+            .iter()
+            .map(|e| e.name.clone())
+            .collect();
+        r.ok(
+            total > 20,
+            &format!("the running world is listed ({total} rows)"),
+        );
+        r.ok(
+            !names.iter().any(|n| {
+                n.starts_with("Entity ")
+                    || n.starts_with("material:")
+                    || n.starts_with("prism_particles")
+                    || n.contains("Screenshot")
+            }),
+            "the engine's and the plugins' own entities are hidden by default",
+        );
+        r.ok(
+            s.play_view.live_internal > 0,
+            &format!("and counted ({} hidden)", s.play_view.live_internal),
+        );
+        let header = format!("{} entities", s.play_view.live_total);
+        r.ok(
+            s.play_view.live_total == total && s.play_view.live_total > 0,
+            "the header counts the rows the list shows",
+        );
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, &header),
+            &format!("the header says '{header}' (not '0 entities')"),
+        );
+        let s = studio(w);
+        let enemy = s.play_view.live_rows.iter().find(|e| e.name == "Enemy 1.1");
+        r.ok(
+            enemy.is_some_and(|e| {
+                !e.runtime && e.origin.contains("enemy_0_0") && e.origin.contains("arena")
+            }),
+            &format!(
+                "a scene entity shows its scene and id ({:?})",
+                enemy.map(|e| e.origin.clone())
+            ),
+        );
+        r.ok(
+            s.play_view
+                .live_rows
+                .iter()
+                .any(|e| e.runtime && e.origin == "runtime"),
+            "a runtime entity says so",
+        );
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, "enemy_0_0"),
+            "the origin tag is on screen next to the name",
+        );
+    });
+    p.act(4, "item 2: show the internal entities", |w, _| {
+        HIDDEN_BASE.store(studio(w).play_view.live_rows.len(), Ordering::Relaxed);
+        w.write_message(StudioCommand::Live(LiveCmd::ToggleInternal));
+    });
+    p.until("they show", 10, |w| {
+        studio(w).play_view.show_internal
+            && studio(w).play_view.live_rows.len() > HIDDEN_BASE.load(Ordering::Relaxed)
+    });
+    p.act(4, "item 2: and hide again", |w, r| {
+        let s = studio(w);
+        r.ok(
+            s.play_view.live_rows.iter().any(|e| {
+                e.name.starts_with("material:")
+                    || e.name.contains("Screenshot")
+                    || e.name.starts_with("prism_particles")
+            }),
+            "with the toggle on the internal entities are listed",
+        );
+        w.write_message(StudioCommand::Live(LiveCmd::ToggleInternal));
+    });
+    p.until("hidden again", 10, |w| {
+        studio(w).play_view.live_internal > 0
+    });
+    p.act(6, "item 3: click the Enemy row", |w, r| {
+        let primary = w
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(w)
+            .unwrap();
+        let target = bevy::camera::NormalizedRenderTarget::Window(
+            bevy::window::WindowRef::Primary
+                .normalize(Some(primary))
+                .unwrap(),
+        );
+        let texts: Vec<Entity> = w
+            .query::<(Entity, &Text)>()
+            .iter(w)
+            .filter(|(_, t)| t.0 == "Enemy 1.1")
+            .map(|(e, _)| e)
+            .collect();
+        r.ok(!texts.is_empty(), "the Enemy 1.1 row is on screen");
+        for e in texts {
+            let pointer = Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: target.clone(),
+                    position: Vec2::ZERO,
+                },
+            );
+            let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
+            w.trigger(PointerClick {
+                entity: e,
+                pointer,
+                button: PointerButton::Primary,
+                hit,
+                duration: Duration::from_millis(50),
+                count: 1,
+            });
+        }
+    });
+    p.until("Details shows the running entity", 20, |w| {
+        crate::details_ui::view(w).is_some_and(|v| v.name == "Enemy 1.1" && !v.comps.is_empty())
+    });
+    p.act(10, "item 3: Details is live and editable", |w, r| {
+        let v = crate::details_ui::view(w).unwrap();
+        let shorts: Vec<&str> = v.comps.iter().map(|c| c.short.as_str()).collect();
+        r.ok(
+            shorts.contains(&"Transform"),
+            "Details lists the live Transform",
+        );
+        r.ok(
+            shorts.contains(&"Enemy"),
+            "and the game's own Enemy component",
+        );
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, "LIVE")
+                && crate::play_ui::support::text_on_screen(w, "enemy_0_0"),
+            "with the LIVE pill and where the entity came from",
+        );
+        let id = studio(w)
+            .session()
+            .unwrap()
+            .play()
+            .selected_entity()
+            .unwrap();
+        w.write_message(StudioCommand::Live(LiveCmd::SetField {
+            entity: id,
+            comp: "bevy_transform::components::transform::Transform".into(),
+            field: ".translation".into(),
+            path: vec!["translation".into()],
+            value: Some(serde_json::json!([1.0, 2.0, 3.0])),
+            ron: "(1.0, 2.0, 3.0)".into(),
+        }));
+    });
+    p.until("the edit is recorded", 20, |w| {
+        !studio(w)
+            .session()
+            .unwrap()
+            .play()
+            .live_changes()
+            .is_empty()
+    });
+    p.act(4, "item 3: the edit reached the game", |w, r| {
+        let play = studio(w).session().unwrap().play();
+        r.ok(
+            play.live_changes()
+                .iter()
+                .any(|e| e.field.contains("translation")),
+            "a live edit of Transform is listed as a change",
+        );
+    });
+    p.shot(shots, "i1_game");
+    p.act(2, "Stop with a live edit", |w, _| {
+        w.write_message(StudioCommand::Stop);
+    });
+    p.act(6, "Keep or Discard", |w, r| {
+        r.ok(
+            matches!(studio(w).prompts.front(), Some(Prompt::KeepLive)),
+            "Stop with a live edit asks Keep or Discard",
+        );
+        w.write_message(StudioCommand::Answer(Answer::Discard));
+    });
+    p.until("the game has ended", 30, |w| {
+        !studio(w)
+            .session()
+            .is_some_and(|s| s.play().state().has_process())
+    });
+    p.act(30, "item 6: the Console of a plain Play", |w, r| {
+        let s = studio(w);
+        let play = s.session().unwrap().play();
+        let bad: Vec<String> = play
+            .console()
+            .iter()
+            .filter(|e| e.level >= prism_slp::Level::Warn)
+            .map(|e| format!("{:?} {:?}: {}", e.level, e.source, e.message))
+            .collect();
+        r.ok(
+            bad.is_empty(),
+            &format!("no Warn or Error from a plain Play ({bad:?})"),
+        );
+    });
+    p.act(2, "close", |w, _| {
+        w.write_message(StudioCommand::CloseProject);
+    });
+    p.until("back at the hub", 20, |w| !studio(w).is_open());
+}
