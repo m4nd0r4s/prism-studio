@@ -327,7 +327,7 @@ impl Studio {
                 let Some(value) = value else {
                     fx.push(toast_err(
                         "Not editable live yet",
-                        "This kind of field (a variant, an option, a colour, an asset path) \
+                        "This kind of field (a variant, an option, a colour) \
                          cannot be written into the running game; edit the scene instead."
                             .to_string(),
                     ));

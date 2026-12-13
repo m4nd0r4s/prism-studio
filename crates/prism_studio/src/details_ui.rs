@@ -16,10 +16,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use bevy::picking::events::{PointerDragDrop, PointerDragEnter, PointerDragLeave};
+use bevy::picking::events::PointerDragDrop;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
-use bevy::ui_widgets::{Activate, ValueChange};
+use bevy::ui_widgets::ValueChange;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::theme::{Pillar, PrismTheme, TextRole, token};
 use bevy_prism::inspector::widgets::kit::notes::{NotesChanged, spawn_notes_field};
@@ -96,6 +96,8 @@ pub enum FieldKind {
     Str,
     /// An asset path.
     Asset,
+    /// An entity of the scene (`Ref("id")`).
+    Entity,
     /// `n` numbers as a tuple.
     Vector(usize),
     /// Three Euler angles (radians in the file).
@@ -873,28 +875,6 @@ pub enum MenuButton {
     Asset,
 }
 
-/// The picker button of an asset field: the field it writes to and the asset type it takes.
-#[derive(Component, Clone, Debug)]
-pub struct AssetPick {
-    /// The text field of the asset path.
-    pub field: Entity,
-    /// The asset's short type name (`Image`).
-    pub asset: String,
-}
-
-/// The `×` of an asset field.
-#[derive(Component, Clone, Copy, Debug)]
-pub struct AssetClear(pub Entity);
-
-/// An asset field as a drop target: Assets' drag lands on it.
-#[derive(Component, Clone, Debug)]
-pub struct AssetDrop {
-    /// The text field of the asset path.
-    pub field: Entity,
-    /// The asset's short type name.
-    pub asset: String,
-}
-
 /// The asset type a path's extension suggests (`Image` for `.png`); `None` when it does not look
 /// like an asset path at all.
 pub fn asset_type_of(path: &str) -> Option<&'static str> {
@@ -926,129 +906,9 @@ pub fn asset_type_of(path: &str) -> Option<&'static str> {
         .map(|(_, t)| *t)
 }
 
-/// Whether an asset of kind `kind` fits a handle to `asset` (`Image`, `Mesh`...). A type the
-/// table does not know takes anything.
+/// Whether an asset of kind `kind` fits a handle to `asset` (see [`crate::refs::kind_fits`]).
 pub fn kind_fits(asset: &str, kind: &str) -> bool {
-    match asset {
-        "Image" => kind == "Texture",
-        "Mesh" | "Scene" | "Gltf" | "GltfAsset" => kind == "Model",
-        "AudioSource" | "AudioSink" => kind == "Audio",
-        "StandardMaterial" | "Material" | "PrismMaterial" => kind == "Material",
-        "Shader" => kind == "Shader" || kind == "ShaderGraph",
-        "SceneFile" => kind == "Scene",
-        "DataFile" => kind == "Data",
-        _ => true,
-    }
-}
-
-/// The project's assets a handle to `asset` can point at: `(path, kind)`, by path.
-pub fn assets_for(world: &World, asset: &str) -> Vec<(String, String)> {
-    let Some(s) = world.resource::<Studio>().session() else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, String)> = s
-        .with_library(|lib| {
-            lib.catalog()
-                .iter()
-                .filter(|(_, e)| kind_fits(asset, e.kind.as_str()))
-                .map(|(_, e)| (e.path.clone(), e.kind.as_str().to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    out
-}
-
-/// The picker menu of an asset field: `None`, then every fitting asset of the project.
-pub fn asset_menu(world: &World, asset: &str) -> Vec<MenuItem> {
-    let mut items: Vec<MenuItem> = vec![MenuEntry::new("", "None").into()];
-    items.extend(
-        assets_for(world, asset)
-            .into_iter()
-            .map(|(p, k)| MenuItem::from(MenuEntry::new(p.clone(), p).shortcut(k))),
-    );
-    items
-}
-
-/// Writes `path` into an asset field (a picker choice, a drop, the clear button): what typing it
-/// would do, as one undo step.
-pub fn set_asset(world: &mut World, field: Entity, path: &str) {
-    let Some(f) = world.get::<SceneField>(field).cloned() else {
-        return;
-    };
-    bevy_prism::inspector::widgets::kit::notes::set_notes_text(world, field, path);
-    let mut state: bevy::ecs::system::SystemState<(Res<Studio>, MessageWriter<StudioCommand>)> =
-        bevy::ecs::system::SystemState::new(world);
-    {
-        let Ok((studio, mut out)) = state.get_mut(world) else {
-            return;
-        };
-        edit(&studio, &f, Value::Str(path.to_string()), None, &mut out);
-    }
-    state.apply(world);
-}
-
-/// The `×` of an asset field was pressed.
-pub fn on_asset_clear(ev: On<Activate>, clears: Query<&AssetClear>, mut commands: Commands) {
-    let Ok(AssetClear(field)) = clears.get(ev.entity) else {
-        return;
-    };
-    let field = *field;
-    commands.queue(move |w: &mut World| set_asset(w, field, ""));
-}
-
-/// What is dragged, if it is one asset that fits `asset`.
-fn dragged_for(studio: &Studio, asset: &str) -> Option<String> {
-    studio.field_drop(asset)?.ok()
-}
-
-/// A drag from Assets enters an asset field that takes it: the field lights up.
-pub fn on_asset_drag_enter(
-    ev: On<PointerDragEnter>,
-    drops: Query<&AssetDrop>,
-    studio: Res<Studio>,
-    theme: Res<PrismTheme>,
-    mut commands: Commands,
-) {
-    let Ok(d) = drops.get(ev.event_target()) else {
-        return;
-    };
-    if dragged_for(&studio, &d.asset).is_some() {
-        commands
-            .entity(ev.event_target())
-            .insert(BackgroundColor(theme.color_a(token::ACCENT_TOOLS, 0.3)));
-    }
-}
-
-/// The drag leaves the asset field.
-pub fn on_asset_drag_leave(
-    ev: On<PointerDragLeave>,
-    drops: Query<&AssetDrop>,
-    mut commands: Commands,
-) {
-    if drops.get(ev.event_target()).is_ok() {
-        commands
-            .entity(ev.event_target())
-            .insert(BackgroundColor(Color::NONE));
-    }
-}
-
-/// The drag is dropped on an asset field: its path is the value.
-pub fn on_asset_drop(
-    ev: On<PointerDragDrop>,
-    drops: Query<&AssetDrop>,
-    studio: Res<Studio>,
-    mut commands: Commands,
-) {
-    let Ok(d) = drops.get(ev.event_target()) else {
-        return;
-    };
-    let target = ev.event_target();
-    commands.entity(target).insert(BackgroundColor(Color::NONE));
-    if let Some(path) = dragged_for(&studio, &d.asset) {
-        let field = d.field;
-        commands.queue(move |w: &mut World| set_asset(w, field, &path));
-    }
+    crate::refs::kind_fits(asset, kind)
 }
 
 /// Details' body as a drop target for scripts (S11): the behaviour is added to the selection.
@@ -1434,7 +1294,7 @@ fn implied_section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &Det
 }
 
 /// A small `⋮` button that opens a menu (`kind`); `scope` is the component it is about.
-fn menu_button(
+pub(crate) fn menu_button(
     c: &mut Commands,
     theme: &PrismTheme,
     parent: Entity,
@@ -2047,14 +1907,42 @@ pub(crate) fn component_rows(
                 token::STATUS_WARNING,
                 format!("Kept as written: {why}"),
             );
-            ui::label(
-                c,
-                theme,
-                body,
-                TextRole::MonoSmall,
-                token::TEXT_TERTIARY,
-                comp.value.to_ron(),
-            );
+            match &comp.value {
+                // a bare asset path (a type the Studio cannot read, `DynamicMaterial3d("..")`):
+                // the reference field, not the RON text with its quotes (I6)
+                Value::Str(s) if asset_type_of(s).is_some() => {
+                    let f = FieldTy {
+                        name: comp.short.clone(),
+                        ty: Ty::Str,
+                        docs: comp.docs.clone(),
+                        range: None,
+                    };
+                    field(
+                        c,
+                        theme,
+                        body,
+                        cx,
+                        &[],
+                        &f,
+                        Cur {
+                            file: Some(&comp.value),
+                            default: None,
+                        },
+                        None,
+                        0,
+                    );
+                }
+                _ => {
+                    ui::label(
+                        c,
+                        theme,
+                        body,
+                        TextRole::MonoSmall,
+                        token::TEXT_TERTIARY,
+                        comp.value.to_ron(),
+                    );
+                }
+            }
         }
         Ok(Ty::Struct { fields, .. }) => {
             if fields.is_empty() {
@@ -2630,59 +2518,37 @@ fn field(
                 Ty::Handle { asset } => Some(asset.clone()),
                 _ => asset_type_of(text).map(str::to_string),
             };
-            if let Some(asset) = &guessed {
-                // the asset field: the path, a picker, a clear button, and a drop target (D1)
-                let hb = ui::hbox(c, slot, 4.0);
-                c.entity(hb).insert(Node {
-                    flex_grow: 1.0,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(4.0),
-                    border_radius: BorderRadius::all(Val::Px(4.0)),
-                    ..default()
-                });
-                let n = spawn_notes_field(c, theme, hb, format!("{row_id}.value"), text, 1.0);
+            if let Some(asset) = guessed {
+                // the reference field: picture, name, type, picker, clear, click and drop (I6)
+                let n = crate::refs::spawn(
+                    c,
+                    theme,
+                    slot,
+                    &row_id,
+                    crate::refs::RefKind::Asset(asset),
+                    eff,
+                );
                 c.entity(n).insert(make(FieldKind::Asset, eff.cloned()));
-                let pick = menu_button(
-                    c,
-                    theme,
-                    hb,
-                    MenuButton::Asset,
-                    None,
-                    id_of(&["studio.details.pick", &cx.short, &path.join(".")]),
-                    &format!("Choose {asset} from the project"),
-                );
-                c.entity(pick).insert(AssetPick {
-                    field: n,
-                    asset: asset.clone(),
-                });
-                c.entity(pick).despawn_related::<Children>();
-                ui::icon(c, theme, pick, Icon::Search, 12.0, token::TEXT_SECONDARY);
-                let clear = ui::clickable_row(
-                    c,
-                    theme,
-                    hb,
-                    Node {
-                        width: Val::Px(22.0),
-                        height: Val::Px(22.0),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        border_radius: BorderRadius::all(Val::Px(4.0)),
-                        ..default()
-                    },
-                    StudioCommand::Scene(SceneCmd::Deselect),
-                );
-                c.entity(clear)
-                    .remove::<crate::ui::StudioButton>()
-                    .insert((AssetClear(n), Tooltip::new("Clear")));
-                ui::icon(c, theme, clear, Icon::Close, 12.0, token::TEXT_SECONDARY);
-                c.entity(hb).insert(AssetDrop {
-                    field: n,
-                    asset: asset.clone(),
-                });
             } else {
                 let n = spawn_notes_field(c, theme, slot, format!("{row_id}.value"), text, 1.0);
                 c.entity(n).insert(make(FieldKind::Str, eff.cloned()));
             }
+        }
+        Ty::Entity => {
+            let slot = row(c);
+            let n = crate::refs::spawn(c, theme, slot, &row_id, crate::refs::RefKind::Entity, eff);
+            c.entity(n).insert(make(FieldKind::Entity, eff.cloned()));
+        }
+        // A newtype (`DynamicMaterial3d(Handle<..>)`, written as the bare value): the control of
+        // what it wraps, on the same value, not the RON text with its quotes (I6).
+        Ty::Tuple { items, .. } if items.len() == 1 && !matches!(eff, Some(Value::Tuple(_, _))) => {
+            let item = FieldTy {
+                name: f.name.clone(),
+                ty: items[0].clone(),
+                docs: f.docs.clone(),
+                range: f.range,
+            };
+            field(c, theme, parent, cx, path, &item, outer, sub, depth);
         }
         Ty::Vector { n, integer } => {
             let slot = row(c);
@@ -2867,7 +2733,7 @@ fn field(
 // ---- edits ------------------------------------------------------------------------------------
 
 /// Sends the edit of a control: the whole value at `f.path`, or the one inside an enum or option.
-fn edit(
+pub(crate) fn edit(
     studio: &Studio,
     f: &SceneField,
     leaf: Value,

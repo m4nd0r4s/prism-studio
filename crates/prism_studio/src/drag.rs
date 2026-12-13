@@ -158,21 +158,10 @@ impl Studio {
     }
 }
 
-/// The asset an asset field of handle type `handle` takes from `payload`.
+/// The asset an asset field of handle type `handle` takes from `payload` (the reference field's
+/// rule, [`crate::refs::accepts`]).
 pub fn field_drop(payload: &DragPayload, handle: &str) -> Result<String, String> {
-    match payload {
-        DragPayload::Entities(_) => Err("Entity references are not built yet".into()),
-        DragPayload::Assets(a) => {
-            let [(path, kind)] = a.as_slice() else {
-                return Err("A field takes one asset".into());
-            };
-            if crate::details_ui::kind_fits(handle, kind) {
-                Ok(path.clone())
-            } else {
-                Err(format!("A {handle} field does not take a {kind}"))
-            }
-        }
-    }
+    crate::refs::accepts(payload, &crate::refs::RefKind::Asset(handle.to_string()))
 }
 
 fn scene(c: SceneCmd) -> StudioCommand {

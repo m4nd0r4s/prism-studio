@@ -196,13 +196,15 @@ fn number(v: f64, integer: bool) -> Json {
 }
 
 /// What a control of `kind` writes, as the JSON the field holds in the game. `None`: that kind of
-/// field cannot be written live (a variant, an `Option`, a colour, an asset path, raw text).
+/// field cannot be written live (a variant, an `Option`, a colour, raw text).
 pub fn leaf_json(kind: &FieldKind, v: &Value) -> Option<Json> {
     match (kind, v) {
         (FieldKind::Number { integer }, Value::Int(i)) => Some(number(*i as f64, *integer)),
         (FieldKind::Number { integer }, Value::Float(f)) => Some(number(*f, *integer)),
         (FieldKind::Bool, Value::Bool(b)) => Some(Json::Bool(*b)),
-        (FieldKind::Str, Value::Str(s)) => Some(Json::String(s.clone())),
+        (FieldKind::Str | FieldKind::Asset, Value::Str(s)) => Some(Json::String(s.clone())),
+        // a running entity: its bits (a scene entity has none in the game, so it is not written)
+        (FieldKind::Entity, Value::Int(bits)) => Some(Json::Number(Number::from(*bits))),
         (FieldKind::Vector(_), Value::Tuple(_, items)) => Some(Json::Array(
             items
                 .iter()
@@ -306,6 +308,15 @@ mod tests {
             ),
         );
         assert_eq!(q, Some(json!([0.0, 0.0, 0.0, 1.0])));
+        // a reference field writes live: an asset path as a string, a running entity as its bits
+        assert_eq!(
+            leaf_json(&FieldKind::Asset, &Value::Str("a/b.png".into())),
+            Some(json!("a/b.png"))
+        );
+        assert_eq!(
+            leaf_json(&FieldKind::Entity, &Value::Int(42)),
+            Some(json!(42))
+        );
         assert_eq!(leaf_json(&FieldKind::Raw, &Value::Unit), None);
         assert_eq!(brp_path(&["a".into(), "b".into()]), ".a.b");
         assert_eq!(live_entity(&live_id(77)), Some(77));

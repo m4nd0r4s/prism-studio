@@ -82,6 +82,7 @@ mod i1;
 mod i2;
 mod i3;
 mod i4;
+mod i6;
 mod instances;
 mod play;
 mod s11;
@@ -1815,6 +1816,21 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=i6: the reference fields on the fixture project, then the Gobo exports
+    // on a copy of Volley (its Formation and Ship behaviours).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i6") {
+        i6::run(&mut p, &shots, &root);
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i3::open_volley(&mut p, &tmp);
+        i6::on_volley(&mut p, &shots);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=i3play: Play on a copy of Volley, with a script edited while the game
     // runs (needs the built Volley with the studio feature).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i3play") {
@@ -2427,6 +2443,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9j. Details II: Enabled, multi-edit, the component menu (D1) ----------------------------
     d1::run(&mut p, &root);
+    i6::run(&mut p, &shots, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
     h1::run(&mut p, &root);
@@ -2446,6 +2463,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         volley::run(&mut p, &shots, &tmp);
         i3::on_volley(&mut p);
         i4::on_volley(&mut p, &shots);
+        i6::on_volley(&mut p, &shots);
         // ---- 12. The embedded Game view (S13): the built Volley, in the Game tab ---------------
         s13::run(&mut p, &shots, &tmp);
         i1::run(&mut p, &shots, &tmp);

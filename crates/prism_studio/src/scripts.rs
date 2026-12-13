@@ -524,9 +524,10 @@ const MAX_DEPTH: usize = 6;
 
 /// A Gobo field type as the Studio's [`Ty`].
 ///
-/// Vectors are tuples of numbers like Bevy's. `Quat`, `Color`, `Entity`, `Curve` and `Gradient` are
-/// [`Ty::Opaque`] (the RON text control): Gobo's scene grammar for them (`Rgba(..)`, `Ref("id")`,
-/// `(x, y, z, w)`) is not what the Studio's colour and rotation controls write.
+/// Vectors are tuples of numbers like Bevy's. `Quat`, `Color`, `Curve` and `Gradient` are
+/// [`Ty::Opaque`] (the RON text control): Gobo's scene grammar for them (`Rgba(..)`, `(x, y, z, w)`)
+/// is not what the Studio's colour and rotation controls write. `Entity` is a [`Ty::Entity`] (the
+/// reference field writes Gobo's `Ref("id")`) and `Asset<Kind>` a [`Ty::Handle`].
 pub fn ty_of(t: &TypeRef, table: &ScriptTable, depth: usize) -> Ty {
     let opaque = |what: &str| Ty::Opaque { path: what.into() };
     if depth > MAX_DEPTH {
@@ -545,7 +546,7 @@ pub fn ty_of(t: &TypeRef, table: &ScriptTable, depth: usize) -> Ty {
         TypeRef::Vec4 => vector(4),
         TypeRef::Quat => opaque("Quat"),
         TypeRef::Color => opaque("Color"),
-        TypeRef::Entity => opaque("Entity"),
+        TypeRef::Entity => Ty::Entity,
         TypeRef::Curve => opaque("Curve"),
         TypeRef::Gradient => opaque("Gradient"),
         TypeRef::Unit => Ty::Unit,

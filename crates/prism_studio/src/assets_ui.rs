@@ -212,6 +212,11 @@ impl ThumbCache {
     pub fn get(&self, hash: &str) -> Option<&Slot> {
         self.slots.get(hash)
     }
+
+    /// Notes that the thumbnail of `hash` was asked for (a reference field's picture).
+    pub(crate) fn mark_pending(&mut self, hash: &str) {
+        self.slots.insert(hash.to_string(), Slot::Pending);
+    }
 }
 
 /// Registers the observers and the resources.
@@ -1604,7 +1609,7 @@ fn detail_thumbs(world: &mut World) {
 #[derive(Component)]
 struct DetailThumbDone;
 
-fn request_thumb(world: &mut World, hash: &str, path: &str) {
+pub(crate) fn request_thumb(world: &mut World, hash: &str, path: &str) {
     let Some(mut studio) = world.get_resource_mut::<Studio>() else {
         return;
     };
@@ -1639,7 +1644,7 @@ fn virtual_lists(world: &mut World) {
         world.resource_scope(|world: &mut World, mut cache: Mut<ThumbCache>| {
             let studio = studio.bypass_change_detection();
             let cache = cache.bypass_change_detection();
-            let mut visible: HashSet<String> = HashSet::new();
+            let mut visible: HashSet<String> = crate::refs::wanted(world);
             for e in lists {
                 update_list(world, &theme, studio, cache, e, &mut visible);
             }

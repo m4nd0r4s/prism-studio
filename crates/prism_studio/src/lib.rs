@@ -46,6 +46,7 @@ pub mod ownership;
 pub mod pages;
 pub mod play_ui;
 pub mod project_assets;
+pub mod refs;
 pub mod scene_model;
 pub mod scene_ui;
 pub mod scripts;
@@ -199,6 +200,7 @@ impl Plugin for StudioPlugin {
 fn ui_plugin(app: &mut App) {
     ui::plugin(app);
     assets_ui::plugin(app);
+    refs::plugin(app);
     scene_ui::plugin(app);
     add_dialog::plugin(app);
     play_ui::plugin(app);

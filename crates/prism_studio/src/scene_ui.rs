@@ -181,10 +181,6 @@ pub fn plugin(app: &mut App) {
         .add_observer(details_ui::on_color)
         .add_observer(details_ui::on_variant)
         .add_observer(details_ui::on_text)
-        .add_observer(details_ui::on_asset_clear)
-        .add_observer(details_ui::on_asset_drag_enter)
-        .add_observer(details_ui::on_asset_drag_leave)
-        .add_observer(details_ui::on_asset_drop)
         .add_observer(details_ui::on_script_drop);
 }
 
@@ -1231,7 +1227,7 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, width: f32) -
     root
 }
 
-fn row_icon(e: &prism_scene::SceneEntity) -> Icon {
+pub(crate) fn row_icon(e: &prism_scene::SceneEntity) -> Icon {
     let has = |t: &str| e.components.iter().any(|c| c.ty.contains(t));
     if e.instance.is_some() {
         Icon::Link
@@ -2080,7 +2076,7 @@ fn on_search(
 fn on_menu_button(
     ev: On<Activate>,
     buttons: Query<(&MenuButton, Option<&details_ui::ApplyScope>)>,
-    picks: Query<&details_ui::AssetPick>,
+    picks: Query<&crate::refs::RefPick>,
     mut commands: Commands,
 ) {
     let Ok((kind, scope)) = buttons.get(ev.entity) else {
@@ -2096,7 +2092,8 @@ fn on_menu_button(
         }
         let (items, search) = match kind {
             MenuButton::Asset => (
-                details_ui::asset_menu(w, pick.as_ref().map_or("", |p| p.asset.as_str())),
+                pick.as_ref()
+                    .map_or_else(Vec::new, |p| crate::refs::menu(w, p.0)),
                 true,
             ),
             MenuButton::Component => {
@@ -2118,7 +2115,7 @@ fn on_menu_button(
 fn on_menu_button_chosen(
     ev: On<MenuChosen>,
     buttons: Query<(&MenuButton, Option<&details_ui::ApplyScope>)>,
-    picks: Query<&details_ui::AssetPick>,
+    picks: Query<&crate::refs::RefPick>,
     mut commands: Commands,
 ) {
     let Ok((kind, scope)) = buttons.get(ev.entity) else {
@@ -2130,7 +2127,7 @@ fn on_menu_button_chosen(
     commands.queue(move |w: &mut World| match kind {
         MenuButton::Asset => {
             if let Some(p) = pick {
-                details_ui::set_asset(w, p.field, &id);
+                crate::refs::set(w, p.0, &id);
             }
         }
         MenuButton::Component => {

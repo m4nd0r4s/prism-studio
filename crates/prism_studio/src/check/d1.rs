@@ -447,22 +447,22 @@ pub fn run(p: &mut Prog, root: &Path) {
         6,
         "the handle is an asset field with a picker, a clear button and a drop target",
         |w, r| {
-            let picks = w.query::<&details_ui::AssetPick>().iter(w).count();
-            let drops = w.query::<&details_ui::AssetDrop>().iter(w).count();
-            let clears = w.query::<&details_ui::AssetClear>().iter(w).count();
+            let picks = w.query::<&crate::refs::RefPick>().iter(w).count();
+            let drops = w.query::<&crate::refs::RefField>().iter(w).count();
+            let clears = w.query::<&crate::refs::RefClear>().iter(w).count();
             r.ok(
                 picks == 1 && drops == 1 && clears == 1,
                 format!("one asset field ({picks} picker, {drops} drop target, {clears} clear)"),
             );
-            let menu = details_ui::asset_menu(w, "Image");
-            r.ok(!menu.is_empty(), "the picker always offers None");
             let field = w
                 .query::<(Entity, &details_ui::SceneField)>()
                 .iter(w)
                 .find(|(_, f)| matches!(f.kind, details_ui::FieldKind::Asset))
                 .map(|(e, _)| e)
-                .expect("the asset text field");
-            details_ui::set_asset(w, field, "textures/other.png");
+                .expect("the asset field");
+            let menu = crate::refs::menu(w, field);
+            r.ok(!menu.is_empty(), "the picker always offers None");
+            crate::refs::set(w, field, "textures/other.png");
         },
     );
     p.act(
@@ -482,8 +482,8 @@ pub fn run(p: &mut Prog, root: &Path) {
                 .iter(w)
                 .find(|(_, f)| matches!(f.kind, details_ui::FieldKind::Asset))
                 .map(|(e, _)| e)
-                .expect("the asset text field");
-            details_ui::set_asset(w, field, "");
+                .expect("the asset field");
+            crate::refs::set(w, field, "");
         },
     );
     p.act(6, "cleared", |w, r| {
