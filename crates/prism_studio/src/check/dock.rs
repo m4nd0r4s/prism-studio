@@ -7,7 +7,6 @@ use bevy_prism::inspector::widgets::kit::tooltip::screen_rect;
 use prism_studio_core::dock::{Dock, Layout, SessionFile, Size};
 
 use super::*;
-use crate::StudioRoot;
 use crate::dock::{DockCmd, DockHandle, DockState, DockTab, DockToggle, PanelBody};
 use crate::scene_ui::HRegion;
 
@@ -45,10 +44,9 @@ fn window(w: &mut World) -> Vec2 {
     win.unwrap_or(Vec2::new(1440.0, 900.0))
 }
 
+/// The right dock: Properties' body.
 fn zone_rect(w: &World) -> Rect {
-    w.resource::<InspectorUi>()
-        .shell()
-        .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |s| rect(w, s.zone))
+    panel(w, "studio.properties")
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -80,9 +78,11 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         cmd(w, DockCmd::Reset);
         cmd(w, DockCmd::Open("studio.assets".into()));
         cmd(w, DockCmd::Open("studio.console".into()));
-        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+        cmd(w, DockCmd::Open("studio.properties".into()));
     });
-    p.until("Details in the zone", 20, |w| page_ready(w, pages::DETAILS));
+    p.until("Properties in the right dock", 20, |w| {
+        page_ready(w, pages::PROPERTIES)
+    });
     p.act(6, "SH1 default layout", |w, r| {
         let win = window(w);
         let (h, a, d, c, z) = (
@@ -110,32 +110,26 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             c.min.y >= d.max.y - 1.5 && c.min.x >= d.min.x - 1.5 && c.max.x <= d.max.x + 1.5,
             format!("the bottom dock (Console) sits under the centre only ({c:?} under {d:?})"),
         );
-        let (row, slot) = {
+        let (row, slot, limbo) = {
             let s = w.resource::<InspectorUi>().shell().expect("the shell");
             (
                 s.row,
-                w.resource::<DockState>().body("studio.zone").expect("slot"),
+                w.resource::<DockState>()
+                    .body("studio.properties")
+                    .expect("Properties"),
+                w.resource::<DockState>().limbo(),
             )
         };
         r.ok(
-            w.get::<ChildOf>(row).map(ChildOf::parent) == Some(slot),
-            "the shell's zone row was re-parented into the right dock's slot (stage 1 works)",
-        );
-        let root = w
-            .query_filtered::<Entity, With<StudioRoot>>()
-            .single(w)
-            .expect("root");
-        r.ok(
-            is_under(w, row, root)
-                && w.get::<Node>(row)
-                    .is_some_and(|n| n.position_type == PositionType::Relative),
-            "it is in the Studio's tree and no longer absolute",
+            w.get::<ChildOf>(row).map(ChildOf::parent) == Some(limbo)
+                && w.get::<Node>(row).is_some_and(|n| n.display == Display::None),
+            "the shell's zone row (rail, breadcrumb, sub-tabs) is parked and hidden: the right dock is Properties",
         );
         let width = w.resource::<ShellLayout>().width;
         r.ok(
             near(z.width(), width),
             format!(
-                "the zone is the right dock's width ({} vs {width})",
+                "the right dock keeps the width the shell is told ({} vs {width})",
                 z.width()
             ),
         );
@@ -150,7 +144,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             .map(|(e, _)| e);
         r.ok(
             details.is_some_and(|e| is_under(w, e, slot)),
-            "Details is in the right dock, out of the Hierarchy page",
+            "Details is Properties, in the right dock, out of the Hierarchy page",
         );
         let hier = w
             .resource::<DockState>()
@@ -167,7 +161,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     for (dock, id, name) in [
         (Dock::Left, "studio.hierarchy", "left"),
         (Dock::Bottom, "studio.console", "bottom"),
-        (Dock::Right, "studio.zone", "right"),
+        (Dock::Right, "studio.properties", "right"),
     ] {
         p.act(3, &format!("hide the {name} dock"), move |w, _| {
             let before = panel(w, "studio.docs");
@@ -271,10 +265,14 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             entity: handle,
             size: 400.0,
         });
-        let zone = w.resource::<InspectorUi>().shell().expect("shell");
-        w.resource_mut::<ShellLayout>().width = 500.0;
+        let right = w
+            .query::<(Entity, &DockHandle)>()
+            .iter(w)
+            .find(|(_, h)| h.target == Dock::Right.path())
+            .map(|(e, _)| e)
+            .expect("the right splitter");
         w.trigger(SplitChanged {
-            entity: zone.handle,
+            entity: right,
             size: 500.0,
         });
     });
@@ -283,7 +281,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         r.ok(
             dock.layout.size(Dock::Left.path()) == Some(Size::Px(400.0))
                 && dock.layout.size(Dock::Right.path()) == Some(Size::Px(500.0)),
-            "a moved splitter, the shell's included, writes its size into the tree",
+            "a moved splitter writes its size into the tree",
         );
         w.resource_mut::<DockState>().flush();
         let (saved, notice) = Layout::load(&config_dir(w));
@@ -589,6 +587,8 @@ fn main_scene(p: &mut Prog, root: &Path) {
                 docs: vec![A.to_string()],
                 active: Some(A.to_string()),
                 collapsed: Vec::new(),
+                tools: Vec::new(),
+                tool_active: None,
             };
             sf.save(&root).expect("session.ron");
             w.write_message(StudioCommand::OpenProject(root.clone()));

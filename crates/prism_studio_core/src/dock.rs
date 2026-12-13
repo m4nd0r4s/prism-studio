@@ -30,8 +30,30 @@ pub const VERSION: u32 = 2;
 
 /// The panel id of the Docs group's content: the Studio's project bar, tabs and document.
 pub const DOCS: &str = "studio.docs";
-/// The panel id of the shell's zone (Details, Prism's pages), until stage 2 hosts them (§2.7).
+/// The panel id of the shell's zone. Layouts saved before I2 hold it: it reads as [`PROPERTIES`].
 pub const ZONE: &str = "studio.zone";
+/// The right dock's face: one Properties panel, whose content follows the selection (I2).
+pub const PROPERTIES: &str = "studio.properties";
+/// The id of the active document's panel (state, steps): it joins the right dock when opened.
+pub const DOCUMENT: &str = "studio.document";
+/// A Prism tool's panel id is this followed by the page id (`prism.Materials`): it joins a dock
+/// when opened from *Window ▸ Prism* or the palette, and leaves it when closed.
+pub const TOOL_PREFIX: &str = "prism.";
+
+/// Whether `id` is a Prism tool's panel.
+pub fn is_tool(id: &str) -> bool {
+    id.starts_with(TOOL_PREFIX)
+}
+
+/// Whether a panel joins and leaves its dock on demand (Prism's tools, the Document panel).
+pub fn is_dynamic(id: &str) -> bool {
+    is_tool(id) || id == DOCUMENT
+}
+
+/// Prism's tools that are logs or timelines open in the bottom dock, the others in the right one.
+pub fn tool_is_bottom(id: &str) -> bool {
+    matches!(id, "prism.Errors" | "prism.Graph")
+}
 
 /// A child's size along its parent's axis.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -209,7 +231,7 @@ fn skeleton(left: Child, bottom: Child, right_px: f32) -> Node {
                     ],
                 },
             ),
-            child(Size::Px(right_px), tabs(&[ZONE])),
+            child(Size::Px(right_px), tabs(&[PROPERTIES])),
         ],
     }
 }
@@ -473,6 +495,20 @@ impl Layout {
                 panels.push(panel.to_string());
             }
         }
+        if self.find(panel).is_none() && is_dynamic(panel) {
+            // a tool joins the group of its home: the bottom dock's for logs and timelines, the
+            // right dock's (next to Properties) for the rest
+            let home = if tool_is_bottom(panel) {
+                "studio.console"
+            } else {
+                PROPERTIES
+            };
+            if let Some(p) = self.find(home)
+                && let Some(Node::Tabs { panels, .. }) = self.node_mut(&p)
+            {
+                panels.push(panel.to_string());
+            }
+        }
         let Some(path) = self.find(panel) else {
             return false;
         };
@@ -492,6 +528,40 @@ impl Layout {
             self.maximised = None;
         }
         true
+    }
+
+    /// Closes a dynamic panel (a Prism tool, the Document): it leaves its group, the previous tab
+    /// shows. `false` for any other panel or one that is not open.
+    pub fn close(&mut self, panel: &str) -> bool {
+        if !is_dynamic(panel) {
+            return false;
+        }
+        let Some(path) = self.find(panel) else {
+            return false;
+        };
+        if let Some(Node::Tabs { active, panels, .. }) = self.node_mut(&path)
+            && let Some(i) = panels.iter().position(|p| p == panel)
+        {
+            panels.remove(i);
+            if *active >= i {
+                *active = active.saturating_sub(1);
+            }
+            if *active >= panels.len() {
+                *active = 0;
+            }
+        }
+        if self.maximised.as_deref() == Some(panel) {
+            self.maximised = None;
+        }
+        true
+    }
+
+    /// The dynamic panels that are open, in tree order.
+    pub fn open_tools(&self) -> Vec<String> {
+        self.panels()
+            .into_iter()
+            .filter(|p| is_dynamic(p))
+            .collect()
     }
 
     /// Moves the tab at `from` to `to` inside the group at `path`; the shown tab stays shown.
@@ -538,6 +608,26 @@ impl Layout {
             }
         }
         walk(&mut self.root);
+        // layouts of before I2: the zone is Properties now; tools open per project, not per user
+        fn rename(n: &mut Node) {
+            match n {
+                Node::Split { children, .. } => {
+                    children.iter_mut().for_each(|c| rename(&mut c.node))
+                }
+                Node::Tabs { active, panels, .. } => {
+                    for p in panels.iter_mut() {
+                        if p == ZONE {
+                            *p = PROPERTIES.to_string();
+                        }
+                    }
+                    panels.retain(|p| !is_dynamic(p));
+                    if *active >= panels.len() {
+                        *active = 0;
+                    }
+                }
+            }
+        }
+        rename(&mut self.root);
         for d in [Dock::Left, Dock::Bottom, Dock::Right] {
             if let Some(Size::Px(p)) = self.size(d.path()) {
                 self.set_size(d.path(), Size::Px(p));
@@ -610,6 +700,12 @@ pub struct SessionFile {
     /// Hierarchy rows folded shut (entity ids).
     #[serde(default)]
     pub collapsed: Vec<String>,
+    /// The Prism tools (and the Document panel) open in this project, in tab order (I2).
+    #[serde(default)]
+    pub tools: Vec<String>,
+    /// The tool that was the shown tab of its group.
+    #[serde(default)]
+    pub tool_active: Option<String>,
 }
 
 impl SessionFile {
@@ -686,6 +782,38 @@ mod tests {
     }
 
     #[test]
+    fn tools_join_their_home_and_leave_on_close() {
+        let mut l = Layout::default();
+        assert_eq!(l.find(PROPERTIES), Some(vec![2]));
+        assert!(l.open("prism.Materials"));
+        assert_eq!(
+            l.find("prism.Materials"),
+            Some(vec![2]),
+            "next to Properties"
+        );
+        assert!(l.open("prism.Errors"));
+        assert_eq!(
+            l.find("prism.Errors"),
+            l.find("studio.console"),
+            "a log goes to the bottom"
+        );
+        let mut open = l.open_tools();
+        open.sort();
+        assert_eq!(open, vec!["prism.Errors", "prism.Materials"]);
+        assert!(l.close("prism.Materials") && l.find("prism.Materials").is_none());
+        assert!(!l.close("studio.console"), "only tools close");
+        // a layout file keeps no tools, and reads the zone as Properties
+        let mut old = Layout::default();
+        old.open("prism.Nodes");
+        let text = ron::ser::to_string_pretty(&old, ron::ser::PrettyConfig::default())
+            .unwrap()
+            .replace("studio.properties", "studio.zone");
+        let mut back: Layout = ron::from_str(&text).unwrap();
+        back.sanitize();
+        assert!(back.find(PROPERTIES).is_some() && back.open_tools().is_empty());
+    }
+
+    #[test]
     fn reorder_keeps_the_shown_tab() {
         let mut l = Layout::default();
         let p = l.find("studio.build").unwrap();
@@ -730,6 +858,8 @@ mod tests {
             docs: vec!["a.scene.ron".into(), "b.mat.ron".into()],
             active: Some("b.mat.ron".into()),
             collapsed: vec!["3".into()],
+            tools: vec!["prism.Materials".into()],
+            tool_active: Some("prism.Materials".into()),
         };
         s.save(&d).unwrap();
         assert_eq!(SessionFile::load(&d), s);

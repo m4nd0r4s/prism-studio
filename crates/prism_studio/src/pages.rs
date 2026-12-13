@@ -36,22 +36,61 @@ pub const DEBUGGER: Panel = Panel::new("studio.debugger");
 pub const REPL: Panel = Panel::new("studio.repl");
 /// The test runner (S12).
 pub const TESTS: Panel = Panel::new("studio.tests");
-/// Details of the selected entity (SH1: out of the Hierarchy page, a page of the right dock).
-pub const DETAILS: Panel = Panel::new("studio.details");
+/// **Properties** (I2): the right dock's one face. Its content follows the selection: an entity's
+/// components, an asset's summary, a script's exports, nothing (a hint).
+pub const PROPERTIES: Panel = Panel::new("studio.properties");
+/// What the right dock used to be called (Details): the same panel.
+pub const DETAILS: Panel = PROPERTIES;
 
-/// The active document: its panel, state and steps (S6).
+/// The active document: its panel, state and steps (S6). Opened from *Window*, not always there.
 pub const DOCUMENT: Panel = Panel::new("studio.document");
 
-/// The Studio's pages that are still pages of the shell's zone (the right dock), in tab order.
-pub const ALL: [Panel; 2] = [DETAILS, DOCUMENT];
+/// The page the shell's hidden zone shows while no Prism tool is mounted (the shell always has a
+/// current page; this one is empty).
+pub const VOID: Panel = Panel::new("studio.void");
 
-/// The Studio's panels the dock tree draws (SH1): not pages of the shell any more.
-pub const DOCK_PANELS: [Panel; 7] = [HIERARCHY, ASSETS, CONSOLE, BUILD, DEBUGGER, REPL, TESTS];
+/// The Studio's pages that are still pages of the shell (only the empty one).
+pub const ALL: [Panel; 1] = [VOID];
+
+/// The Studio's panels the dock tree draws: not pages of the shell.
+pub const DOCK_PANELS: [Panel; 9] = [
+    HIERARCHY, ASSETS, CONSOLE, BUILD, DEBUGGER, REPL, TESTS, PROPERTIES, DOCUMENT,
+];
 
 /// Whether the shell's own `Cmd+Z` takes the document's steps on this page (it names the host
 /// history `studio.doc`), so the Studio's key handler leaves it alone.
-pub fn has_history(p: Panel) -> bool {
-    p == DETAILS || p == DOCUMENT
+pub fn has_history(_p: Panel) -> bool {
+    false
+}
+
+/// A Prism tool a user can open from *Window ▸ Prism* and the palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tool {
+    /// The dock panel id (`prism.Materials`).
+    pub id: String,
+    /// The page's title (`Materials`).
+    pub title: String,
+    /// The group it belongs to (`Compute`, `VFX`): the menu groups by it.
+    pub group: String,
+}
+
+/// Every page Prism registers (its nine, and any a host adds to the registry), in registry order.
+/// `registry` is the live one; the menu, built before a world exists, asks for Prism's own.
+pub fn prism_tools(registry: &bevy_prism::inspector::shell::PageRegistry) -> Vec<Tool> {
+    registry
+        .all_pages()
+        .filter(|p| !is_studio_page(*p))
+        .map(|p| Tool {
+            id: format!("{}{}", prism_studio_core::dock::TOOL_PREFIX, p.id()),
+            title: registry.title(p).to_string(),
+            group: registry.group_title(registry.group_of(p)).to_string(),
+        })
+        .collect()
+}
+
+/// Prism's own tools, from a fresh registry (the same ones the live registry starts with).
+pub fn builtin_tools() -> Vec<Tool> {
+    prism_tools(&bevy_prism::inspector::shell::PageRegistry::default())
 }
 
 /// Whether a panel is one of the Studio's.
@@ -67,23 +106,20 @@ struct BuiltAt(u64);
 /// the panels of the dock tree (`panel.studio.assets` is "Studio: Assets", as when it was a page).
 pub fn register(app: &mut App) {
     app.register_group(GroupSpec::new("studio", "Studio", Icon::Cube).pillar(Pillar::Tools))
-        .register_page(
-            Page::new("studio.details", "Details", GROUP)
-                .icon(Icon::Sliders)
-                .shortcut("Ctrl+Shift+I")
-                .keywords("inspector,components,properties,entity")
-                .history(crate::hosted_ui::HISTORY)
-                .body(|w, b| body(w, b, DETAILS)),
-        )
-        .register_page(
-            Page::new("studio.document", "Document", GROUP)
-                .icon(Icon::File)
-                .shortcut("Ctrl+Shift+D")
-                .keywords("file,history,undo,save,panel,material,graph,vfx")
-                .history(crate::hosted_ui::HISTORY)
-                .body(|w, b| body(w, b, DOCUMENT)),
-        );
+        .register_page(Page::new("studio.void", "Studio", GROUP).icon(Icon::Cube));
     for (panel, title, key, keywords) in [
+        (
+            PROPERTIES,
+            "Properties",
+            "Ctrl+Shift+I",
+            "inspector,components,entity,details,selection",
+        ),
+        (
+            DOCUMENT,
+            "Document",
+            "Ctrl+Shift+D",
+            "file,history,undo,save,state,material,graph,vfx",
+        ),
         (ASSETS, "Assets", "Ctrl+Shift+A", "files,browser,project"),
         (
             HIERARCHY,
@@ -119,6 +155,19 @@ pub fn register(app: &mut App) {
         }
         app.register_command(cmd);
     }
+    // every Prism tool opens as a tab: "Open Materials", "Open Nodes", ...
+    for tool in builtin_tools() {
+        let id: &'static str =
+            Box::leak(format!("prism.open.{}", tool.title.to_lowercase()).into_boxed_str());
+        app.register_command(
+            Command::message(
+                id,
+                format!("Open {}", tool.title),
+                StudioCommand::Dock(crate::dock::DockCmd::Open(tool.id.clone())),
+            )
+            .keywords(&format!("prism,tool,panel,{}", tool.group.to_lowercase())),
+        );
+    }
 }
 
 /// Builds the Studio panel `p` into `body` (the dock tree calls it the way the shell called the
@@ -134,7 +183,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
     match p {
         ASSETS => crate::assets_ui::build_page(world, body),
         HIERARCHY => crate::scene_ui::build_page(world, body),
-        DETAILS => crate::scene_ui::build_details_page(world, body),
+        PROPERTIES => crate::scene_ui::build_details_page(world, body),
         DOCUMENT => crate::hosted_ui::build_page(world, body),
         BUILD => crate::build_ui::build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
@@ -155,7 +204,7 @@ pub fn refresh(world: &mut World) {
             is_studio_page(p.0)
                 && p.0 != ASSETS
                 && p.0 != HIERARCHY
-                && p.0 != DETAILS
+                && p.0 != PROPERTIES
                 && p.0 != DOCUMENT
                 && !crate::play_ui::own_regions(p.0)
                 && !crate::debug_ui::own_regions(p.0)

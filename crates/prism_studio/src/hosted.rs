@@ -49,6 +49,7 @@ use prism_doc::Path as DocPath;
 use prism_studio_core::document::Document;
 use prism_studio_core::kind::kinds;
 
+use crate::StudioCommand;
 use crate::model::Studio;
 use crate::project_assets::{self, DocStore, ProjectFiles};
 
@@ -595,7 +596,9 @@ fn focus(world: &mut World, h: &mut Hosted, snap: &Snapshot) {
             let id = handle.id();
             world.write_message(InspectorUiCommand::SelectMaterial(id));
             world.write_message(InspectorCommand::PreviewMaterial(Some(id)));
-            world.write_message(InspectorUiCommand::Show(Panel::Materials));
+            world.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+                "prism.Materials".into(),
+            )));
         }
         HostKind::Graph => {
             // The workspace has the graph once its file is read.
@@ -609,7 +612,9 @@ fn focus(world: &mut World, h: &mut Hosted, snap: &Snapshot) {
                 path: e.asset.clone(),
             });
             world.write_message(InspectorCommand::PreviewMaterial(Some(handle.id())));
-            world.write_message(InspectorUiCommand::Show(Panel::Nodes));
+            world.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+                "prism.Nodes".into(),
+            )));
         }
         HostKind::Vfx => {
             let player = match e.player {
@@ -629,7 +634,9 @@ fn focus(world: &mut World, h: &mut Hosted, snap: &Snapshot) {
                 }
             };
             world.write_message(InspectorUiCommand::SelectVfx(player));
-            world.write_message(InspectorUiCommand::Show(Panel::Vfx));
+            world.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+                "prism.VFX".into(),
+            )));
         }
     }
     h.focused = Some(rel);

@@ -338,6 +338,16 @@ fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
                     w.write_message(StudioCommand::Dock(dock::DockCmd::Show(p.id().to_string())));
                 });
             }
+            // a Prism page is a tab the Studio docks (I2), not a page of the shell's zone
+            Effect::Ui(InspectorUiCommand::Show(p)) if !pages::is_studio_page(p) => {
+                commands.queue(move |w: &mut World| {
+                    w.write_message(StudioCommand::Dock(dock::DockCmd::Open(format!(
+                        "{}{}",
+                        prism_studio_core::dock::TOOL_PREFIX,
+                        p.id()
+                    ))));
+                });
+            }
             Effect::Ui(c) => commands.queue(move |w: &mut World| {
                 w.write_message(c);
             }),
@@ -423,7 +433,10 @@ fn undo_keys(
     // Studio's that names the document's history (Details, Document): the shell undoes it whatever
     // panel has the pointer's focus, so the Studio must not undo it a second time. (With Assets
     // focused the project's stack is asked as well; the shell still takes its step. Known, SH4.)
-    if ui.open && !on_assets && (!pages::is_studio_page(ui.panel) || pages::has_history(ui.panel)) {
+    let in_tool = focused
+        .as_deref()
+        .is_some_and(prism_studio_core::dock::is_tool);
+    if ui.open && !on_assets && in_tool && !pages::is_studio_page(ui.panel) {
         return;
     }
     // A text field undoes its own typing.

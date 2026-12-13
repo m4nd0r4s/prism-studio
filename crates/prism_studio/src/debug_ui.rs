@@ -33,7 +33,39 @@ use crate::ui;
 /// The reloads kept for the Debugger tab.
 const KEEP_RELOADS: usize = 8;
 /// How often a game that is running is tried for a debug port.
-const TRY_EVERY: Duration = Duration::from_millis(1500);
+/// The wait before attach try number `tries` (1-based): quick at first (the game opens its port a
+/// moment after it starts), then slower, never more than 4 s.
+pub fn backoff(tries: u32) -> Duration {
+    Duration::from_millis(match tries {
+        0..=1 => 300,
+        2 => 600,
+        3 => 1200,
+        4 => 2400,
+        _ => 4000,
+    })
+}
+
+/// How long a game gets to open its debug port before the status says it does not.
+const GRACE: Duration = Duration::from_secs(25);
+
+/// The status text for a failed attach: what it means, not the socket's words.
+pub fn attach_problem(err: &str, addr: &str, waited: Duration) -> String {
+    let e = err.to_lowercase();
+    if e.contains("refused") || e.contains("not connected") || e.contains("reset") {
+        if waited < GRACE {
+            "Waiting for the game\u{2026} (its debug port opens when it starts)".to_string()
+        } else {
+            format!(
+                "The game does not open its debug port on {addr}. It must add GoboDebugPlugin when {} is set.",
+                prism_studio_core::debug::ENV_ADDR
+            )
+        }
+    } else if e.contains("timed out") {
+        format!("The game on {addr} does not answer the debugger (timed out).")
+    } else {
+        format!("Could not reach the debugger on {addr}: {err}")
+    }
+}
 
 /// One reload the game reported.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +92,9 @@ pub struct DebugUi {
     pub test_filter: String,
     seen_stops: u64,
     shown_stop: u64,
-    last_try: Option<Instant>,
+    next_try: Option<Instant>,
+    tries: u32,
+    attach_since: Option<Instant>,
 }
 
 impl Default for DebugUi {
@@ -77,7 +111,9 @@ impl Default for DebugUi {
             test_filter: String::new(),
             seen_stops: 0,
             shown_stop: 0,
-            last_try: None,
+            next_try: None,
+            tries: 0,
+            attach_since: None,
         }
     }
 }
@@ -239,15 +275,10 @@ impl Studio {
             D::Attach => {
                 let addr = self.debug.addr.clone();
                 if let Err(e) = self.debug.dbg.connect(&addr) {
-                    self.debug.dbg.note = Some(format!("no debugger at {e}"));
+                    let why = attach_problem(&e, &addr, Duration::from_secs(3600));
+                    self.debug.dbg.note = Some(why.clone());
                     self.debug.dbg.rev += 1;
-                    fx.push(Effect::Toast(ShowToast::warning(
-                        "Could not attach",
-                        format!(
-                            "{e}. The game must run with GoboDebugPlugin on {addr} (Play sets {})",
-                            prism_studio_core::debug::ENV_ADDR
-                        ),
-                    )));
+                    fx.push(Effect::Toast(ShowToast::warning("Could not attach", why)));
                 } else {
                     fx.push(crate::commands::toast_ok("Debugger attached", addr));
                 }
@@ -771,9 +802,9 @@ fn dbg_bar(c: &mut Commands, theme: &PrismTheme, bar: Entity, v: &View, addr: &s
             token::TEXT_TERTIARY,
             v.note.clone().unwrap_or_else(|| {
                 if playing {
-                    format!("Not attached · the game must listen on {addr}")
+                    "Waiting for the game\u{2026}".to_string()
                 } else {
-                    "Not attached · Play a game that opts in to the debugger".to_string()
+                    "Not attached · Play (debug) a game that opts in to the debugger".to_string()
                 }
             }),
         ),
@@ -1460,23 +1491,28 @@ pub fn keys(
 pub fn sync(world: &mut World) {
     {
         let mut s = world.resource_mut::<Studio>();
-        let playing = s
-            .session()
-            .is_some_and(|x| matches!(x.play().state(), PlayState::Running { .. }));
+        // a game that can be debugged: Play (debug), from the build's end (the port opens before
+        // the hello), not a standalone release run
+        let playing = s.session().is_some_and(|x| {
+            matches!(
+                x.play().state(),
+                PlayState::Starting | PlayState::Running { .. }
+            ) && x.play().mode() == prism_studio_core::play::PlayMode::Debug
+        });
         let d = &mut s.debug;
         d.dbg.poll();
         d.tests.poll();
-        if d.auto
-            && playing
-            && !d.dbg.connected()
-            && d.last_try.is_none_or(|t| t.elapsed() >= TRY_EVERY)
-        {
-            d.last_try = Some(Instant::now());
+        if !playing {
+            d.tries = 0;
+            d.next_try = None;
+            d.attach_since = None;
+        } else if d.auto && !d.dbg.connected() && d.next_try.is_none_or(|t| Instant::now() >= t) {
+            let since = *d.attach_since.get_or_insert_with(Instant::now);
+            d.tries += 1;
+            d.next_try = Some(Instant::now() + backoff(d.tries));
             let addr = d.addr.clone();
-            if d.dbg.connect(&addr).is_err() {
-                d.dbg.note = Some(format!(
-                    "no debugger on {addr}: the game does not listen (GoboDebugPlugin)"
-                ));
+            if let Err(e) = d.dbg.connect(&addr) {
+                d.dbg.note = Some(attach_problem(&e, &addr, since.elapsed()));
                 d.dbg.rev += 1;
             }
         }

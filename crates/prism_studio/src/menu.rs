@@ -310,9 +310,41 @@ pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 panel("window.debugger", "Debugger", "studio.debugger"),
                 panel("window.repl", "REPL", "studio.repl"),
                 panel("window.tests", "Tests", "studio.tests"),
+                panel("window.properties", "Properties", "studio.properties"),
+                panel("window.document", "Document", "studio.document"),
+                Sep,
+                sub("Prism", prism_menu()),
             ],
         },
     ]
+}
+
+/// *Window ▸ Prism*: every Prism tool by name, a group with several pages as a submenu. Choosing
+/// one docks it as a tab (the right dock, or the bottom for logs and timelines).
+fn prism_menu() -> Vec<Node> {
+    let tools = crate::pages::builtin_tools();
+    let mut groups: Vec<(String, Vec<crate::pages::Tool>)> = Vec::new();
+    for t in tools {
+        match groups.iter_mut().find(|(g, _)| *g == t.group) {
+            Some((_, v)) => v.push(t),
+            None => groups.push((t.group.clone(), vec![t])),
+        }
+    }
+    let entry = |t: &crate::pages::Tool| {
+        item(
+            &format!("window.prism.{}", t.title.to_lowercase()),
+            &t.title,
+            None,
+            StudioCommand::Dock(DockCmd::Open(t.id.clone())),
+        )
+    };
+    groups
+        .into_iter()
+        .map(|(g, v)| match v.as_slice() {
+            [one] => entry(one),
+            _ => sub(&g, v.iter().map(entry).collect()),
+        })
+        .collect()
 }
 
 /// Every entry of the bar, flattened.

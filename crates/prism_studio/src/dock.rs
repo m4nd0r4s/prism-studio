@@ -41,6 +41,7 @@ use bevy_prism::inspector::widgets::kit::{
 use bevy_prism::inspector::{InspectorUi, Panel};
 use prism_studio_core::dock::{
     Axis, Child, DOCS, Dock, Layout, Node as DockNode, PRESETS, SessionFile, Size, TabKind, ZONE,
+    is_dynamic, is_tool,
 };
 
 use crate::commands::StudioCommand;
@@ -71,6 +72,8 @@ pub enum DockCmd {
     FocusMode,
     /// The bottom dock's chevron: its tab bar only, or all of it.
     ToggleBottom,
+    /// Close a Prism tool's tab (or the Document's): it leaves its dock, `dock.open` brings it back.
+    Close(String),
     /// A tab was chosen.
     Select {
         /// The group.
@@ -115,7 +118,6 @@ pub struct DockState {
     limbo: Entity,
     max_host: Entity,
     topbar: Entity,
-    zone_slot: Entity,
     bodies: HashMap<String, Entity>,
     built: HashSet<String>,
     project: Option<PathBuf>,
@@ -126,6 +128,8 @@ pub struct DockState {
     session_dirty: Option<Instant>,
     settle_until: Option<Instant>,
     pending_folds: Option<Vec<String>>,
+    /// The Prism tool whose page is live (Prism's pages are singletons: one is mounted at a time).
+    pub mounted: Option<String>,
 }
 
 impl DockState {
@@ -165,6 +169,15 @@ impl DockState {
                     self.layout.hidden.retain(|d| *d != Dock::Bottom);
                 }
                 self.mark(true);
+            }
+            DockCmd::Close(p) => {
+                if self.layout.close(&p) {
+                    if self.focused.as_deref() == Some(p.as_str()) {
+                        self.focused = None;
+                    }
+                    self.layout.preset = "Custom".into();
+                    self.mark(true);
+                }
             }
             DockCmd::Select { path, index } => {
                 let mut shown = None;
@@ -227,6 +240,11 @@ impl DockState {
             && self.layout.maximised.as_deref().is_none_or(|m| m == panel)
     }
 
+    /// The entity panels not on screen are parked under (the shell's hidden zone is too).
+    pub fn limbo(&self) -> Entity {
+        self.limbo
+    }
+
     /// Writes the layout now (the debounce is for the pointer; a check and the exit use this).
     pub fn flush(&mut self) {
         if let (Some(dir), Some(_)) = (&self.dir, self.dirty.take())
@@ -276,20 +294,45 @@ pub struct DockToggle(pub Dock);
 
 // ---- the panels -------------------------------------------------------------------------------
 
-/// The title and icon of a panel id.
-pub fn panel_info(id: &str) -> (&'static str, Icon) {
+/// The title and icon of a panel id (`""` for an id this Studio has no panel for).
+pub fn panel_info(id: &str) -> (String, Icon) {
+    let s = |t: &str, i| (t.to_string(), i);
     match id {
-        "studio.hierarchy" => ("Hierarchy", Icon::Tree),
-        "studio.assets" => ("Assets", Icon::Folder),
-        "studio.console" => ("Console", Icon::Terminal),
-        "studio.build" => ("Build output", Icon::Bolt),
-        "studio.problems" => ("Problems", Icon::Warning),
-        "studio.profiler" => ("Profiler", Icon::Gauge),
-        "studio.debugger" => ("Debugger", Icon::Bug),
-        "studio.repl" => ("REPL", Icon::Terminal),
-        "studio.tests" => ("Tests", Icon::Check),
-        _ => ("Panel", Icon::Cube),
+        "studio.properties" => s("Properties", Icon::Sliders),
+        "studio.document" => s("Document", Icon::File),
+        "studio.hierarchy" => s("Hierarchy", Icon::Tree),
+        "studio.assets" => s("Assets", Icon::Folder),
+        "studio.console" => s("Console", Icon::Terminal),
+        "studio.build" => s("Build output", Icon::Bolt),
+        "studio.problems" => s("Problems", Icon::Warning),
+        "studio.profiler" => s("Profiler", Icon::Gauge),
+        "studio.debugger" => s("Debugger", Icon::Bug),
+        "studio.repl" => s("REPL", Icon::Terminal),
+        "studio.tests" => s("Tests", Icon::Check),
+        _ if is_tool(id) => {
+            let page = &id[prism_studio_core::dock::TOOL_PREFIX.len()..];
+            (page.to_string(), tool_icon(page))
+        }
+        _ => (String::new(), Icon::Cube),
     }
+}
+
+/// The icon of a Prism tool by its page id (`Materials`, `VFX`, ...).
+pub fn tool_icon(page: &str) -> Icon {
+    match page {
+        "Materials" => Icon::Materials,
+        "Textures" => Icon::Textures,
+        "Compute" | "Buffers" | "Graph" => Icon::Compute,
+        "Nodes" => Icon::Nodes,
+        "VFX" | "Particles" => Icon::Vfx,
+        "Errors" => Icon::Problems,
+        _ => Icon::Cube,
+    }
+}
+
+/// Whether the dock tree has a panel for `id`.
+fn is_known(id: &str) -> bool {
+    id == DOCS || !panel_info(id).0.is_empty()
 }
 
 /// The page a panel id is built by, if it is one of the Studio's pages.
@@ -406,17 +449,8 @@ pub fn setup(
             commands.entity(e).insert(ChildOf(docs_body));
         }
     }
-    let zone_slot = commands
-        .spawn((
-            column(),
-            PanelBody(ZONE.into()),
-            ChildOf(limbo),
-            Name::new("studio zone slot"),
-        ))
-        .id();
     let mut bodies = HashMap::new();
     bodies.insert(DOCS.to_string(), docs_body);
-    bodies.insert(ZONE.to_string(), zone_slot);
     commands.insert_resource(DockState {
         layout,
         dir: config_dir,
@@ -429,7 +463,6 @@ pub fn setup(
         limbo,
         max_host,
         topbar,
-        zone_slot,
         bodies,
         built: HashSet::new(),
         project: None,
@@ -439,6 +472,7 @@ pub fn setup(
         session_dirty: None,
         settle_until: None,
         pending_folds: None,
+        mounted: None,
     });
 }
 
@@ -475,6 +509,8 @@ fn keys(
             (KeyCode::KeyC, "studio.console"),
             (KeyCode::KeyE, "studio.problems"),
             (KeyCode::KeyF, "studio.profiler"),
+            (KeyCode::KeyI, "studio.properties"),
+            (KeyCode::KeyD, "studio.document"),
         ] {
             if keys.just_pressed(key) {
                 cmd(DockCmd::Open(panel.into()));
@@ -704,6 +740,7 @@ fn sync(world: &mut World) {
         top_bar(world);
         build_visible(world);
         reparent_zone(world);
+        sync_tools(world);
     }
 }
 
@@ -734,11 +771,32 @@ fn project_changed(world: &mut World, key: Option<PathBuf>) {
         st.project = key.clone();
         st.session_dirty = None;
         st.pending_folds = None;
+        // the tools are per project: the last project's go, this one's come back below
+        for t in st.layout.open_tools() {
+            st.layout.close(&t);
+        }
+        if st.mounted.take().is_some() {
+            drop(st);
+            world.write_message(bevy_prism::inspector::InspectorUiCommand::Show(pages::VOID));
+            st = world.resource_mut::<DockState>();
+        }
+        st.mark(true);
     }
     let Some(root) = key else { return };
     let sf = SessionFile::load(&root);
     {
         let mut st = world.resource_mut::<DockState>();
+        let mut order: Vec<String> = sf.tools.iter().filter(|t| is_dynamic(t)).cloned().collect();
+        if let Some(a) = &sf.tool_active
+            && let Some(i) = order.iter().position(|t| t == a)
+        {
+            let a = order.remove(i);
+            order.push(a);
+        }
+        for t in order {
+            st.layout.open(&t);
+        }
+        st.mark(true);
         st.baseline = sf.clone();
         st.seen = SessionFile::default();
         st.settle_until = Some(Instant::now() + Duration::from_secs(2));
@@ -818,7 +876,9 @@ fn build_visible(world: &mut World) {
         st.layout
             .panels()
             .into_iter()
-            .filter(|p| p != DOCS && p != ZONE && !st.built.contains(p) && st.shown(p))
+            .filter(|p| {
+                p != DOCS && p != ZONE && !is_tool(p) && !st.built.contains(p) && st.shown(p)
+            })
             .collect()
     };
     for id in want {
@@ -836,6 +896,7 @@ fn build_visible(world: &mut World) {
 /// zone's retirement (SH4) and the profiler strip moves with the status bar (SH2).
 fn stub(world: &mut World, body: Entity, id: &str) {
     let (title, icon) = panel_info(id);
+    let title = title.as_str();
     let text = if id == "studio.problems" {
         "Problems are listed in the right dock's Problems page until the zone is retired."
     } else {
@@ -855,27 +916,122 @@ fn stub(world: &mut World, body: Entity, id: &str) {
     });
 }
 
-/// The shell's row is the right dock: out of its absolute position, into the slot.
+/// The shell's own zone (its rail, breadcrumb and page host) is not on screen any more (I2):
+/// Properties is the right dock's face and Prism's pages are tabs the Studio mounts
+/// ([`sync_tools`]). The row stays alive, parked and hidden, because the shell's palette, status
+/// bar and page driver hang from it.
 fn reparent_zone(world: &mut World) {
     let Some(shell) = world.resource::<InspectorUi>().shell() else {
         return;
     };
-    let slot = world.resource::<DockState>().zone_slot;
-    if world.get::<ChildOf>(shell.row).map(ChildOf::parent) == Some(slot) {
+    let limbo = world.resource::<DockState>().limbo;
+    if world.get::<ChildOf>(shell.row).map(ChildOf::parent) == Some(limbo) {
         return;
     }
-    world.entity_mut(shell.row).insert(ChildOf(slot));
+    world.entity_mut(shell.row).insert(ChildOf(limbo));
     if let Some(mut n) = world.get_mut::<Node>(shell.row) {
-        n.position_type = PositionType::Relative;
-        n.left = Val::Auto;
-        n.right = Val::Auto;
-        n.top = Val::Auto;
-        n.bottom = Val::Auto;
-        n.flex_grow = 1.0;
-        n.min_height = Val::Px(0.0);
+        n.display = Display::None;
     }
-    // In the tree the row stacks like any other node; its global layer is for the absolute row.
     world.entity_mut(shell.row).remove::<GlobalZIndex>();
+}
+
+/// Mounts the Prism tool that shows (the focused one if several do) into its tab's body, and lets
+/// the shell's driver drop the one that no longer does. A page Prism's own commands asked the
+/// shell to show (its palette, a selection) becomes a tab the same way.
+fn sync_tools(world: &mut World) {
+    if !world.resource::<Studio>().is_open() {
+        return;
+    }
+    let (panel_now, open_now) = {
+        let ui = world.resource::<InspectorUi>();
+        (ui.panel, ui.open)
+    };
+    let live = world.resource::<DockState>().mounted.clone();
+    // 1. the shell was asked to show a Prism page by someone else: it is a tab now
+    if open_now && !pages::is_studio_page(panel_now) {
+        let id = format!("{}{}", prism_studio_core::dock::TOOL_PREFIX, panel_now.id());
+        if live.as_deref() != Some(id.as_str()) {
+            world.write_message(StudioCommand::Dock(DockCmd::Open(id)));
+        }
+    }
+    // 2. the tool that should be live
+    let want: Option<String> = {
+        let st = world.resource::<DockState>();
+        let shown: Vec<String> = st
+            .layout
+            .panels()
+            .into_iter()
+            .filter(|p| is_tool(p) && st.shown(p))
+            .collect();
+        match &st.focused {
+            Some(f) if shown.contains(f) => Some(f.clone()),
+            _ => match &live {
+                Some(l) if shown.contains(l) => Some(l.clone()),
+                _ => shown.first().cloned(),
+            },
+        }
+    };
+    if want == live {
+        // an empty body of a tool that shows but is not live says so
+        placeholders(world);
+        return;
+    }
+    match want {
+        Some(id) => {
+            let page = &id[prism_studio_core::dock::TOOL_PREFIX.len()..];
+            let panel = world
+                .resource::<bevy_prism::inspector::shell::PageRegistry>()
+                .all_pages()
+                .find(|p| p.id() == page);
+            let body = body_of(world, &id);
+            // the body's children (a placeholder) go
+            despawn_children(world, body);
+            if let Some(panel) = panel
+                && bevy_prism::inspector::mount::mount_panel(world, panel, body).is_some()
+            {
+                world.resource_mut::<DockState>().mounted = Some(id);
+            } else {
+                world.resource_mut::<DockState>().mounted = None;
+            }
+        }
+        None => {
+            // nothing shows: the shell's driver drops the page when it is asked for another
+            world.write_message(bevy_prism::inspector::InspectorUiCommand::Show(pages::VOID));
+            world.resource_mut::<DockState>().mounted = None;
+        }
+    }
+}
+
+/// A tab of a Prism tool that shows but is not the live one (Prism's pages are singletons).
+fn placeholders(world: &mut World) {
+    let live = world.resource::<DockState>().mounted.clone();
+    let todo: Vec<String> = {
+        let st = world.resource::<DockState>();
+        st.layout
+            .panels()
+            .into_iter()
+            .filter(|p| is_tool(p) && st.shown(p) && Some(p) != live.as_ref())
+            .collect()
+    };
+    for id in todo {
+        let body = body_of(world, &id);
+        if world.get::<Children>(body).is_some_and(|c| !c.is_empty()) {
+            continue;
+        }
+        let (title, icon) = panel_info(&id);
+        ui::build(world, |c, theme| {
+            spawn_empty_state(
+                c,
+                theme,
+                body,
+                format!("{id}.placeholder"),
+                icon,
+                &title,
+                "Prism's tools run one at a time: click this tab again to bring it here.",
+                None,
+            );
+        });
+    }
 }
 
 // ---- the tree ---------------------------------------------------------------------------------
@@ -990,8 +1146,9 @@ fn child_style(size: Size, axis: Axis, zone: bool) -> Node {
     n
 }
 
-fn is_zone(node: &DockNode) -> bool {
-    matches!(node, DockNode::Tabs { panels, .. } if panels.len() == 1 && panels[0] == ZONE)
+/// No node is the shell's zone any more (I2): the right dock is an ordinary group.
+fn is_zone(_node: &DockNode) -> bool {
+    false
 }
 
 fn hidden(layout: &Layout, p: &[usize]) -> bool {
@@ -1124,8 +1281,7 @@ fn tabs(
     active: usize,
     panels: &[String],
 ) {
-    let strip = !((panels.len() == 1 && panels[0] == ZONE)
-        || (kind == TabKind::Docs && panels.len() == 1 && panels[0] == DOCS));
+    let strip = !(kind == TabKind::Docs && panels.len() == 1 && panels[0] == DOCS);
     let is_bottom = Layout::dock_of(path) == Some(Dock::Bottom);
     let collapsed = is_bottom && layout.bottom_collapsed;
     if strip {
@@ -1187,7 +1343,32 @@ fn tabs(
                     token::TEXT_TERTIARY
                 };
                 ui::icon(c, theme, tab, icon, 13.0, col.clone());
-                ui::label(c, theme, tab, TextRole::SmallStrong, col, title);
+                ui::label(c, theme, tab, TextRole::SmallStrong, col.clone(), title);
+                if is_dynamic(p) {
+                    // a tool's tab closes: it leaves the dock, the menu opens it again
+                    let x = c
+                        .spawn((
+                            Node {
+                                width: Val::Px(16.0),
+                                height: Val::Px(16.0),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                border_radius: BorderRadius::all(Val::Px(3.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::NONE),
+                            Clickable {
+                                command: StudioCommand::Dock(DockCmd::Close(p.clone())),
+                                rest: Color::NONE,
+                                hover: theme.color(token::SURFACE_HIGH),
+                            },
+                            EntityCursor::System(SystemCursorIcon::Pointer),
+                            ui::tid(format!("studio.dock.close.{p}")),
+                            ChildOf(tab),
+                        ))
+                        .id();
+                    ui::icon(c, theme, x, Icon::Close, 10.0, col);
+                }
             }
             if is_bottom {
                 c.spawn((
@@ -1241,7 +1422,7 @@ fn tabs(
         .id();
     for (i, p) in panels.iter().enumerate() {
         // An id this Studio has no panel for is kept in the file and not drawn.
-        let known = p == DOCS || p == ZONE || panel_info(p).0 != "Panel";
+        let known = is_known(p);
         if !known {
             continue;
         }
@@ -1300,10 +1481,15 @@ fn session_sync(world: &mut World) {
         let Some(s) = studio.session() else { return };
         let mut collapsed: Vec<String> = studio.scene.collapsed.iter().cloned().collect();
         collapsed.sort();
+        let dock = world.resource::<DockState>();
+        let tools = dock.layout.open_tools();
+        let tool_active = tools.iter().find(|t| dock.shown(t)).cloned();
         SessionFile {
             docs: s.docs().iter().map(|d| d.rel().to_string()).collect(),
             active: s.docs().active().map(str::to_string),
             collapsed,
+            tools,
+            tool_active,
         }
     };
     let mut st = world.resource_mut::<DockState>();
