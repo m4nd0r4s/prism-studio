@@ -365,13 +365,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 lit * 100.0
             ),
         );
-        let hidden = studio(w)
-            .session()
-            .and_then(|s| s.play().embed().window_hidden());
-        r.ok(
-            hidden == Some(true),
-            "the game's own window is hidden from the user",
-        );
+        let pid = studio(w).session().and_then(|s| s.play().pid());
+        if let Some(n) = pid.and_then(super::s13::os_windows) {
+            r.ok(n == 0, format!("the game owns no OS window ({n} listed)"));
+        }
     });
     p.keys(CS, KeyCode::KeyH, 2);
     p.until("the Hierarchy page", 10, |w| {

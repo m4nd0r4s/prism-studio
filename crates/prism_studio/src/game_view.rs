@@ -89,8 +89,6 @@ impl GamePreset {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GameCmd {
     SetPreset(GamePreset),
-    /// `true`: the game shows in its own window (the pop-out); `false`: back in the view.
-    PopOut(bool),
     /// The stream changed state: build the view again.
     Refresh,
 }
@@ -295,7 +293,7 @@ fn drive(
         height: size.y,
         scale,
         fps: if on_screen { 60 } else { 0 },
-        embedded: !studio.view.game_popout,
+        embedded: true,
     };
     if view.last_want != Some(want) {
         view.last_want = Some(want);

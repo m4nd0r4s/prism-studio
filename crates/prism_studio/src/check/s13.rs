@@ -2,17 +2,18 @@
 //! Volley (built with its `studio` feature, `target/debug/volley` of the sibling checkout, or
 //! `PRISM_STUDIO_VOLLEY_EXE`) and shows it in the pinned Game tab.
 //!
-//! What it shows: the game's own window is **hidden** (the game says so) and its picture is in the
-//! Game tab, stream measured (frame rate, delay, how many pictures the Studio missed); a click
+//! What it shows (I3b: the game has **no OS window at all**): the game process owns no window in
+//! the window server (`CGWindowList`) and is no Dock app, and its picture is in the Game tab,
+//! lit, stream measured (frame rate, delay, how many pictures the Studio missed); a click
 //! **captures** input and the keys the Studio gets reach **the game's own `ButtonInput`** (asked
 //! over BRP), and **Esc releases** them, a key held at that moment included; the **resolution
-//! presets** resize the game's window and the picture; **Pop out** gives the game its window back
-//! and **Bring back** hides it again; **Stop** leaves the card. The input latency (a batch sent to
+//! presets** and *Fit* resize the game's virtual window and its render (asked over BRP: the size
+//! and the aspect are the tab's); **Stop** leaves the card and the process is gone. The input latency (a batch sent to
 //! the first picture drawn after the game applied it) is measured over a run of key presses.
 //!
 //! Skipped (one note) without a Volley binary. `PRISM_STUDIO_CHECK_ONLY=embed` runs it alone. It
-//! cannot tell a black picture from a drawn one: a window capture is black while the Mac's screen
-//! is locked.
+//! tells a black picture from a drawn one (the game draws offscreen, so a locked screen does not
+//! blacken it).
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
@@ -31,16 +32,85 @@ fn exe() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// The game's process id, remembered across the steps.
+static PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn status(w: &World) -> EmbedStatus {
     studio(w)
         .session()
         .map_or(EmbedStatus::Off, |s| s.play().embed().status())
 }
 
-fn hidden(w: &World) -> Option<bool> {
-    studio(w)
-        .session()
-        .and_then(|s| s.play().embed().window_hidden())
+fn game_pid(w: &World) -> Option<u32> {
+    studio(w).session().and_then(|s| s.play().pid())
+}
+
+/// How many windows the window server lists for `pid` (macOS; `None` elsewhere or when it cannot
+/// be asked). A game that is embedded owns none.
+pub(super) fn os_windows(pid: u32) -> Option<usize> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let script = "ObjC.import('CoreGraphics'); function run(a) { \
+        const l = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0))); \
+        return String(l.filter(w => w.kCGWindowOwnerPID === parseInt(a[0])).length); }";
+    let out = std::process::Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", script, &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// Whether macOS thinks the process is a background process (no Dock icon, no menu bar).
+pub(super) fn background_only(pid: u32) -> Option<bool> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let asn = std::process::Command::new("lsappinfo")
+        .arg("find")
+        .arg(format!("pid={pid}"))
+        .output()
+        .ok()?;
+    let asn = String::from_utf8_lossy(&asn.stdout).trim().to_string();
+    if asn.is_empty() {
+        // not registered with the window server at all: as background as it gets
+        return Some(true);
+    }
+    let kind = std::process::Command::new("lsappinfo")
+        .args(["info", "-only", "ApplicationType", &asn])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&kind.stdout).contains("BackgroundOnly"))
+}
+
+pub(super) fn alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// The game's virtual window as the game itself reports it (BRP): physical size and scale factor.
+fn game_window(w: &World) -> Option<(u32, u32, f64)> {
+    let client = studio(w).session()?.play().client()?;
+    let v = client
+        .call(
+            "world.query",
+            json!({"data": {"components": ["bevy_window::window::Window"]},
+                   "filter": {"with": ["bevy_window::window::PrimaryWindow"]}}),
+            std::time::Duration::from_secs(3),
+        )
+        .ok()?;
+    let c = v.pointer("/0/components/bevy_window::window::Window/resolution")?;
+    let n = |k: &str| c.get(k).and_then(|x| x.as_f64());
+    Some((
+        n("physical_width")? as u32,
+        n("physical_height")? as u32,
+        n("scale_factor_override")
+            .or_else(|| n("scale_factor"))
+            .unwrap_or(1.0),
+    ))
 }
 
 fn picture(w: &World) -> UVec2 {
@@ -159,10 +229,28 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.until("the game streams into the tab", 120, |w| {
         status(w) == EmbedStatus::Streaming && w.resource::<GameView>().showing()
     });
+    p.until("the Game tab shows a lit picture", 60, |w| {
+        w.resource::<GameView>().lit > 0.01
+    });
     p.act(20, "the picture is in the Game tab", |w, r| {
+        let pid = game_pid(w);
+        r.ok(pid.is_some(), "the game is a process of its own");
+        if let Some(n) = pid.and_then(os_windows) {
+            r.ok(
+                n == 0,
+                format!("the game process owns no OS window ({n} in the window server's list)"),
+            );
+        }
+        if let Some(bg) = pid.and_then(background_only) {
+            r.ok(bg, "and it is no Dock app (macOS: BackgroundOnly)");
+        }
+        let lit = w.resource::<GameView>().lit;
         r.ok(
-            hidden(w) == Some(true),
-            "the game says its own window is hidden",
+            lit > 0.01,
+            format!(
+                "the Game tab shows lit frames ({:.1}% of the picture is not black)",
+                lit * 100.0
+            ),
         );
         r.ok(
             name_exists(w, "studio.game.picture") && !any_text(w, "Running in its own window"),
@@ -292,43 +380,54 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     });
     p.act(30, "a preset", |w, r| {
         r.ok(any_text(w, "800\u{d7}600"), "the toolbar says 800×600");
-        r.ok(hidden(w) == Some(true), "the game's window is still hidden");
+        let win = game_window(w);
+        r.ok(
+            win.is_some_and(|(pw, ph, _)| (pw, ph) == (800, 600)),
+            format!("the game's own window says 800×600 ({win:?}): its render has that size"),
+        );
         w.write_message(StudioCommand::Game(GameCmd::SetPreset(
             GamePreset::P1280x720,
         )));
     });
     p.until("and 1280×720", 30, |w| picture(w) == UVec2::new(1280, 720));
     p.act(4, "back to Fit", |w, r| {
-        r.ok(true, "the presets resize the game's window and the picture");
+        let win = game_window(w);
+        r.ok(
+            win.is_some_and(|(pw, ph, _)| (pw, ph) == (1280, 720)),
+            format!("1280×720 reached the game's window ({win:?})"),
+        );
         w.write_message(StudioCommand::Game(GameCmd::SetPreset(GamePreset::Fit)));
     });
     p.until("the picture follows the view again", 30, |w| {
         let pic = picture(w);
         pic != UVec2::new(1280, 720) && pic.x > 0
     });
-    // pop out
-    p.act(4, "Pop out", |w, _| {
-        w.write_message(StudioCommand::Game(GameCmd::PopOut(true)));
-    });
-    p.until("the game has its window back", 30, |w| {
-        hidden(w) == Some(false) && status(w) == EmbedStatus::Off
-    });
-    p.act(20, "the card says so", |w, r| {
+    p.act(30, "Fit again: the render has the view's shape", |w, r| {
+        let pic = picture(w);
+        let win = game_window(w);
         r.ok(
-            any_text(w, "Running in its own window") && any_text(w, "Bring back"),
-            "the Game tab is the card, with Bring back",
+            win.is_some_and(|(pw, ph, _)| (pw, ph) == (pic.x, pic.y)),
+            format!("Fit: the game's window is the picture's size ({win:?} against {pic})"),
         );
-        w.write_message(StudioCommand::Game(GameCmd::PopOut(false)));
-    });
-    p.until("embedded again", 60, |w| {
-        hidden(w) == Some(true) && status(w) == EmbedStatus::Streaming
-    });
-    p.act(40, "Bring back", |w, r| {
+        let rect = w
+            .query_filtered::<&ComputedNode, With<crate::game_view::GameStage>>()
+            .iter(w)
+            .next()
+            .map(|n| n.size());
+        if let Some(stage) = rect {
+            let (a, b) = (stage.x / stage.y, pic.x as f32 / pic.y as f32);
+            r.ok(
+                (a - b).abs() / a < 0.05,
+                format!("and its aspect is the view's ({b:.2} against {a:.2})"),
+            );
+        }
         r.ok(
             name_exists(w, "studio.game.picture"),
-            "the picture is back in the tab and the window is hidden again",
+            "the picture is in the tab",
         );
+        let pid = game_pid(w);
         w.write_message(StudioCommand::Stop);
+        PID.store(pid.unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
     });
     p.until("the game has ended", 30, |w| {
         !studio(w)
@@ -336,6 +435,11 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             .is_some_and(|s| s.play().state().has_process())
     });
     p.act(20, "Stop", |w, r| {
+        let pid = PID.load(std::sync::atomic::Ordering::SeqCst);
+        r.ok(
+            pid != 0 && !alive(pid),
+            format!("Stop left no process behind (pid {pid})"),
+        );
         r.ok(
             any_text(w, "Game stopped") && !name_exists(w, "studio.game.picture"),
             "Stop: the Game tab is the card, no picture",

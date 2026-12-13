@@ -274,13 +274,6 @@ impl Studio {
                             self.revs.doc += 1;
                         }
                     }
-                    GameCmd::PopOut(out) => {
-                        if self.view.game_popout != out {
-                            self.view.game_popout = out;
-                            self.view.game_capture = false;
-                            self.revs.doc += 1;
-                        }
-                    }
                     GameCmd::Refresh => self.revs.doc += 1,
                 }
             }

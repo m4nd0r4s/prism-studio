@@ -579,10 +579,16 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             ),
         );
         r.ok(paused, "the Debugger says \"Paused at …\"");
-        r.ok(
-            s.session().and_then(|x| x.play().embed().window_hidden()) == Some(true),
-            "the game's window stays hidden (it is embedded in the Game tab)",
-        );
+        if let Some(n) = s
+            .session()
+            .and_then(|x| x.play().pid())
+            .and_then(super::s13::os_windows)
+        {
+            r.ok(
+                n == 0,
+                format!("the game owns no OS window ({n} listed): it is embedded in the Game tab"),
+            );
+        }
     });
     p.act(2, "I2: Continue (the breakpoint cleared first)", |w, _| {
         w.write_message(StudioCommand::Debug(DebugCmd::ClearBreakpoints));

@@ -1,9 +1,9 @@
 //! The Game tab (SH3, S13): the project's window onto the running game (§5.5, §9.6).
 //!
 //! While the game streams its picture (S13) the view is the **picture**, fitted into the stage,
-//! with a toolbar at the top left (resolution, pop-out, the live numbers) and the input chip at the
+//! with a toolbar at the top left (resolution, the live numbers) and the input chip at the
 //! bottom left; a click on the picture captures input and `Esc` releases it
-//! ([`crate::game_view::forward`] sends the events). Otherwise (no game, no link, popped out, an
+//! ([`crate::game_view::forward`] sends the events). Otherwise (no game, no link, an
 //! older link) it is the **card** that says what the game is doing, with Play / Stop / Restart.
 
 use bevy::prelude::*;
@@ -20,12 +20,7 @@ use crate::play_ui;
 use crate::ui;
 
 /// The title and the line under it, from the play state.
-pub fn card_text(
-    state: &PlayState,
-    fps: Option<f32>,
-    embed: &EmbedStatus,
-    popout: bool,
-) -> (String, String) {
+pub fn card_text(state: &PlayState, fps: Option<f32>, embed: &EmbedStatus) -> (String, String) {
     let t = |a: &str, b: &str| (a.to_string(), b.to_string());
     match state {
         PlayState::Idle => t("Game is not running", "Press Play to build it and run it."),
@@ -49,20 +44,14 @@ pub fn card_text(
             let fps = fps
                 .map(|f| format!("{f:.0} fps \u{b7} "))
                 .unwrap_or_default();
-            match (popout, embed) {
-                (true, _) => (
-                    "Running in its own window".into(),
-                    format!("{fps}Bring it back to see it here."),
-                ),
-                (_, EmbedStatus::Unsupported) => (
+            match embed {
+                EmbedStatus::Unsupported => (
                     "Running in its own window".into(),
                     format!(
                         "{fps}This build's Studio link cannot stream its picture: rebuild it against a current prism_studio_link."
                     ),
                 ),
-                (_, EmbedStatus::Failed(why)) => {
-                    ("The picture cannot be embedded".into(), why.clone())
-                }
+                EmbedStatus::Failed(why) => ("The picture cannot be embedded".into(), why.clone()),
                 _ => t(
                     "Connecting\u{2026}",
                     "Waiting for the game's first picture.",
@@ -91,9 +80,8 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
     let running = state.has_process();
     let captured = running && studio.view.game_capture;
     let embed = s.play().embed().status();
-    let streaming = matches!(state, PlayState::Running { linked: true })
-        && !studio.view.game_popout
-        && embed == EmbedStatus::Streaming;
+    let streaming =
+        matches!(state, PlayState::Running { linked: true }) && embed == EmbedStatus::Streaming;
     let bg = Color::srgb(0.1, 0.11, 0.13);
     // The stage: the picture, or the card, in a frame that is the accent while input is captured.
     let stage = c
@@ -192,21 +180,6 @@ fn build_picture(
         GameMenu,
         Tooltip::new("Resolution: the size of the game's window".to_string()),
     ));
-    let pop = ui::button(
-        c,
-        theme,
-        bar,
-        "studio.game.popout",
-        "Pop out",
-        Some(Icon::ExternalLink),
-        None,
-        ButtonKind::Ghost,
-        StudioCommand::Game(GameCmd::PopOut(true)),
-        true,
-    );
-    c.entity(pop).insert(Tooltip::new(
-        "Show the game in its own window again".to_string(),
-    ));
     let (fps, ms, input) = studio
         .session()
         .map(|s| {
@@ -283,7 +256,7 @@ fn build_card(
                 .to_string(),
         )
     } else {
-        card_text(state, fps, embed, studio.view.game_popout)
+        card_text(state, fps, embed)
     };
     // a game that runs in its own window: a click here is not input for it
     let card = c
@@ -337,29 +310,6 @@ fn build_card(
         ))
         .id();
     play_ui::play_buttons(c, theme, row, state, "studio.game");
-    if matches!(state, PlayState::Running { linked: true }) {
-        let (label, id, cmd) = if studio.view.game_popout {
-            (
-                "Bring back",
-                "studio.game.bring_back",
-                GameCmd::PopOut(false),
-            )
-        } else {
-            ("Pop out", "studio.game.popout", GameCmd::PopOut(true))
-        };
-        ui::button(
-            c,
-            theme,
-            row,
-            id,
-            label,
-            Some(Icon::ExternalLink),
-            None,
-            ButtonKind::Ghost,
-            StudioCommand::Game(cmd),
-            true,
-        );
-    }
     input_chip(c, theme, card, running, captured && running);
 }
 
@@ -371,19 +321,18 @@ mod tests {
     fn the_card_says_what_the_game_does() {
         let on = EmbedStatus::Streaming;
         assert_eq!(
-            card_text(&PlayState::Idle, None, &on, false).0,
+            card_text(&PlayState::Idle, None, &on).0,
             "Game is not running"
         );
         let linked = PlayState::Running { linked: true };
-        let (t, l) = card_text(&linked, Some(59.6), &on, true);
-        assert_eq!(t, "Running in its own window");
-        assert!(l.starts_with("60 fps"));
+        let (t, _) = card_text(&linked, Some(59.6), &on);
+        assert_eq!(t, "Connecting\u{2026}");
         assert_eq!(
-            card_text(&linked, None, &EmbedStatus::Waiting, false).0,
+            card_text(&linked, None, &EmbedStatus::Waiting).0,
             "Connecting\u{2026}"
         );
         assert!(
-            card_text(&linked, None, &EmbedStatus::Unsupported, false)
+            card_text(&linked, None, &EmbedStatus::Unsupported)
                 .1
                 .contains("cannot stream")
         );
@@ -394,7 +343,6 @@ mod tests {
             },
             None,
             &on,
-            false,
         );
         assert_eq!(t, "Build failed");
         assert!(l.starts_with("1 error:"));
