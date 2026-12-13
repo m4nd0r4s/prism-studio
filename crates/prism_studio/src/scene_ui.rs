@@ -1128,6 +1128,8 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
         n.width = Val::Px(row.depth as f32 * INDENT);
     }
     let hidden = entity.is_hidden();
+    // a disabled entity dims like a hidden one (its eye stays what it is)
+    let dim = hidden || entity.is_disabled();
     set_icon(
         world,
         theme,
@@ -1151,7 +1153,7 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
         theme,
         parts.icon,
         row_icon(&entity),
-        if hidden {
+        if dim {
             token::TEXT_DISABLED
         } else {
             token::ACCENT_TOOLS
@@ -1168,7 +1170,7 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
     }
     set_text(world, parts.name, &label);
     if let Some(mut c) = world.get_mut::<TextColor>(parts.name) {
-        c.0 = theme.color(if hidden {
+        c.0 = theme.color(if dim {
             token::TEXT_DISABLED
         } else if inside {
             token::TEXT_SECONDARY

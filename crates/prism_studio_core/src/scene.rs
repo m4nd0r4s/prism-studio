@@ -187,6 +187,22 @@ pub fn set_hidden(doc: &mut Document, id: &str, hidden: bool) -> Result<()> {
     Ok(())
 }
 
+/// Enables or disables the entity: a `Disabled` component (Bevy's entity disabling; the spawner
+/// applies it down the subtree). One undo step, *Disable Lamp* / *Enable Lamp*.
+pub fn set_enabled(doc: &mut Document, id: &str, enabled: bool) -> Result<()> {
+    let scene = read(doc)?;
+    let e = entity_of(&scene, id)?;
+    if e.is_disabled() != enabled {
+        return Ok(());
+    }
+    let label = format!("{} {}", if enabled { "Enable" } else { "Disable" }, e.name);
+    if enabled {
+        doc.group(&label, |d| remove_component(d, id, "Disabled"))
+    } else {
+        doc.group(&label, |d| add_component(d, id, "Disabled", &Value::Unit))
+    }
+}
+
 /// Moves the entity under `parent` (`None`: to the root), at `place` among its new siblings.
 /// Refuses a cycle. One undo step; with [`Place::Keep`] one line of the file changes.
 pub fn reparent(doc: &mut Document, id: &str, parent: Option<&str>, place: Place) -> Result<()> {
@@ -950,6 +966,28 @@ mod tests {
         assert!(!read(&d).unwrap().get("c").unwrap().is_hidden());
         while d.undo() {}
         assert_eq!(d.text(), SCENE);
+    }
+
+    #[test]
+    fn enable_is_one_step_and_groups_nest() {
+        let mut d = doc(SCENE);
+        set_enabled(&mut d, "a", false).unwrap();
+        assert!(read(&d).unwrap().get("a").unwrap().is_disabled());
+        set_enabled(&mut d, "a", true).unwrap();
+        assert!(!read(&d).unwrap().get("a").unwrap().is_disabled());
+        set_enabled(&mut d, "a", false).unwrap();
+        set_enabled(&mut d, "c", false).unwrap();
+        // a batch of two is one step
+        let mut d2 = doc(SCENE);
+        d2.group("Both", |d| {
+            set_enabled(d, "a", false)?;
+            set_enabled(d, "c", false)
+        })
+        .unwrap();
+        assert!(read(&d2).unwrap().get("c").unwrap().is_disabled());
+        assert!(d2.undo());
+        assert_eq!(d2.text(), SCENE);
+        assert!(!d2.can_undo());
     }
 
     #[test]

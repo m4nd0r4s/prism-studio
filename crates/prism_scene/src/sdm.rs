@@ -93,6 +93,12 @@ impl SceneEntity {
         self.components.iter().find(|c| same_type(&c.ty, ty))
     }
 
+    /// Whether the entity is disabled (Bevy's `Disabled` marker: the entity and its subtree are
+    /// skipped by systems and rendering; the editor's *Enabled* switch).
+    pub fn is_disabled(&self) -> bool {
+        self.component("Disabled").is_some()
+    }
+
     /// Whether the entity is hidden by its `Visibility` component.
     pub fn is_hidden(&self) -> bool {
         self.component("Visibility")

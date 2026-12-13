@@ -208,6 +208,23 @@ impl DocUndo {
         self.group = None;
     }
 
+    /// How many steps there are.
+    pub fn step_count(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// Whether a group is open (a group inside it joins it).
+    pub fn group_open(&self) -> bool {
+        self.group.is_some()
+    }
+
+    /// Renames the newest step (a batch names itself after its first edit's label otherwise).
+    pub fn relabel_last(&mut self, label: impl Into<String>) {
+        if let Some(step) = self.steps.last_mut() {
+            step.label = label.into();
+        }
+    }
+
     /// Closes the group and takes its step out again, returning the edits that undo it (in the
     /// order to apply them): the group failed half way and the caller reverts the text.
     pub fn abort_group(&mut self) -> Vec<Edit> {

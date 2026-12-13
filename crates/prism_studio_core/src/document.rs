@@ -202,6 +202,8 @@ pub struct Document {
     read_only: Option<String>,
     /// Grows with every change of the text or of the state (a view redraws on it).
     revision: u64,
+    /// A shared gesture key while a batch runs ([`Document::gesture_scope`]).
+    scope: Option<String>,
 }
 
 fn is_ron(rel: &str) -> bool {
@@ -228,6 +230,7 @@ impl Document {
             external: None,
             read_only: None,
             revision: 0,
+            scope: None,
         })
     }
 
@@ -385,7 +388,7 @@ impl Document {
             return Ok(());
         }
         let g = gesture.as_ref().map(|(key, is_final)| Gesture {
-            key,
+            key: self.scope.as_deref().unwrap_or(key),
             is_final: *is_final,
         });
         self.undo.record(label, edit, g);
@@ -499,6 +502,10 @@ impl Document {
         f: impl FnOnce(&mut Document) -> std::result::Result<T, E>,
     ) -> std::result::Result<T, E> {
         self.writable()?;
+        // A group inside a group is part of it: one batch, one step.
+        if self.undo.group_open() {
+            return f(self);
+        }
         self.undo.begin_group(label);
         match f(self) {
             Ok(v) => {
@@ -611,6 +618,24 @@ impl Document {
         );
         self.revision += 1;
         Ok(())
+    }
+
+    /// Makes every gesture edit made in `f` share one gesture key (`scope`): a drag over several
+    /// entities is one step. The step is called `label` when `f` made one.
+    pub fn gesture_scope<T>(
+        &mut self,
+        scope: &str,
+        label: &str,
+        f: impl FnOnce(&mut Document) -> T,
+    ) -> T {
+        self.scope = Some(scope.to_string());
+        let before = self.undo.step_count();
+        let out = f(self);
+        self.scope = None;
+        if self.undo.step_count() > before || self.undo.gesture_open(scope) {
+            self.undo.relabel_last(label);
+        }
+        out
     }
 
     /// Closes the gesture that is open, if any: the next edit is a new undo step. Saving does it.

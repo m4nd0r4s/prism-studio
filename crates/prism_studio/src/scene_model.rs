@@ -74,6 +74,13 @@ pub enum SceneCmd {
         /// Hidden.
         hidden: bool,
     },
+    /// Enable or disable an entity and its subtree (Bevy's `Disabled`; apart from the eye).
+    SetEnabled {
+        /// The entity.
+        id: String,
+        /// Enabled.
+        enabled: bool,
+    },
     /// Lock or unlock an entity.
     SetLocked {
         /// The entity.
@@ -842,6 +849,24 @@ impl Studio {
                             },
                         )
                     }
+                }
+            }
+            C::SetEnabled { id, enabled } => {
+                structural = false;
+                if plain(&id) {
+                    ops::set_enabled(doc, &id, enabled)
+                } else if enabled {
+                    // enabling: the override (or the tombstone) goes
+                    instance::revert(doc, &tgt(&id), &Revert::Component("Disabled".into()))
+                        .and_then(|n| {
+                            if n == 0 {
+                                instance::remove_inside(doc, &tgt(&id), Some("Disabled"))
+                            } else {
+                                Ok(())
+                            }
+                        })
+                } else {
+                    instance::add_component_inside(doc, &tgt(&id), "Disabled", &Value::Unit)
                 }
             }
             C::SetLocked { id, locked } => {

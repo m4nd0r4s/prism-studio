@@ -109,6 +109,8 @@ pub enum FieldKind {
     Raw,
     /// The entity's display name.
     Name,
+    /// The header's *Enabled* switch (the `Disabled` marker).
+    Enabled,
 }
 
 /// A component of the selected entity, ready to draw.
@@ -204,6 +206,8 @@ pub struct DetailsView {
     pub id: String,
     /// Its name.
     pub name: String,
+    /// The entity is not disabled (D1).
+    pub enabled: bool,
     /// How many entities are selected: only the primary is shown.
     pub selected: usize,
     /// Its components, in file order.
@@ -262,6 +266,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
     let comps = e
         .components
         .iter()
+        .filter(|c| !prism_scene::sdm::same_type(&c.ty, "Disabled"))
         .map(|c| {
             let layers: Vec<Layer> = ins
                 .as_ref()
@@ -347,6 +352,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
     Some(DetailsView {
         id: e.id.clone(),
         name: e.name.clone(),
+        enabled: !e.is_disabled(),
         selected: st.selection.len(),
         comps,
         closed: st.closed_sections.clone(),
@@ -457,6 +463,7 @@ fn live_view(world: &World) -> Option<DetailsView> {
             .and_then(|e| e.name.clone())
             .or_else(|| row.and_then(|r| r.name.clone()))
             .unwrap_or_else(|| format!("Entity {}", crate::play_ui::entity_label(id))),
+        enabled: true,
         selected: 1,
         comps,
         closed: studio.scene.closed_sections.clone(),
@@ -760,6 +767,69 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             token::ACCENT_TOOLS,
             format!("instance of {of}"),
         );
+    }
+    if v.live.is_none() {
+        // the badge: what kind of entity this is (D1)
+        let badge = match (&v.instance, &v.inst) {
+            (Some(_), _) => Some("instance"),
+            (None, Some(i)) if !i.host.is_empty() || !i.chain.is_empty() => Some("in an instance"),
+            _ => None,
+        };
+        if let Some(b) = badge {
+            let pill = c
+                .spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(1.0)),
+                        border_radius: BorderRadius::MAX,
+                        ..default()
+                    },
+                    BackgroundColor(theme.color(token::ACCENT_TOOLS).with_alpha(0.18)),
+                    ui::tid("studio.details.badge"),
+                    ChildOf(meta),
+                ))
+                .id();
+            c.spawn((
+                Text::new(b),
+                theme.text(TextRole::SmallStrong),
+                TextColor(theme.color(token::ACCENT_TOOLS)),
+                ChildOf(pill),
+            ));
+        }
+        // *Enabled*: Bevy's `Disabled` on the entity and its subtree, apart from the eye
+        let en = ui::hbox(c, meta, 6.0);
+        c.entity(en).insert(Node {
+            margin: UiRect::left(Val::Auto),
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
+            ..default()
+        });
+        ui::label(
+            c,
+            theme,
+            en,
+            TextRole::Caption,
+            token::TEXT_SECONDARY,
+            "Enabled",
+        );
+        let t = spawn_toggle_field(
+            c,
+            theme,
+            en,
+            "studio.details.enabled",
+            v.enabled,
+            Some(true),
+            Pillar::Tools,
+        );
+        c.entity(t).insert(SceneField {
+            id: v.id.clone(),
+            comp: String::new(),
+            path: vec![],
+            kind: FieldKind::Enabled,
+            sub: None,
+            base: None,
+            revert_to: None,
+            param: None,
+        });
     }
     for p in &v.problems {
         let row = ui::hbox(c, head, 6.0);
@@ -2186,6 +2256,12 @@ pub fn on_toggle(
 ) {
     let Ok(f) = fields.get(ev.source) else { return };
     match &f.kind {
+        FieldKind::Enabled => {
+            out.write(StudioCommand::Scene(SceneCmd::SetEnabled {
+                id: f.id.clone(),
+                enabled: ev.value,
+            }));
+        }
         FieldKind::Bool => edit(&studio, f, Value::Bool(ev.value), None, &mut out),
         FieldKind::Option(some) => {
             let v = if ev.value {

@@ -379,6 +379,12 @@ pub fn spawn_scene(
             report.instances += 1;
         }
         for c in &e.components {
+            // Bevy's entity disabling: a marker, not a reflected type of the registry's business.
+            if crate::sdm::same_type(&c.ty, "Disabled") {
+                em.insert(bevy::ecs::entity_disabling::Disabled);
+                report.components += 1;
+                continue;
+            }
             let r = match adapters.iter().find(|a| a.name == c.ty) {
                 Some(a) => (a.insert)(&mut em, &c.value),
                 None => match find_type(&registry, &c.ty) {
@@ -417,6 +423,31 @@ pub fn spawn_scene(
             .filter(|p| *p != me)
             .unwrap_or(root);
         world.entity_mut(me).insert(ChildOf(parent));
+    }
+    // A disabled entity takes its subtree with it (Bevy's `Disabled` is not inherited).
+    for &me in &spawned {
+        if world
+            .entity(me)
+            .contains::<bevy::ecs::entity_disabling::Disabled>()
+        {
+            let mut stack: Vec<Entity> = world
+                .entity(me)
+                .get::<Children>()
+                .map(|c| c.iter().collect())
+                .unwrap_or_default();
+            while let Some(d) = stack.pop() {
+                stack.extend(
+                    world
+                        .entity(d)
+                        .get::<Children>()
+                        .map(|c| c.iter().collect::<Vec<_>>())
+                        .unwrap_or_default(),
+                );
+                world
+                    .entity_mut(d)
+                    .insert(bevy::ecs::entity_disabling::Disabled);
+            }
+        }
     }
     report
 }
@@ -461,6 +492,27 @@ mod tests {
             ( id: "inst", name: "Inst", of: "scenes/p.scene.ron" ),
         ],
     )"#;
+
+    #[test]
+    fn disabled_takes_its_subtree() {
+        use bevy::ecs::entity_disabling::Disabled;
+        let mut w = world();
+        let scene = format::read(
+            r#"(version: 1, role: Level, name: "T", entities: [
+                (id: "a", name: "A", components: { "Disabled": () }),
+                (id: "b", name: "B", parent: "a"),
+                (id: "c", name: "C", parent: "b"),
+                (id: "d", name: "D"),
+            ])"#,
+        )
+        .unwrap();
+        let root = w.spawn(SpawnedScene { rel: "s".into() }).id();
+        spawn_scene(&mut w, &scene, root, &SpawnOptions::default());
+        let mut q2 = w.query_filtered::<&Name, (With<Disabled>, Allow<Disabled>)>();
+        let mut off: Vec<String> = q2.iter(&w).map(|n| n.as_str().to_string()).collect();
+        off.sort();
+        assert_eq!(off, ["A", "B", "C"]);
+    }
 
     fn spawn(w: &mut World) -> (Entity, SpawnReport) {
         let root = w
