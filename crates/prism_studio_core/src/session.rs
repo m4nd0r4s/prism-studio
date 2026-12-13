@@ -396,11 +396,15 @@ impl Session {
         if self.build_running() {
             return Err(io::Error::other("a build is already running"));
         }
-        let options = if check {
+        let mut options = if check {
             CargoOptions::check()
         } else {
             CargoOptions::build()
         };
+        // The same features as Play (debug): the link turns Bevy features on, so a build without it
+        // is a second set of every Bevy crate (about 90 units, minutes) that Play then builds
+        // again, and the other way round.
+        options.features.extend(link_feature(&self.project));
         self.start_cargo(options, false)
     }
 

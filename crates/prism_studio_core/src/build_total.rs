@@ -82,6 +82,7 @@ pub(crate) fn save(dir: &Path, key: &str, total: usize, took: Duration) {
 /// Cargo refuses or the answer is not what was expected.
 pub(crate) fn query(cargo: &Path, dir: &Path, o: &CargoOptions) -> Option<usize> {
     let mut cmd = Command::new(cargo);
+    crate::build::clean_env(&mut cmd);
     cmd.arg(o.command.subcommand())
         .args(["--unit-graph", "-Z", "unstable-options"]);
     // the same selection as the build, none of its output flags

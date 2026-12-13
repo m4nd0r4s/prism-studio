@@ -656,6 +656,65 @@ impl Drop for BuildHandle {
     }
 }
 
+/// The variables `cargo run` (or a `rustup` shim) puts in the environment of the program it starts:
+/// the Studio's own package, binary and toolchain. A `cargo` the Studio starts in a *project* must
+/// not see them: they describe the Studio, not the project, and the project's builds must be the
+/// ones its own terminal makes, or the two take turns rebuilding each other's artifacts.
+/// (`CARGO_HOME`, `CARGO_TARGET_DIR`, `CARGO_INCREMENTAL`, `RUSTFLAGS` and the rest are the user's
+/// own choices and stay.)
+const LEAKED_BY_CARGO_RUN: &[&str] = &[
+    "CARGO",
+    "CARGO_MANIFEST_DIR",
+    "CARGO_MANIFEST_PATH",
+    "CARGO_CRATE_NAME",
+    "CARGO_BIN_NAME",
+    "CARGO_PRIMARY_PACKAGE",
+    "CARGO_TARGET_TMPDIR",
+    "CARGO_RUSTC_CURRENT_DIR",
+    "RUST_RECURSION_COUNT",
+    // the toolchain the *Studio* runs with: the project's `rust-toolchain.toml` decides its own
+    "RUSTUP_TOOLCHAIN",
+    "RUSTUP_TOOLCHAIN_SOURCE",
+];
+
+/// The variables of [`LEAKED_BY_CARGO_RUN`] and every `CARGO_PKG_*` and `CARGO_BIN_EXE_*`, as
+/// names, from `vars`.
+pub fn leaked_by_cargo_run<'a>(vars: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    vars.filter(|k| {
+        LEAKED_BY_CARGO_RUN.contains(k)
+            || k.starts_with("CARGO_PKG_")
+            || k.starts_with("CARGO_BIN_EXE_")
+    })
+    .collect()
+}
+
+/// Takes the Studio's own `cargo run` environment out of what `command` inherits.
+pub(crate) fn clean_env(command: &mut Command) {
+    let vars: Vec<String> = std::env::vars_os()
+        .filter_map(|(k, _)| k.into_string().ok())
+        .collect();
+    for k in leaked_by_cargo_run(vars.iter().map(String::as_str)) {
+        command.env_remove(k);
+    }
+}
+
+/// The `cargo` to run: `options.cargo`, else the one on `PATH` (a `rustup` shim, which picks the
+/// *project's* toolchain from its `rust-toolchain.toml`, exactly as a terminal in the project does),
+/// else `$CARGO`, the Cargo that started the Studio (its own toolchain's).
+pub(crate) fn cargo_program(options: &CargoOptions) -> PathBuf {
+    if let Some(c) = &options.cargo {
+        return c.clone();
+    }
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("cargo").is_file()));
+    if on_path {
+        return PathBuf::from("cargo");
+    }
+    std::env::var_os("CARGO")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("cargo"))
+}
+
 pub struct BuildRunner;
 
 impl BuildRunner {
@@ -666,13 +725,10 @@ impl BuildRunner {
 
     /// Run Cargo in `dir` (a directory with a `Cargo.toml`).
     pub fn spawn_in(dir: &Path, options: CargoOptions) -> std::io::Result<BuildHandle> {
-        let cargo = options
-            .cargo
-            .clone()
-            .or_else(|| std::env::var_os("CARGO").map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("cargo"));
+        let cargo = cargo_program(&options);
         let args = options.args();
         let mut command = Command::new(&cargo);
+        clean_env(&mut command);
         command
             .args(&args)
             .current_dir(dir)
@@ -1048,5 +1104,46 @@ mod tests {
             CargoOptions::check().args(),
             ["check", "--message-format=json-diagnostic-rendered-ansi"]
         );
+    }
+
+    #[test]
+    fn what_cargo_run_leaks_is_taken_out_and_the_users_choices_stay() {
+        let vars = [
+            "CARGO",
+            "CARGO_MANIFEST_DIR",
+            "CARGO_PKG_NAME",
+            "CARGO_PKG_VERSION_MAJOR",
+            "CARGO_BIN_EXE_prism_studio",
+            "RUSTUP_TOOLCHAIN",
+            "RUSTUP_TOOLCHAIN_SOURCE",
+            "RUST_RECURSION_COUNT",
+            "CARGO_HOME",
+            "CARGO_TARGET_DIR",
+            "CARGO_INCREMENTAL",
+            "RUSTFLAGS",
+            "RUSTUP_HOME",
+            "PATH",
+        ];
+        let out = leaked_by_cargo_run(vars.iter().copied());
+        assert_eq!(
+            out,
+            [
+                "CARGO",
+                "CARGO_MANIFEST_DIR",
+                "CARGO_PKG_NAME",
+                "CARGO_PKG_VERSION_MAJOR",
+                "CARGO_BIN_EXE_prism_studio",
+                "RUSTUP_TOOLCHAIN",
+                "RUSTUP_TOOLCHAIN_SOURCE",
+                "RUST_RECURSION_COUNT",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_explicit_cargo_wins() {
+        let mut o = CargoOptions::build();
+        o.cargo = Some(PathBuf::from("/x/cargo"));
+        assert_eq!(cargo_program(&o), PathBuf::from("/x/cargo"));
     }
 }
