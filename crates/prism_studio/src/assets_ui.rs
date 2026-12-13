@@ -35,7 +35,7 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::cursor::EntityCursor;
 use bevy::picking::events::{
     PointerClick, PointerDrag, PointerDragDrop, PointerDragEnd, PointerDragEnter, PointerDragLeave,
-    PointerDragStart, PointerPress,
+    PointerPress,
 };
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -221,7 +221,6 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_cell_click)
         .add_observer(on_cell_press)
         .add_observer(on_cell_menu)
-        .add_observer(on_drag_start)
         .add_observer(on_drag)
         .add_observer(on_drag_end)
         .add_observer(on_drag_enter)
@@ -2438,15 +2437,32 @@ fn on_cell_menu(
     out.write(cmd(command));
 }
 
-fn on_drag_start(
-    ev: On<PointerDragStart>,
+/// A pressed cell that has moved past [`crate::drag::DRAG_THRESHOLD`] is dragged: its payload and
+/// its ghost start here, never on the press (a click that jitters must not move a file), and the
+/// ghost follows the pointer after.
+#[allow(clippy::too_many_arguments)]
+fn on_drag(
+    ev: On<PointerDrag>,
     cells: Query<&Cell>,
     mut studio: ResMut<Studio>,
     mut ghost: ResMut<Ghost>,
     theme: Res<PrismTheme>,
+    scale: Res<UiScale>,
+    mut nodes: Query<&mut Node>,
     mut commands: Commands,
 ) {
-    if ev.button != PointerButton::Primary {
+    let k = scale.0.max(0.01);
+    if let Some(g) = ghost.0 {
+        if let Ok(mut n) = nodes.get_mut(g) {
+            n.left = Val::Px(ev.pointer.position.x / k + 12.0);
+            n.top = Val::Px(ev.pointer.position.y / k + 12.0);
+        }
+        return;
+    }
+    if ev.button != PointerButton::Primary
+        || studio.browser.drag.is_some()
+        || !crate::drag::is_drag(ev.distance / k)
+    {
         return;
     }
     let Ok(cell) = cells.get(ev.event_target()) else {
@@ -2472,8 +2488,8 @@ fn on_drag_start(
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(ev.pointer.position.x + 12.0),
-                top: Val::Px(ev.pointer.position.y + 12.0),
+                left: Val::Px(ev.pointer.position.x / k + 12.0),
+                top: Val::Px(ev.pointer.position.y / k + 12.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 border_radius: BorderRadius::all(Val::Px(6.0)),
@@ -2494,20 +2510,6 @@ fn on_drag_start(
         ChildOf(e),
     ));
     ghost.0 = Some(e);
-}
-
-fn on_drag(
-    ev: On<PointerDrag>,
-    ghost: Res<Ghost>,
-    scale: Res<UiScale>,
-    mut nodes: Query<&mut Node>,
-) {
-    let Some(g) = ghost.0 else { return };
-    if let Ok(mut n) = nodes.get_mut(g) {
-        let k = scale.0.max(0.01);
-        n.left = Val::Px(ev.pointer.position.x / k + 12.0);
-        n.top = Val::Px(ev.pointer.position.y / k + 12.0);
-    }
 }
 
 fn on_drag_end(

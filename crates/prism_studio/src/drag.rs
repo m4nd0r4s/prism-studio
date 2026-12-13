@@ -8,12 +8,26 @@
 //! [`crate::scene_model::SceneState::drag`]); [`Studio::payload`] makes it a [`DragPayload`] and
 //! [`plan`] turns a payload and a target into commands, or into the reason the target refuses it.
 
+use bevy::math::Vec2;
 use prism_scene::Value;
 use prism_studio_core::scene::Place;
 
 use crate::commands::StudioCommand;
 use crate::model::Studio;
 use crate::scene_model::{SceneCmd, pretty_name};
+
+/// How far, in logical pixels, a pressed pointer has to move before the press is a drag.
+///
+/// Bevy starts a drag on the first move of a pressed pointer, however small, and on release it
+/// drops on whatever is under the pointer *except the pressed entity*: a click with a trackpad's
+/// jitter on a row dropped the row on the list behind it, which is the root. Nothing is dragged
+/// (no payload, no ghost, no drop) until the pointer has moved this far, so a click never edits.
+pub const DRAG_THRESHOLD: f32 = 6.0;
+
+/// Whether a pointer that has moved `distance` since the press is dragging.
+pub fn is_drag(distance: Vec2) -> bool {
+    distance.length() >= DRAG_THRESHOLD
+}
 
 /// What is being dragged.
 #[derive(Clone, Debug, PartialEq)]
@@ -353,6 +367,16 @@ fn asset_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_press_that_barely_moves_is_a_click_not_a_drag() {
+        use bevy::math::Vec2;
+        assert!(!is_drag(Vec2::ZERO));
+        assert!(!is_drag(Vec2::new(2.0, 1.0)));
+        assert!(!is_drag(Vec2::new(-3.0, 3.0)));
+        assert!(is_drag(Vec2::new(0.0, DRAG_THRESHOLD)));
+        assert!(is_drag(Vec2::new(8.0, 8.0)));
+    }
 
     fn assets(kind: &str) -> DragPayload {
         DragPayload::Assets(vec![("a/b.thing".into(), kind.into())])

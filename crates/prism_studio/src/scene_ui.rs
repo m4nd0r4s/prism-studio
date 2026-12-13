@@ -34,7 +34,7 @@ use bevy::input_focus::{FocusedInput, InputFocus};
 use bevy::picking::cursor::EntityCursor;
 use bevy::picking::events::{
     PointerClick, PointerDrag, PointerDragDrop, PointerDragEnd, PointerDragEnter, PointerDragLeave,
-    PointerDragStart, PointerPress,
+    PointerPress,
 };
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -141,7 +141,6 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_click)
         .add_observer(on_press)
         .add_observer(on_menu_chosen)
-        .add_observer(on_drag_start)
         .add_observer(on_drag)
         .add_observer(on_drag_end)
         .add_observer(on_drag_enter)
@@ -1667,6 +1666,21 @@ fn set_icon(world: &mut World, theme: &PrismTheme, e: Entity, icon: Icon, color:
 
 // ---- pointer ----------------------------------------------------------------------------------
 
+/// The cell that shows the entity `id` now (what the scripted check presses and drags).
+pub(crate) fn cell_of(world: &mut World, id: &str) -> Option<Entity> {
+    let cells: Vec<(Entity, usize)> = world
+        .query::<(Entity, &HCell)>()
+        .iter(world)
+        .map(|(e, c)| (e, c.index))
+        .collect();
+    let studio = world.resource::<Studio>();
+    let st = &studio.scene;
+    cells.into_iter().find_map(|(e, index)| {
+        let row = st.rows.get(index)?;
+        (st.scene.as_ref()?.entities.get(row.index)?.id == id).then_some(e)
+    })
+}
+
 fn id_of(studio: &Studio, cell: &HCell) -> Option<String> {
     if studio.bound() {
         return None;
@@ -1843,15 +1857,32 @@ fn on_menu_chosen(
     out.write(cmd(command));
 }
 
-fn on_drag_start(
-    ev: On<PointerDragStart>,
+/// A pressed row that has moved past [`crate::drag::DRAG_THRESHOLD`] is dragged: its payload and
+/// its ghost start here, never on the press (a click that jitters is a click), and the ghost
+/// follows the pointer after.
+#[allow(clippy::too_many_arguments)]
+fn on_drag(
+    ev: On<PointerDrag>,
     cells: Query<&HCell>,
     mut studio: ResMut<Studio>,
     mut ghost: ResMut<HGhost>,
     theme: Res<PrismTheme>,
+    scale: Res<UiScale>,
+    mut nodes: Query<&mut Node>,
     mut commands: Commands,
 ) {
-    if ev.button != PointerButton::Primary {
+    let k = scale.0.max(0.01);
+    if let Some(g) = ghost.0 {
+        if let Ok(mut n) = nodes.get_mut(g) {
+            n.left = Val::Px(ev.pointer.position.x / k + 12.0);
+            n.top = Val::Px(ev.pointer.position.y / k + 12.0);
+        }
+        return;
+    }
+    if ev.button != PointerButton::Primary
+        || studio.scene.drag.is_some()
+        || !crate::drag::is_drag(ev.distance / k)
+    {
         return;
     }
     let Ok(cell) = cells.get(ev.event_target()) else {
@@ -1872,8 +1903,8 @@ fn on_drag_start(
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(ev.pointer.position.x + 12.0),
-                top: Val::Px(ev.pointer.position.y + 12.0),
+                left: Val::Px(ev.pointer.position.x / k + 12.0),
+                top: Val::Px(ev.pointer.position.y / k + 12.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 border_radius: BorderRadius::all(Val::Px(6.0)),
@@ -1894,20 +1925,6 @@ fn on_drag_start(
         ChildOf(e),
     ));
     ghost.0 = Some(e);
-}
-
-fn on_drag(
-    ev: On<PointerDrag>,
-    ghost: Res<HGhost>,
-    scale: Res<UiScale>,
-    mut nodes: Query<&mut Node>,
-) {
-    let Some(g) = ghost.0 else { return };
-    if let Ok(mut n) = nodes.get_mut(g) {
-        let k = scale.0.max(0.01);
-        n.left = Val::Px(ev.pointer.position.x / k + 12.0);
-        n.top = Val::Px(ev.pointer.position.y / k + 12.0);
-    }
 }
 
 fn on_drag_end(
