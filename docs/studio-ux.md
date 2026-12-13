@@ -1547,6 +1547,58 @@ Hosted: Materials and the graph workspace **exercised**, VFX wired and not exerc
 
 **Prism asks:** the panel contract (§2.3), the Nodes workspace in a rect (P4), and the VFX fixture (S6 leftover).
 
+### 11.4 The code editor (I4)
+
+The script editor is a real code editor for Gobo and WESL (`crates/prism_studio/src/code`: `keys`, `render`, `popups`;
+the text model, `prism_studio_core::editor`, is pure and tested without a window). It replaces the field-and-overlay
+editor of S11: a focusable view that draws only the visible rows (one `Text` with a colour run per token, rectangle
+layers for selection, current line, find hits, bracket pair, squiggles and carets), a gutter (numbers, breakpoints,
+the stopped line, diagnostic marks, fold chevrons), scrollbars, a breadcrumb, a find bar and the diagnostics list. The
+state of a document (carets, scroll, folds, find, outline) lives in the `Editors` resource by path, so a tab comes back
+as it was left. Edits go to the document (`type_text` for typing, `replace_text` for one-step commands); undo and redo
+are the document's. A change the editor did not make (undo, reload) moves the carets across the difference.
+
+**All language work is on the worker** (`ScriptService`): completion, signature, hover, definition, references,
+rename, outline, quick fixes and the WESL report are queries on their own slots; the main thread draws the last answer
+and drops one for text that moved on. The text reaches the worker *before* a query that follows an edit (`push_text`).
+The project search reads the files on its own thread. **Budget:** a keystroke's frame is 5.4 ms p50 / 6.5 ms p95 with
+the completion list open and every analysis made 500 ms slow (`check/i4.rs`; the bar is 16 ms).
+
+| Keys | |
+|---|---|
+| `Ctrl+Space`, typing, `.`, `::`, `@` | completion (identifiers, members, module paths, keywords, Studio snippets; fuzzy; doc preview; `Tab`/`Enter` accept, `Esc` closes) |
+| `Cmd+Shift+Space` · `(` `,` | signature help |
+| hover (pause) | the signature and docs, or the diagnostic under the pointer |
+| `F12` · `Cmd+click` · `Shift+F12` · `F2` | go to definition (opens the other file) · references (a list) · rename (all files) |
+| `Cmd+.` | quick fixes and refactors at the caret |
+| `Cmd+Shift+O` · `Cmd+P` · `Ctrl+G` · `Cmd+Shift+F` | outline · open any project file · go to line[:col] · search the project |
+| `Cmd+F` · `Cmd+Opt+F` · `F3` / `Cmd+G` | find (regex, case, whole word) · replace · next/previous |
+| `Cmd+/` · `Cmd+]` `Cmd+[` · `Alt+Up/Down` · `Shift+Alt+Up/Down` · `Cmd+Shift+K` | comment · indent / outdent · move lines · duplicate lines · delete lines |
+| `Cmd+D` · `Cmd+Shift+L` · `Opt+click` | next occurrence · all occurrences · add a caret |
+| `Cmd+Opt+[` `]` · gutter chevrons | fold / unfold |
+| auto | closing brackets and quotes (typing over them), indent after `{`, bracket pair highlight |
+
+**WESL/WGSL:** highlighting by role (Prism's `import` syntax, builtins, `shard::params`), the outline, completion
+(keywords, builtin types and functions, imported modules' functions, the material's `params`), toggle comment, and
+diagnostics through `wesl`/`naga` **on save** (mapped to the line). **Deviations / not built:** `wgsl-analyzer` is not
+on this machine's PATH: the editor detects it and says in the status line which support is on, but there is no LSP
+bridge (nothing to test it against); there is no hover, definition or references for WESL (Gobo's service does not
+serve shaders; Studio-side lexical versions are a follow-up); no minimap, no split view of one file, no sticky scroll,
+no column (box) selection, no snippets with tab stops (a snippet places the caret, not a chain of stops); semantic
+colours need an analysis (a lexical pass colours the text while it is typing, and the colours of the last analysis are
+shifted over the edit). Copy and paste use the system clipboard (checked, the user's clipboard is put back).
+
+**Every text file (the same theme table).** The editor opens each text the Studio shows and picks the highlighter by
+extension: `.gobo` and `.wesl`/`.wgsl` (language service), `.ron` (every `*.ron`: scenes, materials, data, graphs, UI,
+styles, input, `catalog.ron`, `layout.ron`), `.toml` (`Prism.toml`, `Cargo.toml`), `.json` (`.prism/schema/*.json`) and
+`.md`. They are lexed in `prism_studio_core::text_lang` (a lexical pass, no worker needed) into the same
+`TokenClass` set; `highlight::color` is still the only table (added: `Link`, `Heading`, `Emphasis`, `Code`). RON: struct
+and enum names, field keys, strings, numbers, `true`/`false`, `Some`/`None`, tuples and comments each have a colour;
+a string that is an asset path (`"prefabs/ship.scene.ron"`) is a **Link** and Cmd+click (or F12) opens that file
+(resolved against the assets folder, the project root and the file's folder); a quoted key that is a type path
+(`"ship::Ship"`) is a **Type**. A file above 256 KB gets no whole-text pass: its visible rows are lexed on the fly
+(Volley's schema is 1.1 MB). A check per file type asserts that no word falls back to the plain colour.
+
 ---
 
 ## 12. Keyboard shortcuts

@@ -448,6 +448,9 @@ pub fn lex_tokens(lang: Lang, text: &str, semantic: &[ScriptToken]) -> Vec<Scrip
     match lang {
         Lang::Gobo => highlight::gobo_tokens(text, semantic),
         Lang::Wesl => prism_studio_core::wesl_lang::tokens(text),
+        Lang::Ron | Lang::Toml | Lang::Json | Lang::Markdown => {
+            prism_studio_core::text_lang::tokens(lang, text)
+        }
         Lang::Plain => Vec::new(),
     }
 }
@@ -938,6 +941,15 @@ pub(crate) fn state<'a>(world: &'a mut World, rel: &str) -> Option<&'a mut Edito
         (doc.text().to_string(), doc.revision(), studio.undone)
     };
     let lang = Lang::of(rel);
+    let moved_under_us = world
+        .resource::<Editors>()
+        .docs
+        .get(rel)
+        .is_some_and(|st| st.rev != rev || st.text != text);
+    if moved_under_us {
+        // an undo, a redo or a reload: a completion list was made for the text before it
+        world.resource_mut::<popups::Popup>().completion = None;
+    }
     let ed = world.resource_mut::<Editors>().into_inner();
     let st = ed
         .docs
@@ -1206,6 +1218,9 @@ fn commit(world: &mut World, rel: &str, out: Outcome, kind: Kind) -> bool {
         else {
             return false;
         };
+        if doc.read_only().is_some() {
+            return false;
+        }
         let r = match kind {
             Kind::Typing => doc.type_text(&out.text),
             Kind::Step(l) => doc.replace_text(&out.text, l),

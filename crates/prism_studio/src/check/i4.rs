@@ -140,6 +140,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
     memory(p);
     budget(p);
     wesl(p, shots);
+    file_types(p, shots);
 }
 
 fn open_ship(p: &mut Prog) {
@@ -1456,4 +1457,175 @@ fn wesl(p: &mut Prog, shots: &Option<PathBuf>) {
             "no error left",
         );
     });
+}
+
+/// The other text files the editor opens: RON, TOML, JSON and Markdown are coloured by the same
+/// theme table, and a path in a RON string opens its file on Cmd+click.
+fn file_types(p: &mut Prog, shots: &Option<PathBuf>) {
+    const ARENA: &str = "assets/levels/arena.scene.ron";
+    const PREFAB: &str = "assets/prefabs/ship.scene.ron";
+    p.act(2, "I4: open the arena scene as text", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: ARENA.into(),
+            line: Some(1),
+        });
+    });
+    p.until("I4: the scene is in the editor", 30, |w| {
+        ed::rel(w).as_deref() == Some(ARENA) && !ed::spans(w).is_empty()
+    });
+    p.act(6, "I4: RON is coloured by role", |w, r| {
+        ed::focus(w);
+        let cases: &[(&str, &str, TokenClass)] = &[
+            ("// The arena", "// The arena", TokenClass::Comment),
+            ("role: Level", "role", TokenClass::Property),
+            ("role: Level", "Level", TokenClass::EnumMember),
+            ("name: \"Arena\"", "\"Arena\"", TokenClass::String),
+            ("version: 1", "1", TokenClass::Number),
+            ("\"Camera3d\": ()", "\"Camera3d\"", TokenClass::Type),
+            (
+                "\"Tonemapping\": AcesFitted",
+                "AcesFitted",
+                TokenClass::EnumMember,
+            ),
+            ("Custom(Srgba(", "Custom", TokenClass::Type),
+        ];
+        coloured(w, ARENA, cases, r);
+        no_plain_words(w, ARENA, r);
+    });
+    p.shot(shots, "i4-ron");
+    p.act(2, "I4: scroll down to the prefab reference", |w, _| {
+        ed::scroll_by(w, ARENA, -1000.0);
+    });
+    p.until("I4: the prefab reference is on screen", 10, |w| {
+        let at = off(w, ARENA, "prefabs/ship.scene.ron");
+        ed::colour_at(w, at).is_some()
+    });
+    p.act(2, "I4: an asset path in a string is a link", |w, r| {
+        let cases: &[(&str, &str, TokenClass)] = &[(
+            "of: \"prefabs/ship.scene.ron\"",
+            "\"prefabs/ship.scene.ron\"",
+            TokenClass::Link,
+        )];
+        coloured(w, ARENA, cases, r);
+        no_plain_words(w, ARENA, r);
+    });
+    p.act(2, "I4: Cmd+click on a prefab path opens it", |w, _| {
+        let at = off(w, ARENA, "prefabs/ship.scene.ron") + 4;
+        ed::click(w, ARENA, at, true, false, 1);
+    });
+    p.until("I4: the prefab is open", 30, |w| {
+        session(w).docs().active() == Some(PREFAB)
+    });
+    p.act(2, "I4: the prefab opened", |w, r| {
+        r.ok(
+            session(w).docs().get(PREFAB).is_some(),
+            "Cmd+click on `prefabs/ship.scene.ron` opened that file",
+        );
+    });
+    for (rel, cases) in [
+        (
+            "Prism.toml",
+            vec![
+                ("[project]", "project", TokenClass::Namespace),
+                ("name          = \"volley\"", "name", TokenClass::Property),
+                (
+                    "name          = \"volley\"",
+                    "\"volley\"",
+                    TokenClass::String,
+                ),
+                ("format = 1", "1", TokenClass::Number),
+                (
+                    "# the manifest format",
+                    "# the manifest format",
+                    TokenClass::Comment,
+                ),
+                ("= \"stock\"", "\"stock\"", TokenClass::String),
+            ],
+        ),
+        (
+            ".prism/schema/game.json",
+            vec![
+                ("\"kind\": \"Value\"", "\"kind\"", TokenClass::Property),
+                ("\"kind\": \"Value\"", "\"Value\"", TokenClass::String),
+                ("\"items\": false", "false", TokenClass::Constant),
+            ],
+        ),
+        (
+            "README.md",
+            vec![
+                ("# Volley", "# Volley", TokenClass::Heading),
+                ("**Prism**", "**Prism**", TokenClass::Emphasis),
+                (
+                    "![gameplay](docs/img/volley-5.png)",
+                    "docs/img/volley-5.png",
+                    TokenClass::Link,
+                ),
+            ],
+        ),
+    ] {
+        let name = rel;
+        p.act(2, "I4: open a text file", move |w, _| {
+            w.write_message(StudioCommand::OpenDocument {
+                rel: name.into(),
+                line: Some(1),
+            });
+        });
+        p.until("I4: it is in the editor", 30, move |w| {
+            ed::rel(w).as_deref() == Some(name) && !ed::spans(w).is_empty()
+        });
+        p.act(6, "I4: it is coloured by role", move |w, r| {
+            coloured(w, name, &cases, r);
+            if !name.ends_with(".md") {
+                no_plain_words(w, name, r);
+            }
+        });
+        p.shot(
+            shots,
+            if name == "Prism.toml" {
+                "i4-toml"
+            } else if name == "README.md" {
+                "i4-md"
+            } else {
+                "i4-json"
+            },
+        );
+    }
+}
+
+fn coloured(w: &mut World, rel: &str, cases: &[(&str, &str, TokenClass)], r: &mut Report) {
+    let t = doc_text(w, rel);
+    for (anchor, needle, class) in cases {
+        let Some(a) = t.find(anchor) else {
+            r.ok(false, format!("{anchor:?} is in {rel}"));
+            continue;
+        };
+        let o = a + anchor.find(needle).unwrap_or(0);
+        let got = ed::colour_at(w, o);
+        let want = crate::code::rgb(highlight::color(*class));
+        r.ok(
+            got.is_some_and(|c| close(c, want)),
+            format!("{rel}: {needle:?} is a {class:?} (colour {got:?}, wanted {want:?})"),
+        );
+    }
+}
+
+/// No word of the visible text is left in the plain colour (punctuation has its own).
+fn no_plain_words(w: &mut World, rel: &str, r: &mut Report) {
+    let plain = [
+        highlight::color(TokenClass::Ident),
+        highlight::color(TokenClass::Other),
+    ];
+    let bad: Vec<String> = ed::spans(w)
+        .into_iter()
+        .filter(|(t, c)| {
+            t.chars().any(|ch| ch.is_alphanumeric())
+                && plain.iter().any(|p| close(*c, crate::code::rgb(*p)))
+        })
+        .map(|(t, _)| t)
+        .take(5)
+        .collect();
+    r.ok(
+        bad.is_empty(),
+        format!("{rel}: no word falls back to the plain colour ({bad:?})"),
+    );
 }

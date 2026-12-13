@@ -182,6 +182,12 @@ fn error_toast_shows(w: &World) -> bool {
 /// Types 100 characters into the script and times the frame each one lands in; then waits for the
 /// analysis (it follows the typing, not every key) and checks that no toast was raised for its
 /// errors.
+/// The text without its white space: the view draws a Tab as spaces, so the layer is compared
+/// by its other characters.
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
 fn typing(p: &mut Prog, rel: &'static str) {
     let samples = std::sync::Arc::new(std::sync::Mutex::new(Vec::<f64>::new()));
     let letters = [
@@ -501,12 +507,15 @@ fn script(p: &mut Prog, rel: &'static str) {
         "I3: the highlight layer shows the typed text",
         20,
         move |w| {
+            // the layer holds the rows on screen (and a few around them): a run of the text
+            let layer: String = super::s11::spans(w)
+                .iter()
+                .map(|(t, _)| t.as_str())
+                .collect();
             super::s11::current(w, rel)
-                && super::s11::spans(w)
-                    .iter()
-                    .map(|(t, _)| t.as_str())
-                    .collect::<String>()
-                    == text(w, rel)
+                && !layer.is_empty()
+                && layer.contains("zz")
+                && squash(&text(w, rel)).contains(&squash(&layer))
         },
     );
     p.keys(&[], KeyCode::Backspace, 2);
@@ -599,9 +608,14 @@ fn script(p: &mut Prog, rel: &'static str) {
         },
     );
     p.keys(&[COMMAND], KeyCode::KeyZ, 3);
-    p.until("I3: the diagnostics clear after the undo", 30, move |w| {
-        super::s11::current(w, rel) && super::s11::errors(w, rel) == 0
-    });
+    {
+        let orig = orig.clone();
+        p.until("I3: the diagnostics clear after the undo", 30, move |w| {
+            text(w, rel) == was(&orig)
+                && super::s11::current(w, rel)
+                && super::s11::errors(w, rel) == 0
+        });
+    }
     // a last real edit at the end of the script (a new line: it still compiles), saved
     p.keys(&[], KeyCode::Enter, 2);
     p.keys(&[COMMAND], KeyCode::KeyS, 4);
@@ -613,8 +627,11 @@ fn script(p: &mut Prog, rel: &'static str) {
             r.ok(
                 on_disk == format!("{}\n", was(&orig)) && on_disk == text(w, rel),
                 format!(
-                    "the file on disk is the typed text ({} bytes at {})",
+                    "the file on disk is the typed text ({} bytes {:?}, editor {} bytes {:?}, at {})",
                     on_disk.len(),
+                    on_disk.chars().take(20).collect::<String>(),
+                    text(w, rel).len(),
+                    text(w, rel).chars().take(20).collect::<String>(),
                     path.display()
                 ),
             );

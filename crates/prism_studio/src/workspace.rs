@@ -15,7 +15,6 @@
 //! gesture, and the title shows the dirty dot.
 
 use bevy::prelude::*;
-use bevy::text::LineHeight;
 use bevy::ui_widgets::ValueChange;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::theme::{Pillar, PrismTheme, TextRole, layer, token};
@@ -32,15 +31,8 @@ use crate::model::{Answer, Prompt, Studio, ViewMode};
 use crate::pages;
 use crate::ui;
 
-/// Plain-text documents up to this many bytes are edited in a text field; bigger ones are shown
-/// read-only (the text field lays out the whole text).
-pub const EDITABLE_TEXT_LIMIT: usize = 24 * 1024;
 /// The most rows of the value tree that are built.
 const MAX_ROWS: usize = 700;
-/// The text view's line height, px.
-const LINE_PX: f32 = 17.0;
-/// The most lines of the text view that are built.
-const MAX_LINES: usize = 4000;
 
 /// A control that edits the value at `path` of the document `rel`.
 #[derive(Component, Clone, Debug)]
@@ -513,21 +505,13 @@ pub fn build_doc(
         ViewMode::Viewport => crate::viewport::ui::build(c, theme, parent, studio),
         ViewMode::Data => match data {
             Some(v) => crate::data_ui::build(c, theme, parent, v),
-            None => plain_text(c, theme, parent, doc),
+            None => crate::code::build(c, theme, parent, studio, doc.rel()),
         },
         ViewMode::Script => crate::code::build(c, theme, parent, studio, doc.rel()),
-        ViewMode::Text => {
-            let focus = studio
-                .view
-                .focus_line
-                .as_ref()
-                .filter(|(k, _)| k == doc.rel())
-                .map(|(_, l)| *l);
-            text_view(c, theme, parent, doc.text(), focus);
-        }
+        ViewMode::Text => crate::code::build(c, theme, parent, studio, doc.rel()),
         ViewMode::Values => match doc.ron() {
             Some(ron) => tree_view(c, theme, parent, doc, ron, studio),
-            None => plain_text(c, theme, parent, doc),
+            None => crate::code::build(c, theme, parent, studio, doc.rel()),
         },
     }
 }
@@ -576,136 +560,6 @@ fn banner(c: &mut Commands, theme: &PrismTheme, parent: Entity, doc: &Document) 
         },
         ChildOf(row),
     ));
-}
-
-/// A read-only view of the text with line numbers; `focus` is a 1-based line to mark and show.
-fn text_view(
-    c: &mut Commands,
-    theme: &PrismTheme,
-    parent: Entity,
-    text: &str,
-    focus: Option<usize>,
-) {
-    let scroll = ui::scroll_area(c, parent);
-    c.entity(scroll).insert(Node {
-        flex_grow: 1.0,
-        min_height: Val::Px(0.0),
-        padding: UiRect::axes(Val::Px(0.0), Val::Px(8.0)),
-        overflow: Overflow::scroll(),
-        flex_direction: FlexDirection::Row,
-        align_items: AlignItems::FlexStart,
-        ..default()
-    });
-    if let Some(line) = focus {
-        c.entity(scroll).insert(ScrollPosition(Vec2::new(
-            0.0,
-            ((line.saturating_sub(5)) as f32) * LINE_PX,
-        )));
-    }
-    let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
-    let numbers = (1..=lines.len().max(1))
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mono = || {
-        let mut f = theme.text(TextRole::MonoSmall);
-        f.font_size = bevy::text::FontSize::Px(12.0);
-        f
-    };
-    c.spawn((
-        Text::new(numbers),
-        mono(),
-        LineHeight::Px(LINE_PX),
-        TextColor(theme.color(token::TEXT_TERTIARY)),
-        TextLayout {
-            justify: Justify::Right,
-            ..default()
-        },
-        Node {
-            min_width: Val::Px(44.0),
-            padding: UiRect::right(Val::Px(10.0)),
-            flex_shrink: 0.0,
-            ..default()
-        },
-        ui::tid("studio.doc.gutter"),
-        ChildOf(scroll),
-    ));
-    let body = c
-        .spawn((
-            Node {
-                flex_shrink: 0.0,
-                ..default()
-            },
-            ChildOf(scroll),
-        ))
-        .id();
-    if let Some(line) = focus {
-        c.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(-6.0),
-                right: Val::Px(-12.0),
-                top: Val::Px((line.saturating_sub(1)) as f32 * LINE_PX),
-                height: Val::Px(LINE_PX),
-                ..default()
-            },
-            BackgroundColor(theme.color(token::ACCENT_TOOLS_DIM)),
-            ui::tid("studio.doc.focus_line"),
-            ChildOf(body),
-        ));
-    }
-    let mut shown = lines.join("\n");
-    if text.lines().count() > MAX_LINES {
-        shown.push_str(&format!(
-            "\n… {} more lines not shown",
-            text.lines().count() - MAX_LINES
-        ));
-    }
-    c.spawn((
-        Text::new(shown),
-        mono(),
-        LineHeight::Px(LINE_PX),
-        TextColor(theme.color(token::TEXT_PRIMARY)),
-        TextLayout {
-            linebreak: LineBreak::NoWrap,
-            ..default()
-        },
-        ui::tid("studio.doc.text"),
-        ChildOf(body),
-    ));
-}
-
-/// The text of a plain-text document: a text field if it is small, else the read-only view.
-fn plain_text(c: &mut Commands, theme: &PrismTheme, parent: Entity, doc: &Document) {
-    if doc.text().len() > EDITABLE_TEXT_LIMIT || doc.read_only().is_some() {
-        text_view(c, theme, parent, doc.text(), None);
-        return;
-    }
-    let wrap = c
-        .spawn((
-            Node {
-                flex_grow: 1.0,
-                min_height: Val::Px(0.0),
-                padding: UiRect::all(Val::Px(12.0)),
-                ..default()
-            },
-            ChildOf(parent),
-        ))
-        .id();
-    let lines = (doc.text().lines().count() + 2).clamp(8, 40) as f32;
-    let field = spawn_notes_field(
-        c,
-        theme,
-        wrap,
-        format!("studio.doc.notes.{}", doc.rel()),
-        doc.text(),
-        lines,
-    );
-    c.entity(field).insert(DocField {
-        rel: doc.rel().to_string(),
-        path: DocPath::root(),
-        kind: FieldKind::Whole,
-    });
 }
 
 // ---- the value tree ---------------------------------------------------------------------------

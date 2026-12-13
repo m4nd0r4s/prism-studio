@@ -370,6 +370,33 @@ fn text_runs(world: &mut World, rel: &str, w0: usize, w1: usize) -> Vec<(String,
             _ => runs.push((s.to_string(), color)),
         }
     };
+    // a text too big to lex whole (a 1 MB schema) is lexed where it is on screen
+    let windowed: Vec<ScriptToken> = if st.text.len() > HIGHLIGHT_LIMIT
+        && matches!(
+            st.lang,
+            Lang::Ron | Lang::Toml | Lang::Json | Lang::Markdown
+        )
+        && w0 < w1
+    {
+        let a = st.starts[st.rows[w0]];
+        let last = st.rows[w1 - 1];
+        let b = st.starts[last] + st.line_str(last).len();
+        prism_studio_core::text_lang::tokens(st.lang, &st.text[a..b])
+            .into_iter()
+            .map(|t| ScriptToken {
+                start: t.start + a,
+                end: t.end + a,
+                class: t.class,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let tokens: &[ScriptToken] = if windowed.is_empty() {
+        &st.tokens
+    } else {
+        &windowed
+    };
     for row in w0..w1 {
         let line = st.rows[row];
         let ls = st.starts[line];
@@ -399,8 +426,8 @@ fn text_runs(world: &mut World, rel: &str, w0: usize, w1: usize) -> Vec<(String,
                 push(runs, s, color);
             }
         };
-        let first = st.tokens.partition_point(|t| t.end <= ls);
-        for t in &st.tokens[first..] {
+        let first = tokens.partition_point(|t| t.end <= ls);
+        for t in &tokens[first..] {
             if t.start >= le {
                 break;
             }

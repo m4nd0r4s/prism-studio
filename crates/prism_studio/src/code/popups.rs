@@ -454,6 +454,46 @@ fn with_rt<R>(
     Some(f(&mut rt))
 }
 
+/// The project file the link under byte `at` names: a path as the assets name it (under the assets
+/// folder), as the project names it, or beside the file.
+pub fn link_target(world: &mut World, rel: &str, at: usize) -> Option<String> {
+    let raw = {
+        let st = state(world, rel)?;
+        prism_studio_core::text_lang::link_at(&st.text, &st.tokens, at)?
+    };
+    let assets = assets_of(world);
+    let studio = world.resource::<Studio>();
+    let s = studio.session()?;
+    let root = s.project().root();
+    let mut candidates = Vec::new();
+    if let Ok(a) = assets.strip_prefix(root) {
+        candidates.push(format!("{}/{}", a.to_string_lossy(), raw));
+    }
+    candidates.push(raw.clone());
+    if let Some((dir, _)) = rel.rsplit_once('/') {
+        candidates.push(format!("{dir}/{raw}"));
+    }
+    candidates
+        .into_iter()
+        .map(|c| normalise(&c))
+        .find(|c| s.files().iter().any(|f| f == c))
+}
+
+/// `a/b/../c` as `a/c`.
+fn normalise(path: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            _ => out.push(p),
+        }
+    }
+    out.join("/")
+}
+
 /// Asks for the outline of `rel` (a fresh analysis came in).
 pub fn request_outline(world: &mut World, rel: &str, rev: u64) {
     let _ = rev;
@@ -514,6 +554,14 @@ pub fn wesl_symbols(text: &str) -> Vec<Symbol> {
 
 /// F12 / Cmd+click: where the name at `at` is declared.
 pub fn goto_definition(world: &mut World, rel: &str, at: usize) {
+    // a path in a RON string or a Markdown link opens its file
+    if let Some(target) = link_target(world, rel, at) {
+        world.write_message(StudioCommand::OpenDocument {
+            rel: target,
+            line: None,
+        });
+        return;
+    }
     let Some(abs) = abs_of(world, rel) else {
         return;
     };
@@ -531,7 +579,7 @@ pub fn after_edit(world: &mut World, rel: &str, typed: Option<&str>) {
     let lang = Lang::of(rel);
     world.resource_mut::<Popup>().tip = None;
     world.resource_mut::<Popup>().dwell = None;
-    if lang == Lang::Plain {
+    if !lang.is_code() {
         return;
     }
     let Some(st) = state(world, rel) else { return };
@@ -2272,16 +2320,10 @@ fn choose(world: &mut World, p: &Prompt) -> bool {
             world.write_message(StudioCommand::OpenDocument { rel, line: None });
         }
         PAction::Goto { rel, line, col } => {
-            let code = Lang::of(&rel).is_code();
             if rel == p.rel && state(world, &rel).is_some() {
                 goto(world, &rel, line, col);
-            } else if code {
-                world.write_message(StudioCommand::ScriptGoto { rel, line, col });
             } else {
-                world.write_message(StudioCommand::OpenDocument {
-                    rel,
-                    line: Some(line),
-                });
+                world.write_message(StudioCommand::ScriptGoto { rel, line, col });
             }
         }
     }

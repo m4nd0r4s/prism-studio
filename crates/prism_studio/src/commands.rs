@@ -174,7 +174,12 @@ impl Studio {
                 if active != Some(rel.as_str()) || self.view.game {
                     self.open_document(&rel, None, fx);
                 }
-                self.view.mode = ViewMode::Script;
+                self.view.mode = if prism_studio_core::editor::Lang::of(&rel).is_code() {
+                    ViewMode::Script
+                } else {
+                    // a scene or a manifest: its text, in the editor
+                    ViewMode::Text
+                };
                 self.view.goto = Some((rel, line, col));
             }
             C::ShowGame => {
@@ -594,7 +599,9 @@ impl Studio {
                     self.view.mode = ViewMode::Script;
                     self.view.goto = Some((key, line, 1));
                 } else if let Some(line) = line {
+                    // any other text file opens in the same editor, at the line
                     self.view.mode = ViewMode::Text;
+                    self.view.goto = Some((key.clone(), line, 1));
                     self.view.focus_line = Some((key, line));
                 } else {
                     // Opened by name (not from an error): the document's own view.
