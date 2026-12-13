@@ -342,6 +342,74 @@ pub fn duplicate(doc: &mut Document, id: &str) -> Result<String> {
     Ok(root_id)
 }
 
+/// **Unpack**: replaces the instance entity `id` by plain entities, its resolved content
+/// (`resolved` is the flat scene, where the instance is already expanded: the root keeps `id`, what
+/// is inside has the dotted ids `id.crystal`) written into the scene at the instance's place, the
+/// overrides baked in and `of:` gone. Ids that the scene already uses get a number. Returns the
+/// ids written, the root first. One undo step called `Unpack <name>`.
+pub fn unpack(doc: &mut Document, id: &str, resolved: &Scene) -> Result<Vec<String>> {
+    let scene = read(doc)?;
+    let e = entity_of(&scene, id)?;
+    if e.instance.is_none() {
+        return Err(SceneOpError::Refused(format!(
+            "{} is not a prefab instance",
+            e.name
+        )));
+    }
+    let prefix = format!("{id}.");
+    let content: Vec<&SceneEntity> = resolved
+        .entities
+        .iter()
+        .filter(|r| r.id == id || r.id.starts_with(&prefix))
+        .collect();
+    if content.is_empty() {
+        return Err(SceneOpError::Refused(
+            "the prefab did not resolve (is it missing?), so there is nothing to unpack".into(),
+        ));
+    }
+    // The ids the rest of the scene uses.
+    let mut taken = scene.clone();
+    taken.entities.retain(|x| x.id != id);
+    let mut map: Vec<(String, String)> = Vec::new();
+    let mut made: Vec<SceneEntity> = Vec::new();
+    for r in &content {
+        let new_id = if taken.get(&r.id).is_none() {
+            r.id.clone()
+        } else {
+            taken.unique_id(&r.id)
+        };
+        let mut c = (*r).clone();
+        c.id = new_id.clone();
+        c.instance = None;
+        taken.entities.push(c.clone());
+        map.push((r.id.clone(), new_id));
+        made.push(c);
+    }
+    let root_new = map[0].1.clone();
+    for c in &mut made {
+        if c.id == root_new {
+            c.parent = e.parent.clone();
+        } else {
+            c.parent = c
+                .parent
+                .as_ref()
+                .and_then(|p| map.iter().find(|(old, _)| old == p).map(|(_, n)| n.clone()))
+                .or_else(|| Some(root_new.clone()));
+        }
+    }
+    let at = scene.index_of(id).expect("checked");
+    let label = format!("Unpack {}", e.name);
+    let ids: Vec<String> = made.iter().map(|m| m.id.clone()).collect();
+    doc.group(&label, |d| {
+        d.remove_many(&entities(), &[Seg::id(id)], &label)?;
+        for (n, c) in made.iter().enumerate() {
+            d.insert_item(&entities(), at + n, &format::entity_text(c, 8))?;
+        }
+        Ok::<(), DocumentError>(())
+    })?;
+    Ok(ids)
+}
+
 /// Adds a component with `value` (`Value::Unit`: all defaults) to the entity.
 pub fn add_component(doc: &mut Document, id: &str, ty: &str, value: &Value) -> Result<()> {
     let scene = read(doc)?;
@@ -858,6 +926,61 @@ mod tests {
         // Every one of these is a step; undoing them all restores the file.
         while d.undo() {}
         assert_eq!(d.text(), SCENE);
+    }
+
+    #[test]
+    fn unpack_writes_the_resolved_content_in_place_of_the_instance() {
+        let mut d = doc(r#"(
+    version: 1,
+    role: Level,
+    name: "U",
+    entities: [
+        ( id: "a", name: "A" ),
+        ( id: "ped", name: "Pedestal", parent: "a", of: "prefabs/ped.scene.ron" ),
+        ( id: "kid", name: "Kid", parent: "ped" ),
+    ],
+)
+"#);
+        let before = d.text().to_string();
+        let mut resolved = read(&d).unwrap();
+        for e in &mut resolved.entities {
+            if e.id == "ped" {
+                e.instance = None;
+            }
+        }
+        let mk = |id: &str, parent: &str| SceneEntity {
+            id: id.into(),
+            name: id.into(),
+            parent: Some(parent.into()),
+            locked: false,
+            components: vec![],
+            instance: None,
+        };
+        resolved.entities.push(mk("ped.crystal", "ped"));
+        resolved
+            .entities
+            .push(mk("ped.crystal.lens", "ped.crystal"));
+        let ids = unpack(&mut d, "ped", &resolved).unwrap();
+        assert_eq!(ids, ["ped", "ped.crystal", "ped.crystal.lens"]);
+        let s = read(&d).unwrap();
+        assert!(s.get("ped").unwrap().instance.is_none(), "of: is gone");
+        assert_eq!(s.get("ped").unwrap().parent.as_deref(), Some("a"));
+        assert_eq!(
+            s.get("ped.crystal.lens").unwrap().parent.as_deref(),
+            Some("ped.crystal")
+        );
+        assert_eq!(s.get("kid").unwrap().parent.as_deref(), Some("ped"));
+        assert_eq!(
+            s.entities.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["a", "ped", "ped.crystal", "ped.crystal.lens", "kid"],
+            "in the instance's place"
+        );
+        assert!(d.undo(), "one step");
+        assert_eq!(d.text(), before);
+        assert!(matches!(
+            unpack(&mut d, "a", &resolved),
+            Err(SceneOpError::Refused(_))
+        ));
     }
 
     #[test]
