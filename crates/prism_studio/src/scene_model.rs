@@ -605,6 +605,7 @@ impl Studio {
         match cmd {
             C::Select { id, extend, range } => self.select(&id, extend, range),
             C::Deselect => {
+                self.browser.focus = false;
                 if !self.scene.selection.is_empty() {
                     self.scene.selection.clear();
                     self.scene.revs.rows += 1;
@@ -656,6 +657,8 @@ impl Studio {
         if scene.get(id).is_none() {
             return;
         }
+        // Details follows the last selection: now an entity
+        self.browser.focus = false;
         let sel = &mut self.scene.selection;
         if range && let Some(anchor) = self.scene.anchor.clone() {
             let pos = |x: &str| {
@@ -1147,6 +1150,7 @@ impl Studio {
                     self.scene.own_edit = Some((rel.clone(), revision));
                 }
                 if let Some(sel) = select_after {
+                    self.browser.focus = false;
                     self.scene.selection = sel;
                     self.scene.anchor = self.scene.selection.last().cloned();
                     self.scene.revs.details += 1;

@@ -297,6 +297,8 @@ pub struct Browser {
     pub confirm: Option<Confirm>,
     /// What is being dragged (paths).
     pub drag: Option<Vec<String>>,
+    /// The browser made the last selection: Details shows the asset, not an entity (D1).
+    pub focus: bool,
     /// How long the last rebuild of the rows took (the budget run reports it).
     pub last_refresh: std::time::Duration,
     hays: Vec<Haystack>,
@@ -430,6 +432,7 @@ impl Browser {
     fn set_selection(&mut self, sel: Vec<String>) {
         if self.selection != sel {
             self.selection = sel;
+            self.focus = true;
             self.revs.detail += 1;
             self.revs.lists += 1;
         }
@@ -685,6 +688,15 @@ impl Studio {
 
     /// Applies a command of the browser.
     pub fn run_assets(&mut self, cmd: AssetCmd, fx: &mut Vec<Effect>) {
+        let before = self.browser.revs.detail;
+        self.run_assets_inner(cmd, fx);
+        // Details follows the asset selection
+        if self.browser.revs.detail != before {
+            self.scene.revs.details += 1;
+        }
+    }
+
+    fn run_assets_inner(&mut self, cmd: AssetCmd, fx: &mut Vec<Effect>) {
         use AssetCmd as A;
         match cmd {
             A::Search(q) => {

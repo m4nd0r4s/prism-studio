@@ -383,7 +383,26 @@ fn spawn_vlist(world: &mut World, parent: Entity) {
 
 fn build_region(world: &mut World, holder: Entity, which: HRegion) {
     if which == HRegion::Details {
-        let view = details_ui::view(world);
+        // asset Details: the browser made the last selection (D1)
+        let asset_focus = {
+            let s = world.resource::<Studio>();
+            s.browser.focus && !s.browser.selection.is_empty() && !s.bound()
+        };
+        let view = if asset_focus {
+            None
+        } else {
+            details_ui::view(world)
+        };
+        if asset_focus {
+            world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
+                ui::build(world, |c, theme| {
+                    let scroll = ui::scroll_area(c, holder);
+                    c.entity(scroll).insert(ui::tid("studio.details.scroll"));
+                    crate::assets_ui::build_detail_body(c, theme, scroll, &studio, true);
+                });
+            });
+            return;
+        }
         ui::build(world, |c, theme| {
             let scroll = ui::scroll_area(c, holder);
             c.entity(scroll).insert(ui::tid("studio.details.scroll"));

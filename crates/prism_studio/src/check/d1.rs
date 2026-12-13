@@ -499,6 +499,41 @@ pub fn run(p: &mut Prog, root: &Path) {
             "Clear took the path out of the file",
         );
     });
+    // ---- asset Details ----------------------------------------------------------------------------
+    p.until("the asset library is ready", 200, |w| {
+        studio(w).session().is_some_and(|s| {
+            s.with_library(|l| l.get("materials/rock.mat.ron").is_some())
+                .unwrap_or(false)
+        })
+    });
+    p.act(2, "D1: select a material in Assets", |w, _| {
+        w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::Click {
+            path: "materials/rock.mat.ron".into(),
+            extend: false,
+            range: false,
+        }));
+    });
+    p.act(8, "Details shows the asset, by kind", |w, r| {
+        r.ok(
+            studio(w).browser.focus,
+            "the last selection was the browser's, so Details follows it",
+        );
+        let texts: Vec<String> = w.query::<&Text>().iter(w).map(|t| t.0.clone()).collect();
+        r.ok(
+            texts.iter().any(|t| t == "params.moss_amount"),
+            "a material shows its parameters",
+        );
+        r.ok(texts.iter().any(|t| t == "Size"), "with its size");
+        sel(w, "grp", false);
+    });
+    p.act(6, "an entity selection takes Details back", |w, r| {
+        r.ok(!studio(w).browser.focus, "the entity is the last selection");
+        let texts: Vec<String> = w.query::<&Text>().iter(w).map(|t| t.0.clone()).collect();
+        r.ok(
+            !texts.iter().any(|t| t == "params.moss_amount"),
+            "the material's body is gone",
+        );
+    });
     p.act(2, "D1: save, so the project closes clean", |w, _| {
         w.write_message(StudioCommand::Save);
     });

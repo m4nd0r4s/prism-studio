@@ -902,6 +902,20 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
     });
     let scroll = ui::scroll_area(c, parent);
     c.entity(scroll).insert(ui::tid("studio.assets.detail"));
+    build_detail_body(c, theme, scroll, studio, false);
+}
+
+/// What the selected asset is: the header, the actions, the kind's own body, what it uses and
+/// what uses it. The strip of the Assets panel and Details (asset Details, D1) both draw it;
+/// `in_details` adds the kind's own body.
+pub fn build_detail_body(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    scroll: Entity,
+    studio: &Studio,
+    in_details: bool,
+) {
+    let b = &studio.browser;
     let Some(session) = studio.session() else {
         return;
     };
@@ -1103,6 +1117,10 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
                 }));
         }
     }
+    // what the kind has to say (D1)
+    if in_details && let Some(f) = &file {
+        kind_body(c, theme, scroll, studio, &path, &f.kind);
+    }
     // import settings of a texture
     if file.as_ref().is_some_and(|f| f.kind == kinds::TEXTURE)
         && let Ok(t) = session.texture_import(&path)
@@ -1275,6 +1293,77 @@ fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             token::TEXT_TERTIARY,
             format!("… and {} more", used_by.len() - 8),
         );
+    }
+}
+
+/// The body of asset Details that depends on the kind: a material's parameters, a scene's
+/// entities and chain, the first lines of a script, text or data file, a model or sound's size.
+fn kind_body(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    scroll: Entity,
+    studio: &Studio,
+    path: &str,
+    kind: &prism_studio_core::kind::KindId,
+) {
+    let Some(session) = studio.session() else {
+        return;
+    };
+    let Some(abs) = session.project().resolve_asset(path) else {
+        return;
+    };
+    let size = std::fs::metadata(&abs).map(|m| m.len()).unwrap_or(0);
+    let text = || std::fs::read_to_string(&abs).ok();
+    let mut rows: Vec<(String, String)> = vec![("Size".into(), format_size(size))];
+    let mut lines: Vec<String> = Vec::new();
+    if *kind == kinds::MATERIAL {
+        if let Some(Ok(v)) = text().map(|t| prism_scene::Value::parse(&t)) {
+            for name in ["shader", "base"] {
+                if let Some(x) = v.field(name) {
+                    rows.push((name.into(), x.to_ron()));
+                }
+            }
+            for group in ["params", "instances"] {
+                if let Some(prism_scene::Value::Struct(_, fs)) = v.field(group) {
+                    for (k, x) in fs {
+                        rows.push((format!("{group}.{k}"), x.to_ron()));
+                    }
+                }
+            }
+        }
+    } else if *kind == kinds::SCENE {
+        if let Some(Ok(sc)) = text().map(|t| prism_scene::format::read(&t)) {
+            rows.push(("Role".into(), format!("{:?}", sc.role)));
+            rows.push(("Entities".into(), sc.entities.len().to_string()));
+            let inst = sc.entities.iter().filter(|e| e.instance.is_some()).count();
+            if inst > 0 {
+                rows.push(("Instances".into(), inst.to_string()));
+            }
+            if let Some(b) = &sc.base {
+                rows.push(("Base".into(), b.clone()));
+            }
+        }
+    } else if *kind == kinds::SCRIPT || *kind == kinds::DATA || *kind == kinds::SHADER {
+        lines = text()
+            .map(|t| t.lines().take(8).map(str::to_string).collect())
+            .unwrap_or_default();
+    }
+    let col = section(c, theme, scroll, "Details", None);
+    for (k, v) in rows {
+        let row = ui::hbox(c, col, 8.0);
+        ui::label(c, theme, row, TextRole::Caption, token::TEXT_TERTIARY, k);
+        ui::label(c, theme, row, TextRole::MonoSmall, token::TEXT_SECONDARY, v);
+    }
+    for l in lines {
+        ui::label(c, theme, col, TextRole::MonoSmall, token::TEXT_SECONDARY, l);
+    }
+}
+
+fn format_size(n: u64) -> String {
+    match n {
+        0..1024 => format!("{n} B"),
+        1024..1_048_576 => format!("{:.1} KB", n as f64 / 1024.0),
+        _ => format!("{:.1} MB", n as f64 / 1_048_576.0),
     }
 }
 
