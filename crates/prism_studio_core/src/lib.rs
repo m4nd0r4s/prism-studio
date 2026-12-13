@@ -49,6 +49,7 @@ pub mod debug;
 pub mod dock;
 pub mod document;
 pub mod editor;
+pub mod highlight;
 pub mod embed;
 pub mod error;
 pub mod import;

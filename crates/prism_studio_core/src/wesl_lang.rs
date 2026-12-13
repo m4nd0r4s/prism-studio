@@ -234,21 +234,48 @@ fn is_builtin_fn(s: &str) -> bool {
 
 // ---- highlighting ----------------------------------------------------------------------------
 
-/// The coloured tokens of a WESL or WGSL text (plain identifiers and punctuation are left out).
+/// The class of a WESL keyword by role.
+fn keyword_class(word: &str) -> Option<TokenClass> {
+    Some(match word {
+        "if" | "else" | "for" | "while" | "loop" | "switch" | "case" | "default" | "break"
+        | "continue" | "continuing" | "return" | "discard" => TokenClass::KeywordControl,
+        "fn" | "struct" | "alias" | "import" | "enable" | "requires" | "diagnostic" => {
+            TokenClass::KeywordDecl
+        }
+        "var" | "let" | "const" | "override" | "const_assert" => TokenClass::KeywordStorage,
+        "as" | "super" | "package" => TokenClass::Keyword,
+        _ => return None,
+    })
+}
+
+/// Every token of a WESL or WGSL text but whitespace, classified: keywords by role, the built-in
+/// types and functions, attributes, numbers, comments, Prism's `import a::b::{c, d};` lines (the
+/// path is a namespace, what it brings in a function or a type), operators and punctuation.
 pub fn tokens(text: &str) -> Vec<ScriptToken> {
+    use TokenClass as C;
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     let mut in_import = false;
-    let mut push = |start: usize, end: usize, class: TokenClass| {
-        out.push(ScriptToken { start, end, class });
-    };
+    let mut prev: &str = "";
+    macro_rules! push {
+        ($s:expr, $e:expr, $c:expr) => {{
+            out.push(ScriptToken {
+                start: $s,
+                end: $e,
+                class: $c,
+            });
+            prev = &text[$s..$e];
+        }};
+    }
     while i < b.len() {
         let c = b[i];
         match c {
+            b' ' | b'\t' | b'\r' | b'\n' => i += 1,
             b'/' if b.get(i + 1) == Some(&b'/') => {
                 let e = text[i..].find('\n').map_or(b.len(), |n| i + n);
-                push(i, e, TokenClass::Comment);
+                let doc = text[i..e].starts_with("///") && !text[i..e].starts_with("////");
+                push!(i, e, if doc { C::DocComment } else { C::Comment });
                 i = e;
             }
             b'/' if b.get(i + 1) == Some(&b'*') => {
@@ -265,28 +292,21 @@ pub fn tokens(text: &str) -> Vec<ScriptToken> {
                         j += 1;
                     }
                 }
-                push(i, j.min(b.len()), TokenClass::Comment);
-                i = j;
+                let e = j.min(b.len());
+                push!(i, e, C::Comment);
+                i = e;
             }
             b'@' => {
                 let mut j = i + 1;
                 while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
                     j += 1;
                 }
-                push(i, j, TokenClass::Decorator);
+                push!(i, j, C::Decorator);
                 i = j;
             }
             b'0'..=b'9' => {
-                let mut j = i;
-                while j < b.len()
-                    && (b[j].is_ascii_alphanumeric()
-                        || b[j] == b'.'
-                        || b[j] == b'_'
-                        || ((b[j] == b'-' || b[j] == b'+') && matches!(b[j - 1], b'e' | b'E')))
-                {
-                    j += 1;
-                }
-                push(i, j, TokenClass::Number);
+                let j = crate::highlight::number_end(b, i);
+                push!(i, j, C::Number);
                 i = j;
             }
             c if c.is_ascii_alphabetic() || c == b'_' => {
@@ -295,36 +315,75 @@ pub fn tokens(text: &str) -> Vec<ScriptToken> {
                     j += 1;
                 }
                 let word = &text[i..j];
-                let next = text[j..].trim_start_matches([' ', '\t']).chars().next();
-                let class = if word == "import" {
+                let after = text[j..].trim_start_matches([' ', '\t', '\r', '\n']);
+                let upper = word.chars().next().is_some_and(char::is_uppercase);
+                let class = if word == "import" && !in_import && prev != "." {
                     in_import = true;
-                    TokenClass::Keyword
-                } else if KEYWORDS.contains(&word) {
-                    TokenClass::Keyword
-                } else if in_import || is_type_name(word) {
-                    TokenClass::Type
-                } else if is_builtin_fn(word) || next == Some('(') {
-                    TokenClass::Function
-                } else if word.chars().next().is_some_and(char::is_uppercase) {
-                    TokenClass::Type
-                } else if BUILTIN_VALUES.contains(&word) {
-                    TokenClass::EnumMember
+                    C::KeywordDecl
+                } else if prev == "." {
+                    if after.starts_with('(') {
+                        C::Method
+                    } else {
+                        C::Property
+                    }
+                } else if matches!(word, "true" | "false") {
+                    C::Constant
+                } else if word == "self" {
+                    C::Parameter
+                } else if let Some(k) = keyword_class(word) {
+                    k
+                } else if in_import {
+                    if after.starts_with("::") {
+                        C::Namespace
+                    } else if upper {
+                        C::Type
+                    } else {
+                        C::Function
+                    }
+                } else if is_type_name(word) {
+                    C::Builtin
+                } else if is_builtin_fn(word) {
+                    C::Builtin
+                } else if BUILTIN_VALUES.contains(&word) && prev == "(" {
+                    C::EnumMember
+                } else if prev == "@" {
+                    C::Decorator
+                } else if prev == "::"
+                    && !upper
+                    && !after.starts_with("::")
+                    && !after.starts_with('(')
+                {
+                    // a value of a module (`shard::params`)
+                    C::Property
+                } else if after.starts_with("::") {
+                    if upper { C::Type } else { C::Namespace }
+                } else if after.starts_with('(') {
+                    if upper { C::Type } else { C::Function }
+                } else if word.len() > 1
+                    && word
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                {
+                    C::Constant
+                } else if upper {
+                    C::Type
+                } else if after.starts_with(':') && !after.starts_with("::") {
+                    // a field or a parameter being declared
+                    C::Property
                 } else {
-                    i = j;
-                    continue;
+                    C::Ident
                 };
-                push(i, j, class);
+                push!(i, j, class);
                 i = j;
             }
-            b';' => {
-                in_import = false;
-                i += 1;
+            _ => {
+                if c == b';' {
+                    in_import = false;
+                }
+                let (n, class) = crate::highlight::op_or_punct(text, i);
+                push!(i, i + n, class);
+                i += n;
             }
-            b'+' | b'-' | b'*' | b'/' | b'%' | b'=' | b'<' | b'>' | b'!' | b'&' | b'|' | b'^' => {
-                push(i, i + 1, TokenClass::Operator);
-                i += 1;
-            }
-            _ => i += text[i..].chars().next().map_or(1, char::len_utf8),
         }
     }
     out
@@ -821,14 +880,43 @@ mod tests {
             let i = t.find(w).unwrap();
             toks.iter().find(|k| k.start == i).map(|k| k.class)
         };
-        assert_eq!(class("import"), Some(TokenClass::Keyword));
-        assert_eq!(class("bevy_prism"), Some(TokenClass::Type));
+        assert_eq!(class("import"), Some(TokenClass::KeywordDecl));
+        assert_eq!(class("bevy_prism"), Some(TokenClass::Namespace));
+        assert_eq!(class("lerp"), Some(TokenClass::Function));
         assert_eq!(class("@fragment"), Some(TokenClass::Decorator));
-        assert_eq!(class("fn"), Some(TokenClass::Keyword));
-        assert_eq!(class("vec3f"), Some(TokenClass::Type));
-        assert_eq!(class("dot"), Some(TokenClass::Function));
+        assert_eq!(class("fn"), Some(TokenClass::KeywordDecl));
+        assert_eq!(class("return"), Some(TokenClass::KeywordControl));
+        assert_eq!(class("vec3f"), Some(TokenClass::Builtin));
+        assert_eq!(class("dot"), Some(TokenClass::Builtin));
+        assert_eq!(class("main"), Some(TokenClass::Function));
+        assert_eq!(class("+"), Some(TokenClass::Operator));
         assert_eq!(class("1.0"), Some(TokenClass::Number));
         assert_eq!(class("// done"), Some(TokenClass::Comment));
+    }
+
+    #[test]
+    fn highlighting_covers_a_whole_material_shader() {
+        let src = include_str!("../tests/fixtures/shard.wesl");
+        let toks = tokens(src);
+        let mut covered = vec![false; src.len()];
+        for t in &toks {
+            for c in &mut covered[t.start..t.end] {
+                *c = true;
+            }
+        }
+        for (i, ch) in src.char_indices() {
+            if !ch.is_whitespace() {
+                assert!(covered[i], "byte {i} ({ch:?}) is in no token");
+            }
+        }
+        let word = |w: &str| {
+            let i = src.find(w).unwrap();
+            toks.iter().find(|k| k.start == i).unwrap().class
+        };
+        assert_eq!(word("SurfaceInput"), TokenClass::Type);
+        assert_eq!(word("spectrum"), TokenClass::Function);
+        assert_eq!(word("params"), TokenClass::Property);
+        assert_eq!(word("shard::"), TokenClass::Namespace);
     }
 
     #[test]

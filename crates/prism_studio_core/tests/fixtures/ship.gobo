@@ -1,0 +1,55 @@
+// The ship: movement, the fire cooldown and what a hit does.
+// `Pad` is a Rust component the input system writes (move axis, fire, restart).
+use math
+use log
+use bullets::fire_player
+use game::{Game, Phase, ShipHit, Config}
+use ecs::{res, @behaviour, @on}
+use bevy::Transform
+use editor::{@range, @unit}
+use volley::{Burst, Pad, Shake}
+
+@behaviour(requires: [Transform, Pad])
+struct Ship {
+    export @range(1, 20) speed: float = 9.0
+    export @unit("s") cooldown: float = 0.28
+    export @unit("s") grace: float = 1.5
+    var cd: float = 0.0
+    var invuln: float = 0.0
+}
+
+impl Ship {
+    @on(update) 
+    fn update(var self, dt: float, var t: Transform, pad: Pad) {
+        if res<Game>().phase != Phase::Playing { return }
+	let config = res<Config>()
+        self.cd = math::max(self.cd - dt, 0.0)
+        self.invuln = math::max(self.invuln - dt, 0.0)
+        let x = math::clamp(t.translation.x + pad.x * self.speed * dt, config.field_left, config.field_right)
+        t.translation.x = x
+        if pad.fire and self.cd <= 0.0 {
+            self.cd = self.cooldown
+            fire_player(x, t.translation.y + 0.5)
+        }
+    }
+
+    @on(message) 
+    fn message(var self, m: ShipHit, t: Transform) {
+        if self.invuln > 0.0 or res<Game>().phase != Phase::Playing { return }
+        self.invuln = self.grace
+        var g = res<mut Game>()
+        g.lives -= 1
+        if g.lives <= 0 {
+            g.phase = Phase::Lost
+            log::info("out of lives, score {g.score}")
+        }
+        let p = t.translation
+        ecs::send(Burst { x: p.x, y: p.y, hue: 5, size: 2.2 })
+        ecs::send(Shake { amount: 0.8 })
+    }
+
+    @on(reload) 
+    fn reload(var self) {
+        log::info("ship reloaded: speed {self.speed:0.0} cooldown {self.cooldown:0.00} s")
+    }
+}

@@ -47,31 +47,66 @@ pub struct ScriptDiag {
     pub col: usize,
 }
 
-/// The lexical class of a token, as the editor colours it.
+/// The class of a token, as the editor colours it (the theme table in `highlight` gives each its
+/// colour). Gobo's semantic tokens, its lexer and the WESL lexer all speak this vocabulary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TokenClass {
-    /// `fn`, `struct`, `export`.
+    /// `use`, `as`, `in`, `and`, `or`, `not`: a keyword that is none of the three below.
     Keyword,
+    /// `if`, `else`, `while`, `for`, `loop`, `match`, `return`, `break`, `continue`, `wait_until`.
+    KeywordControl,
+    /// `fn`, `struct`, `enum`, `trait`, `impl`, `coro`, `system`, `import`: what declares.
+    KeywordDecl,
+    /// `let`, `var`, `export`, `const`, `data`: what stores.
+    KeywordStorage,
     /// A type name (struct, behaviour, enum, a host type).
     Type,
-    /// A function, a method.
+    /// A generic parameter.
+    TypeParam,
+    /// A module path segment (`math` in `math::max`).
+    Namespace,
+    /// A function.
     Function,
-    /// A local, a parameter.
+    /// A method.
+    Method,
+    /// A macro.
+    Macro,
+    /// A function or type of the language itself or the host (`default library`).
+    Builtin,
+    /// A parameter, `self`.
+    Parameter,
+    /// A local.
     Variable,
-    /// A field.
+    /// A field, an export, a state variable.
     Property,
-    /// A number.
-    Number,
-    /// A string.
-    String,
-    /// A comment.
-    Comment,
-    /// An operator.
-    Operator,
-    /// `@behaviour`, `@range`.
-    Decorator,
+    /// `true`, `false`, a read-only local, a `const`.
+    Constant,
     /// An enum variant.
     EnumMember,
+    /// A number.
+    Number,
+    /// A `#a78bfa` colour literal.
+    ColorLit,
+    /// The text of a string.
+    String,
+    /// `\n`, `\"` in a string.
+    StringEscape,
+    /// The braces of `{x}` in a string.
+    Interpolation,
+    /// `:0.0` in `{hp:0.0}`.
+    FormatSpec,
+    /// A comment.
+    Comment,
+    /// A `///` doc comment.
+    DocComment,
+    /// An operator (`+`, `==`, `=>`, `?`).
+    Operator,
+    /// Brackets, commas, `:`, `;`, `.`, `::`: plain by choice of the theme.
+    Punctuation,
+    /// An identifier nothing resolved: plain by choice of the theme.
+    Ident,
+    /// `@behaviour`, `@range`.
+    Decorator,
     /// Anything else that is classified.
     Other,
 }
@@ -321,7 +356,10 @@ impl ScriptHost {
                 file: file.to_path_buf(),
                 module: self.module_of(file),
                 diagnostics,
-                tokens: decode_tokens(&doc.text, &tokens::encode(doc, &a)),
+                tokens: crate::highlight::gobo_tokens(
+                    &doc.text,
+                    &decode_tokens(&doc.text, &tokens::encode(doc, &a)),
+                ),
                 table,
             })
         })?
@@ -661,22 +699,11 @@ fn decode_tokens(text: &str, data: &[u32]) -> Vec<ScriptToken> {
         if start >= end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
             continue;
         }
-        let class = match tokens::TYPES.get(ty).copied().unwrap_or("") {
-            "keyword" => TokenClass::Keyword,
-            "type" | "class" | "struct" | "interface" | "enum" | "typeParameter" | "namespace" => {
-                TokenClass::Type
-            }
-            "function" | "method" | "macro" => TokenClass::Function,
-            "variable" | "parameter" => TokenClass::Variable,
-            "property" | "event" => TokenClass::Property,
-            "number" => TokenClass::Number,
-            "string" => TokenClass::String,
-            "comment" => TokenClass::Comment,
-            "operator" => TokenClass::Operator,
-            "decorator" => TokenClass::Decorator,
-            "enumMember" => TokenClass::EnumMember,
-            _ => TokenClass::Other,
-        };
+        let class = crate::highlight::from_semantic(
+            tokens::TYPES.get(ty).copied().unwrap_or(""),
+            t[4],
+            &text[start..end],
+        );
         out.push(ScriptToken { start, end, class });
     }
     out

@@ -101,26 +101,13 @@ fn mono(theme: &PrismTheme) -> TextFont {
     f
 }
 
-fn class_color(theme: &PrismTheme, c: TokenClass) -> Color {
-    theme.color(match c {
-        TokenClass::Keyword => token::ACCENT_GRAPH,
-        TokenClass::Type => token::ACCENT_MATERIALS,
-        TokenClass::Function => token::ACCENT_TOOLS,
-        TokenClass::Number => token::STATUS_WARNING,
-        TokenClass::String => token::STATUS_SUCCESS,
-        TokenClass::Comment => token::TEXT_TERTIARY,
-        TokenClass::Operator => token::TEXT_SECONDARY,
-        TokenClass::Decorator => token::ACCENT_VFX,
-        TokenClass::EnumMember => token::ACCENT_COMPUTE,
-        TokenClass::Variable | TokenClass::Property | TokenClass::Other => token::TEXT_PRIMARY,
-    })
+fn class_color(_theme: &PrismTheme, c: TokenClass) -> Color {
+    let [r, g, b] = prism_studio_core::highlight::color(c);
+    Color::srgb_u8(r, g, b)
 }
 
 fn is_plain(c: TokenClass) -> bool {
-    matches!(
-        c,
-        TokenClass::Variable | TokenClass::Property | TokenClass::Other
-    )
+    prism_studio_core::highlight::is_plain(c)
 }
 
 /// What the analysis of `rel` is for the text now: `(analysis, document revision)`.
