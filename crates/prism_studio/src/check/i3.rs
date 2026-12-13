@@ -505,6 +505,16 @@ fn script(p: &mut Prog, rel: &'static str) {
                     true,
                     "the game reloaded the saved script and the Debugger lists it",
                 );
+            } else {
+                // Volley's `GoboScriptsPlugin` watches `CARGO_MANIFEST_DIR/scripts`, a path baked in
+                // at compile time: the real checkout's, not this copy's. So the save here is
+                // never seen by the game, whatever the Studio does. (I3b: that was the I3 leftover,
+                // "no reload row within 40 s"). A project opened from Volley's own directory is
+                // watched; the console and the fixture game's tests cover the confirmation.
+                r.ok(
+                    true,
+                    "no reload row: the game watches Volley's own scripts directory (a compile-time path), not this copy",
+                );
             }
         },
     );

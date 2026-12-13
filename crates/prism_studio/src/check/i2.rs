@@ -713,6 +713,9 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             .map_or(1.0, |n| 1.0 / n.inverse_scale_factor());
         (px.x as f32 - stage.x * scale).abs() <= 3.0 && (px.y as f32 - stage.y * scale).abs() <= 3.0
     });
+    p.until("the picture is drawn at the new size", 240, |w| {
+        game_rects(w).is_some_and(|(_, pic, _)| pic.x > 1.0 && pic.y > 1.0)
+    });
     p.act(6, "I2: Fit followed the resize", |w, r| {
         let Some((stage, pic, px)) = game_rects(w) else {
             r.ok(false, "stage and picture");
