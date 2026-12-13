@@ -370,7 +370,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
         instance: e.instance.as_ref().map(|i| i.of.clone()),
         inst,
         problems,
-        focus_name: st.renaming.as_deref() == Some(&e.id),
+        focus_name: false,
         live: None,
     })
 }

@@ -137,6 +137,12 @@ fn primitive_mesh() -> Adapter {
                             nums_variant("Plane", &["size"], "A square plane: its side."),
                             nums_variant("Cylinder", &["radius", "height"], "A cylinder."),
                             nums_variant("Capsule", &["radius", "length"], "A capsule."),
+                            nums_variant("Cone", &["radius", "height"], "A cone."),
+                            nums_variant(
+                                "Torus",
+                                &["inner", "outer"],
+                                "A torus: the radius of the hole and of the outside.",
+                            ),
                             nums_variant(
                                 "Quad",
                                 &["width", "height"],
@@ -234,6 +240,8 @@ fn primitive_shape(v: &Value) -> Result<Option<Mesh>, String> {
                 .into(),
             "Cylinder" => Cylinder::new(n(a, 0, 0.5), n(a, 1, 1.0)).into(),
             "Capsule" => Capsule3d::new(n(a, 0, 0.25), n(a, 1, 1.0)).into(),
+            "Cone" => Cone::new(n(a, 0, 0.5), n(a, 1, 1.0)).into(),
+            "Torus" => Torus::new(n(a, 0, 0.25), n(a, 1, 0.5)).into(),
             "Quad" => Rectangle::new(n(a, 0, 1.0), n(a, 1, 1.0)).into(),
             "Gem" => gem_mesh(
                 n(a, 0, 4.0).round().max(3.0) as usize,

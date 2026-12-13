@@ -685,6 +685,7 @@ pub fn s8(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 SceneCmd::Instantiate {
                     of: PREFAB_ASSET.into(),
                     parent: None,
+                    at: None,
                 },
             );
             scmd(
@@ -692,6 +693,7 @@ pub fn s8(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 SceneCmd::Instantiate {
                     of: RED_ASSET.into(),
                     parent: None,
+                    at: None,
                 },
             );
             r.ok(

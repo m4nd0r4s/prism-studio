@@ -27,7 +27,10 @@
 
 use bevy::feathers::theme::ThemeToken;
 use bevy::input::ButtonInput;
-use bevy::input_focus::InputFocus;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::{FocusedInput, InputFocus};
 use bevy::picking::cursor::EntityCursor;
 use bevy::picking::events::{
     PointerClick, PointerDrag, PointerDragDrop, PointerDragEnd, PointerDragEnter, PointerDragLeave,
@@ -35,8 +38,8 @@ use bevy::picking::events::{
 };
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
-use bevy::text::EditableText;
-use bevy::ui_widgets::Activate;
+use bevy::text::{EditableText, TextCursorStyle, TextEdit};
+use bevy::ui_widgets::{Activate, TextInput};
 use bevy::window::SystemCursorIcon;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::theme::{PrismTheme, TextRole, layer, token};
@@ -50,11 +53,11 @@ use prism_studio_core::kind::kinds;
 use prism_studio_core::scene::Place;
 
 use crate::commands::StudioCommand;
-use crate::details_ui::{self, MenuButton, NameFocus};
+use crate::details_ui::{self, MenuButton};
 use crate::model::Studio;
 use crate::pages;
 use crate::play_ui::{HierSource, LiveCmd};
-use crate::scene_model::{Preset, SceneCmd, SceneRevs};
+use crate::scene_model::{PRESET_GROUPS, Preset, SceneCmd, SceneRevs};
 use crate::ui;
 
 /// The height of a row, px.
@@ -143,6 +146,7 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_drag_leave)
         .add_observer(on_drop)
         .add_observer(on_search)
+        .add_observer(on_rename_key)
         .add_observer(on_menu_button)
         .add_observer(on_menu_button_chosen)
         .add_observer(details_ui::on_number)
@@ -716,7 +720,7 @@ pub fn sync(world: &mut World) {
             build_region(world, e, r);
         }
     }
-    focus_new_name(world);
+    rename_watch(world);
     virtual_lists(world);
 }
 
@@ -794,23 +798,153 @@ fn sync_world(world: &mut World) {
     }
 }
 
-/// A rename was asked for: the name field of the freshly built Details takes the focus.
-fn focus_new_name(world: &mut World) {
-    let target: Option<Entity> = world
-        .query::<(Entity, &NameFocus)>()
-        .iter(world)
-        .find(|(_, f)| f.0)
-        .map(|(e, _)| e);
-    if let Some(e) = target {
-        world.entity_mut(e).insert(NameFocus(false));
-        if let Some(mut f) = world.get_resource_mut::<InputFocus>() {
-            f.set(e, bevy::input_focus::FocusCause::Navigated);
+/// The inline rename field of a row (`F2`, a double click, the menu, a new entity).
+#[derive(Component)]
+pub struct RowRename {
+    /// The entity being renamed.
+    id: String,
+    /// It has had the focus.
+    focused: bool,
+    /// It was accepted or cancelled.
+    done: bool,
+}
+
+/// A rename field that lost the focus accepts what was typed.
+fn rename_watch(world: &mut World) {
+    let focus = world.get_resource::<InputFocus>().and_then(|f| f.get());
+    let mut lost: Vec<(Entity, String, String)> = Vec::new();
+    let mut q = world.query::<(Entity, &mut RowRename, &EditableText)>();
+    for (e, mut r, t) in q.iter_mut(world) {
+        if r.done {
+            continue;
         }
-        world
-            .resource_mut::<Studio>()
-            .bypass_change_detection()
+        if focus == Some(e) {
+            r.focused = true;
+        } else if r.focused {
+            r.done = true;
+            lost.push((e, r.id.clone(), t.value().to_string()));
+        }
+    }
+    for (_, id, text) in lost {
+        finish_rename(world, id, Some(text));
+    }
+}
+
+/// Accepts (`Some(text)`) or cancels the rename of `id`.
+fn finish_rename(world: &mut World, id: String, text: Option<String>) {
+    let same = text.as_deref().is_none_or(|t| {
+        let studio = world.resource::<Studio>();
+        studio
             .scene
-            .renaming = None;
+            .scene
+            .as_ref()
+            .and_then(|s| s.get(&id))
+            .is_none_or(|e| e.name == t.trim())
+    });
+    match text {
+        Some(name) if !same => {
+            world.write_message(cmd(SceneCmd::Rename { id, name }));
+        }
+        _ => {
+            world.write_message(cmd(SceneCmd::EndRename));
+        }
+    }
+}
+
+/// `Enter` accepts and `Esc` cancels the inline rename.
+fn on_rename_key(
+    mut ev: On<FocusedInput<KeyboardInput>>,
+    mut fields: Query<(&mut RowRename, &EditableText)>,
+    mut commands: Commands,
+) {
+    let target = ev.event_target();
+    let Ok((mut r, t)) = fields.get_mut(target) else {
+        return;
+    };
+    if r.done || ev.input.state != ButtonState::Pressed {
+        return;
+    }
+    let accept = match ev.input.logical_key {
+        Key::Enter => true,
+        Key::Escape => false,
+        _ => return,
+    };
+    ev.propagate(false);
+    r.done = true;
+    let (id, text) = (r.id.clone(), accept.then(|| t.value().to_string()));
+    commands.queue(move |w: &mut World| finish_rename(w, id, text));
+}
+
+/// Makes a row show a text field in place of its name when it is the one being renamed, and puts
+/// the name back otherwise.
+fn sync_rename(
+    world: &mut World,
+    theme: &PrismTheme,
+    cell: Entity,
+    name_part: Entity,
+    e: &prism_scene::SceneEntity,
+) {
+    let want = world.resource::<Studio>().scene.renaming.as_deref() == Some(e.id.as_str());
+    let existing: Option<(Entity, bool)> = world.get::<Children>(cell).and_then(|c| {
+        c.iter()
+            .find_map(|k| world.get::<RowRename>(k).map(|r| (k, r.id == e.id)))
+    });
+    match (want, existing) {
+        (true, Some((_, true))) => return,
+        (_, Some((k, _))) => {
+            world.entity_mut(k).despawn();
+        }
+        _ => {}
+    }
+    if let Some(mut n) = world.get_mut::<Node>(name_part) {
+        n.display = if want { Display::None } else { Display::Flex };
+    }
+    if !want {
+        return;
+    }
+    let field = world
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                padding: UiRect::axes(Val::Px(4.0), Val::Px(0.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(3.0)),
+                ..default()
+            },
+            BackgroundColor(theme.color(token::FIELD_BG_EDIT)),
+            BorderColor::all(theme.color(token::ACCENT_TOOLS)),
+            TextInput,
+            EditableText {
+                visible_lines: Some(1.0),
+                ..EditableText::new(&e.name)
+            },
+            TabIndex(0),
+            theme.text(TextRole::Small),
+            TextColor(theme.color(token::TEXT_PRIMARY)),
+            TextCursorStyle {
+                color: theme.color(token::ACCENT_GRAPH),
+                selection_color: theme.color(token::SELECTION_FILL),
+                unfocused_selection_color: Color::NONE,
+                ..default()
+            },
+            EntityCursor::System(SystemCursorIcon::Text),
+            RowRename {
+                id: e.id.clone(),
+                focused: false,
+                done: false,
+            },
+            ui::tid("studio.hierarchy.rename"),
+        ))
+        .id();
+    // after the name, before the eye and the lock
+    world.entity_mut(cell).insert_child(4, field);
+    if let Some(mut t) = world.get_mut::<EditableText>(field) {
+        t.queue_edit(TextEdit::SelectAll);
+    }
+    if let Some(mut f) = world.get_resource_mut::<InputFocus>() {
+        f.set(field, bevy::input_focus::FocusCause::Navigated);
     }
 }
 
@@ -1024,6 +1158,23 @@ fn row_icon(e: &prism_scene::SceneEntity) -> Icon {
 
 /// A cell of the running world's tree (play mode): the same cell, other contents.
 fn fill_live_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
+    {
+        let name = world.get::<HCell>(cell).expect("a cell").parts.name;
+        let rename: Vec<Entity> = world
+            .get::<Children>(cell)
+            .map(|c| {
+                c.iter()
+                    .filter(|k| world.get::<RowRename>(*k).is_some())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for k in rename {
+            world.entity_mut(k).despawn();
+        }
+        if let Some(mut n) = world.get_mut::<Node>(name) {
+            n.display = Display::Flex;
+        }
+    }
     let (parts, row, selected) = {
         let studio = world.resource::<Studio>();
         let Some(row) = studio.play_view.live_rows.get(i).cloned() else {
@@ -1192,6 +1343,7 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
         }
     }
     set_text(world, parts.name, &label);
+    sync_rename(world, theme, cell, parts.name, &entity);
     if let Some(mut c) = world.get_mut::<TextColor>(parts.name) {
         c.0 = theme.color(if dim {
             token::TEXT_DISABLED
@@ -1245,20 +1397,106 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
                 .map(|_| &chain[..]),
             inside,
             overrides > 0,
+            entity
+                .components
+                .iter()
+                .find(|c| c.ty.contains("Material"))
+                .map(|c| c.ty.clone()),
         )),
         ui::tid(format!("studio.hierarchy.row.{i}")),
     ));
+}
+
+/// The Create menu (§6.5): Empty, the groups, then the project's prefabs. `prefix` goes before
+/// every id (`new.` in a row's menu).
+pub fn create_menu(world: &World, prefix: &str, prefabs: bool) -> Vec<MenuItem> {
+    let list = if prefabs {
+        prefab_paths(world)
+    } else {
+        Vec::new()
+    };
+    create_menu_items(prefix, prefabs, &list)
+}
+
+fn create_menu_items(prefix: &str, prefabs: bool, list: &[String]) -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = vec![
+        MenuEntry::new(
+            format!("{prefix}{}", Preset::Empty.id()),
+            Preset::Empty.label(),
+        )
+        .into(),
+    ];
+    for (label, presets) in PRESET_GROUPS {
+        let sub: Vec<MenuItem> = presets
+            .iter()
+            .map(|p| MenuEntry::new(format!("{prefix}{}", p.id()), p.label()).into())
+            .collect();
+        items.push(
+            MenuEntry::new(format!("group.{label}"), label)
+                .submenu(sub)
+                .into(),
+        );
+    }
+    if prefabs {
+        let sub: Vec<MenuItem> = if list.is_empty() {
+            vec![
+                MenuEntry::new("none", "No prefabs in the project")
+                    .disabled()
+                    .into(),
+            ]
+        } else {
+            list.iter()
+                .map(|p| {
+                    MenuEntry::new(format!("prefab:{p}"), crate::scene_model::pretty_name(p))
+                        .shortcut(p.clone())
+                        .into()
+                })
+                .collect()
+        };
+        items.push(MenuItem::Separator);
+        items.push(
+            MenuEntry::new("prefabs", "Prefab instance\u{2026}")
+                .icon(Icon::Link)
+                .submenu(sub)
+                .into(),
+        );
+    }
+    items
+}
+
+/// The project's prefabs and variants (the scene assets, but not the scene shown).
+fn prefab_paths(world: &World) -> Vec<String> {
+    let studio = world.resource::<Studio>();
+    let Some(session) = studio.session() else {
+        return Vec::new();
+    };
+    let current = studio.scene.current.as_ref().and_then(|rel| {
+        session
+            .project()
+            .asset_path_of(&session.project().root().join(rel))
+            .map(|(_, p)| p)
+    });
+    let mut out: Vec<String> = session
+        .with_library(|lib| {
+            lib.catalog()
+                .iter()
+                .filter(|(_, e)| e.kind.as_str() == "Scene")
+                .map(|(_, e)| e.path.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.retain(|p| Some(p) != current.as_ref());
+    out.sort();
+    out
 }
 
 fn menu_for(
     chain: Option<&[prism_scene::resolve::Link]>,
     inside: bool,
     has_overrides: bool,
+    material: Option<String>,
 ) -> Vec<MenuItem> {
-    let create: Vec<MenuItem> = Preset::ALL
-        .iter()
-        .map(|p| MenuEntry::new(format!("new.{}", p.id()), p.label()).into())
-        .collect();
+    let create = create_menu_items("new.", false, &[]);
     let mut items: Vec<MenuItem> = vec![
         MenuEntry::new("rename", "Rename")
             .icon(Icon::Edit)
@@ -1294,7 +1532,13 @@ fn menu_for(
                     .icon(Icon::ExternalLink)
                     .into(),
             );
+            items
+                .push(MenuEntry::new(format!("reveal:{}", top.path), "Select prefab asset").into());
         }
+        if let Some(ty) = material {
+            items.push(MenuEntry::new(format!("unique:{ty}"), "Make unique").into());
+        }
+        items.push(MenuEntry::new("unpack", "Unpack prefab").into());
         if has_overrides {
             let apply: Vec<MenuItem> = chain
                 .iter()
@@ -1488,6 +1732,7 @@ fn on_menu_chosen(
         "rename" => SceneCmd::BeginRename(id),
         "duplicate" => SceneCmd::Duplicate,
         "delete" => SceneCmd::Delete,
+        "unpack" => SceneCmd::Unpack(id),
         "revert_all" => SceneCmd::Revert {
             id,
             what: prism_studio_core::instance::Revert::All,
@@ -1495,6 +1740,16 @@ fn on_menu_chosen(
         other => {
             if let Some(path) = other.strip_prefix("open:") {
                 SceneCmd::OpenPrefab(path.to_string())
+            } else if let Some(path) = other.strip_prefix("reveal:") {
+                out.write(StudioCommand::Assets(crate::browser::AssetCmd::Reveal(
+                    path.to_string(),
+                )));
+                return;
+            } else if let Some(comp) = other.strip_prefix("unique:") {
+                SceneCmd::MakeUnique {
+                    id,
+                    comp: comp.to_string(),
+                }
             } else if let Some(link) = other.strip_prefix("apply:") {
                 SceneCmd::Apply {
                     id,
@@ -1710,13 +1965,7 @@ fn on_menu_button(
             }
             MenuButton::Entity => (details_ui::entity_menu(w), false),
             MenuButton::Add => (details_ui::add_menu(w), true),
-            MenuButton::Create => (
-                Preset::ALL
-                    .iter()
-                    .map(|p| MenuEntry::new(p.id(), p.label()).into())
-                    .collect(),
-                false,
-            ),
+            MenuButton::Create => (create_menu(w, "", true), false),
             MenuButton::Apply => (details_ui::apply_menu(w), false),
             MenuButton::NewData => (crate::data_ui::type_menu(w), true),
             MenuButton::DataParent => (crate::data_ui::parent_menu(w), false),
@@ -1754,6 +2003,13 @@ fn on_menu_button_chosen(
                 w.write_message(cmd(SceneCmd::Create {
                     preset,
                     parent: None,
+                }));
+            } else if let Some(of) = id.strip_prefix("prefab:") {
+                let at = w.resource::<Studio>().viewport.focus;
+                w.write_message(cmd(SceneCmd::Instantiate {
+                    of: of.to_string(),
+                    parent: None,
+                    at: (at.length() > 0.01).then(|| at.to_array()),
                 }));
             }
         }

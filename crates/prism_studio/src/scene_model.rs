@@ -167,7 +167,23 @@ pub enum SceneCmd {
         of: String,
         /// Where; `None` means at the root.
         parent: Option<String>,
+        /// The instance's position (a drop in the viewport, the camera's focus).
+        at: Option<[f32; 3]>,
     },
+    /// Make an entity from components (a texture dropped, a model dropped): the name, the
+    /// `(type, value)` pairs, where it goes and where it is.
+    CreateFrom {
+        /// The entity's name.
+        name: String,
+        /// Its components.
+        components: Vec<(String, Value)>,
+        /// Under; `None` means at the root.
+        parent: Option<String>,
+        /// Its position.
+        at: Option<[f32; 3]>,
+    },
+    /// **Unpack** a prefab instance: it becomes plain entities.
+    Unpack(String),
     /// Take overrides of an instance (or of something inside it) back.
     Revert {
         /// The entity (an instance, or inside one).
@@ -231,6 +247,8 @@ impl SceneCmd {
                 | SceneCmd::Delete
                 | SceneCmd::Duplicate
                 | SceneCmd::Instantiate { .. }
+                | SceneCmd::CreateFrom { .. }
+                | SceneCmd::Unpack(_)
                 | SceneCmd::AddComponent { .. }
                 | SceneCmd::RemoveComponent(_)
                 | SceneCmd::AddComponentTo { .. }
@@ -250,23 +268,81 @@ pub enum Preset {
     Cube,
     /// A sphere.
     Sphere,
+    /// A capsule.
+    Capsule,
+    /// A cylinder.
+    Cylinder,
+    /// A flat square.
+    Plane,
+    /// A cone.
+    Cone,
+    /// A torus.
+    Torus,
+    /// A cut gem.
+    Gem,
+    /// A flat rectangle facing +Z.
+    Quad,
     /// A sun.
     DirectionalLight,
     /// A lamp.
     PointLight,
-    /// A camera.
+    /// A spot light.
+    SpotLight,
+    /// An ambient light.
+    AmbientLight,
+    /// A 3D camera.
     Camera,
+    /// A 2D camera.
+    Camera2d,
 }
+
+/// The groups of the Create menu: its label and what is in it.
+pub const PRESET_GROUPS: [(&str, &[Preset]); 3] = [
+    (
+        "3D Object",
+        &[
+            Preset::Cube,
+            Preset::Sphere,
+            Preset::Capsule,
+            Preset::Cylinder,
+            Preset::Plane,
+            Preset::Cone,
+            Preset::Torus,
+            Preset::Gem,
+            Preset::Quad,
+        ],
+    ),
+    (
+        "Light",
+        &[
+            Preset::DirectionalLight,
+            Preset::PointLight,
+            Preset::SpotLight,
+            Preset::AmbientLight,
+        ],
+    ),
+    ("Camera", &[Preset::Camera, Preset::Camera2d]),
+];
 
 impl Preset {
     /// Every preset, in menu order.
-    pub const ALL: [Preset; 6] = [
+    pub const ALL: [Preset; 16] = [
         Preset::Empty,
         Preset::Cube,
         Preset::Sphere,
+        Preset::Capsule,
+        Preset::Cylinder,
+        Preset::Plane,
+        Preset::Cone,
+        Preset::Torus,
+        Preset::Gem,
+        Preset::Quad,
         Preset::DirectionalLight,
         Preset::PointLight,
+        Preset::SpotLight,
+        Preset::AmbientLight,
         Preset::Camera,
+        Preset::Camera2d,
     ];
 
     /// The menu id.
@@ -275,9 +351,19 @@ impl Preset {
             Preset::Empty => "empty",
             Preset::Cube => "cube",
             Preset::Sphere => "sphere",
+            Preset::Capsule => "capsule",
+            Preset::Cylinder => "cylinder",
+            Preset::Plane => "plane",
+            Preset::Cone => "cone",
+            Preset::Torus => "torus",
+            Preset::Gem => "gem",
+            Preset::Quad => "quad",
             Preset::DirectionalLight => "sun",
             Preset::PointLight => "lamp",
+            Preset::SpotLight => "spot",
+            Preset::AmbientLight => "ambient",
             Preset::Camera => "camera",
+            Preset::Camera2d => "camera2d",
         }
     }
 
@@ -292,33 +378,26 @@ impl Preset {
             Preset::Empty => "Empty",
             Preset::Cube => "Cube",
             Preset::Sphere => "Sphere",
+            Preset::Capsule => "Capsule",
+            Preset::Cylinder => "Cylinder",
+            Preset::Plane => "Plane",
+            Preset::Cone => "Cone",
+            Preset::Torus => "Torus",
+            Preset::Gem => "Gem",
+            Preset::Quad => "Quad",
             Preset::DirectionalLight => "Sun",
             Preset::PointLight => "Lamp",
+            Preset::SpotLight => "Spot",
+            Preset::AmbientLight => "Ambient",
             Preset::Camera => "Camera",
+            Preset::Camera2d => "Camera 2D",
         }
     }
 
     /// The components it starts with, placed at `at` (a point further than a centimetre from the
     /// origin) with a `Transform`.
     pub fn components_at(self, at: Option<Vec3>) -> Vec<prism_scene::ComponentData> {
-        let mut comps = self.components();
-        if let Some(p) = at.filter(|p| p.length() > 0.01) {
-            let r = |x: f32| Value::Float(f64::from((x * 100.0).round() / 100.0) as _);
-            comps.insert(
-                0,
-                prism_scene::ComponentData {
-                    ty: "Transform".into(),
-                    value: Value::Struct(
-                        None,
-                        vec![(
-                            "translation".into(),
-                            Value::Tuple(None, vec![r(p.x), r(p.y), r(p.z)]),
-                        )],
-                    ),
-                },
-            );
-        }
-        comps
+        place_at(self.components(), at)
     }
 
     /// The components it starts with.
@@ -328,6 +407,12 @@ impl Preset {
             ty: ty.into(),
             value,
         };
+        let shape = |name: &str, args: &[f64]| {
+            Value::Tuple(
+                Some(name.into()),
+                args.iter().map(|x| Value::Float(*x as _)).collect(),
+            )
+        };
         let mesh = |shape: Value| {
             c(
                 "PrimitiveMesh",
@@ -336,14 +421,15 @@ impl Preset {
         };
         match self {
             Preset::Empty => vec![],
-            Preset::Cube => vec![mesh(Value::Tuple(
-                Some("Cuboid".into()),
-                vec![Value::Float(1.0), Value::Float(1.0), Value::Float(1.0)],
-            ))],
-            Preset::Sphere => vec![mesh(Value::Tuple(
-                Some("Sphere".into()),
-                vec![Value::Float(0.5)],
-            ))],
+            Preset::Cube => vec![mesh(shape("Cuboid", &[1.0, 1.0, 1.0]))],
+            Preset::Sphere => vec![mesh(shape("Sphere", &[0.5]))],
+            Preset::Capsule => vec![mesh(shape("Capsule", &[0.25, 1.0]))],
+            Preset::Cylinder => vec![mesh(shape("Cylinder", &[0.5, 1.0]))],
+            Preset::Plane => vec![mesh(shape("Plane", &[2.0]))],
+            Preset::Cone => vec![mesh(shape("Cone", &[0.5, 1.0]))],
+            Preset::Torus => vec![mesh(shape("Torus", &[0.25, 0.5]))],
+            Preset::Gem => vec![mesh(shape("Gem", &[5.0, 0.5, 0.5, 0.3, 0.0]))],
+            Preset::Quad => vec![mesh(shape("Quad", &[1.0, 1.0]))],
             Preset::DirectionalLight => vec![c(
                 "DirectionalLight",
                 Value::Struct(
@@ -351,10 +437,97 @@ impl Preset {
                     vec![("shadow_maps_enabled".into(), Value::Bool(true))],
                 ),
             )],
+            Preset::SpotLight => vec![c("SpotLight", Value::Unit)],
+            Preset::AmbientLight => vec![c("AmbientLight", Value::Unit)],
+            Preset::Camera2d => vec![c("Camera2d", Value::Unit)],
             Preset::PointLight => vec![c("PointLight", Value::Unit)],
             Preset::Camera => vec![c("Camera3d", Value::Unit)],
         }
     }
+}
+
+/// A token of the Hierarchy's search that narrows the matches (§6.7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Filter {
+    /// `is:instance`.
+    Instance,
+    /// `is:hidden`.
+    Hidden,
+    /// `is:locked`.
+    Locked,
+    /// `is:disabled`.
+    Disabled,
+    /// `has:PointLight`: a component whose type name contains this.
+    Has(String),
+    /// `problem:`.
+    Problem,
+    /// `override:`: instances with overrides.
+    Override,
+}
+
+impl Filter {
+    /// Whether `e` passes.
+    pub fn matches(&self, e: &prism_scene::SceneEntity, r: &Resolution) -> bool {
+        match self {
+            Filter::Instance => e.instance.is_some(),
+            Filter::Hidden => e.is_hidden(),
+            Filter::Locked => e.locked,
+            Filter::Disabled => e.is_disabled(),
+            Filter::Has(t) => e
+                .components
+                .iter()
+                .any(|c| c.ty.to_lowercase().contains(t.as_str())),
+            Filter::Problem => r.problems_of(&e.id).next().is_some(),
+            Filter::Override => e.instance.as_ref().is_some_and(|i| i.overrides() > 0),
+        }
+    }
+}
+
+/// Splits a search into its words and its tokens (`is:instance`, `is:hidden`, `is:locked`,
+/// `is:disabled`, `has:Type`, `problem:`, `override:`); a half-typed token is left out.
+pub fn parse_filter(query: &str) -> (String, Vec<Filter>) {
+    let mut words = Vec::new();
+    let mut filters = Vec::new();
+    for w in query.split_whitespace() {
+        let lower = w.to_lowercase();
+        match lower.split_once(':') {
+            Some(("is", "instance")) => filters.push(Filter::Instance),
+            Some(("is", "hidden")) => filters.push(Filter::Hidden),
+            Some(("is", "locked")) => filters.push(Filter::Locked),
+            Some(("is", "disabled")) => filters.push(Filter::Disabled),
+            Some(("is", _)) => {}
+            Some(("has", t)) if !t.is_empty() => filters.push(Filter::Has(t.to_string())),
+            Some(("has", _)) => {}
+            Some(("problem", "")) => filters.push(Filter::Problem),
+            Some(("override", "")) => filters.push(Filter::Override),
+            _ => words.push(w.to_string()),
+        }
+    }
+    (words.join(" "), filters)
+}
+
+/// `comps` with a `Transform` at `at` in front (a point further than a centimetre from the origin).
+pub fn place_at(
+    mut comps: Vec<prism_scene::ComponentData>,
+    at: Option<Vec3>,
+) -> Vec<prism_scene::ComponentData> {
+    if let Some(p) = at.filter(|p| p.length() > 0.01) {
+        let r = |x: f32| Value::Float(f64::from((x * 100.0).round() / 100.0) as _);
+        comps.insert(
+            0,
+            prism_scene::ComponentData {
+                ty: "Transform".into(),
+                value: Value::Struct(
+                    None,
+                    vec![(
+                        "translation".into(),
+                        Value::Tuple(None, vec![r(p.x), r(p.y), r(p.z)]),
+                    )],
+                ),
+            },
+        );
+    }
+    comps
 }
 
 /// The scene the Hierarchy shows and what is selected in it.
@@ -464,16 +637,26 @@ impl SceneState {
     pub fn refresh_rows(&mut self) {
         self.rows = match &self.scene {
             None => Vec::new(),
-            Some(s) if !self.query.trim().is_empty() => s
-                .search(&self.query)
-                .into_iter()
-                .map(|index| Row {
-                    index,
-                    depth: 0,
-                    has_children: false,
-                    expanded: false,
-                })
-                .collect(),
+            Some(s) if !self.query.trim().is_empty() => {
+                let (text, filters) = parse_filter(&self.query);
+                let base: Vec<usize> = if text.is_empty() {
+                    (0..s.entities.len()).collect()
+                } else {
+                    s.search(&text)
+                };
+                base.into_iter()
+                    .filter(|&i| {
+                        let e = &s.entities[i];
+                        filters.iter().all(|f| f.matches(e, &self.resolution))
+                    })
+                    .map(|index| Row {
+                        index,
+                        depth: 0,
+                        has_children: false,
+                        expanded: false,
+                    })
+                    .collect()
+            }
             Some(s) => {
                 let closed = &self.collapsed;
                 s.rows(&|id| closed.contains(id))
@@ -702,7 +885,11 @@ impl Studio {
         };
         if matches!(
             cmd,
-            C::Instantiate { .. } | C::Apply { .. } | C::MakeUnique { .. } | C::OpenPrefab(_)
+            C::Instantiate { .. }
+                | C::Unpack(_)
+                | C::Apply { .. }
+                | C::MakeUnique { .. }
+                | C::OpenPrefab(_)
         ) {
             return self.instance_cmd(cmd, &rel, fx);
         }
@@ -854,6 +1041,28 @@ impl Studio {
                     })
                 }
             },
+            C::CreateFrom {
+                name,
+                components,
+                parent,
+                at,
+            } => {
+                if parent.as_deref().is_some_and(|p| !plain(p)) {
+                    Err(inside_why("Adding to"))
+                } else {
+                    let comps = components
+                        .into_iter()
+                        .map(|(ty, value)| prism_scene::ComponentData { ty, value })
+                        .collect();
+                    let comps = place_at(comps, at.map(Vec3::from));
+                    ops::create_entity(doc, &name, parent.as_deref(), comps).map(|id| {
+                        select_after = Some(vec![id]);
+                        if let Some(p) = &parent {
+                            self.scene.collapsed.remove(p);
+                        }
+                    })
+                }
+            }
             C::Rename { id, name } => {
                 self.scene.renaming = None;
                 if name.trim().is_empty() {
@@ -906,6 +1115,11 @@ impl Studio {
                             break;
                         }
                     }
+                }
+                if let [one] = made.as_slice()
+                    && last.is_ok()
+                {
+                    self.scene.renaming = Some(one.clone());
                 }
                 select_after = Some(made);
                 last
@@ -1304,7 +1518,7 @@ impl Studio {
                     Err(e) => Err(e.into()),
                 }
             }
-            C::Instantiate { of, parent } => {
+            C::Instantiate { of, parent, at } => {
                 let host_asset = s
                     .project()
                     .asset_path_of(&s.project().root().join(rel))
@@ -1325,7 +1539,7 @@ impl Studio {
                                 &of,
                                 &name,
                                 parent.as_deref(),
-                                None,
+                                at,
                             )
                             .map(|id| {
                                 self.scene.selection = vec![id.clone()];
@@ -1335,6 +1549,17 @@ impl Studio {
                             None => return,
                         }
                     }
+                }
+            }
+            C::Unpack(id) => {
+                let resolved = self.scene.scene.clone().unwrap_or_default();
+                match s.docs_mut().get_mut(rel) {
+                    Some(doc) => ops::unpack(doc, &id, &resolved).map(|ids| {
+                        self.scene.selection = ids.iter().take(1).cloned().collect();
+                        self.scene.anchor = ids.into_iter().next();
+                        String::new()
+                    }),
+                    None => return,
                 }
             }
             C::Apply { id, scope, link } => {
@@ -1463,7 +1688,7 @@ impl Studio {
 }
 
 /// `crystal_pedestal.scene.ron` as `Crystal pedestal`.
-fn pretty_name(asset: &str) -> String {
+pub(crate) fn pretty_name(asset: &str) -> String {
     let stem = asset
         .rsplit('/')
         .next()
@@ -1797,6 +2022,42 @@ mod tests {
     }
 
     #[test]
+    fn every_preset_is_a_scene_entity_and_the_filter_tokens_narrow_the_search() {
+        let (_d, mut s) = rig();
+        for p in Preset::ALL {
+            go(
+                &mut s,
+                SceneCmd::Create {
+                    preset: p,
+                    parent: None,
+                },
+            );
+            let sc = s.scene.scene.as_ref().unwrap();
+            let e = sc.entities.last().unwrap();
+            assert_eq!(e.name, p.label());
+            assert_eq!(e.components.len(), p.components().len(), "{p:?}");
+        }
+        assert_eq!(
+            parse_filter("is:locked has:Light  lamp  has: foo:bar"),
+            (
+                "lamp foo:bar".to_string(),
+                vec![Filter::Locked, Filter::Has("light".into())]
+            )
+        );
+        go(&mut s, SceneCmd::Search("has:light".into()));
+        let ids: Vec<String> = s
+            .scene
+            .rows
+            .iter()
+            .map(|r| s.scene.scene.as_ref().unwrap().entities[r.index].name.clone())
+            .collect();
+        assert!(ids.contains(&"Sun".to_string()) && ids.contains(&"Spot".to_string()));
+        assert!(!ids.contains(&"Cube".to_string()));
+        go(&mut s, SceneCmd::Search("is:hidden".into()));
+        assert!(s.scene.rows.is_empty(), "nothing is hidden");
+    }
+
+    #[test]
     fn set_field_marks_its_own_edit_and_a_refused_edit_says_so() {
         let (_d, mut s) = rig();
         go(
@@ -2021,6 +2282,7 @@ mod tests {
             SceneCmd::Instantiate {
                 of: "levels/lv.scene.ron".into(),
                 parent: None,
+                at: None,
             },
         );
         assert!(fx.iter().any(|e| matches!(e, Effect::Toast(_))));
@@ -2030,6 +2292,7 @@ mod tests {
             SceneCmd::Instantiate {
                 of: "prefabs/post.scene.ron".into(),
                 parent: None,
+                at: None,
             },
         );
         assert!(

@@ -840,7 +840,11 @@ impl Studio {
                 )
             }
             A::AddToScene(of) => self.run_scene(
-                crate::scene_model::SceneCmd::Instantiate { of, parent: None },
+                crate::scene_model::SceneCmd::Instantiate {
+                    of,
+                    parent: None,
+                    at: None,
+                },
                 fx,
             ),
             A::SetMainScene(path) => {
