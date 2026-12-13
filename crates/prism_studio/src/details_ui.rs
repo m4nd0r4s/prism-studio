@@ -16,9 +16,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use bevy::picking::events::{PointerDragDrop, PointerDragEnter, PointerDragLeave};
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
-use bevy::ui_widgets::ValueChange;
+use bevy::ui_widgets::{Activate, ValueChange};
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::theme::{Pillar, PrismTheme, TextRole, token};
 use bevy_prism::inspector::widgets::kit::notes::{NotesChanged, spawn_notes_field};
@@ -135,6 +136,8 @@ pub struct CompView {
     pub instance: bool,
     /// The material of the entity, for the per-instance fields.
     pub material: Option<MaterialView>,
+    /// Multi-selection: the same component of the other selected entities, `(id, value)`.
+    pub others: Vec<(String, Value)>,
 }
 
 impl CompView {
@@ -208,8 +211,10 @@ pub struct DetailsView {
     pub name: String,
     /// The entity is not disabled (D1).
     pub enabled: bool,
-    /// How many entities are selected: only the primary is shown.
+    /// How many entities are selected (more than one: the intersection, D1).
     pub selected: usize,
+    /// The ids of the selection, primary last.
+    pub ids: Vec<String>,
     /// Its components, in file order.
     pub comps: Vec<CompView>,
     /// Closed sections.
@@ -288,6 +293,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     layers,
                     instance,
                     material,
+                    others: Vec::new(),
                 };
             }
             match component(&registry, &c.ty) {
@@ -302,6 +308,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     layers,
                     instance,
                     material,
+                    others: Vec::new(),
                 },
                 // A type the game defines (the Studio does not link the game): shown by what its
                 // values are, with tags and edits, and no validation (bead `nq1.97`).
@@ -324,6 +331,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
                         layers,
                         instance,
                         material,
+                        others: Vec::new(),
                     }
                 }
                 Err(err) => CompView {
@@ -337,10 +345,12 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     layers,
                     instance,
                     material,
+                    others: Vec::new(),
                 },
             }
         })
         .collect();
+    let (comps, ids) = intersect(st, scene, comps);
     let problems = st
         .spawn
         .problems
@@ -354,6 +364,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
         name: e.name.clone(),
         enabled: !e.is_disabled(),
         selected: st.selection.len(),
+        ids,
         comps,
         closed: st.closed_sections.clone(),
         instance: e.instance.as_ref().map(|i| i.of.clone()),
@@ -362,6 +373,33 @@ pub fn view(world: &World) -> Option<DetailsView> {
         focus_name: st.renaming.as_deref() == Some(&e.id),
         live: None,
     })
+}
+
+/// With several entities selected: the components every one of them has (in the primary's
+/// order), each with the other entities' values; the ids of the selection, primary last.
+fn intersect(
+    st: &crate::scene_model::SceneState,
+    scene: &prism_scene::Scene,
+    comps: Vec<CompView>,
+) -> (Vec<CompView>, Vec<String>) {
+    let ids = st.selection.clone();
+    if ids.len() < 2 {
+        return (comps, ids);
+    }
+    let primary = st.primary().map(str::to_string);
+    let comps = comps
+        .into_iter()
+        .filter_map(|mut c| {
+            let mut others = Vec::new();
+            for id in ids.iter().filter(|i| Some(*i) != primary.as_ref()) {
+                let v = scene.get(id)?.component(&c.key)?.value.clone();
+                others.push((id.clone(), v));
+            }
+            c.others = others;
+            Some(c)
+        })
+        .collect();
+    (comps, ids)
 }
 
 /// The selected running entity, as Details draws a document's: the game's JSON read by the
@@ -450,6 +488,7 @@ fn live_view(world: &World) -> Option<DetailsView> {
                         layers: Vec::new(),
                         instance: false,
                         material: None,
+                        others: Vec::new(),
                     }
                 })
                 .collect()
@@ -465,6 +504,7 @@ fn live_view(world: &World) -> Option<DetailsView> {
             .unwrap_or_else(|| format!("Entity {}", crate::play_ui::entity_label(id))),
         enabled: true,
         selected: 1,
+        ids: Vec::new(),
         comps,
         closed: studio.scene.closed_sections.clone(),
         instance: None,
@@ -652,6 +692,200 @@ pub enum MenuButton {
     DataParent,
     /// The Hierarchy's `Source ▾` (PM1).
     Source,
+    /// The `⋮` menu of a component section (the component is the `ApplyScope` beside it).
+    Component,
+    /// The `⋮` menu of the entity header.
+    Entity,
+    /// The picker of an asset field (the `AssetPick` beside it).
+    Asset,
+}
+
+/// The picker button of an asset field: the field it writes to and the asset type it takes.
+#[derive(Component, Clone, Debug)]
+pub struct AssetPick {
+    /// The text field of the asset path.
+    pub field: Entity,
+    /// The asset's short type name (`Image`).
+    pub asset: String,
+}
+
+/// The `×` of an asset field.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct AssetClear(pub Entity);
+
+/// An asset field as a drop target: Assets' drag lands on it.
+#[derive(Component, Clone, Debug)]
+pub struct AssetDrop {
+    /// The text field of the asset path.
+    pub field: Entity,
+    /// The asset's short type name.
+    pub asset: String,
+}
+
+/// The asset type a path's extension suggests (`Image` for `.png`); `None` when it does not look
+/// like an asset path at all.
+pub fn asset_type_of(path: &str) -> Option<&'static str> {
+    let name = path.rsplit('/').next()?;
+    if path.contains(char::is_whitespace) || path.contains('\n') {
+        return None;
+    }
+    let name = name.split('#').next().unwrap_or(name);
+    let table: [(&[&str], &str); 7] = [
+        (
+            &[
+                ".png", ".jpg", ".jpeg", ".ktx2", ".hdr", ".exr", ".webp", ".tga",
+            ],
+            "Image",
+        ),
+        (&[".glb", ".gltf"], "Scene"),
+        (&[".ogg", ".wav", ".mp3", ".flac"], "AudioSource"),
+        (&[".mat.ron"], "Material"),
+        (&[".wesl", ".wgsl"], "Shader"),
+        (&[".scene.ron"], "SceneFile"),
+        (&[".data.ron"], "DataFile"),
+    ];
+    table
+        .iter()
+        .find(|(exts, _)| {
+            exts.iter()
+                .any(|e| name.len() > e.len() && name.ends_with(e))
+        })
+        .map(|(_, t)| *t)
+}
+
+/// Whether an asset of kind `kind` fits a handle to `asset` (`Image`, `Mesh`...). A type the
+/// table does not know takes anything.
+pub fn kind_fits(asset: &str, kind: &str) -> bool {
+    match asset {
+        "Image" => kind == "Texture",
+        "Mesh" | "Scene" | "Gltf" | "GltfAsset" => kind == "Model",
+        "AudioSource" | "AudioSink" => kind == "Audio",
+        "StandardMaterial" | "Material" | "PrismMaterial" => kind == "Material",
+        "Shader" => kind == "Shader" || kind == "ShaderGraph",
+        "SceneFile" => kind == "Scene",
+        "DataFile" => kind == "Data",
+        _ => true,
+    }
+}
+
+/// The project's assets a handle to `asset` can point at: `(path, kind)`, by path.
+pub fn assets_for(world: &World, asset: &str) -> Vec<(String, String)> {
+    let Some(s) = world.resource::<Studio>().session() else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = s
+        .with_library(|lib| {
+            lib.catalog()
+                .iter()
+                .filter(|(_, e)| kind_fits(asset, e.kind.as_str()))
+                .map(|(_, e)| (e.path.clone(), e.kind.as_str().to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// The picker menu of an asset field: `None`, then every fitting asset of the project.
+pub fn asset_menu(world: &World, asset: &str) -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = vec![MenuEntry::new("", "None").into()];
+    items.extend(
+        assets_for(world, asset)
+            .into_iter()
+            .map(|(p, k)| MenuItem::from(MenuEntry::new(p.clone(), p).shortcut(k))),
+    );
+    items
+}
+
+/// Writes `path` into an asset field (a picker choice, a drop, the clear button): what typing it
+/// would do, as one undo step.
+pub fn set_asset(world: &mut World, field: Entity, path: &str) {
+    let Some(f) = world.get::<SceneField>(field).cloned() else {
+        return;
+    };
+    bevy_prism::inspector::widgets::kit::notes::set_notes_text(world, field, path);
+    let mut state: bevy::ecs::system::SystemState<(Res<Studio>, MessageWriter<StudioCommand>)> =
+        bevy::ecs::system::SystemState::new(world);
+    {
+        let Ok((studio, mut out)) = state.get_mut(world) else {
+            return;
+        };
+        edit(&studio, &f, Value::Str(path.to_string()), None, &mut out);
+    }
+    state.apply(world);
+}
+
+/// The `×` of an asset field was pressed.
+pub fn on_asset_clear(ev: On<Activate>, clears: Query<&AssetClear>, mut commands: Commands) {
+    let Ok(AssetClear(field)) = clears.get(ev.entity) else {
+        return;
+    };
+    let field = *field;
+    commands.queue(move |w: &mut World| set_asset(w, field, ""));
+}
+
+/// What is dragged from Assets, if it is one asset that fits `asset`.
+fn dragged_for(studio: &Studio, asset: &str) -> Option<String> {
+    let paths = studio.browser.drag.as_ref()?;
+    let [one] = paths.as_slice() else { return None };
+    let kind = studio
+        .session()?
+        .with_library(|lib| {
+            lib.catalog()
+                .by_path(one)
+                .map(|(_, e)| e.kind.as_str().to_string())
+        })
+        .flatten()?;
+    kind_fits(asset, &kind).then(|| one.clone())
+}
+
+/// A drag from Assets enters an asset field that takes it: the field lights up.
+pub fn on_asset_drag_enter(
+    ev: On<PointerDragEnter>,
+    drops: Query<&AssetDrop>,
+    studio: Res<Studio>,
+    theme: Res<PrismTheme>,
+    mut commands: Commands,
+) {
+    let Ok(d) = drops.get(ev.event_target()) else {
+        return;
+    };
+    if dragged_for(&studio, &d.asset).is_some() {
+        commands
+            .entity(ev.event_target())
+            .insert(BackgroundColor(theme.color_a(token::ACCENT_TOOLS, 0.3)));
+    }
+}
+
+/// The drag leaves the asset field.
+pub fn on_asset_drag_leave(
+    ev: On<PointerDragLeave>,
+    drops: Query<&AssetDrop>,
+    mut commands: Commands,
+) {
+    if drops.get(ev.event_target()).is_ok() {
+        commands
+            .entity(ev.event_target())
+            .insert(BackgroundColor(Color::NONE));
+    }
+}
+
+/// The drag is dropped on an asset field: its path is the value.
+pub fn on_asset_drop(
+    ev: On<PointerDragDrop>,
+    drops: Query<&AssetDrop>,
+    studio: Res<Studio>,
+    mut commands: Commands,
+) {
+    let Ok(d) = drops.get(ev.event_target()) else {
+        return;
+    };
+    let target = ev.event_target();
+    commands.entity(target).insert(BackgroundColor(Color::NONE));
+    if let Some(path) = dragged_for(&studio, &d.asset) {
+        let field = d.field;
+        commands.queue(move |w: &mut World| set_asset(w, field, &path));
+    }
 }
 
 /// What an Apply menu moves: one component's overrides, or all (`None`).
@@ -686,6 +920,16 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             TextRole::Title,
             token::TEXT_PRIMARY,
             &v.name,
+        );
+        c.entity(n).insert(ui::tid("studio.details.name"));
+    } else if v.selected > 1 {
+        let n = ui::label(
+            c,
+            theme,
+            head,
+            TextRole::Title,
+            token::TEXT_PRIMARY,
+            multi_title(v),
         );
         c.entity(n).insert(ui::tid("studio.details.name"));
     } else {
@@ -753,7 +997,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             meta,
             TextRole::Caption,
             token::TEXT_TERTIARY,
-            format!("{} selected: showing the last", v.selected),
+            "Mixed values show \u{2014}; an edit sets them on all",
         );
     }
     if let Some(i) = &v.inst {
@@ -830,6 +1074,15 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             revert_to: None,
             param: None,
         });
+        menu_button(
+            c,
+            theme,
+            meta,
+            MenuButton::Entity,
+            None,
+            "studio.details.entity_menu".to_string(),
+            "Entity menu",
+        );
     }
     for p in &v.problems {
         let row = ui::hbox(c, head, 6.0);
@@ -879,6 +1132,45 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
     c.entity(b)
         .remove::<crate::ui::StudioButton>()
         .insert(MenuButton::Add);
+}
+
+/// A small `⋮` button that opens a menu (`kind`); `scope` is the component it is about.
+fn menu_button(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    kind: MenuButton,
+    scope: Option<String>,
+    id: String,
+    tip: &str,
+) -> Entity {
+    let b = ui::clickable_row(
+        c,
+        theme,
+        parent,
+        Node {
+            width: Val::Px(22.0),
+            height: Val::Px(22.0),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border_radius: BorderRadius::all(Val::Px(4.0)),
+            ..default()
+        },
+        StudioCommand::Scene(SceneCmd::Deselect),
+    );
+    c.entity(b).remove::<crate::ui::StudioButton>().insert((
+        kind,
+        ApplyScope(scope),
+        ui::tid(id),
+        Tooltip::new(tip.to_string()),
+    ));
+    ui::icon(c, theme, b, Icon::More, 12.0, token::TEXT_SECONDARY);
+    b
+}
+
+/// `3 entities`.
+fn multi_title(v: &DetailsView) -> String {
+    format!("{} entities", v.selected)
 }
 
 /// The pink of live values and live edits.
@@ -1122,6 +1414,7 @@ fn instance_header(
             instance: true,
             param: Some(String::new()),
             sealed: Vec::new(),
+            others: Vec::new(),
         };
         for p in &i.params {
             param_row(c, theme, parent, &cx, p);
@@ -1170,6 +1463,7 @@ fn param_row(c: &mut Commands, theme: &PrismTheme, parent: Entity, cx: &Cx, p: &
         instance: true,
         param: Some(p.name.clone()),
         sealed: Vec::new(),
+        others: Vec::new(),
     };
     cx.param = Some(p.name.clone());
     let f = FieldTy {
@@ -1271,6 +1565,17 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
         },
         ChildOf(head),
     ));
+    if v.live.is_none() {
+        menu_button(
+            c,
+            theme,
+            head,
+            MenuButton::Component,
+            Some(comp.key.clone()),
+            id_of(&["studio.details.menu", &comp.short]),
+            "Component menu",
+        );
+    }
     if comp.instance && comp.overridden() {
         // The instance changes something here: a dot, and a way back (and down the chain).
         ui::icon(c, theme, head, Icon::Sliders, 11.0, token::ACCENT_TOOLS);
@@ -1374,6 +1679,7 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
             })
             .map(|(_, f, by)| (f.clone(), by.clone()))
             .collect(),
+        others: comp.others.clone(),
     };
     component_rows(c, theme, body, &cx, comp);
 }
@@ -1534,6 +1840,7 @@ fn material_rows(c: &mut Commands, theme: &PrismTheme, body: Entity, cx: &Cx, m:
             instance: cx.instance,
             param: None,
             sealed: cx.sealed.clone(),
+            others: cx.others.clone(),
         };
         cx2.short = format!("{}.{name}", cx.short);
         field(
@@ -1624,6 +1931,8 @@ pub(crate) struct Cx {
     pub(crate) param: Option<String>,
     /// Sealed by the prefab: `(field path, by)`; such a row is locked.
     pub(crate) sealed: Vec<(Vec<String>, String)>,
+    /// Multi-selection: the same component of the other selected entities.
+    pub(crate) others: Vec<(String, Value)>,
 }
 
 #[derive(Clone, Copy)]
@@ -1765,6 +2074,43 @@ fn vec4_of(v: Option<&Value>) -> Vec4 {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The em dash over a control that is mixed across the selection.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MixedMark;
+
+/// The em dash over a control whose value differs across the selection. It lets the pointer
+/// through: the control underneath still scrubs and types.
+fn mixed_overlay(c: &mut Commands, theme: &PrismTheme, slot: Entity) {
+    let o = c
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            BorderColor::all(theme.color(token::TEXT_TERTIARY)),
+            BackgroundColor(theme.color(token::SURFACE_HIGH)),
+            Pickable::IGNORE,
+            MixedMark,
+            ChildOf(slot),
+        ))
+        .id();
+    c.spawn((
+        Text::new("\u{2014}"),
+        theme.text(TextRole::Caption),
+        TextColor(theme.color(token::TEXT_TERTIARY)),
+        Pickable::IGNORE,
+        ChildOf(o),
+    ));
+}
+
 fn field(
     c: &mut Commands,
     theme: &PrismTheme,
@@ -1825,7 +2171,30 @@ fn field(
         wide: matches!(f.ty, Ty::Color),
         ..default()
     };
-    let docs = f.docs.as_deref();
+    // Several entities selected: the field differs from the primary's on some of them.
+    let mixed: Option<String> = (!cx.others.is_empty() && cx.param.is_none())
+        .then(|| {
+            let here = eff.cloned();
+            let theirs: Vec<Option<Value>> = cx
+                .others
+                .iter()
+                .map(|(_, v)| v.at(path).cloned().or_else(|| cur.default.cloned()))
+                .collect();
+            theirs.iter().any(|t| *t != here).then(|| {
+                std::iter::once(&here)
+                    .chain(theirs.iter())
+                    .map(|v| v.as_ref().map_or("default".to_string(), Value::to_ron))
+                    .collect::<Vec<_>>()
+                    .join(" \u{b7} ")
+            })
+        })
+        .flatten();
+    let docs_text: Option<String> = match (&mixed, f.docs.as_deref()) {
+        (Some(m), Some(d)) => Some(format!("{d}\nMixed: {m}")),
+        (Some(m), None) => Some(format!("Mixed: {m}")),
+        (None, d) => d.map(str::to_string),
+    };
+    let docs = docs_text.as_deref();
     let make = |kind: FieldKind, base: Option<Value>| SceneField {
         id: cx.id.clone(),
         comp: cx.comp.clone(),
@@ -1837,7 +2206,7 @@ fn field(
         param: cx.param.clone(),
     };
     let row = |c: &mut Commands| {
-        spawn_property_row(
+        let slot = spawn_property_row(
             c,
             theme,
             parent,
@@ -1847,7 +2216,11 @@ fn field(
             docs,
             init.clone(),
         )
-        .1
+        .1;
+        if mixed.is_some() {
+            mixed_overlay(c, theme, slot);
+        }
+        slot
     };
     match &f.ty {
         // A struct inside a struct: a caption row, then its own fields.
@@ -1911,13 +2284,65 @@ fn field(
         Ty::Str | Ty::Handle { .. } => {
             let slot = row(c);
             let text = eff.and_then(Value::as_str).unwrap_or("");
-            let n = spawn_notes_field(c, theme, slot, format!("{row_id}.value"), text, 1.0);
-            let kind = if matches!(f.ty, Ty::Handle { .. }) {
-                FieldKind::Asset
-            } else {
-                FieldKind::Str
+            // a handle is an asset field; so is a string that names an asset of the project
+            // (a game's own type, known only by its values: `icon: "textures/ship.png"`)
+            let guessed = match &f.ty {
+                Ty::Handle { asset } => Some(asset.clone()),
+                _ => asset_type_of(text).map(str::to_string),
             };
-            c.entity(n).insert(make(kind, eff.cloned()));
+            if let Some(asset) = &guessed {
+                // the asset field: the path, a picker, a clear button, and a drop target (D1)
+                let hb = ui::hbox(c, slot, 4.0);
+                c.entity(hb).insert(Node {
+                    flex_grow: 1.0,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(4.0),
+                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                    ..default()
+                });
+                let n = spawn_notes_field(c, theme, hb, format!("{row_id}.value"), text, 1.0);
+                c.entity(n).insert(make(FieldKind::Asset, eff.cloned()));
+                let pick = menu_button(
+                    c,
+                    theme,
+                    hb,
+                    MenuButton::Asset,
+                    None,
+                    id_of(&["studio.details.pick", &cx.short, &path.join(".")]),
+                    &format!("Choose {asset} from the project"),
+                );
+                c.entity(pick).insert(AssetPick {
+                    field: n,
+                    asset: asset.clone(),
+                });
+                c.entity(pick).despawn_related::<Children>();
+                ui::icon(c, theme, pick, Icon::Search, 12.0, token::TEXT_SECONDARY);
+                let clear = ui::clickable_row(
+                    c,
+                    theme,
+                    hb,
+                    Node {
+                        width: Val::Px(22.0),
+                        height: Val::Px(22.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        ..default()
+                    },
+                    StudioCommand::Scene(SceneCmd::Deselect),
+                );
+                c.entity(clear)
+                    .remove::<crate::ui::StudioButton>()
+                    .insert((AssetClear(n), Tooltip::new("Clear")));
+                ui::icon(c, theme, clear, Icon::Close, 12.0, token::TEXT_SECONDARY);
+                c.entity(hb).insert(AssetDrop {
+                    field: n,
+                    asset: asset.clone(),
+                });
+            } else {
+                let n = spawn_notes_field(c, theme, slot, format!("{row_id}.value"), text, 1.0);
+                c.entity(n).insert(make(FieldKind::Str, eff.cloned()));
+            }
         }
         Ty::Vector { n, integer } => {
             let slot = row(c);
@@ -2155,6 +2580,16 @@ fn edit(
             whole
         }
     };
+    // Several entities selected: the edit goes to all of them, as one step (D1).
+    if f.param.is_none()
+        && f.id != DATA_ID
+        && studio.scene.selection.len() > 1
+        && studio.scene.selection.contains(&f.id)
+        && let Some(cmd) = many(studio, f, &value, gesture)
+    {
+        out.write(StudioCommand::Scene(cmd));
+        return;
+    }
     // Setting what the prefab already says is not an override: it takes the override back.
     let back = f.revert_to.as_ref() == Some(&value) && gesture != Some(false);
     if f.id == DATA_ID {
@@ -2202,6 +2637,90 @@ fn edit(
         value,
         gesture,
     }));
+}
+
+/// The multi-edit of a field: the primary gets `value`; the others get it too when typed, or the
+/// same *change* when scrubbed (so a nudge keeps their differences).
+fn many(studio: &Studio, f: &SceneField, value: &Value, gesture: Option<bool>) -> Option<SceneCmd> {
+    let scene = studio.scene.scene.as_ref()?;
+    let cur = |id: &str| -> Option<Value> {
+        scene
+            .get(id)?
+            .component(&f.comp)?
+            .value
+            .at(&f.path)
+            .cloned()
+    };
+    let old = cur(&f.id).or_else(|| f.base.clone());
+    let mut edits = Vec::new();
+    for id in &studio.scene.selection {
+        let Some(e) = scene.get(id) else { continue };
+        if e.component(&f.comp).is_none() {
+            continue;
+        }
+        let v = if *id == f.id {
+            value.clone()
+        } else {
+            merge(old.as_ref(), value, cur(id).as_ref(), gesture.is_some())
+        };
+        edits.push((id.clone(), v));
+    }
+    let field = f.path.last().map_or(f.comp.as_str(), String::as_str);
+    let label = format!(
+        "Set {} on {} entities",
+        field.replace('_', " "),
+        edits.len()
+    );
+    Some(SceneCmd::SetFieldMany {
+        ty: f.comp.clone(),
+        path: f.path.clone(),
+        edits,
+        gesture,
+        label,
+    })
+}
+
+/// What another entity gets when the primary's `old` became `new`: per number, the same change
+/// when `scrub` and its own value was different, else the new value; the axes that did not
+/// change keep what the entity had.
+fn merge(old: Option<&Value>, new: &Value, mine: Option<&Value>, scrub: bool) -> Value {
+    let (Some(old), Some(mine)) = (old, mine) else {
+        return new.clone();
+    };
+    match (old, new, mine) {
+        (Value::Tuple(_, o), Value::Tuple(tag, n), Value::Tuple(_, m))
+            if o.len() == n.len() && n.len() == m.len() =>
+        {
+            Value::Tuple(
+                tag.clone(),
+                (0..n.len())
+                    .map(|i| axis_of(&o[i], &n[i], &m[i], scrub))
+                    .collect(),
+            )
+        }
+        (o, n, m) => axis_of(o, n, m, scrub),
+    }
+}
+
+/// [`merge`] for one number; any other kind of value is just replaced.
+fn axis_of(o: &Value, n: &Value, m: &Value, scrub: bool) -> Value {
+    match (o.as_f64(), n.as_f64(), m.as_f64()) {
+        (Some(o), Some(nv), Some(m)) => {
+            let x = if (nv - o).abs() < 1e-9 {
+                m
+            } else if scrub && (m - o).abs() > 1e-9 {
+                m + (nv - o)
+            } else {
+                nv
+            };
+            if matches!(n, Value::Int(_)) {
+                Value::Int(x.round() as i64)
+            } else {
+                Value::Float((x * 1000.0).round() / 1000.0)
+            }
+        }
+        _ => n.clone(),
+    }
 }
 
 /// Puts `leaf` at `sub` inside `whole`.
@@ -2257,8 +2776,14 @@ pub fn on_toggle(
     let Ok(f) = fields.get(ev.source) else { return };
     match &f.kind {
         FieldKind::Enabled => {
+            let sel = &studio.scene.selection;
+            let ids = if sel.contains(&f.id) {
+                sel.clone()
+            } else {
+                vec![f.id.clone()]
+            };
             out.write(StudioCommand::Scene(SceneCmd::SetEnabled {
-                id: f.id.clone(),
+                ids,
                 enabled: ev.value,
             }));
         }
@@ -2401,6 +2926,131 @@ pub fn apply_menu(world: &World) -> Vec<MenuItem> {
         .collect()
 }
 
+/// The `⋮` menu of a component section: Reset, Revert, Copy, Paste values, Remove.
+pub fn component_menu(world: &mut World, key: &str) -> Vec<MenuItem> {
+    let Some(v) = view(world) else {
+        return Vec::new();
+    };
+    let comp = v.comps.iter().find(|c| c.key == key);
+    let clip = crate::clip::read(world);
+    let paste_ok = crate::scene_model::parse_component_clip(&clip)
+        .is_some_and(|(t, _)| prism_scene::sdm::same_type(&t, key));
+    let mut items: Vec<MenuItem> = Vec::new();
+    let mut reset = MenuEntry::new("reset", "Reset").icon(Icon::Reset);
+    if comp.is_none_or(|c| c.default.is_none()) {
+        reset = reset.disabled();
+    }
+    items.push(reset.into());
+    if comp.is_some_and(|c| c.instance && c.overridden()) {
+        items.push(MenuEntry::new("revert", "Revert to prefab").into());
+    }
+    items.push(MenuItem::Separator);
+    items.push(
+        MenuEntry::new("copy", "Copy component")
+            .icon(Icon::Copy)
+            .into(),
+    );
+    let mut paste = MenuEntry::new("paste", "Paste component values").icon(Icon::Paste);
+    if !paste_ok {
+        paste = paste.disabled();
+    }
+    items.push(paste.into());
+    items.push(MenuItem::Separator);
+    let mut rm = MenuEntry::new("remove", "Remove component").icon(Icon::Trash);
+    if prism_scene::sdm::same_type(key, "Transform") {
+        rm = rm.disabled();
+    }
+    items.push(rm.into());
+    items
+}
+
+/// The `⋮` menu of the entity header.
+pub fn entity_menu(world: &mut World) -> Vec<MenuItem> {
+    let clip = crate::clip::read(world);
+    let paste_ok = crate::scene_model::parse_component_clip(&clip).is_some();
+    let mut paste = MenuEntry::new("paste", "Paste component").icon(Icon::Paste);
+    if !paste_ok {
+        paste = paste.disabled();
+    }
+    vec![
+        MenuEntry::new("duplicate", "Duplicate")
+            .shortcut("\u{2318}D")
+            .into(),
+        MenuEntry::new("delete", "Delete").icon(Icon::Trash).into(),
+        MenuItem::Separator,
+        paste.into(),
+        MenuEntry::new("copy_id", "Copy id").icon(Icon::Copy).into(),
+    ]
+}
+
+/// What a choice of the component menu does (`key` is the component).
+pub fn component_choice(world: &mut World, key: &str, choice: &str) {
+    let Some(v) = view(world) else { return };
+    let ids = world.resource::<Studio>().scene.selection.clone();
+    let Some(comp) = v.comps.iter().find(|c| c.key == key) else {
+        return;
+    };
+    let short = comp.short.clone();
+    let cmd = match choice {
+        "reset" => comp.default.clone().map(|value| SceneCmd::SetComponent {
+            ids,
+            ty: key.to_string(),
+            value,
+            label: format!("Reset {short}"),
+        }),
+        "revert" => Some(SceneCmd::Revert {
+            id: v
+                .inst
+                .as_ref()
+                .map_or_else(|| v.id.clone(), |i| i.host_id(&v.id)),
+            what: Revert::Component(key.to_string()),
+        }),
+        "copy" => {
+            crate::clip::write(world, &crate::scene_model::component_clip(key, &comp.value));
+            None
+        }
+        "paste" => Some(SceneCmd::Paste {
+            ty: Some(key.to_string()),
+            text: crate::clip::read(world),
+        }),
+        "remove" => Some(SceneCmd::RemoveComponents {
+            ids,
+            ty: key.to_string(),
+        }),
+        _ => None,
+    };
+    if let Some(c) = cmd {
+        world.write_message(StudioCommand::Scene(c));
+    }
+}
+
+/// What a choice of the entity menu does.
+pub fn entity_choice(world: &mut World, choice: &str) {
+    let cmd = match choice {
+        "duplicate" => Some(SceneCmd::Duplicate),
+        "delete" => Some(SceneCmd::Delete),
+        "paste" => Some(SceneCmd::Paste {
+            ty: None,
+            text: crate::clip::read(world),
+        }),
+        "copy_id" => {
+            if let Some(id) = world
+                .resource::<Studio>()
+                .scene
+                .primary()
+                .map(str::to_string)
+            {
+                crate::clip::write(world, &id);
+            }
+            None
+        }
+        _ => None,
+    };
+    if let Some(c) = cmd {
+        world.write_message(StudioCommand::Scene(c));
+    }
+}
+
 /// Opens `items` under `target`.
 pub fn open_below(world: &mut World, target: Entity, items: Vec<MenuItem>, search: bool) {
     let rect = {
@@ -2424,7 +3074,163 @@ pub fn open_below(world: &mut World, target: Entity, items: Vec<MenuItem>, searc
     );
 }
 
-/// The Add component menu of the selected entity: every component it does not have, by crate.
+/// The components added lately, newest first (a session's memory: the picker lists them on top).
+#[derive(Resource, Default, Debug)]
+pub struct AddRecents(pub Vec<String>);
+
+/// The category a component shows under in the Add picker: the crate's module path mapped by a
+/// table (`bevy_light::point_light` is Lighting), never the crate's own name for what the Studio
+/// knows (D1).
+pub fn category_of(path: &str) -> String {
+    const TABLE: [(&str, &str); 22] = [
+        ("bevy_light", "Lighting"),
+        ("bevy_pbr::light", "Lighting"),
+        ("bevy_pbr", "Rendering"),
+        ("bevy_camera", "Rendering"),
+        ("bevy_render", "Rendering"),
+        ("bevy_mesh", "Rendering"),
+        ("bevy_core_pipeline", "Rendering"),
+        ("bevy_post_process", "Rendering"),
+        ("bevy_anti_alias", "Rendering"),
+        ("bevy_sprite", "Rendering"),
+        ("bevy_transform", "Transform"),
+        ("bevy_ecs", "Transform"),
+        ("bevy_audio", "Audio"),
+        ("bevy_ui", "UI"),
+        ("bevy_text", "UI"),
+        ("bevy_animation", "Animation"),
+        ("bevy_input", "Input"),
+        ("bevy_gizmos", "Debug"),
+        ("avian", "Physics"),
+        ("bevy_rapier", "Physics"),
+        ("prism_", "Prism"),
+        ("bevy_scene", "Scenes"),
+    ];
+    TABLE
+        .iter()
+        .find(|(prefix, _)| path.starts_with(prefix))
+        .map_or_else(
+            || path.split("::").next().unwrap_or("Other").to_string(),
+            |(_, c)| (*c).to_string(),
+        )
+}
+
+/// One row of the Add picker.
+#[derive(Clone, Debug)]
+pub struct AddEntry {
+    /// The type path (the id of the menu entry).
+    pub path: String,
+    /// The short name.
+    pub short: String,
+    /// The first line of the doc comment.
+    pub doc: Option<String>,
+    /// The category it is listed under.
+    pub category: String,
+    /// What it starts with.
+    pub value: Value,
+}
+
+/// The game's own component types the Studio can name without linking the game: what a scene of
+/// the project keeps as written (a type the registry lacks), and what a schema dump in
+/// `.prism/schema/*.json` (BRP's `registry.schema`, `PRISM_DUMP_SCHEMA`) lists. `(path, crate)`.
+pub fn game_types(world: &World) -> Vec<(String, String)> {
+    let studio = world.resource::<Studio>();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (_, ty) in &studio.scene.spawn.foreign {
+        let krate = ty.split("::").next().filter(|_| ty.contains("::"));
+        out.push((ty.clone(), krate.unwrap_or("game").to_string()));
+    }
+    if let Some(s) = studio.session()
+        && let Ok(dir) = std::fs::read_dir(s.project().schema_dir())
+    {
+        for f in dir.flatten() {
+            let path = f.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            let defs = json.get("$defs").unwrap_or(&json);
+            let Some(map) = defs.as_object() else {
+                continue;
+            };
+            for (key, def) in map {
+                let is_component = def
+                    .get("reflectTypes")
+                    .and_then(|r| r.as_array())
+                    .is_some_and(|r| r.iter().any(|t| t == "Component"));
+                let krate = def
+                    .get("crateName")
+                    .and_then(|c| c.as_str())
+                    .unwrap_or_default();
+                if is_component
+                    && !krate.is_empty()
+                    && !krate.starts_with("bevy_")
+                    && !krate.starts_with("prism_")
+                {
+                    let ty = def
+                        .get("typePath")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or(key)
+                        .to_string();
+                    out.push((ty, krate.to_string()));
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// Everything the Add picker offers: the registry's components with a `Default`, the Studio's
+/// adapters and the game's types, each with its category.
+pub fn picker_entries(world: &World) -> Vec<AddEntry> {
+    let mut out: Vec<AddEntry> = addable(world, &[])
+        .into_iter()
+        .map(|(info, value)| AddEntry {
+            category: if info.category == "studio" {
+                "Studio".to_string()
+            } else {
+                category_of(&info.path)
+            },
+            doc: info
+                .docs
+                .as_deref()
+                .and_then(|d| d.lines().next())
+                .map(str::to_string),
+            short: info.short,
+            path: info.path,
+            value,
+        })
+        .collect();
+    let registry = world.resource::<AppTypeRegistry>().read();
+    for (path, krate) in game_types(world) {
+        if out
+            .iter()
+            .any(|e| prism_scene::sdm::same_type(&e.path, &path))
+            || find_type(&registry, &path).is_ok()
+        {
+            continue;
+        }
+        out.push(AddEntry {
+            short: path.rsplit("::").next().unwrap_or(&path).to_string(),
+            category: format!("Game ({krate})"),
+            doc: None,
+            value: Value::Struct(None, Vec::new()),
+            path,
+        });
+    }
+    out
+}
+
+/// The Add component picker of the selected entity: every component, the recent ones first, then
+/// by category; the ones the entity has are dimmed. A menu entry's label is the type with the
+/// first line of its doc comment, so the search finds both; its shortcut column is the category.
 pub fn add_menu(world: &World) -> Vec<MenuItem> {
     let st = &world.resource::<Studio>().scene;
     let present: Vec<String> = st
@@ -2434,22 +3240,63 @@ pub fn add_menu(world: &World) -> Vec<MenuItem> {
         .and_then(|(s, id)| s.get(id))
         .map(|e| e.components.iter().map(|c| c.ty.clone()).collect())
         .unwrap_or_default();
-    addable(world, &present)
+    let recents = world
+        .get_resource::<AddRecents>()
+        .map(|r| r.0.clone())
+        .unwrap_or_default();
+    let mut entries = picker_entries(world);
+    entries.retain(|e| !prism_scene::sdm::same_type(&e.path, "Disabled"));
+    let rank = |e: &AddEntry| {
+        recents
+            .iter()
+            .position(|r| *r == e.path)
+            .map_or((1usize, e.category.clone(), 0usize), |i| {
+                (0, String::new(), i)
+            })
+    };
+    entries.sort_by(|a, b| (rank(a), &a.short).cmp(&(rank(b), &b.short)));
+    entries
         .into_iter()
-        .map(|(info, _)| {
-            MenuEntry::new(info.path.clone(), info.short.clone())
-                .shortcut(info.category)
-                .into()
+        .map(|e| {
+            let on = present
+                .iter()
+                .any(|p| prism_scene::sdm::same_type(p, &e.path));
+            let recent = recents.contains(&e.path);
+            let mut label = e.short.clone();
+            if let Some(d) = &e.doc {
+                let d: String = d.chars().take(48).collect();
+                label.push_str(&format!("  \u{b7}  {d}"));
+            }
+            if on {
+                label.push_str("  (already on this entity)");
+            }
+            let mut m = MenuEntry::new(e.path.clone(), label).shortcut(if recent {
+                format!("Recent \u{b7} {}", e.category)
+            } else {
+                e.category.clone()
+            });
+            if on {
+                m = m.disabled();
+            }
+            m.into()
         })
         .collect()
 }
 
 /// What an entry of the Add menu adds: its type path and starting value.
 pub fn add_choice(world: &World, path: &str) -> Option<(String, Value)> {
-    addable(world, &[])
+    picker_entries(world)
         .into_iter()
-        .find(|(i, _)| i.path == path)
-        .map(|(i, v)| (i.path, v))
+        .find(|e| e.path == path)
+        .map(|e| (e.path, e.value))
+}
+
+/// Remembers `ty` as the latest added component.
+pub fn remember_add(world: &mut World, ty: &str) {
+    let mut r = world.get_resource_or_insert_with(AddRecents::default);
+    r.0.retain(|t| t != ty);
+    r.0.insert(0, ty.to_string());
+    r.0.truncate(6);
 }
 
 #[cfg(test)]
@@ -2473,6 +3320,74 @@ mod tests {
         assert!(put(&mut o, &Sub::Inner, Value::Int(5)));
         assert_eq!(o.to_ron(), "Some(5)");
         assert!(!put(&mut Value::Unit, &Sub::Inner, Value::Int(1)));
+    }
+
+    #[test]
+    fn multi_edit_keeps_differences_when_scrubbed_and_sets_when_typed() {
+        let f = Value::Float;
+        // the primary 1200 -> 1300: a lamp at 1500 follows by +100 when scrubbed, is set when typed
+        assert_eq!(
+            merge(Some(&f(1200.0)), &f(1300.0), Some(&f(1500.0)), true),
+            f(1600.0)
+        );
+        assert_eq!(
+            merge(Some(&f(1200.0)), &f(1300.0), Some(&f(1500.0)), false),
+            f(1300.0)
+        );
+        // one that was equal just takes the new value
+        assert_eq!(
+            merge(Some(&f(1200.0)), &f(1300.0), Some(&f(1200.0)), true),
+            f(1300.0)
+        );
+        // a vector: only the axes that changed are touched
+        let v = |x: f64, y: f64| Value::Tuple(None, vec![f(x), f(y)]);
+        assert_eq!(
+            merge(Some(&v(0.0, 1.0)), &v(5.0, 1.0), Some(&v(9.0, 7.0)), false),
+            v(5.0, 7.0)
+        );
+        assert_eq!(
+            merge(Some(&v(0.0, 1.0)), &v(5.0, 1.0), Some(&v(9.0, 7.0)), true),
+            v(14.0, 7.0)
+        );
+        // whole numbers stay whole
+        assert_eq!(
+            merge(
+                Some(&Value::Int(1)),
+                &Value::Int(4),
+                Some(&Value::Int(10)),
+                true
+            ),
+            Value::Int(13)
+        );
+    }
+
+    #[test]
+    fn an_asset_field_takes_the_kinds_that_fit_its_type() {
+        assert!(kind_fits("Image", "Texture") && !kind_fits("Image", "Audio"));
+        assert!(kind_fits("Mesh", "Model") && kind_fits("AudioSource", "Audio"));
+        assert!(kind_fits("StandardMaterial", "Material"));
+        // a type the table does not know takes anything
+        assert!(kind_fits("Whatever", "Script"));
+        assert_eq!(asset_type_of("textures/ship.png"), Some("Image"));
+        assert_eq!(asset_type_of("m/pedestal.mat.ron"), Some("Material"));
+        assert_eq!(asset_type_of("models/a.glb#Scene0"), Some("Scene"));
+        assert_eq!(asset_type_of("hello world.png"), None);
+        assert_eq!(asset_type_of("Ship"), None);
+        assert_eq!(asset_type_of(".png"), None);
+    }
+
+    #[test]
+    fn components_are_grouped_by_a_category_table() {
+        assert_eq!(
+            category_of("bevy_light::point_light::PointLight"),
+            "Lighting"
+        );
+        assert_eq!(category_of("bevy_camera::camera::Camera3d"), "Rendering");
+        assert_eq!(
+            category_of("bevy_transform::components::Transform"),
+            "Transform"
+        );
+        assert_eq!(category_of("volley::Ship"), "volley");
     }
 
     #[test]

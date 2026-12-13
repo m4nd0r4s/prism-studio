@@ -73,6 +73,7 @@ const BROKEN: &str =
     "fn main() {\n    let answer: i32 = \"forty-two\";\n    println!(\"{answer}\");\n}\n";
 const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{answer}\");\n}\n";
 
+mod d1;
 mod data;
 mod dock;
 mod hosted;
@@ -1690,6 +1691,16 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=details: Details II (D1) alone.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("details") {
+        d1::run(&mut p, &root);
+        p.palette("Close project", "studio.close_project", |w, r| {
+            r.ok(!studio(w).is_open(), "Close project goes back to the hub");
+        });
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=hosted: the hosted panels' steps alone, to work on them.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("hosted") {
         hosted::s6(&mut p, &shots, &root);
@@ -2248,6 +2259,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9i. the stage: viewport toolbar, Game tab (SH3) ---------------------------------------
     sh3::run(&mut p);
+
+    // ---- 9j. Details II: Enabled, multi-edit, the component menu (D1) ----------------------------
+    d1::run(&mut p, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {

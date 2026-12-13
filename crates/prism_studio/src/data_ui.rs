@@ -229,6 +229,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DataView)
             instance: true,
             param: None,
             sealed: Vec::new(),
+            others: Vec::new(),
         };
         details_ui::component_rows(c, theme, body, &cx, comp);
     }

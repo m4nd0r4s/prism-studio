@@ -76,10 +76,59 @@ pub enum SceneCmd {
     },
     /// Enable or disable an entity and its subtree (Bevy's `Disabled`; apart from the eye).
     SetEnabled {
-        /// The entity.
-        id: String,
+        /// The entities (the selection).
+        ids: Vec<String>,
         /// Enabled.
         enabled: bool,
+    },
+    /// A whole component set to `value` on each of `ids` that has it (Reset, Paste values), one
+    /// undo step called `label`.
+    SetComponent {
+        /// The entities.
+        ids: Vec<String>,
+        /// The component.
+        ty: String,
+        /// Its new value.
+        value: Value,
+        /// The undo step's name.
+        label: String,
+    },
+    /// A component added to each of `ids` that lacks it, one undo step.
+    AddComponentTo {
+        /// The entities.
+        ids: Vec<String>,
+        /// The type path.
+        ty: String,
+        /// The value it starts with.
+        value: Value,
+    },
+    /// A component removed from each of `ids` that has it, one undo step.
+    RemoveComponents {
+        /// The entities.
+        ids: Vec<String>,
+        /// The component.
+        ty: String,
+    },
+    /// One field set on several entities, one undo step (multi-edit, D1).
+    SetFieldMany {
+        /// The component.
+        ty: String,
+        /// The struct fields down to the value.
+        path: Vec<String>,
+        /// Each entity with the value it gets.
+        edits: Vec<(String, Value)>,
+        /// `Some(is_final)` while a control is dragged.
+        gesture: Option<bool>,
+        /// The undo step's name.
+        label: String,
+    },
+    /// Paste the clipboard text: onto the component `ty` of the selection (`Some`), or as a new
+    /// component (`None`).
+    Paste {
+        /// The section the paste was asked on.
+        ty: Option<String>,
+        /// The clipboard.
+        text: String,
     },
     /// Lock or unlock an entity.
     SetLocked {
@@ -184,6 +233,10 @@ impl SceneCmd {
                 | SceneCmd::Instantiate { .. }
                 | SceneCmd::AddComponent { .. }
                 | SceneCmd::RemoveComponent(_)
+                | SceneCmd::AddComponentTo { .. }
+                | SceneCmd::RemoveComponents { .. }
+                | SceneCmd::SetComponent { .. }
+                | SceneCmd::Paste { .. }
         )
     }
 }
@@ -650,8 +703,47 @@ impl Studio {
         ) {
             return self.instance_cmd(cmd, &rel, fx);
         }
+        if let C::Paste { ty, text } = cmd {
+            return self.paste(ty, &text, fx);
+        }
         let selection = self.scene.selection.clone();
         let primary = self.scene.primary().map(str::to_string);
+        // The entities of the command that have the component (or, for an add, lack it).
+        let with_comp: Vec<String> = {
+            let has = |id: &String, ty: &str| {
+                self.scene
+                    .scene
+                    .as_ref()
+                    .and_then(|s| s.get(id))
+                    .is_some_and(|e| e.component(ty).is_some())
+            };
+            match &cmd {
+                C::SetComponent { ids, ty, .. } | C::RemoveComponents { ids, ty } => {
+                    ids.iter().filter(|i| has(i, ty)).cloned().collect()
+                }
+                C::AddComponentTo { ids, ty, .. } => {
+                    ids.iter().filter(|i| !has(i, ty)).cloned().collect()
+                }
+                _ => Vec::new(),
+            }
+        };
+        // The names of the entities a batch command is about, for its undo label.
+        let names: HashMap<String, String> = {
+            let ids: Vec<&String> = match &cmd {
+                C::SetEnabled { ids, .. }
+                | C::SetComponent { ids, .. }
+                | C::AddComponentTo { ids, .. }
+                | C::RemoveComponents { ids, .. } => ids.iter().collect(),
+                _ => Vec::new(),
+            };
+            ids.into_iter()
+                .filter_map(|i| {
+                    let e = self.scene.scene.as_ref()?.get(i)?;
+                    Some((i.clone(), e.name.clone()))
+                })
+                .collect()
+        };
+        let name_of = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string());
         let raw = self.scene.source.clone().unwrap_or_default();
         let tgt = |id: &str| instance::target_of(&raw, id);
         // A plain entity of the document: edited as before.
@@ -851,24 +943,126 @@ impl Studio {
                     }
                 }
             }
-            C::SetEnabled { id, enabled } => {
+            C::SetEnabled { ids, enabled } => {
                 structural = false;
-                if plain(&id) {
-                    ops::set_enabled(doc, &id, enabled)
-                } else if enabled {
-                    // enabling: the override (or the tombstone) goes
-                    instance::revert(doc, &tgt(&id), &Revert::Component("Disabled".into()))
-                        .and_then(|n| {
+                let label = match ids.len() {
+                    1 => format!(
+                        "{} {}",
+                        if enabled { "Enable" } else { "Disable" },
+                        name_of(&ids[0])
+                    ),
+                    n => format!(
+                        "{} {n} entities",
+                        if enabled { "Enable" } else { "Disable" }
+                    ),
+                };
+                doc.group(&label, |doc| {
+                    for id in &ids {
+                        if plain(id) {
+                            ops::set_enabled(doc, id, enabled)?;
+                        } else if enabled {
+                            // enabling: the override (or the tombstone) goes
+                            let n = instance::revert(
+                                doc,
+                                &tgt(id),
+                                &Revert::Component("Disabled".into()),
+                            )?;
                             if n == 0 {
-                                instance::remove_inside(doc, &tgt(&id), Some("Disabled"))
-                            } else {
-                                Ok(())
+                                instance::remove_inside(doc, &tgt(id), Some("Disabled"))?;
                             }
-                        })
+                        } else {
+                            instance::add_component_inside(
+                                doc,
+                                &tgt(id),
+                                "Disabled",
+                                &Value::Unit,
+                            )?;
+                        }
+                    }
+                    Ok(())
+                })
+            }
+            C::SetComponent {
+                ids,
+                ty,
+                value,
+                label,
+            } => {
+                structural = false;
+                doc.group(&label, |doc| {
+                    for id in with_comp.iter().filter(|i| ids.contains(i)) {
+                        if plain(id) {
+                            ops::set_field(doc, id, &ty, &[], &value, None)?;
+                        } else {
+                            instance::set_override(doc, &tgt(id), &ty, &[], &value, None)?;
+                        }
+                    }
+                    Ok(())
+                })
+            }
+            C::AddComponentTo { ids, ty, value } => {
+                let label = match with_comp.len() {
+                    1 => format!("Add {} to {}", short_name(&ty), name_of(&with_comp[0])),
+                    n => format!("Add {} to {n} entities", short_name(&ty)),
+                };
+                doc.group(&label, |doc| {
+                    for id in with_comp.iter().filter(|i| ids.contains(i)) {
+                        if plain(id) {
+                            ops::add_component(doc, id, &ty, &value)?;
+                        } else {
+                            instance::add_component_inside(doc, &tgt(id), &ty, &value)?;
+                        }
+                    }
+                    Ok(())
+                })
+            }
+            C::RemoveComponents { ids, ty } => {
+                let label = match with_comp.len() {
+                    1 => format!("Remove {} from {}", short_name(&ty), name_of(&with_comp[0])),
+                    n => format!("Remove {} from {n} entities", short_name(&ty)),
+                };
+                doc.group(&label, |doc| {
+                    for id in with_comp.iter().filter(|i| ids.contains(i)) {
+                        if plain(id) {
+                            ops::remove_component(doc, id, &ty)?;
+                        } else {
+                            instance::remove_inside(doc, &tgt(id), Some(&ty))?;
+                        }
+                    }
+                    Ok(())
+                })
+            }
+            C::SetFieldMany {
+                ty,
+                path,
+                edits,
+                gesture,
+                label,
+            } => {
+                structural = false;
+                // typed values rebuild Details (the mixed marks go); a drag keeps its controls
+                own_edit = gesture.is_some_and(|f| !f);
+                let run = |doc: &mut prism_studio_core::document::Document| {
+                    let last = edits.len().saturating_sub(1);
+                    for (n, (id, value)) in edits.iter().enumerate() {
+                        // the gesture ends with its last edit, not with the first entity's
+                        let g = gesture.map(|fin| fin && n == last);
+                        if plain(id) {
+                            ops::set_field(doc, id, &ty, &path, value, g)?;
+                        } else {
+                            instance::set_override(doc, &tgt(id), &ty, &path, value, g)?;
+                        }
+                    }
+                    Ok(())
+                };
+                if gesture.is_some() {
+                    let scope = format!("many:{ty}/{}", path.join("."));
+                    doc.gesture_scope(&scope, &label, run)
                 } else {
-                    instance::add_component_inside(doc, &tgt(&id), "Disabled", &Value::Unit)
+                    doc.group(&label, run)
                 }
             }
+            C::Paste { .. } => Ok(()),
             C::SetLocked { id, locked } => {
                 structural = false;
                 if in_doc(&id) {
@@ -969,6 +1163,51 @@ impl Studio {
             }
         }
         let _ = self.scene_doc_error();
+    }
+
+    /// Pastes `text` (`prism:component Type` and the value) onto the selection.
+    fn paste(&mut self, ty: Option<String>, text: &str, fx: &mut Vec<Effect>) {
+        let Some((from, value)) = parse_component_clip(text) else {
+            fx.push(toast_err(
+                "Nothing to paste",
+                "The clipboard does not hold a component copied from Details.",
+            ));
+            return;
+        };
+        let ids = self.scene.selection.clone();
+        match ty {
+            Some(ty) => {
+                if !prism_scene::sdm::same_type(&from, &ty) {
+                    fx.push(toast_err(
+                        "Wrong type",
+                        format!(
+                            "The clipboard holds {}, not {}.",
+                            short_name(&from),
+                            short_name(&ty)
+                        ),
+                    ));
+                    return;
+                }
+                let label = format!("Paste {} values", short_name(&ty));
+                self.edit_scene(
+                    SceneCmd::SetComponent {
+                        ids,
+                        ty,
+                        value,
+                        label,
+                    },
+                    fx,
+                );
+            }
+            None => self.edit_scene(
+                SceneCmd::AddComponentTo {
+                    ids,
+                    ty: from,
+                    value,
+                },
+                fx,
+            ),
+        }
     }
 
     /// What Details shows for the resolved entity `id`: its components' layers, the chain, the
@@ -1788,4 +2027,21 @@ mod tests {
             .text()
             .to_string()
     }
+}
+
+/// The last segment of a type path.
+pub fn short_name(ty: &str) -> &str {
+    ty.rsplit("::").next().unwrap_or(ty)
+}
+
+/// The clipboard text of a copied component: `prism:component Type`, then the value as RON.
+pub fn component_clip(ty: &str, value: &Value) -> String {
+    format!("prism:component {ty}\n{}", value.to_ron_pretty(14, 100))
+}
+
+/// Reads [`component_clip`] back: the type and the value.
+pub fn parse_component_clip(text: &str) -> Option<(String, Value)> {
+    let rest = text.strip_prefix("prism:component ")?;
+    let (ty, body) = rest.split_once('\n')?;
+    Some((ty.trim().to_string(), Value::parse(body).ok()?))
 }

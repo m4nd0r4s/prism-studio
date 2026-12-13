@@ -150,7 +150,11 @@ pub fn plugin(app: &mut App) {
         .add_observer(details_ui::on_vector)
         .add_observer(details_ui::on_color)
         .add_observer(details_ui::on_variant)
-        .add_observer(details_ui::on_text);
+        .add_observer(details_ui::on_text)
+        .add_observer(details_ui::on_asset_clear)
+        .add_observer(details_ui::on_asset_drag_enter)
+        .add_observer(details_ui::on_asset_drag_leave)
+        .add_observer(details_ui::on_asset_drop);
 }
 
 fn cmd(c: SceneCmd) -> StudioCommand {
@@ -1663,13 +1667,29 @@ fn on_search(
 
 // ---- the menu buttons -------------------------------------------------------------------------
 
-fn on_menu_button(ev: On<Activate>, buttons: Query<&MenuButton>, mut commands: Commands) {
-    let Ok(kind) = buttons.get(ev.entity).copied() else {
+fn on_menu_button(
+    ev: On<Activate>,
+    buttons: Query<(&MenuButton, Option<&details_ui::ApplyScope>)>,
+    picks: Query<&details_ui::AssetPick>,
+    mut commands: Commands,
+) {
+    let Ok((kind, scope)) = buttons.get(ev.entity) else {
         return;
     };
+    let (kind, scope) = (*kind, scope.cloned());
+    let pick = picks.get(ev.entity).ok().cloned();
     let target = ev.entity;
     commands.queue(move |w: &mut World| {
         let (items, search) = match kind {
+            MenuButton::Asset => (
+                details_ui::asset_menu(w, pick.as_ref().map_or("", |p| p.asset.as_str())),
+                true,
+            ),
+            MenuButton::Component => {
+                let key = scope.and_then(|s| s.0).unwrap_or_default();
+                (details_ui::component_menu(w, &key), false)
+            }
+            MenuButton::Entity => (details_ui::entity_menu(w), false),
             MenuButton::Add => (details_ui::add_menu(w), true),
             MenuButton::Create => (
                 Preset::ALL
@@ -1690,14 +1710,26 @@ fn on_menu_button(ev: On<Activate>, buttons: Query<&MenuButton>, mut commands: C
 fn on_menu_button_chosen(
     ev: On<MenuChosen>,
     buttons: Query<(&MenuButton, Option<&details_ui::ApplyScope>)>,
+    picks: Query<&details_ui::AssetPick>,
     mut commands: Commands,
 ) {
     let Ok((kind, scope)) = buttons.get(ev.entity) else {
         return;
     };
     let (kind, scope) = (*kind, scope.cloned());
+    let pick = picks.get(ev.entity).ok().cloned();
     let id = ev.id.to_string();
     commands.queue(move |w: &mut World| match kind {
+        MenuButton::Asset => {
+            if let Some(p) = pick {
+                details_ui::set_asset(w, p.field, &id);
+            }
+        }
+        MenuButton::Component => {
+            let key = scope.and_then(|s| s.0).unwrap_or_default();
+            details_ui::component_choice(w, &key, &id);
+        }
+        MenuButton::Entity => details_ui::entity_choice(w, &id),
         MenuButton::Create => {
             if let Some(preset) = Preset::from_id(&id) {
                 w.write_message(cmd(SceneCmd::Create {
@@ -1708,7 +1740,10 @@ fn on_menu_button_chosen(
         }
         MenuButton::Add => {
             if let Some((ty, value)) = details_ui::add_choice(w, &id) {
-                w.write_message(cmd(SceneCmd::AddComponent { ty, value }));
+                details_ui::remember_add(w, &ty);
+                // every selected entity that lacks it gets it, in one step (D1)
+                let ids = w.resource::<Studio>().scene.selection.clone();
+                w.write_message(cmd(SceneCmd::AddComponentTo { ids, ty, value }));
             }
         }
         MenuButton::NewData => {

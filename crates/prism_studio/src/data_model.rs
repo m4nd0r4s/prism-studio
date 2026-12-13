@@ -270,6 +270,7 @@ impl Studio {
             layers: resolved.layers.clone(),
             instance: true,
             material: None,
+            others: Vec::new(),
         });
         Some(view)
     }

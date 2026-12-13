@@ -23,6 +23,7 @@ pub mod browser;
 pub mod budget;
 pub mod build_ui;
 pub mod check;
+pub mod clip;
 pub mod commands;
 pub mod data_model;
 pub mod data_ui;
