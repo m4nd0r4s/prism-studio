@@ -104,7 +104,7 @@ pub fn register(app: &mut App) {
             "",
             "breakpoint,step,stack,locals,watch,dap,gobo",
         ),
-        (REPL, "REPL", "", "evaluate,console,gobo,script"),
+        (REPL, "REPL", "", "evaluate,gobo,script,eval"),
         (TESTS, "Tests", "", "test,run,gobo,assert"),
     ] {
         let id: &'static str = Box::leak(format!("panel.{}", panel.id()).into_boxed_str());

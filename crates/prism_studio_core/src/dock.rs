@@ -286,8 +286,8 @@ impl Layout {
                     child(
                         Size::Px(420.0),
                         tabs(&[
-                            "studio.debugger",
                             "studio.console",
+                            "studio.debugger",
                             "studio.repl",
                             "studio.tests",
                             "studio.profiler",
