@@ -827,6 +827,7 @@ pub fn outdent(text: &str, sels: &[Sel]) -> Option<Outcome> {
     let starts = line_starts(text);
     let mut edits = Vec::new();
     for (a, b) in line_blocks(text, sels) {
+        #[allow(clippy::needless_range_loop)]
         for l in a..=b {
             let s = starts[l];
             let line = line_text(text, l);
@@ -1103,6 +1104,7 @@ pub fn match_bracket(text: &str, mask: &[bool], off: usize) -> Option<(usize, us
         let c = b[i];
         if let Some(&(o, cl)) = pairs.iter().find(|(o, _)| *o == c) {
             let mut depth = 0;
+            #[allow(clippy::needless_range_loop)]
             for j in i..b.len() {
                 if quiet(j) {
                     continue;
@@ -1251,6 +1253,7 @@ pub fn fuzzy(query: &str, cand: &str) -> Option<(i32, Vec<usize>)> {
             }
             let mut top = NO;
             let mut who = usize::MAX;
+            #[allow(clippy::needless_range_loop)]
             for p in (i - 1)..j {
                 if best[i - 1][p] == NO {
                     continue;

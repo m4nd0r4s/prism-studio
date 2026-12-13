@@ -340,9 +340,7 @@ pub fn tokens(text: &str) -> Vec<ScriptToken> {
                     } else {
                         C::Function
                     }
-                } else if is_type_name(word) {
-                    C::Builtin
-                } else if is_builtin_fn(word) {
+                } else if is_type_name(word) || is_builtin_fn(word) {
                     C::Builtin
                 } else if BUILTIN_VALUES.contains(&word) && prev == "(" {
                     C::EnumMember

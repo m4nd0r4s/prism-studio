@@ -494,7 +494,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             .iter()
             .position(|e| e.name == "Enemy 1.1");
         let dbg = format!("row {idx:?}; {}", crate::scene_ui::list_debug(w));
-        r.ok(!texts.is_empty(), format!("the Enemy 1.1 row is on screen ({dbg})"));
+        r.ok(
+            !texts.is_empty(),
+            format!("the Enemy 1.1 row is on screen ({dbg})"),
+        );
         for e in texts {
             let pointer = Pointer::new(
                 PointerId::Mouse,
