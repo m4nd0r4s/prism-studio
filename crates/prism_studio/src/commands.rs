@@ -98,6 +98,8 @@ pub enum StudioCommand {
     ShowGame,
     /// The Game view captures input (`true`) or releases it (`false`, `Esc`).
     GameCapture(bool),
+    /// Something on the Game view's toolbar (S13).
+    Game(crate::game_view::GameCmd),
     /// Open the command palette (the top bar's `⌘K` pill).
     OpenPalette,
     /// Start the executable of the last successful Play build, without building (SH2).
@@ -233,6 +235,25 @@ impl Studio {
             C::Viewport(v) => {
                 if self.viewport.run(v) {
                     self.revs.doc += 1;
+                }
+            }
+            C::Game(g) => {
+                use crate::game_view::GameCmd;
+                match g {
+                    GameCmd::SetPreset(p) => {
+                        if self.view.game_preset != p {
+                            self.view.game_preset = p;
+                            self.revs.doc += 1;
+                        }
+                    }
+                    GameCmd::PopOut(out) => {
+                        if self.view.game_popout != out {
+                            self.view.game_popout = out;
+                            self.view.game_capture = false;
+                            self.revs.doc += 1;
+                        }
+                    }
+                    GameCmd::Refresh => self.revs.doc += 1,
                 }
             }
             C::Play => self.play(fx),

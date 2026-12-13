@@ -118,8 +118,13 @@ pub struct DocView {
     pub focus_line: Option<(String, usize)>,
     /// The pinned Game tab is the active one (SH3), rather than a document.
     pub game: bool,
-    /// A click on the Game view captured input; `Esc` releases it (SH3: nothing is forwarded yet).
+    /// A click on the Game view captured input: the keyboard and mouse go to the game, `Esc`
+    /// releases it (SH3, forwarded since S13).
     pub game_capture: bool,
+    /// The Game view's resolution (S13).
+    pub game_preset: crate::game_view::GamePreset,
+    /// The game shows in its own window instead of the view (S13's pop-out).
+    pub game_popout: bool,
 }
 
 /// What a prompt's Save or Discard goes on to do.

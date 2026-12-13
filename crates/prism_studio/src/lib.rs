@@ -30,6 +30,7 @@ pub mod details_ui;
 pub mod dialogs;
 pub mod dock;
 pub mod game_ui;
+pub mod game_view;
 pub mod hosted;
 pub mod hosted_ui;
 pub mod hub;
@@ -172,6 +173,7 @@ fn ui_plugin(app: &mut App) {
     topbar::plugin(app);
     build_ui::plugin(app);
     viewport::plugin(app);
+    game_view::plugin(app);
     hosted::plugin(app);
     dock::plugin(app);
     // One history for the active document: the Studio's pages that edit it name it, and the

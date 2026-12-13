@@ -39,7 +39,7 @@ pub fn find() -> Option<PathBuf> {
     dir.join("Prism.toml").is_file().then_some(dir)
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(super) fn copy_dir(from: &Path, to: &Path) {
     let _ = fs::create_dir_all(to);
     for e in fs::read_dir(from).into_iter().flatten().flatten() {
         let (src, dst) = (e.path(), to.join(e.file_name()));
