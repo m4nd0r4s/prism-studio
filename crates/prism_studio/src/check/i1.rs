@@ -356,7 +356,11 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             .is_some_and(|s| s.play().embed().status() == EmbedStatus::Streaming)
             && w.resource::<GameView>().showing()
     });
-    p.act(60, "item 1: the Game tab shows the game", |w, r| {
+    // the first frames of a starting game may be empty: the picture has to light up
+    p.until("the Game tab shows a lit picture", 40, |w| {
+        w.resource::<GameView>().lit > 0.2
+    });
+    p.act(4, "item 1: the Game tab shows the game", |w, r| {
         let lit = w.resource::<GameView>().lit;
         r.ok(
             lit > 0.2,
