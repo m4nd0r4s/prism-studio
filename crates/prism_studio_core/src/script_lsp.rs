@@ -365,10 +365,7 @@ impl ScriptHost {
             Some(Signature {
                 label: sig.get("label")?.as_str()?.to_string(),
                 params,
-                active: j
-                    .get("activeParameter")
-                    .and_then(Json::as_u32)
-                    .unwrap_or(0) as usize,
+                active: j.get("activeParameter").and_then(Json::as_u32).unwrap_or(0) as usize,
                 doc: sig
                     .path("documentation.value")
                     .and_then(Json::as_str)

@@ -77,6 +77,7 @@ mod util;
 pub mod versions;
 pub mod wake;
 pub mod watch;
+pub mod wesl_lang;
 pub mod worker;
 
 pub use catalog::{Catalog, CatalogEntry, Guid};

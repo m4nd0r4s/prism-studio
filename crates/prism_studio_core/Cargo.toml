@@ -27,6 +27,10 @@ notify.workspace = true
 image.workspace = true
 # I4: the editor's find and replace.
 regex = "1"
+# I4: WESL diagnostics through the same path Prism uses (wesl composes, naga validates).
+wesl = "0.6.0"
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+wgsl-parse = { version = "0.6.0", features = ["wesl"] }
 notify-debouncer-full.workspace = true
 
 [target.'cfg(unix)'.dependencies]

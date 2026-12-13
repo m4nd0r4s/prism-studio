@@ -185,10 +185,7 @@ pub fn offset_at(text: &str, line: usize, col: usize) -> usize {
         return text.len();
     };
     let e = line_end(text, s);
-    text[s..e]
-        .char_indices()
-        .nth(col)
-        .map_or(e, |(i, _)| s + i)
+    text[s..e].char_indices().nth(col).map_or(e, |(i, _)| s + i)
 }
 
 /// The text of 0-based `line` (without its newline).
@@ -410,9 +407,10 @@ pub fn type_text(text: &str, sels: &[Sel], s: &str, _lang: Lang) -> Option<Outco
             }
             // an opener typed where a pair makes sense
             if let Some(close) = closer_of(c) {
-                let ok_next = next
-                    .is_none_or(|n| n.is_whitespace() || is_closer(n) || n == ',' || n == ';');
-                let ok_prev = c != '"' || !prev.is_some_and(|p| is_word(p) || p == '"' || p == '\\');
+                let ok_next =
+                    next.is_none_or(|n| n.is_whitespace() || is_closer(n) || n == ',' || n == ';');
+                let ok_prev =
+                    c != '"' || !prev.is_some_and(|p| is_word(p) || p == '"' || p == '\\');
                 if ok_next && ok_prev {
                     let out = format!("{c}{close}");
                     b.put_caret(a, e, &out, c.len_utf8());
@@ -1554,7 +1552,10 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert_eq!(v[1], Sel::range(8, 11));
         let v = add_next_occurrence(t, &v).unwrap();
-        assert!(add_next_occurrence(t, &v).is_none(), "all three are selected");
+        assert!(
+            add_next_occurrence(t, &v).is_none(),
+            "all three are selected"
+        );
         assert_eq!(
             select_all_occurrences(t, &[Sel::caret(1)]).unwrap().len(),
             3
@@ -1569,7 +1570,11 @@ mod tests {
         assert_eq!(match_bracket(t, &m, 9), Some((8, 1)), "after the closer");
         let o = t.find('{').unwrap();
         assert_eq!(match_bracket(t, &m, o), Some((o, t.len() - 1)));
-        assert_eq!(match_bracket(t, &m, 6), None, "the bracket inside the string");
+        assert_eq!(
+            match_bracket(t, &m, 6),
+            None,
+            "the bracket inside the string"
+        );
     }
 
     #[test]
