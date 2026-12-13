@@ -7,7 +7,7 @@ use super::*;
 use crate::details_ui;
 use crate::scene_model::SceneCmd;
 use crate::script_ui::{Diagnostics, Gutter, Overlay, ScriptEditor, Squiggles};
-use bevy::text::{LineHeight, TextLayoutInfo, TextSpan};
+use bevy::text::{TextLayoutInfo, TextSpan};
 use bevy_prism::inspector_core::ErrorLog;
 use prism_scene::Value;
 

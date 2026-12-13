@@ -643,7 +643,7 @@ fn decode_tokens(text: &str, data: &[u32]) -> Vec<ScriptToken> {
     }
     let (mut line, mut col) = (0usize, 0usize);
     let mut out = Vec::with_capacity(data.len() / 5);
-    for t in data.chunks_exact(5) {
+    for t in data.as_chunks::<5>().0.iter() {
         let (dl, dc, len, ty) = (t[0] as usize, t[1] as usize, t[2] as usize, t[3] as usize);
         if dl == 0 {
             col += dc;

@@ -453,7 +453,6 @@ fn gutter(c: &mut Commands, theme: &PrismTheme, g: Entity, lines: usize, diags: 
         TextLayout {
             justify: Justify::Right,
             linebreak: LineBreak::NoWrap,
-            ..default()
         },
         Node {
             position_type: PositionType::Absolute,
