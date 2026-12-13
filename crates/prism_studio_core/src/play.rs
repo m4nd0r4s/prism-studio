@@ -35,6 +35,7 @@ use prism_slp::{
 use serde_json::{Value as Json, json};
 
 use crate::console::{Console, SourceRef};
+use crate::embed::Embed;
 use crate::wake::Waker;
 
 /// How long a stop gets (SIGTERM) before the process group is killed.
@@ -447,6 +448,7 @@ pub struct Play {
     world_revision: u64,
     port: u16,
     paused: bool,
+    embed: Embed,
 }
 
 impl Play {
@@ -455,7 +457,7 @@ impl Play {
     pub fn new(root: &Path, script_dirs: &[String], wake: Waker) -> Self {
         Self {
             notifier: Arc::new(Notifier {
-                wake,
+                wake: wake.clone(),
                 last: AtomicU64::new(0),
                 pending: AtomicBool::new(false),
             }),
@@ -494,10 +496,16 @@ impl Play {
             world_revision: 1,
             port: 0,
             paused: false,
+            embed: Embed::new(wake),
         }
     }
 
     // ---- what the UI reads ----
+
+    /// The embedded Game view's stream and input (S13).
+    pub fn embed(&self) -> &Embed {
+        &self.embed
+    }
 
     /// The game's virtual time is paused (it asked `prism.play.control`).
     pub fn paused(&self) -> bool {
@@ -819,6 +827,10 @@ impl Play {
             .env(prism_slp::ENV_TOKEN, &token)
             .env(prism_slp::ENV_PARENT, std::process::id().to_string())
             .env("PRISM_STUDIO", "1");
+        if opts.expect_link && self.embed.wants_embedded() {
+            // the game's window never shows: the Game view has its picture (S13)
+            cmd.env("PRISM_EMBED", "1");
+        }
         if std::env::var_os("RUST_BACKTRACE").is_none() {
             cmd.env("RUST_BACKTRACE", "1");
         }
@@ -921,6 +933,12 @@ impl Play {
         }
         if opts.expect_link {
             let client = Client::new(port, token);
+            {
+                let control = control.clone();
+                self.embed.start(client.clone(), move || {
+                    control.stop_link.load(Ordering::SeqCst)
+                });
+            }
             {
                 let (tx, n, control) = (tx.clone(), self.notifier.clone(), control.clone());
                 let started = Instant::now();
@@ -1391,6 +1409,7 @@ impl Play {
 
     fn exited(&mut self, code: Option<i32>, signal: Option<i32>, ch: &mut PlayChange) {
         let run = self.run.take();
+        self.embed.end();
         if let Some(run) = run {
             run.control.stop_link.store(true, Ordering::SeqCst);
             for t in run.threads {

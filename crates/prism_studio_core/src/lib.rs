@@ -47,6 +47,7 @@ pub mod console;
 pub mod data;
 pub mod dock;
 pub mod document;
+pub mod embed;
 pub mod error;
 pub mod import;
 pub mod index;
