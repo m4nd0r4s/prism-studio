@@ -404,6 +404,9 @@ fn root(world: &mut World, parent: Entity, id: &'static str) -> Entity {
 fn region(world: &mut World, parent: Entity, which: DRegion, scroll: bool, node: Node) -> Entity {
     let rev = rev_of(which, &world.resource::<Studio>().debug);
     let e = world.spawn((node, which, ChildOf(parent))).id();
+    if !scroll {
+        world.entity_mut(e).insert(bevy::ui_widgets::ScrollArea);
+    }
     let fill = if scroll {
         ui::build(world, |c, _| ui::scroll_area(c, e))
     } else {
@@ -422,6 +425,10 @@ fn bar_node() -> Node {
         align_items: AlignItems::Center,
         flex_shrink: 0.0,
         flex_wrap: FlexWrap::Wrap,
+        // a narrow panel wraps the buttons onto many lines: the bar never takes the body's room
+        // (it scrolls instead)
+        max_height: Val::Percent(40.0),
+        overflow: Overflow::scroll_y(),
         ..default()
     }
 }
@@ -858,16 +865,18 @@ fn row_node() -> Node {
     }
 }
 
-fn col_node() -> Node {
-    Node {
-        flex_direction: FlexDirection::Column,
-        padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-        ..default()
-    }
+/// The padding of a body column. The column is the **scroll area** `region` made: its `Node`
+/// (overflow, growth, minimum height) must stay, so only the padding changes. (Replacing the
+/// whole `Node`, as this once did, made the Debugger tab overflow its panel and never scroll.)
+fn pad_col(c: &mut Commands, col: Entity) {
+    c.entity(col).entry::<Node>().and_modify(|mut n| {
+        n.flex_direction = FlexDirection::Column;
+        n.padding = UiRect::axes(Val::Px(10.0), Val::Px(4.0));
+    });
 }
 
 fn dbg_body(c: &mut Commands, theme: &PrismTheme, col: Entity, v: &View, reloads: &[ReloadRow]) {
-    c.entity(col).insert(col_node());
+    pad_col(c, col);
     let stopped = v.state == State::Stopped;
     if stopped {
         if v.threads.len() > 1 {
@@ -1137,7 +1146,7 @@ fn dbg_body(c: &mut Commands, theme: &PrismTheme, col: Entity, v: &View, reloads
 }
 
 fn repl_body(c: &mut Commands, theme: &PrismTheme, col: Entity, v: &View) {
-    c.entity(col).insert(col_node());
+    pad_col(c, col);
     if v.repl.is_empty() && v.output.is_empty() {
         let hint = if v.state == State::Disconnected {
             "Not attached: attach in the Debugger tab. (The Edit World has no script VM; the REPL runs in the game.)"
@@ -1287,7 +1296,7 @@ fn tests_bar(c: &mut Commands, theme: &PrismTheme, bar: Entity, t: &TestView) {
 }
 
 fn tests_body(c: &mut Commands, theme: &PrismTheme, col: Entity, t: &TestView) {
-    c.entity(col).insert(col_node());
+    pad_col(c, col);
     for (i, e) in t.errors.iter().enumerate() {
         let abs = e.file.to_string_lossy().into_owned();
         let r = ui::clickable_row(

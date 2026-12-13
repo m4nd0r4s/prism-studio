@@ -330,6 +330,77 @@ pub fn run(p: &mut Prog, root: &Path) {
                 .any(|x| x.starts_with("kept the old code") && x.contains("speeed"))
     });
 
+    // ---- the body scrolls ------------------------------------------------------------------------
+    // 60 breakpoints are more than the panel is tall: the sections below them must stay reachable
+    p.act(2, "S12: 60 breakpoints overflow the Debugger", |w, _| {
+        for line in 1..=60 {
+            send(
+                w,
+                DebugCmd::ToggleBreakpoint {
+                    rel: BRAIN.into(),
+                    line,
+                },
+            );
+        }
+    });
+    p.act(1, "S12: the Debugger tab is shown", |w, _| {
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.debugger".into(),
+        )));
+    });
+    p.until("the Debugger body is taller than the panel", 10, |w| {
+        dbg_scroll(w).is_some_and(|e| {
+            w.get::<bevy::ui::ComputedNode>(e)
+                .is_some_and(|n| n.size().y > 30.0 && n.content_size().y > n.size().y + 10.0)
+        })
+    });
+    p.act(
+        2,
+        "S12: the body is a scroll area; the pointer goes over it",
+        |w, r| {
+            let e = dbg_scroll(w).expect("the scroll area");
+            let n = w.get::<bevy::ui::ComputedNode>(e).unwrap();
+            r.ok(
+                w.get::<bevy::ui::ScrollPosition>(e).is_some_and(|s| s.y == 0.0)
+                    && n.content_size().y > n.size().y,
+                format!(
+                    "the content ({:.0} px) is taller than the panel ({:.0} px) and starts at the top",
+                    n.content_size().y * n.inverse_scale_factor(),
+                    n.size().y * n.inverse_scale_factor()
+                ),
+            );
+            let at = super::i3::center_of(w, e).expect("its place");
+            super::i3::mouse_to(w, at);
+        },
+    );
+    p.act(3, "S12: the wheel scrolls the body", |w, _| {
+        let window = w
+            .query_filtered::<Entity, With<bevy::window::PrimaryWindow>>()
+            .single(w)
+            .unwrap();
+        // winit's stream and Bevy's own message, as the real wheel makes them
+        let wheel = bevy::input::mouse::MouseWheel {
+            unit: bevy::input::mouse::MouseScrollUnit::Pixel,
+            x: 0.0,
+            y: -400.0,
+            window,
+            phase: bevy::input::touch::TouchPhase::Moved,
+        };
+        w.write_message(bevy::window::WindowEvent::from(wheel));
+        w.write_message(wheel);
+    });
+    p.until("the body scrolled down", 10, |w| {
+        dbg_scroll(w)
+            .and_then(|e| w.get::<bevy::ui::ScrollPosition>(e))
+            .is_some_and(|s| s.y > 0.0)
+    });
+    p.act(2, "S12: the last section can be reached", |w, r| {
+        let e = dbg_scroll(w).expect("the scroll area");
+        let y = w.get::<bevy::ui::ScrollPosition>(e).map_or(0.0, |s| s.y);
+        r.ok(y > 100.0, format!("the wheel moved the body {y:.0} px"));
+        send(w, DebugCmd::ClearBreakpoints);
+    });
+
     // ---- tests ---------------------------------------------------------------------------------
     p.act(2, "S12: run the tests", |w, _| {
         w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
@@ -422,6 +493,25 @@ pub fn run(p: &mut Prog, root: &Path) {
         let t = &studio(w).debug.tests;
         !t.running && t.cases.len() == 1 && t.cases[0].status == Status::Failed
     });
+}
+
+/// The scroll area of the Debugger's body.
+fn dbg_scroll(w: &mut World) -> Option<Entity> {
+    use crate::debug_ui::DRegion;
+    let areas: Vec<Entity> = w
+        .query_filtered::<Entity, With<bevy::ui_widgets::ScrollArea>>()
+        .iter(w)
+        .collect();
+    areas.into_iter().find(|&a| {
+        let mut at = Some(a);
+        while let Some(e) = at {
+            if w.get::<DRegion>(e).is_some_and(|r| *r == DRegion::DbgBody) {
+                return true;
+            }
+            at = w.get::<ChildOf>(e).map(|c| c.parent());
+        }
+        false
+    })
 }
 
 fn gutter_dots(w: &mut World) -> usize {

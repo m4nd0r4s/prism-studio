@@ -31,7 +31,7 @@ const SCENE_TEXT: &str = r#"(
 "#;
 
 /// Where the middle of `e` is, as the window's pointer coordinates (logical pixels).
-fn center_of(w: &mut World, e: Entity) -> Option<Vec2> {
+pub(super) fn center_of(w: &mut World, e: Entity) -> Option<Vec2> {
     let t = w.get::<UiGlobalTransform>(e)?.translation;
     let sf = w.get::<ComputedUiRenderTargetInfo>(e)?.scale_factor();
     let ui = w.resource::<UiScale>().0;
@@ -47,7 +47,7 @@ fn inside(w: &mut World, e: Entity, dx: f32, dy: f32) -> Option<Vec2> {
     Some((t - size / 2.0 + Vec2::new(dx, dy)) * ui / sf)
 }
 
-fn mouse_to(w: &mut World, position: Vec2) {
+pub(super) fn mouse_to(w: &mut World, position: Vec2) {
     // Bevy's picking reads the window's event stream, which winit fills: the same two messages
     let window = window(w);
     let event = CursorMoved {
