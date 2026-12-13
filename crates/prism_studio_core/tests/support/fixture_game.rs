@@ -123,6 +123,19 @@ fn modified(path: &str) -> Option<SystemTime> {
 
 fn main() {
     let started = Instant::now();
+    // `FIXTURE_ENV_DUMP=<file>`: the Studio's variables as the game sees them (Run Standalone has none)
+    if let Some(path) = std::env::var_os("FIXTURE_ENV_DUMP") {
+        let mut out = String::new();
+        for k in [
+            "PRISM_STUDIO",
+            "PRISM_EMBED",
+            "PRISM_STUDIO_GOBO_DEBUG",
+            "PRISM_SLP_PARENT",
+        ] {
+            out.push_str(&format!("{k}={}\n", std::env::var(k).is_ok()));
+        }
+        let _ = std::fs::write(path, out);
+    }
     let _server = if std::env::var_os("FIXTURE_NO_LINK").is_some() {
         None
     } else {

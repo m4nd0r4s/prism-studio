@@ -249,6 +249,8 @@ pub struct DetailsView {
     pub focus_name: bool,
     /// Play mode: this is a running entity (PM1).
     pub live: Option<LiveHead>,
+    /// Edit mode: components Bevy adds through `#[require]`, `(type name, required by)` (I2).
+    pub implied: Vec<(String, String)>,
 }
 
 /// What Details adds to a running entity's view.
@@ -401,7 +403,69 @@ pub fn view(world: &World) -> Option<DetailsView> {
         problems,
         focus_name: false,
         live: None,
+        implied: implied_components(world, &registry, &e.components),
     })
+}
+
+/// The components the entity gets through `#[require]` on the ones the scene lists: `(short name,
+/// required by)`, none of which is in the scene itself. The Edit World spawns the scene's
+/// components with the engine's own rules, so the registry knows them (I2).
+fn implied_components(
+    world: &World,
+    registry: &bevy::reflect::TypeRegistry,
+    present: &[prism_scene::sdm::ComponentData],
+) -> Vec<(String, String)> {
+    let comps = world.components();
+    let short = |p: &str| {
+        p.rsplit("::")
+            .next()
+            .unwrap_or(p)
+            .split('<')
+            .next()
+            .unwrap_or(p)
+            .to_string()
+    };
+    let have: Vec<String> = present.iter().map(|c| short(&c.ty)).collect();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for c in present {
+        let Some(reg) = registry
+            .iter()
+            .find(|r| prism_scene::sdm::same_type(r.type_info().type_path(), &c.ty))
+        else {
+            continue;
+        };
+        let Some(id) = comps.get_valid_id(reg.type_id()) else {
+            continue;
+        };
+        let Some(info) = comps.get_info(id) else {
+            continue;
+        };
+        for rid in info.required_components().iter_ids() {
+            if rid == id {
+                continue;
+            }
+            let Some(ri) = comps.get_info(rid) else {
+                continue;
+            };
+            // the engine strips component names in release builds: the registry names the type
+            let path = ri
+                .type_id()
+                .and_then(|t| registry.get(t))
+                .map(|r| r.type_info().type_path().to_string())
+                .unwrap_or_else(|| ri.name().to_string());
+            let name = short(&path);
+            if name.is_empty()
+                || name == "Disabled"
+                || have.contains(&name)
+                || out.iter().any(|(n, _)| *n == name)
+            {
+                continue;
+            }
+            out.push((name, short(&c.ty)));
+        }
+    }
+    out.sort();
+    out
 }
 
 /// A script behaviour as a component section: the type table of the script is its schema, the
@@ -560,7 +624,7 @@ fn live_view(world: &World) -> Option<DetailsView> {
                         ),
                         (None, _) => (
                             None,
-                            Err("not reflected: the game gives no value to show".to_string()),
+                            Err("Not reflected: add #[derive(Reflect)] + register to edit".to_string()),
                             Value::Unit,
                         ),
                         (Some(j), Some((info, ty))) => {
@@ -618,6 +682,7 @@ fn live_view(world: &World) -> Option<DetailsView> {
         instance: None,
         inst: None,
         problems: Vec::new(),
+        implied: Vec::new(),
         focus_name: false,
         live: Some(live),
     })
@@ -1256,6 +1321,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
         change_set(c, theme, parent, l);
         return;
     }
+    implied_section(c, theme, parent, v);
     let add = c
         .spawn((
             Node {
@@ -1282,6 +1348,89 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
     c.entity(b)
         .remove::<crate::ui::StudioButton>()
         .insert(MenuButton::Add);
+}
+
+/// What the entity has beyond the scene's list, and what Edit mode cannot show: the components
+/// `#[require]` brings in (a collapsed list, "required by X"), and a note that the game's own
+/// systems add more once it runs (the Edit World does not run them).
+fn implied_section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView) {
+    let col = c
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)),
+                row_gap: Val::Px(2.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ui::tid("studio.details.implied"),
+            ChildOf(parent),
+        ))
+        .id();
+    if !v.implied.is_empty() {
+        // collapsed unless the user opened it (the key is in the "closed" set when it is open)
+        let key = format!("{}/@implied", v.id);
+        let open = v.closed.contains(&key);
+        let head = ui::clickable_row(
+            c,
+            theme,
+            col,
+            Node {
+                height: Val::Px(theme.metrics().row),
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(6.0),
+                ..default()
+            },
+            StudioCommand::Scene(SceneCmd::ToggleSection(key)),
+        );
+        c.entity(head)
+            .insert(ui::tid("studio.details.implied.head"));
+        ui::icon(
+            c,
+            theme,
+            head,
+            if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            },
+            12.0,
+            token::TEXT_TERTIARY,
+        );
+        ui::label(
+            c,
+            theme,
+            head,
+            TextRole::SmallStrong,
+            token::TEXT_SECONDARY,
+            format!("Implied by the components ({})", v.implied.len()),
+        );
+        if open {
+            for (name, by) in &v.implied {
+                let row = ui::hbox(c, col, 8.0);
+                c.entity(row)
+                    .insert(ui::tid(id_of(&["studio.details.implied", name])));
+                ui::label(c, theme, row, TextRole::Small, token::TEXT_SECONDARY, name);
+                ui::label(
+                    c,
+                    theme,
+                    row,
+                    TextRole::Caption,
+                    token::TEXT_TERTIARY,
+                    format!("required by {by}"),
+                );
+            }
+        }
+    }
+    let note = ui::label(
+        c,
+        theme,
+        col,
+        TextRole::Caption,
+        token::TEXT_TERTIARY,
+        "Components the game's own systems add when it spawns this entity are not listed: the Edit World does not run the game's code. Press Play to see the live entity.",
+    );
+    c.entity(note).insert(ui::tid("studio.details.edit_note"));
 }
 
 /// A small `⋮` button that opens a menu (`kind`); `scope` is the component it is about.
@@ -1883,6 +2032,12 @@ pub(crate) fn component_rows(
         material_rows(c, theme, body, cx, m);
     }
     match &comp.ty {
+        Err(why) if why.starts_with("Not reflected") => {
+            // a component of the running game the Studio cannot read: a row, never a gap
+            let l = ui::label(c, theme, body, TextRole::Caption, token::TEXT_TERTIARY, why);
+            c.entity(l)
+                .insert(ui::tid(id_of(&["studio.details.unreflected", &comp.short])));
+        }
         Err(why) => {
             ui::label(
                 c,

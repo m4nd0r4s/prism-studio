@@ -8,7 +8,7 @@ use prism_slp::Level;
 use prism_studio_core::Waker;
 use prism_studio_core::console::{Filter, Source};
 use prism_studio_core::play::{
-    ChangeClass, Play, PlayChange, PlayOptions, PlayState, ReloadOutcome,
+    ChangeClass, Play, PlayChange, PlayMode, PlayOptions, PlayState, ReloadOutcome,
 };
 use serde_json::json;
 
@@ -480,4 +480,41 @@ fn pause_resume_and_step_go_to_a_linked_game_and_only_to_one() {
     assert!(!q.can_control());
     q.stop();
     until(&mut q, 10, |p| !p.state().has_process(), &mut each);
+}
+
+#[test]
+fn run_standalone_launches_without_the_studio_variables_and_play_with_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let dump = dir.path().join("env.txt");
+    for standalone in [true, false] {
+        let mut p = play(dir.path());
+        let mut o = options(dir.path(), !standalone);
+        o.standalone = standalone;
+        o.env
+            .push(("FIXTURE_ENV_DUMP".into(), dump.display().to_string()));
+        let _ = fs::remove_file(&dump);
+        p.launch(o).unwrap();
+        let mut changes = Vec::new();
+        until(&mut p, 20, |_| dump.exists(), &mut changes);
+        let text = fs::read_to_string(&dump).unwrap();
+        assert_eq!(
+            p.mode(),
+            if standalone {
+                PlayMode::Standalone
+            } else {
+                PlayMode::Debug
+            }
+        );
+        if standalone {
+            // no link, no embed, no debugger: the game as it ships
+            for k in ["PRISM_STUDIO", "PRISM_EMBED", "PRISM_STUDIO_GOBO_DEBUG"] {
+                assert!(text.contains(&format!("{k}=false")), "{k} leaked: {text}");
+            }
+        } else {
+            assert!(text.contains("PRISM_STUDIO=true"), "{text}");
+            assert!(text.contains("PRISM_STUDIO_GOBO_DEBUG=true"), "{text}");
+        }
+        p.stop();
+        until(&mut p, 10, |p| !p.state().is_active(), &mut changes);
+    }
 }

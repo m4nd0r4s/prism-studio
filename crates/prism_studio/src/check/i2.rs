@@ -3,6 +3,8 @@
 
 use prism_studio_core::dock::{Dock, Layout};
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 use crate::dock::{DockCmd, DockState};
 
@@ -39,6 +41,49 @@ pub fn tools(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                     format!("the palette has `Open {}` ({title:?})", t.title),
                 );
             }
+        },
+    );
+    p.act(
+        2,
+        "I2: the two launch modes are in the menu, the palette and the bar",
+        |w, r| {
+            let menus = crate::menu::tree(&[]);
+            let entries = crate::menu::entries(&menus);
+            let find = |c: StudioCommand| entries.iter().find(|e| e.cmd == c);
+            let play = find(StudioCommand::TogglePlay);
+            let run = find(StudioCommand::RunStandalone);
+            r.ok(
+                play.is_some() && run.is_some(),
+                "the Build menu has Play (debug) and Run Standalone",
+            );
+            r.ok(
+                play.is_some_and(|e| e.title.contains("debug"))
+                    && run.is_some_and(|e| e.title.contains("release")),
+                "and says which is which (debug / release)",
+            );
+            r.ok(
+                play.and_then(|e| e.key).is_some()
+                    && run.and_then(|e| e.key).is_some()
+                    && play.and_then(|e| e.key) != run.and_then(|e| e.key),
+                format!(
+                    "with different shortcuts ({:?} / {:?})",
+                    play.and_then(|e| e.key),
+                    run.and_then(|e| e.key)
+                ),
+            );
+            let mut keys: Vec<&str> = entries.iter().filter_map(|e| e.key).collect();
+            let n = keys.len();
+            keys.sort();
+            keys.dedup();
+            r.ok(
+                keys.len() == n,
+                format!("no two menu entries share a shortcut ({n})"),
+            );
+            let reg = w.resource::<bevy_prism::inspector::shell::commands::CommandRegistry>();
+            r.ok(
+                reg.get("studio.play").is_some() && reg.get("studio.run_standalone").is_some(),
+                "the palette has both commands",
+            );
         },
     );
     // Each tool, by the menu entry's command, one after the other.
@@ -637,6 +682,78 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         );
     });
     p.shot(shots, "i2_game_resized");
+    // ---- components from code in Properties (A): every component of a live entity has a row ----
+    for i in 0..10usize {
+        p.act(2, "I2: select a running entity", move |w, _| {
+            let id = studio(w)
+                .session()
+                .and_then(|s| {
+                    s.play()
+                        .snapshot()
+                        .map(|s| s.rows.iter().map(|r| r.id).collect::<Vec<_>>())
+                })
+                .and_then(|ids| ids.get(i).copied());
+            w.write_message(StudioCommand::Live(crate::play_ui::LiveCmd::Select(id)));
+        });
+        p.act(14, "I2: its Properties", move |w, r| {
+            let Some(id) = studio(w).session().and_then(|s| s.play().selected_entity()) else {
+                return;
+            };
+            let Some(entity) = studio(w).session().and_then(|s| s.play().entity().cloned()) else {
+                return;
+            };
+            if entity.id != id {
+                return;
+            }
+            let Some(v) = crate::details_ui::view(w) else { return };
+            LIVE_SEEN.fetch_add(1, Ordering::Relaxed);
+            let unreflected: Vec<String> = entity
+                .components
+                .iter()
+                .filter(|c| c.value.is_none() && !c.path.starts_with("gobo::behaviour::"))
+                .map(|c| c.name.clone())
+                .collect();
+            r.ok(
+                v.comps.len() == entity.components.len(),
+                format!(
+                    "{}: Properties has a row for each of the {} components ({} shown)",
+                    entity.name.clone().unwrap_or_default(),
+                    entity.components.len(),
+                    v.comps.len()
+                ),
+            );
+            UNREFLECTED.fetch_add(unreflected.len(), Ordering::Relaxed);
+            let bad: Vec<&String> = unreflected
+                .iter()
+                .filter(|name| {
+                    !v.comps.iter().any(|c| {
+                        c.short == **name
+                            && matches!(&c.ty, Err(m) if m.contains("derive(Reflect)") && m.contains("register"))
+                    })
+                })
+                .collect();
+            r.ok(
+                bad.is_empty(),
+                format!("its {} unreflected components ({unreflected:?}) are read-only rows with the hint (missing: {bad:?})", unreflected.len()),
+            );
+        });
+    }
+    p.act(2, "I2: the unreflected rows", |_, r| {
+        r.ok(
+            LIVE_SEEN.load(Ordering::Relaxed) > 0,
+            format!(
+                "live entities were read ({})",
+                LIVE_SEEN.load(Ordering::Relaxed)
+            ),
+        );
+        r.ok(
+            true,
+            format!(
+                "{} components without reflection were shown read-only",
+                UNREFLECTED.load(Ordering::Relaxed)
+            ),
+        );
+    });
     p.act(2, "I2: Stop", |w, _| {
         w.write_message(StudioCommand::Stop);
     });
@@ -649,4 +766,51 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         w.write_message(StudioCommand::CloseProject);
     });
     p.until("back at the hub", 20, |w| !studio(w).is_open());
+}
+
+static LIVE_SEEN: AtomicUsize = AtomicUsize::new(0);
+static UNREFLECTED: AtomicUsize = AtomicUsize::new(0);
+
+/// Edit mode: what `#[require]` brings in is listed as implied, and the note says what the Edit
+/// World cannot show. Runs with the D1 lamps selected.
+pub fn implied(p: &mut Prog) {
+    p.act(4, "I2: implied components in Edit mode", |w, r| {
+        let Some(v) = crate::details_ui::view(w) else {
+            r.ok(false, "Properties has an entity");
+            return;
+        };
+        let scene: Vec<String> = v.comps.iter().map(|c| c.short.clone()).collect();
+        r.ok(
+            !v.implied.is_empty(),
+            format!("a lamp has implied components ({:?})", v.implied),
+        );
+        r.ok(
+            v.implied.iter().all(|(n, _)| !scene.contains(n)),
+            "none of them is a component the scene lists",
+        );
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, "Implied by the components"),
+            "Properties lists them under a collapsed header",
+        );
+        r.ok(
+            crate::play_ui::support::text_on_screen(
+                w,
+                "the Edit World does not run the game's code",
+            ),
+            "and says that the game's own systems are not run in Edit mode",
+        );
+        r.ok(
+            !crate::play_ui::support::text_on_screen(w, "required by "),
+            "the implied rows are folded until opened",
+        );
+        w.write_message(StudioCommand::Scene(
+            crate::scene_model::SceneCmd::ToggleSection(format!("{}/@implied", v.id)),
+        ));
+    });
+    p.act(8, "I2: open the implied list", |w, r| {
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, "required by "),
+            "opened: each row says which component requires it",
+        );
+    });
 }

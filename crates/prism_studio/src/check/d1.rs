@@ -431,6 +431,7 @@ pub fn run(p: &mut Prog, root: &Path) {
             );
         },
     );
+    super::i2::implied(p);
     super::i2::add(p);
     // ---- the asset field -----------------------------------------------------------------------------
     p.act(
