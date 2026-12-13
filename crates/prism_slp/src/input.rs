@@ -38,7 +38,9 @@ impl InputEvent {
                 text,
                 down,
                 repeat,
-            } => json!({"t": "key", "code": code, "logical": logical, "text": text, "down": down, "repeat": repeat}),
+            } => {
+                json!({"t": "key", "code": code, "logical": logical, "text": text, "down": down, "repeat": repeat})
+            }
             InputEvent::Button { button, down } => {
                 json!({"t": "button", "button": button, "down": down})
             }

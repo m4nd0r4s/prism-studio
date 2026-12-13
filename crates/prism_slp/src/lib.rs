@@ -25,8 +25,8 @@
 pub mod client;
 pub mod frames;
 pub mod http;
-pub mod input;
 pub mod hub;
+pub mod input;
 pub mod model;
 pub mod server;
 pub mod watch;

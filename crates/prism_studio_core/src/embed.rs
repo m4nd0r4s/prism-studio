@@ -101,6 +101,8 @@ struct Inner {
     ring: Option<Arc<Ring>>,
     /// Bumped each time the ring is replaced, so the reader starts again at frame 0.
     ring_gen: u64,
+    /// What the game last said about its own window (`visible` in its answers).
+    window_visible: Option<bool>,
     after: u64,
     read_gen: u64,
     stats: EmbedStats,
@@ -149,6 +151,11 @@ impl Embed {
 
     pub fn status(&self) -> EmbedStatus {
         self.lock().status.clone().unwrap_or(EmbedStatus::Off)
+    }
+
+    /// Whether the game says its own window is hidden (`None`: it has not said).
+    pub fn window_hidden(&self) -> Option<bool> {
+        self.lock().window_visible.map(|v| !v)
     }
 
     pub fn stats(&self) -> EmbedStats {
@@ -279,6 +286,15 @@ fn unix_us() -> u64 {
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
+fn note_visible(inner: &Mutex<Inner>, reply: &serde_json::Value) {
+    if let Some(v) = reply.get("visible").and_then(serde_json::Value::as_bool) {
+        inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .window_visible = Some(v);
+    }
+}
+
 fn worker(
     client: Client,
     inner: Arc<Mutex<Inner>>,
@@ -327,7 +343,8 @@ fn worker(
                                        "scale": want.scale, "fps": want.fps, "hide": true}),
                                 CALL_TIMEOUT,
                             )
-                            .map(|_| {
+                            .map(|reply| {
+                                note_visible(&inner, &reply);
                                 ring.unlink();
                                 let ring = Arc::new(ring);
                                 set(&|g| {
@@ -347,7 +364,7 @@ fn worker(
                             json!({"fps": want.fps, "hide": true}),
                             CALL_TIMEOUT,
                         )
-                        .map(|_| ())
+                        .map(|reply| note_visible(&inner, &reply))
                         .map_err(|e| e.to_string())
                 };
                 match result {
@@ -361,8 +378,11 @@ fn worker(
                     }
                 }
             } else if !want.embedded {
-                if applied.is_some_and(|a| a.embedded) {
-                    let _ = client.call("prism.frame.unsubscribe", json!({}), CALL_TIMEOUT);
+                if applied.is_some_and(|a| a.embedded)
+                    && let Ok(reply) =
+                        client.call("prism.frame.unsubscribe", json!({}), CALL_TIMEOUT)
+                {
+                    note_visible(&inner, &reply);
                 }
                 sized = None;
                 applied = Some(want);

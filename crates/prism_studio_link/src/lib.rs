@@ -174,6 +174,9 @@ impl Plugin for StudioLink {
                     (finish_step, serve_requests, embed::capture, sample_frames).chain(),
                 );
             embed::hide_at_start(app);
+            // so BRP can read what input the game holds (the registry has only the gamepad's)
+            app.register_type::<ButtonInput<KeyCode>>()
+                .register_type::<ButtonInput<MouseButton>>();
             app.studio_watch_asset::<Image>()
                 .studio_watch_asset::<Mesh>()
                 .studio_watch_asset::<Shader>();

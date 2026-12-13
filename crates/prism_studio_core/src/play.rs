@@ -449,6 +449,7 @@ pub struct Play {
     port: u16,
     paused: bool,
     embed: Embed,
+    token: String,
 }
 
 impl Play {
@@ -497,10 +498,16 @@ impl Play {
             port: 0,
             paused: false,
             embed: Embed::new(wake),
+            token: String::new(),
         }
     }
 
     // ---- what the UI reads ----
+
+    /// A client for the running game's link (the checks ask it things BRP knows).
+    pub fn client(&self) -> Option<Client> {
+        (self.port != 0 && self.run.is_some()).then(|| Client::new(self.port, self.token.clone()))
+    }
 
     /// The embedded Game view's stream and input (S13).
     pub fn embed(&self) -> &Embed {
@@ -818,6 +825,7 @@ impl Play {
         }
         let port = prism_slp::free_port();
         let token = prism_slp::new_token();
+        let token_for_client = token.clone();
         let mut cmd = Command::new(&opts.exe);
         cmd.current_dir(&opts.cwd)
             .stdin(Stdio::null())
@@ -949,6 +957,7 @@ impl Play {
             }
         }
         self.port = port;
+        self.token = token_for_client;
         self.hello = None;
         self.structured_logs = false;
         self.profile = None;

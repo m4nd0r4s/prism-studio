@@ -168,6 +168,7 @@ pub(crate) fn subscribe(world: &mut World, params: &Value) -> Result<Value, RpcE
     Ok(json!({
         "ok": true, "width": width, "height": height,
         "format": format.map(|f| format!("{f:?}")),
+        "visible": !hide,
     }))
 }
 
@@ -189,7 +190,7 @@ pub(crate) fn unsubscribe(world: &mut World) -> Result<Value, RpcError> {
         window.visible = true;
     }
     world.insert_resource(embed);
-    Ok(json!({"ok": true}))
+    Ok(json!({"ok": true, "visible": true}))
 }
 
 /// `PRISM_EMBED=1`: the window never shows until the Studio lets go of it.
