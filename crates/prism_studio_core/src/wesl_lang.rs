@@ -756,6 +756,11 @@ pub fn diagnose(file: &Path, text: &str, asset_root: &Path) -> Vec<ScriptDiag> {
         Err(e) => {
             let msg = e.to_string();
             let first = msg.lines().next().unwrap_or("compile error").to_string();
+            // wesl treats the library as a package, Prism's resolver does not: a visibility
+            // complaint about an import is not an error of the file
+            if first.contains("visibility") {
+                return Vec::new();
+            }
             // an import of a module Prism generates at build time cannot be checked here
             let sev = if first.contains("bevy_prism") || first.contains("prism") {
                 Sev::Warning
