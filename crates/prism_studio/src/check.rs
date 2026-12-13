@@ -80,6 +80,7 @@ mod h1;
 mod hosted;
 mod i1;
 mod i2;
+mod i3;
 mod instances;
 mod play;
 mod s11;
@@ -189,8 +190,24 @@ impl Check {
                 report: Report::default(),
                 root: self.root,
             })
+            .add_systems(First, stamp_frame)
             .add_systems(Last, run);
     }
+}
+
+/// When the main schedule of this frame began (`First`), for the typing check's timings.
+static FRAME_START: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+fn stamp_frame() {
+    *FRAME_START.lock().unwrap() = Some(Instant::now());
+}
+
+/// Milliseconds the frame's main schedule has taken so far (read from the runner, in `Last`).
+fn frame_ms() -> f64 {
+    FRAME_START
+        .lock()
+        .unwrap()
+        .map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0)
 }
 
 // ---- the runner -------------------------------------------------------------------------------
@@ -277,7 +294,9 @@ fn run(world: &mut World) {
                     r.waited += 1;
                     false
                 } else {
-                    let _ = name;
+                    if std::env::var_os("PRISM_STUDIO_CHECK_TRACE").is_some() {
+                        eprintln!("STEP {name}");
+                    }
                     f(world, &mut r.report);
                     true
                 }
@@ -363,6 +382,9 @@ fn logical(code: KeyCode) -> (Key, Option<String>) {
         KeyCode::AltLeft | KeyCode::AltRight => (Key::Alt, None),
         KeyCode::Escape => (Key::Escape, None),
         KeyCode::Enter => (Key::Enter, None),
+        KeyCode::Backspace => (Key::Backspace, None),
+        KeyCode::Tab => (Key::Tab, None),
+        KeyCode::End => (Key::End, None),
         _ if name.starts_with("Key") && name.len() == 4 => {
             let c = name[3..].to_lowercase();
             (Key::Character(c.clone().into()), Some(c))
@@ -1740,10 +1762,46 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=i3: the real-input checks of I3 (script editing, a click in the
+    // Hierarchy) alone, on the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i3") {
+        i3::run(&mut p, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=i3volley: the script editing of I3 on a copy of Volley (its own
+    // ship.gobo) alone.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i3volley") {
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i3::open_volley(&mut p, &tmp);
+        i3::on_volley(&mut p);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=i3play: Play on a copy of Volley, with a script edited while the game
+    // runs (needs the built Volley with the studio feature).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i3play") {
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i2::play(&mut p, &shots, &tmp);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=script: the script editor and script integration (S11, S12) alone.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("script") {
         s11::run(&mut p, &root);
         s12::run(&mut p, &root);
+        i3::run(&mut p, &root);
         p.palette("Close project", "studio.close_project", |w, r| {
             r.ok(!studio(w).is_open(), "Close project goes back to the hub");
         });
@@ -1802,6 +1860,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         p.until("back at the hub", 20, |w| !studio(w).is_open());
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
         volley::run(&mut p, &shots, &tmp);
+        i3::on_volley(&mut p);
         i1::run(&mut p, &shots, &tmp);
         i2::play(&mut p, &shots, &tmp);
         p.act(8, "done", |_, _| {});
@@ -2341,6 +2400,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     h1::run(&mut p, &root);
     s11::run(&mut p, &root);
     s12::run(&mut p, &root);
+    i3::run(&mut p, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {
@@ -2352,6 +2412,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     {
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
         volley::run(&mut p, &shots, &tmp);
+        i3::on_volley(&mut p);
         // ---- 12. The embedded Game view (S13): the built Volley, in the Game tab ---------------
         s13::run(&mut p, &shots, &tmp);
         i1::run(&mut p, &shots, &tmp);

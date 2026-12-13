@@ -11,10 +11,10 @@ use bevy::text::{TextLayoutInfo, TextSpan};
 use bevy_prism::inspector_core::ErrorLog;
 use prism_scene::Value;
 
-const SHIP: &str = "assets/scripts/ship.gobo";
+pub(super) const SHIP: &str = "assets/scripts/ship.gobo";
 const SCENE: &str = "assets/s11.scene.ron";
 
-const SHIP_TEXT: &str = r#"use ecs::{@behaviour, @on}
+pub(super) const SHIP_TEXT: &str = r#"use ecs::{@behaviour, @on}
 use bevy::Transform
 use editor::{@range, @was}
 
@@ -41,7 +41,7 @@ impl Ship {
 }
 "#;
 
-const HOST: &str = "@component @module(\"bevy\") struct Transform {\n    translation: Vec3 = Vec3::new(0.0, 0.0, 0.0),\n}\n";
+pub(super) const HOST: &str = "@component @module(\"bevy\") struct Transform {\n    translation: Vec3 = Vec3::new(0.0, 0.0, 0.0),\n}\n";
 
 const SCENE_TEXT: &str = r#"(
     version: 1,
@@ -58,19 +58,19 @@ fn view(w: &World) -> &crate::scripts::ScriptsView {
     &studio(w).scripts
 }
 
-fn errors(w: &World, rel: &str) -> usize {
+pub(super) fn errors(w: &World, rel: &str) -> usize {
     view(w).report(rel).map_or(usize::MAX, |r| r.errors())
 }
 
 /// The analysis is of the text the document has now.
-fn current(w: &World, rel: &str) -> bool {
+pub(super) fn current(w: &World, rel: &str) -> bool {
     session(w)
         .docs()
         .get(rel)
         .is_some_and(|d| view(w).revs.get(rel) == Some(&d.revision()))
 }
 
-fn editor(w: &mut World) -> Option<Entity> {
+pub(super) fn editor(w: &mut World) -> Option<Entity> {
     w.query::<(Entity, &ScriptEditor)>()
         .iter(w)
         .next()
@@ -92,7 +92,7 @@ fn layer(w: &mut World) -> Option<Entity> {
         .map(|(e, _)| e)
 }
 
-fn spans(w: &mut World) -> Vec<(String, Color)> {
+pub(super) fn spans(w: &mut World) -> Vec<(String, Color)> {
     let Some(o) = layer(w) else {
         return Vec::new();
     };

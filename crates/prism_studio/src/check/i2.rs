@@ -790,6 +790,8 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             ),
         );
     });
+    // the hand test of I3: a script edited while the game runs
+    super::i3::on_volley(p);
     p.act(2, "I2: Stop", |w, _| {
         w.write_message(StudioCommand::Stop);
     });
