@@ -3,7 +3,7 @@
 //!
 //! * **Subscribe** (the Studio made a shared-memory ring, `prism_slp::frames`): the game opens it,
 //!   resizes its primary window to the size the view asked for (a scale factor override makes the
-//!   logical size the preset's), and **hides the window**. Each frame, at most `fps` times a
+//!   logical size the preset's), and **conceals the window** (see [`conceal`]). Each frame, at most `fps` times a
 //!   second and with at most three captures in flight, a [`Screenshot`] of the window is asked;
 //!   when it is read back the pixels (opaque, in the ring's channel order, scaled if the window is
 //!   not the size of the ring yet) are written into the ring.
@@ -14,8 +14,14 @@
 //!   stamped on the frames drawn after it: the Studio's end-to-end latency.
 //! * **Unsubscribe** (the pop-out): the window comes back with the size it had.
 //!
-//! With `PRISM_EMBED=1` in the environment the window is hidden from the first frame (the Studio
+//! With `PRISM_EMBED=1` in the environment the window is concealed from the first frame (the Studio
 //! sets it when the Game view is embedded), so it never flashes.
+//!
+//! **Why not `Window::visible = false`.** On macOS a hidden window gets no drawables worth the
+//! name: a `Screenshot` of it comes back all zeros (the Game tab was black, I1). A window that is
+//! *shown* but far off every screen renders and captures normally, and nobody sees it. So on
+//! macOS "hidden" means shown at [`OFFSCREEN`], and the position it had is put back on unsubscribe;
+//! elsewhere it still means `visible = false`.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -59,6 +65,31 @@ struct SavedWindow {
     height: f32,
     scale_override: Option<f32>,
     present_mode: bevy::window::PresentMode,
+    position: bevy::window::WindowPosition,
+}
+
+/// Where a concealed window sits on macOS: shown, but on no screen.
+const OFFSCREEN: IVec2 = IVec2::new(-30_000, -30_000);
+
+/// Hides the window from the user's eyes (`hide`) or gives it back. See the module's docs for why
+/// macOS does not use `visible = false`. `saved` is the position to come back to.
+fn conceal(window: &mut Window, hide: bool, saved: Option<&bevy::window::WindowPosition>) {
+    if cfg!(target_os = "macos") {
+        window.visible = true;
+        if hide {
+            window.position = bevy::window::WindowPosition::At(OFFSCREEN);
+        } else if let Some(p) = saved {
+            // `Automatic` only places a window when it is created: a window that moved needs a place
+            window.position = match p {
+                bevy::window::WindowPosition::Automatic => {
+                    bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary)
+                }
+                p => *p,
+            };
+        }
+    } else {
+        window.visible = !hide;
+    }
 }
 
 #[derive(Resource)]
@@ -74,6 +105,8 @@ pub(crate) struct Embed {
     held_keys: HashSet<KeyCode>,
     held_buttons: HashSet<String>,
     cursor: Option<Vec2>,
+    /// Where the window was before `PRISM_EMBED` concealed it at the start.
+    start_position: Option<bevy::window::WindowPosition>,
 }
 
 impl Default for Embed {
@@ -90,6 +123,7 @@ impl Default for Embed {
             held_keys: HashSet::new(),
             held_buttons: HashSet::new(),
             cursor: None,
+            start_position: None,
         }
     }
 }
@@ -140,6 +174,7 @@ pub(crate) fn subscribe(world: &mut World, params: &Value) -> Result<Value, RpcE
                 height: window.resolution.height(),
                 scale_override: window.resolution.scale_factor_override(),
                 present_mode: window.present_mode,
+                position: embed.start_position.take().unwrap_or(window.position),
             });
         }
         if width > 0 && height > 0 {
@@ -148,8 +183,10 @@ pub(crate) fn subscribe(world: &mut World, params: &Value) -> Result<Value, RpcE
                 .resolution
                 .set(width as f32 / scale, height as f32 / scale);
         }
-        window.visible = !hide;
-        window.focused = true;
+        conceal(&mut window, hide, embed.saved.as_ref().map(|s| &s.position));
+        if !hide {
+            window.focused = true;
+        }
         // a hidden window has no screen to wait for: a vsynced swap chain would only block the game
         if hide {
             window.present_mode = bevy::window::PresentMode::AutoNoVsync;
@@ -186,8 +223,11 @@ pub(crate) fn unsubscribe(world: &mut World) -> Result<Value, RpcError> {
                 .set_scale_factor_override(s.scale_override);
             window.resolution.set(s.width, s.height);
             window.present_mode = s.present_mode;
+            conceal(&mut window, false, Some(&s.position));
+        } else {
+            // never subscribed: only the start-up concealment is to be undone
+            conceal(&mut window, false, embed.start_position.as_ref());
         }
-        window.visible = true;
     }
     world.insert_resource(embed);
     Ok(json!({"ok": true, "visible": true}))
@@ -198,8 +238,13 @@ pub(crate) fn hide_at_start(app: &mut App) {
     if std::env::var_os("PRISM_EMBED").is_some_and(|v| v != "0") {
         let world = app.world_mut();
         let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+        let mut first = None;
         for mut w in q.iter_mut(world) {
-            w.visible = false;
+            first.get_or_insert(w.position);
+            conceal(&mut w, true, None);
+        }
+        if let Some(mut embed) = world.get_resource_mut::<Embed>() {
+            embed.start_position = first;
         }
     }
 }

@@ -126,6 +126,9 @@ pub struct GameView {
     cursor: Option<Vec2>,
     /// A picture has been shown since the run started.
     pub have_frame: bool,
+    /// The share of the newest picture's pixels that are not black (sampled): 0 is a black frame.
+    /// The scripted check reads it (the image itself lives on the GPU only).
+    pub lit: f32,
 }
 
 impl GameView {
@@ -287,6 +290,7 @@ fn drive(
             PixelFormat::Rgba8 => TextureFormat::Rgba8UnormSrgb,
         };
         let px = UVec2::new(info.width, info.height);
+        view.lit = lit_share(&buf);
         let mut image = Image::new(
             Extent3d {
                 width: info.width,
@@ -347,6 +351,16 @@ fn drive(
             text.0 = line;
         }
     }
+}
+
+/// The share of the (sampled) pixels of a BGRA or RGBA picture that are not black.
+fn lit_share(buf: &[u8]) -> f32 {
+    let (mut n, mut lit) = (0usize, 0usize);
+    for px in buf.chunks_exact(4).step_by(37) {
+        n += 1;
+        lit += usize::from(px[0] > 6 || px[1] > 6 || px[2] > 6);
+    }
+    if n == 0 { 0.0 } else { lit as f32 / n as f32 }
 }
 
 /// `1280×720 · 59 fps · 8 ms · input 21 ms`.
