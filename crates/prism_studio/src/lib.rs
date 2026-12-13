@@ -172,7 +172,10 @@ impl Plugin for StudioPlugin {
         );
         // After the frame's commands and regions, outside their chain: the Studio's problems go to
         // Prism's page once a frame at most (and only when the project or a data document changed).
-        app.add_systems(PostUpdate, data_model::sync_problems);
+        app.add_systems(
+            PostUpdate,
+            (data_model::sync_problems, scripts::sync_problems),
+        );
         pages::register(app);
         commands::register(app);
     }

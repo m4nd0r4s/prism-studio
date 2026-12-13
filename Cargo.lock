@@ -3172,6 +3172,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "gobo-core"
+version = "0.0.0"
+dependencies = [
+ "gobo-syntax",
+]
+
+[[package]]
+name = "gobo-lsp"
+version = "0.0.0"
+dependencies = [
+ "gobo-core",
+ "gobo-syntax",
+]
+
+[[package]]
+name = "gobo-syntax"
+version = "0.0.0"
+
+[[package]]
 name = "gpu-allocator"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5209,6 +5228,9 @@ name = "prism_studio_core"
 version = "0.0.0"
 dependencies = [
  "globset",
+ "gobo-core",
+ "gobo-lsp",
+ "gobo-syntax",
  "image",
  "libc",
  "notify",

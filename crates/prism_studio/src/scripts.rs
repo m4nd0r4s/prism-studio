@@ -417,3 +417,141 @@ pub fn behaviour_default(b: &Behaviour) -> Value {
             .collect(),
     )
 }
+
+// ---- `@was`: scene migration ---------------------------------------------------------------------
+
+impl Studio {
+    /// Rewrites every scene of the project that names an export or an enum variant by its old
+    /// name (`@was("old")`): the scenes are opened as documents and left unsaved, one undo step
+    /// each, so the change can be read (the diff) and undone before it is saved.
+    pub fn migrate_scripts(&mut self, fx: &mut Vec<crate::commands::Effect>) {
+        let table = self.scripts.table.clone();
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let back = s.docs().active().map(str::to_string);
+        let rels: Vec<String> = s
+            .files()
+            .iter()
+            .filter(|r| r.ends_with(".scene.ron"))
+            .cloned()
+            .collect();
+        let (mut scenes, mut renames) = (0, 0);
+        for rel in rels {
+            let text = match s.docs().get(&rel) {
+                Some(d) => d.text().to_string(),
+                None => match std::fs::read_to_string(s.docs().abs_of(&rel)) {
+                    Ok(t) => t,
+                    Err(_) => continue,
+                },
+            };
+            let Some((new, notes)) = prism_studio_core::script::migrate_scene(&text, &table) else {
+                continue;
+            };
+            if s.docs().get(&rel).is_none() && s.docs_mut().open(&rel).is_err() {
+                continue;
+            }
+            let Some(doc) = s.docs_mut().get_mut(&rel) else {
+                continue;
+            };
+            if doc.replace_text(&new, "Migrate scripts (@was)").is_ok() {
+                scenes += 1;
+                renames += notes.len();
+            }
+        }
+        if let Some(b) = back {
+            s.docs_mut().activate(&b);
+        }
+        self.revs.bar += 1;
+        self.revs.doc += 1;
+        fx.push(if scenes == 0 {
+            crate::commands::toast_ok(
+                "Scenes are up to date",
+                "No scene names a script field or variant by its old (@was) name.",
+            )
+        } else {
+            crate::commands::toast_ok(
+                "Scenes migrated",
+                format!(
+                    "{renames} rename{} in {scenes} scene{}; not saved yet (undo reverts).",
+                    if renames == 1 { "" } else { "s" },
+                    if scenes == 1 { "" } else { "s" }
+                ),
+            )
+        });
+    }
+
+    /// The names scenes use that scripts renamed: `(scene, renames)`, for the status line and the
+    /// check. Reads the scenes' text (open documents first).
+    pub fn pending_migrations(&self) -> Vec<(String, usize)> {
+        let Some(s) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        s.files()
+            .iter()
+            .filter(|r| r.ends_with(".scene.ron"))
+            .filter_map(|rel| {
+                let text = match s.docs().get(rel) {
+                    Some(d) => d.text().to_string(),
+                    None => std::fs::read_to_string(s.docs().abs_of(rel)).ok()?,
+                };
+                let (_, n) = prism_studio_core::script::migrate_scene(&text, &self.scripts.table)?;
+                Some((rel.clone(), n.len()))
+            })
+            .collect()
+    }
+}
+
+// ---- Problems -----------------------------------------------------------------------------------
+
+/// Puts the errors of the scripts into Prism's Problems page (`ErrorLog`). The log can only be
+/// added to or cleared, so what is not ours is kept and put back, as the data assets do.
+pub fn sync_problems(
+    studio: Res<Studio>,
+    log: Option<ResMut<bevy_prism::inspector_core::ErrorLog>>,
+    frame: Option<Res<bevy::diagnostic::FrameCount>>,
+    mut last: Local<(Option<PathBuf>, u64)>,
+) {
+    let key = (
+        studio.session().map(|s| s.project().root().to_path_buf()),
+        studio.scripts.rev,
+    );
+    if *last == key {
+        return;
+    }
+    *last = key;
+    let Some(mut log) = log else { return };
+    use bevy_prism::inspector_core::{ErrorEntry, ErrorSource};
+    let ours = |e: &ErrorEntry| e.source == ErrorSource::Asset && e.owner.starts_with("script ");
+    let before = log.entries().iter().filter(|e| ours(e)).count();
+    let mut errors: Vec<(String, prism_studio_core::script::ScriptDiag)> = Vec::new();
+    for (rel, r) in &studio.scripts.reports {
+        for d in r.diagnostics.iter().filter(|d| d.severity == Sev::Error) {
+            errors.push((rel.clone(), d.clone()));
+        }
+    }
+    if before == 0 && errors.is_empty() {
+        return;
+    }
+    let keep: Vec<ErrorEntry> = log.entries().iter().filter(|e| !ours(e)).cloned().collect();
+    log.clear();
+    for e in keep {
+        log.push(e);
+    }
+    let frame = frame.map_or(0, |f| f.0);
+    for (rel, d) in errors {
+        log.push(ErrorEntry {
+            source: ErrorSource::Asset,
+            owner: format!("script {}", rel.rsplit('/').next().unwrap_or(&rel)),
+            message: d.message.lines().next().unwrap_or_default().to_string(),
+            detail: format!("{}\n{}", d.code, d.message),
+            file: Some(rel),
+            line: Some(d.line as u32),
+            column: Some(d.col as u32),
+            count: 1,
+            first_frame: frame,
+            last_frame: frame,
+            quarantined: false,
+        });
+    }
+}

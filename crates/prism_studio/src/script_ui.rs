@@ -294,7 +294,13 @@ fn spans(
     let plain = theme.color(token::TEXT_PRIMARY);
     let mut span = |s: &str, color: Color| {
         if !s.is_empty() {
-            c.spawn((TextSpan::new(s), TextColor(color), ChildOf(overlay)));
+            c.spawn((
+                TextSpan::new(s),
+                mono(theme),
+                LineHeight::Px(LINE_PX),
+                TextColor(color),
+                ChildOf(overlay),
+            ));
         }
     };
     let mut at = 0;

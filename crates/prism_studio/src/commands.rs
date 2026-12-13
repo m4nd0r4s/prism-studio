@@ -50,6 +50,9 @@ pub enum StudioCommand {
         /// Column, in characters.
         col: usize,
     },
+    /// Rewrite the project's scenes so that what scripts renamed with `@was` reads with the new
+    /// names (S11). The scenes stay open and unsaved: one undo step each.
+    MigrateScripts,
     /// Make an open document the active one.
     ActivateDocument(String),
     /// Close a document (the active one if `None`).
@@ -160,6 +163,7 @@ impl Studio {
             C::NewProject(dir) => self.new_project(&dir, fx),
             C::CloseProject => self.close_project(None, fx),
             C::OpenDocument { rel, line } => self.open_document(&rel, line, fx),
+            C::MigrateScripts => self.migrate_scripts(fx),
             C::ScriptGoto { rel, line, col } => {
                 let active = self.session.as_ref().and_then(|s| s.docs().active());
                 if active != Some(rel.as_str()) || self.view.game {
@@ -1013,6 +1017,15 @@ pub fn register(app: &mut App) {
         )
         .shortcut(key("Shift+N"))
         .keywords("create,scaffold"),
+    )
+    .register_command(
+        Command::message(
+            "studio.scripts.migrate",
+            "Migrate scenes to renamed script fields (@was)",
+            StudioCommand::MigrateScripts,
+        )
+        .enabled_if(open)
+        .keywords("gobo,script,rename,export,variant"),
     )
     .register_command(
         Command::message(
