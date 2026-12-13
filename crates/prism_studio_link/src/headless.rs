@@ -184,10 +184,18 @@ fn sync(
 
 /// Render world, `ExtractSchedule`: what `extract_windows` does for a window that has an OS
 /// window, for the virtual one (it has no `RawHandleWrapper`, so that system skips it).
+/// The windows without a native handle: the virtual ones.
+type VirtualWindows = Query<
+    'static,
+    'static,
+    (RenderEntity, &'static Window, Has<PrimaryWindow>),
+    Without<RawHandleWrapper>,
+>;
+
 fn extract(
     mut commands: Commands,
     mut extracted: Query<&mut ExtractedWindow>,
-    windows: Extract<Query<(RenderEntity, &Window, Has<PrimaryWindow>), Without<RawHandleWrapper>>>,
+    windows: Extract<VirtualWindows>,
 ) {
     for (render_entity, window, primary) in &windows {
         if !primary {

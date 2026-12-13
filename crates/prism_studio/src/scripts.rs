@@ -302,19 +302,17 @@ pub fn sync(
     // Ask: for the analysis when the typing paused, now and then for a look at the files on disk.
     let (dirty, poll) = (rt.dirty, rt.asked.is_none_or(|t| t.elapsed() >= POLL));
     let tag: BTreeMap<String, u64> = rt.seen.clone().into_iter().collect();
-    let worker = rt.worker();
-    if !worker.pending(ANALYSE) {
-        if dirty && !typing || poll && !dirty {
-            rt.asked = Some(Instant::now());
-            rt.worker().query(
-                ANALYSE,
-                ScriptQuery::Refresh {
-                    root: scripts_root,
-                    force: dirty,
-                    tag,
-                },
-            );
-        }
+    let pending = rt.worker().pending(ANALYSE);
+    if !pending && (dirty && !typing || poll && !dirty) {
+        rt.asked = Some(Instant::now());
+        rt.worker().query(
+            ANALYSE,
+            ScriptQuery::Refresh {
+                root: scripts_root,
+                force: dirty,
+                tag,
+            },
+        );
     }
     let busy = rt.busy();
     // A window that waits for input would never come back for the answer, or for the end of the
