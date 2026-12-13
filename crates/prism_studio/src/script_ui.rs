@@ -17,6 +17,7 @@ use bevy::input::{ButtonInput, ButtonState};
 use bevy::input_focus::{FocusedInput, InputFocus};
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight, TextEdit};
+use bevy_prism::inspector::widgets::kit::{NotesChanged, NotesField};
 use bevy_prism::inspector::theme::{PrismTheme, TextRole, token};
 use bevy_prism::inspector::widgets::kit::common::inert;
 use bevy_prism::inspector::widgets::kit::notes::spawn_notes_field;
@@ -396,6 +397,33 @@ fn sev_color(theme: &PrismTheme, s: Sev) -> Color {
 /// nothing when nothing changed.
 pub fn sync(world: &mut World, mut had_focus: Local<Option<Held>>) {
     keep_focus(world, &mut had_focus);
+    layers(world);
+}
+
+/// `Update`, right after the typed edits were applied to the field (`apply_text_edits`, which Bevy
+/// runs in `PostUpdate` *after* the layout, so the frame ran it too late; `lib.rs` runs it once more
+/// here, the one in `PostUpdate` then finds nothing to do): hands the field's text to the document
+/// **in the same frame**, so the glyph layer, the only thing that draws the text, is laid out and
+/// presented with the key. Prism's own watcher (`NotesField`'s `style`) looks at the field a frame
+/// later; a window that waits for input (the Studio's reactive loop) showed the character *before*
+/// the one just typed.
+pub fn notes_to_doc(
+    mut fields: Query<(Entity, &mut NotesField, &EditableText), With<ScriptEditor>>,
+    mut commands: Commands,
+) {
+    for (e, mut f, t) in &mut fields {
+        let current = t.value().to_string();
+        if current != f.text {
+            f.text.clone_from(&current);
+            commands.trigger(NotesChanged {
+                entity: e,
+                text: current,
+            });
+        }
+    }
+}
+
+fn layers(world: &mut World) {
     let mut q = world.query::<(Entity, &ScriptEditor)>();
     let fields: Vec<(Entity, String)> = q.iter(world).map(|(e, f)| (e, f.rel.clone())).collect();
     for (field, rel) in fields {

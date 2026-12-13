@@ -172,6 +172,9 @@ impl Plugin for StudioPlugin {
             (
                 debug_ui::keys,
                 debug_ui::sync,
+                // the typed key reaches the field, the document and the glyph layer in this frame
+                bevy::text::apply_text_edits,
+                script_ui::notes_to_doc,
                 script_ui::sync,
                 script_ui::apply_goto,
                 script_ui::keys,

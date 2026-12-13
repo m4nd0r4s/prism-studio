@@ -200,6 +200,8 @@ fn typing(p: &mut Prog, rel: &'static str) {
         }
     });
     let toasted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // keys after which the frame that handled the key did not show it (field, document, glyphs)
+    let behind = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let rev0 = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     {
         let rev0 = rev0.clone();
@@ -210,10 +212,14 @@ fn typing(p: &mut Prog, rel: &'static str) {
     for i in 0..101 {
         let samples = samples.clone();
         let toasted = toasted.clone();
+        let behind = behind.clone();
         p.act(0, "I3: a keystroke", move |w, _| {
             // this frame handled the previous key
             if i > 0 {
                 samples.lock().unwrap().push(super::frame_ms());
+                if !editor_shows_the_text(w, rel) {
+                    behind.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             }
             if error_toast_shows(w) {
                 toasted.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -277,10 +283,36 @@ fn typing(p: &mut Prog, rel: &'static str) {
             "the 100 keystrokes reached the document",
         );
         r.ok(
+            behind.load(std::sync::atomic::Ordering::Relaxed) == 0,
+            format!(
+                "the frame that handled a key shows it (field, document and glyphs agree) in all {} keys",
+                v.len()
+            ),
+        );
+        r.ok(
             p95 < KEYSTROKE_P95_MS,
             format!("p95 of 100 keystrokes is {p95:.1} ms (p50 {p50:.1}, max {max:.1}); the budget is {KEYSTROKE_P95_MS} ms"),
         );
     });
+}
+
+/// The frame that handled a key draws it: the text field, the document and the glyph layer all
+/// hold the same text (a window that waits for input has no second frame to catch up in).
+fn editor_shows_the_text(w: &mut World, rel: &str) -> bool {
+    let Some(e) = super::s11::editor(w) else {
+        return false;
+    };
+    let field = w
+        .get::<EditableText>(e)
+        .map(|t| t.value().to_string())
+        .unwrap_or_default();
+    let shown = w
+        .query::<&crate::script_ui::Overlay>()
+        .iter(w)
+        .next()
+        .map(|o| o.shown.clone())
+        .unwrap_or_default();
+    field == text(w, rel) && field == shown
 }
 
 /// Real input on the script `rel` of the open project: click, type, edit, undo, save.
