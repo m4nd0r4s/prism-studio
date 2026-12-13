@@ -12,6 +12,9 @@ publish.workspace = true
 prism_doc = { path = "../prism_doc" }
 prism_scene = { path = "../prism_scene", default-features = false }
 prism_slp = { path = "../prism_slp" }
+gobo-syntax.workspace = true
+gobo-core.workspace = true
+gobo-lsp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ron.workspace = true
