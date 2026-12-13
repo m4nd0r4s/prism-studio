@@ -431,10 +431,6 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 .any(|e| e.runtime && e.origin == "runtime"),
             "a runtime entity says so",
         );
-        r.ok(
-            crate::play_ui::support::text_on_screen(w, "enemy_0_0"),
-            "the origin tag is on screen next to the name",
-        );
     });
     p.act(4, "item 2: show the internal entities", |w, _| {
         HIDDEN_BASE.store(studio(w).play_view.live_rows.len(), Ordering::Relaxed);
@@ -459,6 +455,23 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.until("hidden again", 10, |w| {
         studio(w).play_view.live_internal > 0
     });
+    // the list is virtual: it draws the rows that fit the panel (12 here), so the row is scrolled to
+    p.act(2, "item 3: scroll the Enemy row into view", |w, _| {
+        let idx = studio(w)
+            .play_view
+            .live_rows
+            .iter()
+            .position(|e| e.name == "Enemy 1.1");
+        if let Some(i) = idx {
+            crate::scene_ui::scroll_list_to(w, i);
+        }
+    });
+    p.act(4, "item 3: the origin tag is on screen", |w, r| {
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, "enemy_0_0"),
+            "the origin tag is on screen next to the name",
+        );
+    });
     p.act(6, "item 3: click the Enemy row", |w, r| {
         let primary = w
             .query_filtered::<Entity, With<PrimaryWindow>>()
@@ -475,7 +488,13 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             .filter(|(_, t)| t.0 == "Enemy 1.1")
             .map(|(e, _)| e)
             .collect();
-        r.ok(!texts.is_empty(), "the Enemy 1.1 row is on screen");
+        let idx = studio(w)
+            .play_view
+            .live_rows
+            .iter()
+            .position(|e| e.name == "Enemy 1.1");
+        let dbg = format!("row {idx:?}; {}", crate::scene_ui::list_debug(w));
+        r.ok(!texts.is_empty(), format!("the Enemy 1.1 row is on screen ({dbg})"));
         for e in texts {
             let pointer = Pointer::new(
                 PointerId::Mouse,

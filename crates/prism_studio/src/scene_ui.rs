@@ -97,6 +97,31 @@ pub struct HList {
     filled: Option<(usize, u64)>,
 }
 
+/// What the virtual lists look like (geometry, scroll), for a check's failure message.
+pub fn list_debug(world: &mut World) -> String {
+    let mut q = world.query::<(&HList, &ScrollPosition, &ComputedNode)>();
+    q.iter(world)
+        .map(|(l, s, n)| {
+            format!(
+                "list geom {:?} pool {} scroll {:.0} size {:?}",
+                l.geom,
+                l.pool.len(),
+                s.y,
+                n.size()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Scrolls the virtual list so row `row` is in view (a check's way to a row far down).
+pub fn scroll_list_to(world: &mut World, row: usize) {
+    let mut q = world.query::<(&HList, &mut ScrollPosition)>();
+    for (_, mut s) in q.iter_mut(world) {
+        s.y = (row as f32 * ROW_H - 2.0 * ROW_H).max(0.0);
+    }
+}
+
 /// A cell of the pool and the row it shows now.
 #[derive(Component)]
 pub struct HCell {
