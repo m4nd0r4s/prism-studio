@@ -468,7 +468,7 @@ fn gutter(
     stopped: Option<u32>,
 ) {
     // a click on the left of a line toggles its breakpoint (S12)
-    for n in 1..=lines.max(1).min(BREAKPOINT_LINES) {
+    for n in 1..=lines.clamp(1, BREAKPOINT_LINES) {
         let line = n as u32;
         let r = ui::clickable_row(
             c,

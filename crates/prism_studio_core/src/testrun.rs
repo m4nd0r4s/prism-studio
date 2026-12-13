@@ -209,10 +209,7 @@ fn run_thread(root: &Path, filter: &str, tx: &std::sync::mpsc::Sender<Msg>) {
     // of the rest still run (a Gobo ask: the runner taking the project's `.goboi`).
     let mut srcs = sources;
     let mut errors: Vec<CompileError> = Vec::new();
-    loop {
-        let Err(e) = testing::run_project_tests(&srcs, filter, &opts, &mut on) else {
-            break;
-        };
+    while let Err(e) = testing::run_project_tests(&srcs, filter, &opts, &mut on) {
         let mut bad: Vec<String> = Vec::new();
         for d in &e.diagnostics {
             let (f, l, c) = e.map.line_col(d.span.start);

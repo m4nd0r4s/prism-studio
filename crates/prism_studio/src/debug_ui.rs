@@ -544,6 +544,7 @@ fn fill_region(world: &mut World, e: Entity) {
 // ---- views (plain copies of what a region draws) ------------------------------------------------
 
 type Out = (OutKind, String, Option<(String, u32)>);
+type ScopeView = (String, Vec<(String, String, String)>);
 
 struct View {
     state: State,
@@ -551,7 +552,7 @@ struct View {
     place: Option<String>,
     threads: Vec<(i64, String, bool)>,
     frames: Vec<(usize, String, String, bool)>,
-    scopes: Vec<(String, Vec<(String, String, String)>)>,
+    scopes: Vec<ScopeView>,
     watches: Vec<(String, String)>,
     breakpoints: Vec<(String, u32, bool)>,
     note: Option<String>,

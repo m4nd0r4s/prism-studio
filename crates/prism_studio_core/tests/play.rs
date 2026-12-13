@@ -281,7 +281,8 @@ fn a_saved_asset_is_confirmed_when_the_game_reloads_it_and_flagged_when_not() {
         note,
         prism_studio_core::play::ReloadNote {
             rel: "assets/other.txt".into(),
-            outcome: ReloadOutcome::NotSeen
+            outcome: ReloadOutcome::NotSeen,
+            report: None,
         }
     );
     // Rust source needs a restart, said once
