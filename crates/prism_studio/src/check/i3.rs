@@ -294,7 +294,119 @@ fn typing(p: &mut Prog, rel: &'static str) {
             format!("p95 of 100 keystrokes is {p95:.1} ms (p50 {p50:.1}, max {max:.1}); the budget is {KEYSTROKE_P95_MS} ms"),
         );
     });
+    slow_analysis(p, rel);
 }
+
+/// The analysis made slow on purpose (500 ms per run, the test flag): typing must not notice. The
+/// analysis runs on its own thread; the keys land in frames as short as before, the answers made
+/// for text that was typed over meanwhile are dropped, and the one for the final text arrives.
+fn slow_analysis(p: &mut Prog, rel: &'static str) {
+    const SLOW_MS: u64 = 500;
+    let samples = std::sync::Arc::new(std::sync::Mutex::new(Vec::<f64>::new()));
+    let busy_frames = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let behind = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let before = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
+    {
+        let before = before.clone();
+        p.act(
+            4,
+            "I3: the analysis is made slow (500 ms a run) and runs after every key",
+            move |w, _| {
+                let mut rt = w.non_send_mut::<crate::scripts::ScriptRuntime>();
+                rt.set_delay(SLOW_MS);
+                rt.debounce = std::time::Duration::ZERO;
+                *before.lock().unwrap() = (rt.stats(), rt.applied);
+            },
+        );
+    }
+    // 120 keys, one a frame: well over the 500 ms one analysis takes
+    for i in 0..121 {
+        let (samples, busy_frames, behind) = (samples.clone(), busy_frames.clone(), behind.clone());
+        p.act(
+            0,
+            "I3: a keystroke while the analysis is slow",
+            move |w, _| {
+                if i > 0 {
+                    samples.lock().unwrap().push(super::frame_ms());
+                    if !editor_shows_the_text(w, rel) {
+                        behind.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    if w.non_send::<crate::scripts::ScriptRuntime>().busy() {
+                        busy_frames.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                if i < 120 {
+                    super::chord(w, &[], KeyCode::KeyK, true);
+                    super::chord(w, &[], KeyCode::KeyK, false);
+                }
+            },
+        );
+    }
+    {
+        let (samples, busy_frames, behind) = (samples.clone(), busy_frames.clone(), behind.clone());
+        let before = before.clone();
+        p.act(2, "I3: typing did not wait for the slow analysis", move |w, r| {
+            let mut v = samples.lock().unwrap().clone();
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let pct = |q: f64| v[((v.len() as f64 * q) as usize).min(v.len() - 1)];
+            let (p50, p95, max) = (pct(0.5), pct(0.95), v[v.len() - 1]);
+            let busy = busy_frames.load(std::sync::atomic::Ordering::Relaxed);
+            eprintln!(
+                "I3 keystroke frames with the analysis 500 ms slow: p50 {p50:.1} ms, p95 {p95:.1} ms, max {max:.1} ms ({} keys, the analysis busy in {busy} of them)",
+                v.len()
+            );
+            r.ok(
+                busy > 60,
+                format!("the analysis was running during {busy} of {} keys", v.len()),
+            );
+            r.ok(
+                p95 < SLOW_P95_MS && max < SLOW_P95_MS * 2.0,
+                format!(
+                    "keys take p95 {p95:.1} ms (p50 {p50:.1}, max {max:.1}) with the analysis 500 ms slow; the budget is {SLOW_P95_MS} ms"
+                ),
+            );
+            r.ok(
+                behind.load(std::sync::atomic::Ordering::Relaxed) == 0,
+                "every frame showed its key (field, document and glyphs) while the analysis ran",
+            );
+            let rt = w.non_send::<crate::scripts::ScriptRuntime>();
+            let (stats0, _) = *before.lock().unwrap();
+            let s = rt.stats();
+            r.ok(
+                s.stale > stats0.stale,
+                format!(
+                    "answers made for text typed over since were dropped ({} stale, {} skipped before they started)",
+                    s.stale - stats0.stale,
+                    s.skipped - stats0.skipped
+                ),
+            );
+            r.ok(
+                !super::s11::current(w, rel),
+                "the squiggles still describe an older text (the new one is being analysed)",
+            );
+        });
+    }
+    p.until("I3: the analysis of the final text arrives", 20, move |w| {
+        super::s11::current(w, rel)
+    });
+    {
+        let before = before.clone();
+        p.act(2, "I3: the slow flag is lifted", move |w, r| {
+            let mut rt = w.non_send_mut::<crate::scripts::ScriptRuntime>();
+            r.ok(
+                rt.applied > before.lock().unwrap().1,
+                "the answer for the final text was applied when it arrived",
+            );
+            rt.set_delay(0);
+            rt.debounce = crate::scripts::ANALYSIS_DEBOUNCE;
+        });
+    }
+}
+
+/// The budget for a keystroke frame while the analysis is slow: the same two frames at 60 Hz that
+/// the main thread has for anything. (The analysis is 500 ms; if it ran on the main thread, every
+/// key would take that.)
+const SLOW_P95_MS: f64 = 30.0;
 
 /// The frame that handled a key draws it: the text field, the document and the glyph layer all
 /// hold the same text (a window that waits for input has no second frame to catch up in).

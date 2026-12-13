@@ -17,10 +17,10 @@ use bevy::input::{ButtonInput, ButtonState};
 use bevy::input_focus::{FocusedInput, InputFocus};
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight, TextEdit};
-use bevy_prism::inspector::widgets::kit::{NotesChanged, NotesField};
 use bevy_prism::inspector::theme::{PrismTheme, TextRole, token};
 use bevy_prism::inspector::widgets::kit::common::inert;
 use bevy_prism::inspector::widgets::kit::notes::spawn_notes_field;
+use bevy_prism::inspector::widgets::kit::{NotesChanged, NotesField};
 use prism_studio_core::script::{ScriptDiag, ScriptToken, Sev, TokenClass};
 
 use crate::commands::StudioCommand;
@@ -1016,20 +1016,11 @@ pub fn definition(world: &mut World, rel: &str) -> Option<()> {
         .project()
         .root()
         .to_path_buf();
-    let site = world
-        .get_non_send::<crate::scripts::ScriptRuntime>()?
-        .definition(&root.join(rel), at)?;
-    let target = site
-        .file
-        .strip_prefix(&root)
-        .ok()?
-        .to_string_lossy()
-        .into_owned();
-    world.write_message(StudioCommand::ScriptGoto {
-        rel: target,
-        line: site.line,
-        col: site.col,
-    });
+    // the answer comes back from the analysis thread (`scripts::sync` sends the command that goes
+    // there when it does)
+    world
+        .get_non_send_mut::<crate::scripts::ScriptRuntime>()?
+        .request_definition(root.join(rel), at);
     Some(())
 }
 

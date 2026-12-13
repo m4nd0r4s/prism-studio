@@ -1,9 +1,9 @@
 //! Gobo scripts in the Studio (S11): what the analysis says, kept where the UI reads it.
 //!
-//! * [`ScriptRuntime`] (a non-send resource: Gobo's workspace is not `Send`) owns the
-//!   [`ScriptHost`] and feeds it the project's script files and the text of the open script
-//!   documents; [`sync`] runs it once a frame, cheaply (a script is analysed again only when its
-//!   document's revision or its file changed);
+//! * [`ScriptRuntime`] (a non-send resource) is the main thread's end of the analysis, which runs
+//!   **on its own thread** (`prism_studio_core::script_service`): [`sync`] sends it the text of
+//!   the open script documents and asks for an analysis once the typing paused, and applies the
+//!   answers that arrive and are still current. Nothing the main thread does waits for Gobo;
 //! * [`ScriptsView`] (in [`Studio`]) is the plain data the UI draws: the diagnostics and tokens of
 //!   every script, the type table of the project;
 //! * the **type table becomes Details**: [`behaviour_ty`] turns a behaviour's exports into the
@@ -12,14 +12,20 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use prism_scene::schema::{FieldTy, Ty, VariantShape, VariantTy};
 use prism_scene::value::Value;
 use prism_studio_core::script::{
-    Behaviour, FieldDesc, ScriptHost, ScriptReport, ScriptTable, Sev, TypeRef, Value as GValue,
+    Behaviour, FieldDesc, ScriptReport, ScriptTable, Sev, TypeRef, Value as GValue,
 };
+use prism_studio_core::script_service::{
+    ANALYSE, DEFINITION, HOVER, ScriptAnswer, ScriptCommand, ScriptQuery, ScriptService,
+};
+use prism_studio_core::worker::Worker;
 
 use crate::model::Studio;
 
@@ -68,22 +74,51 @@ impl ScriptsView {
     }
 }
 
-type Finger = Vec<(PathBuf, Option<SystemTime>, u64)>;
-
-/// Owns the analysis host (not `Send`).
-#[derive(Default)]
+/// The analysis of the scripts, kept off the main thread (I3b): [`ScriptHost`] lives on a worker
+/// thread ([`ScriptService`]) and this is the main thread's end of the channel. Not `Send`/`Sync`
+/// (the channel's receiver), so a non-send resource.
+///
+/// The main thread only *sends*: the new text of a script document (a path and a string, per
+/// edit), a request to analyse (once the typing has paused), a request for a definition or a
+/// hover. What comes back is applied the frame it arrives, and dropped when the documents moved on
+/// since the request (`prism_studio_core::worker`).
 pub struct ScriptRuntime {
-    host: Option<ScriptHost>,
-    /// The project the host was made for.
+    worker: Option<Worker<ScriptService>>,
+    /// The test flag: every query takes this many milliseconds longer.
+    delay: Arc<AtomicU64>,
+    /// The project the worker was told about.
     project: Option<PathBuf>,
-    /// The revision of each open script document the host has seen.
+    /// The revision of each open script document the worker has been sent.
     seen: HashMap<String, u64>,
-    /// `(path, modified, length)` of the script files at the last look.
-    finger: Finger,
-    checked: Option<Instant>,
+    /// When the worker was last asked to look at the files on disk.
+    asked: Option<Instant>,
+    /// An analysis is wanted: a document changed, a project opened, and none has come back for it.
     dirty: bool,
     /// When a script document was last typed in: the analysis waits for the typing to stop.
     typed: Option<Instant>,
+    /// How long after the last keystroke the analysis is asked for.
+    pub debounce: Duration,
+    /// The latest hover the worker answered (Markdown).
+    pub hover: Option<String>,
+    /// How many analyses were applied (a check reads it).
+    pub applied: u64,
+}
+
+impl Default for ScriptRuntime {
+    fn default() -> Self {
+        ScriptRuntime {
+            worker: None,
+            delay: Arc::new(AtomicU64::new(ScriptService::delay_from_env())),
+            project: None,
+            seen: HashMap::new(),
+            asked: None,
+            dirty: false,
+            typed: None,
+            debounce: ANALYSIS_DEBOUNCE,
+            hover: None,
+            applied: 0,
+        }
+    }
 }
 
 /// How long after the last keystroke the analysis of the scripts runs (squiggles, gutter marks,
@@ -91,41 +126,59 @@ pub struct ScriptRuntime {
 pub const ANALYSIS_DEBOUNCE: Duration = Duration::from_millis(300);
 
 impl ScriptRuntime {
-    /// Where the name at byte `offset` of `file` is declared.
-    pub fn definition(
-        &self,
-        file: &std::path::Path,
-        offset: usize,
-    ) -> Option<prism_studio_core::script::Site> {
-        self.host.as_ref()?.definition(file, offset)
+    fn worker(&mut self) -> &mut Worker<ScriptService> {
+        let delay = self.delay.clone();
+        self.worker
+            .get_or_insert_with(|| ScriptService::spawn(delay))
+    }
+
+    /// Asks where the name at byte `offset` of `file` is declared. The answer is applied when it
+    /// arrives ([`sync`] sends the command that goes there).
+    pub fn request_definition(&mut self, file: PathBuf, offset: usize) {
+        self.worker()
+            .query(DEFINITION, ScriptQuery::Definition { file, offset });
+    }
+
+    /// Asks for the hover text of the name at byte `offset` of `file` (the answer lands in
+    /// [`hover`](Self::hover)).
+    pub fn request_hover(&mut self, file: PathBuf, offset: usize) {
+        self.worker()
+            .query(HOVER, ScriptQuery::Hover { file, offset });
+    }
+
+    /// The test flag: every query takes `ms` milliseconds longer from now on.
+    pub fn set_delay(&self, ms: u64) {
+        self.delay.store(ms, Ordering::Relaxed);
+    }
+
+    /// Whether the worker has a query that has not come back yet.
+    pub fn busy(&self) -> bool {
+        self.worker.as_ref().is_some_and(|w| w.busy())
+    }
+
+    /// What the worker ran, skipped and dropped.
+    pub fn stats(&self) -> prism_studio_core::worker::Stats {
+        self.worker.as_ref().map(|w| w.stats()).unwrap_or_default()
     }
 }
 
-fn fingerprint(host: &ScriptHost) -> Finger {
-    host.files()
-        .into_iter()
-        .map(|f| {
-            let m = std::fs::metadata(&f).ok();
-            (
-                f,
-                m.as_ref().and_then(|m| m.modified().ok()),
-                m.map_or(0, |m| m.len()),
-            )
-        })
-        .collect()
-}
-
-/// Looks at the project's scripts once a frame: opens the host for a new project, feeds it what
-/// changed (open documents, files on disk) and keeps [`ScriptsView`] current.
+/// Feeds the worker what changed and applies what it answered, once a frame, without waiting for
+/// it: opens the worker for a new project, sends the open documents' text, asks for an analysis
+/// when the typing paused (and, now and then, for a look at the files on disk), applies the
+/// answers that arrived and are still current.
 pub fn sync(
     mut rt: NonSendMut<ScriptRuntime>,
     mut studio: ResMut<Studio>,
     mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+    mut commands: MessageWriter<crate::commands::StudioCommand>,
 ) {
     let studio = studio.bypass_change_detection();
     let Some(s) = studio.session.as_ref() else {
-        if rt.host.is_some() {
-            *rt = ScriptRuntime::default();
+        if rt.project.is_some() {
+            rt.project = None;
+            rt.seen.clear();
+            rt.dirty = false;
+            rt.worker().command(ScriptCommand::Reset);
             studio.scripts = ScriptsView::default();
         }
         return;
@@ -133,39 +186,22 @@ pub fn sync(
     let root = s.project().root().to_path_buf();
     let scripts_root = s.project().scripts_root();
     if rt.project.as_ref() != Some(&root) {
-        let host = ScriptHost::open(&scripts_root);
-        let finger = host.as_ref().map(fingerprint).unwrap_or_default();
         studio.scripts = ScriptsView {
-            root: host.as_ref().map(|_| scripts_root.clone()),
+            root: scripts_root.is_dir().then(|| scripts_root.clone()),
             ..Default::default()
         };
-        *rt = ScriptRuntime {
-            host,
-            project: Some(root.clone()),
-            finger,
-            dirty: true,
-            ..Default::default()
-        };
+        rt.project = Some(root.clone());
+        rt.seen.clear();
+        rt.asked = None;
+        rt.typed = None;
+        rt.hover = None;
+        rt.dirty = true;
+        rt.worker().command(ScriptCommand::Reset);
     }
     let rt = &mut *rt;
-    // A directory that appears later (a first script made by hand).
-    if rt.host.is_none() {
-        if rt.checked.is_none_or(|t| t.elapsed() >= POLL) {
-            rt.checked = Some(Instant::now());
-            if let Some(h) = ScriptHost::open(&scripts_root) {
-                rt.finger = fingerprint(&h);
-                studio.scripts.root = Some(scripts_root);
-                rt.host = Some(h);
-                rt.dirty = true;
-            }
-        }
-        if rt.host.is_none() {
-            return;
-        }
-    }
-    let host = rt.host.as_mut().expect("a host");
     // Open script documents: their text, saved or not, is what the project says.
     let mut open: HashMap<String, u64> = HashMap::new();
+    let mut sends: Vec<ScriptCommand> = Vec::new();
     for d in s.docs().iter() {
         if d.rel().ends_with(".gobo") {
             open.insert(d.rel().to_string(), d.revision());
@@ -174,7 +210,10 @@ pub fn sync(
                 if rt.seen.contains_key(d.rel()) {
                     rt.typed = Some(Instant::now());
                 }
-                host.set_text(&root.join(d.rel()), d.text());
+                sends.push(ScriptCommand::SetText {
+                    file: root.join(d.rel()),
+                    text: d.text().to_string(),
+                });
                 rt.seen.insert(d.rel().to_string(), d.revision());
                 rt.dirty = true;
             }
@@ -187,62 +226,101 @@ pub fn sync(
         .cloned()
         .collect();
     for rel in closed {
-        host.close(&root.join(&rel));
+        sends.push(ScriptCommand::Close(root.join(&rel)));
         rt.seen.remove(&rel);
         rt.dirty = true;
     }
-    // Files that changed on disk (an editor outside, a `git checkout`, a new file).
-    if rt.checked.is_none_or(|t| t.elapsed() >= POLL) {
-        rt.checked = Some(Instant::now());
-        let now = fingerprint(host);
-        if now != rt.finger {
-            for (f, ..) in now.iter().chain(rt.finger.iter()) {
-                host.file_changed(f);
+    let worker = rt.worker();
+    for c in sends {
+        worker.command(c);
+    }
+    // What came back (the worker drops what the documents moved on from).
+    let replies = worker.poll();
+    for r in replies {
+        match r.answer {
+            ScriptAnswer::Refreshed(a) => {
+                if !a.host {
+                    // no scripts directory (yet): nothing to analyse
+                    rt.dirty = false;
+                    continue;
+                }
+                if studio.scripts.root.is_none() {
+                    studio.scripts.root = Some(scripts_root.clone());
+                }
+                let Some(an) = a.analysis else { continue };
+                rt.dirty = false;
+                rt.applied += 1;
+                let mut reports = BTreeMap::new();
+                let mut revs = BTreeMap::new();
+                for (f, r) in an.reports {
+                    let rel = f.strip_prefix(&root).map_or_else(
+                        |_| f.to_string_lossy().into_owned(),
+                        |p| p.to_string_lossy().into_owned(),
+                    );
+                    revs.insert(rel.clone(), a.tag.get(&rel).copied().unwrap_or(0));
+                    reports.insert(rel, r);
+                }
+                if studio.scripts.reports == reports
+                    && studio.scripts.table == an.table
+                    && studio.scripts.revs == revs
+                {
+                    continue;
+                }
+                let table_changed = studio.scripts.table != an.table;
+                studio.scripts.revs = revs;
+                studio.scripts.reports = reports;
+                studio.scripts.table = an.table;
+                studio.scripts.rev += 1;
+                if table_changed {
+                    // Details and the Add picker read the table.
+                    studio.scene.revs.details += 1;
+                }
             }
-            rt.finger = now;
-            rt.dirty = true;
+            ScriptAnswer::Definition(site) => {
+                let target = site.and_then(|site| {
+                    let rel = site
+                        .file
+                        .strip_prefix(&root)
+                        .ok()?
+                        .to_string_lossy()
+                        .into_owned();
+                    Some((rel, site.line, site.col))
+                });
+                if let Some((rel, line, col)) = target {
+                    commands.write(crate::commands::StudioCommand::ScriptGoto { rel, line, col });
+                }
+            }
+            ScriptAnswer::Hover(text) => {
+                rt.hover = text;
+            }
         }
     }
-    if !rt.dirty {
-        return;
+    let typing = rt.typed.is_some_and(|t| t.elapsed() < rt.debounce);
+    if !typing && rt.dirty {
+        rt.typed = None;
     }
-    if rt.typed.is_some_and(|t| t.elapsed() < ANALYSIS_DEBOUNCE) {
-        // a window that waits for input would never get to the analysis
+    // Ask: for the analysis when the typing paused, now and then for a look at the files on disk.
+    let (dirty, poll) = (rt.dirty, rt.asked.is_none_or(|t| t.elapsed() >= POLL));
+    let tag: BTreeMap<String, u64> = rt.seen.clone().into_iter().collect();
+    let worker = rt.worker();
+    if !worker.pending(ANALYSE) {
+        if dirty && !typing || poll && !dirty {
+            rt.asked = Some(Instant::now());
+            rt.worker().query(
+                ANALYSE,
+                ScriptQuery::Refresh {
+                    root: scripts_root,
+                    force: dirty,
+                    tag,
+                },
+            );
+        }
+    }
+    let busy = rt.busy();
+    // A window that waits for input would never come back for the answer, or for the end of the
+    // typing.
+    if typing || busy {
         redraw.write(bevy::window::RequestRedraw);
-        return;
-    }
-    rt.typed = None;
-    rt.dirty = false;
-    let mut reports = BTreeMap::new();
-    let mut revs = BTreeMap::new();
-    let mut table = None;
-    for f in host.files() {
-        let Some(r) = host.analyse(&f) else { continue };
-        if table.is_none() {
-            table = Some(r.table.clone());
-        }
-        let rel = f.strip_prefix(&root).map_or_else(
-            |_| f.to_string_lossy().into_owned(),
-            |p| p.to_string_lossy().into_owned(),
-        );
-        revs.insert(rel.clone(), rt.seen.get(&rel).copied().unwrap_or(0));
-        reports.insert(rel, r);
-    }
-    let table = table.unwrap_or_default();
-    if studio.scripts.reports == reports
-        && studio.scripts.table == table
-        && studio.scripts.revs == revs
-    {
-        return;
-    }
-    let table_changed = studio.scripts.table != table;
-    studio.scripts.revs = revs;
-    studio.scripts.reports = reports;
-    studio.scripts.table = table;
-    studio.scripts.rev += 1;
-    if table_changed {
-        // Details and the Add picker read the table.
-        studio.scene.revs.details += 1;
     }
 }
 

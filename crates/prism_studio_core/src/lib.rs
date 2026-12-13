@@ -66,6 +66,7 @@ pub mod scaffold;
 pub mod scan;
 pub mod scene;
 pub mod script;
+pub mod script_service;
 pub mod session;
 pub mod testrun;
 pub mod thumbs;
@@ -74,6 +75,7 @@ mod util;
 pub mod versions;
 pub mod wake;
 pub mod watch;
+pub mod worker;
 
 pub use catalog::{Catalog, CatalogEntry, Guid};
 pub use error::{Error, Result, SourceError};
