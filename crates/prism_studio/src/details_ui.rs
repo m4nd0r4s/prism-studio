@@ -138,6 +138,26 @@ pub struct CompView {
     pub material: Option<MaterialView>,
     /// Multi-selection: the same component of the other selected entities, `(id, value)`.
     pub others: Vec<(String, Value)>,
+    /// The Gobo script that declares it, when it is a behaviour.
+    pub script: Option<ScriptSite>,
+}
+
+/// Where a behaviour is declared: its file (project-relative) and 1-based line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptSite {
+    pub rel: String,
+    pub line: usize,
+}
+
+/// The site of the behaviour `name` in the project's scripts.
+fn script_site(studio: &Studio, name: &str) -> Option<ScriptSite> {
+    let b = studio.scripts.behaviour(name)?;
+    let root = studio.session()?.project().root().to_path_buf();
+    let rel = b.file.as_ref()?.strip_prefix(&root).ok()?;
+    Some(ScriptSite {
+        rel: rel.to_string_lossy().replace('\\', "/"),
+        line: b.line,
+    })
 }
 
 impl CompView {
@@ -296,6 +316,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     instance,
                     material,
                     others: Vec::new(),
+                    script: None,
                 };
             }
             if let Some(b) = studio.scripts.behaviour(&c.ty) {
@@ -314,6 +335,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     instance,
                     material,
                     others: Vec::new(),
+                    script: None,
                 },
                 // A type the game defines (the Studio does not link the game): shown by what its
                 // values are, with tags and edits, and no validation (bead `nq1.97`).
@@ -337,6 +359,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
                         instance,
                         material,
                         others: Vec::new(),
+                        script: None,
                     }
                 }
                 Err(err) => CompView {
@@ -351,6 +374,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     instance,
                     material,
                     others: Vec::new(),
+                    script: None,
                 },
             }
         })
@@ -438,6 +462,7 @@ fn script_comp(
         instance,
         material,
         others: Vec::new(),
+        script: script_site(studio, key),
     }
 }
 
@@ -521,7 +546,18 @@ fn live_view(world: &World) -> Option<DetailsView> {
                 .iter()
                 .map(|c| {
                     let known = component(&registry, &c.path).ok();
+                    // a Gobo behaviour of the entity: a dynamic component of the game, named
+                    // `gobo::behaviour::<module>::<Type>`
+                    let behaviour = c
+                        .path
+                        .strip_prefix("gobo::behaviour::")
+                        .and_then(|n| studio.scripts.behaviour(n));
                     let (docs, ty, value) = match (&c.value, known) {
+                        (None, _) if behaviour.is_some() => (
+                            behaviour.map(|b| format!("Gobo behaviour {}. {}", b.short, b.doc)),
+                            Err("a Gobo script: the running game does not report its fields; edit the exports in the scene".to_string()),
+                            Value::Unit,
+                        ),
                         (None, _) => (
                             None,
                             Err("not reflected: the game gives no value to show".to_string()),
@@ -556,6 +592,7 @@ fn live_view(world: &World) -> Option<DetailsView> {
                         instance: false,
                         material: None,
                         others: Vec::new(),
+                        script: behaviour.and_then(|b| script_site(studio, &b.name)),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -949,6 +986,46 @@ pub fn on_asset_drop(
     }
 }
 
+/// Details' body as a drop target for scripts (S11): the behaviour is added to the selection.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ScriptDrop;
+
+/// A script dropped on Details' body.
+pub fn on_script_drop(
+    mut ev: On<PointerDragDrop>,
+    zones: Query<(), With<ScriptDrop>>,
+    studio: Res<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+    mut commands: Commands,
+) {
+    if zones.get(ev.event_target()).is_err() || !studio.dragging_scripts() {
+        return;
+    }
+    ev.propagate(false);
+    let Some(id) = studio.scene.primary().map(str::to_string) else {
+        return;
+    };
+    match studio.drop_plan(&crate::drag::Target::Row(id)) {
+        Some(Ok(cmds)) => {
+            for c in cmds {
+                out.write(c);
+            }
+        }
+        Some(Err(why)) => {
+            commands.queue(move |w: &mut World| {
+                crate::toasts::show(
+                    w,
+                    bevy_prism::inspector::widgets::kit::toast::ShowToast::warning(
+                        "Cannot drop here",
+                        why,
+                    ),
+                )
+            });
+        }
+        None => {}
+    }
+}
+
 /// What an Apply menu moves: one component's overrides, or all (`None`).
 #[derive(Component, Clone, Debug)]
 pub struct ApplyScope(pub Option<String>);
@@ -959,6 +1036,9 @@ pub struct NameFocus(pub bool);
 
 /// Builds Details for the selected entity into `parent`.
 pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView) {
+    if v.live.is_none() {
+        c.entity(parent).insert(ScriptDrop);
+    }
     // The header: the name (a text field), the id, the state.
     let head = c
         .spawn((
@@ -1626,6 +1706,41 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
             TextRole::Caption,
             token::ACCENT_TOOLS,
             "Studio adapter",
+        );
+    }
+    if let Some(site) = &comp.script {
+        // a Gobo behaviour: the script it comes from, one click from its declaration
+        let file = site.rel.rsplit('/').next().unwrap_or(&site.rel);
+        let chip = ui::clickable_row(
+            c,
+            theme,
+            head,
+            Node {
+                height: Val::Px(20.0),
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(0.0)),
+                column_gap: Val::Px(4.0),
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            StudioCommand::OpenDocument {
+                rel: site.rel.clone(),
+                line: Some(site.line),
+            },
+        );
+        c.entity(chip).insert((
+            BackgroundColor(theme.color_a(token::ACCENT_TOOLS, 0.18)),
+            ui::tid(id_of(&["studio.details.script", &comp.short])),
+            Tooltip::new(format!("Open {} at line {}", site.rel, site.line)),
+        ));
+        ui::icon(c, theme, chip, Icon::Code, 11.0, token::ACCENT_TOOLS);
+        ui::label(
+            c,
+            theme,
+            chip,
+            TextRole::Caption,
+            token::ACCENT_TOOLS,
+            format!("{file}:{}", site.line),
         );
     }
     c.spawn((

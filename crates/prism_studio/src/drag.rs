@@ -56,6 +56,8 @@ pub struct Context<'a> {
     pub components: &'a dyn Fn(&str) -> Vec<String>,
     /// Where the edit camera looks, for a drop that has no point of its own.
     pub focus: [f32; 3],
+    /// The behaviours a script asset declares (their stable names: `ship::Ship`).
+    pub scripts: &'a dyn Fn(&str) -> Vec<String>,
 }
 
 impl Studio {
@@ -106,12 +108,34 @@ impl Studio {
                 .map(|e| e.components.iter().map(|c| c.ty.clone()).collect())
                 .unwrap_or_default()
         };
+        let scripts = |path: &str| self.behaviours_of(path);
         let ctx = Context {
             selection: &self.scene.selection,
             components: &comps,
             focus: self.viewport.focus.to_array(),
+            scripts: &scripts,
         };
         Some(plan(&payload, target, &ctx))
+    }
+
+    /// The behaviours the script asset `path` declares, by stable name.
+    pub fn behaviours_of(&self, path: &str) -> Vec<String> {
+        let Some(abs) = self.session().and_then(|s| s.asset_abs(path)) else {
+            return Vec::new();
+        };
+        self.scripts
+            .table
+            .behaviours
+            .iter()
+            .filter(|b| b.file.as_deref() == Some(abs.as_path()))
+            .map(|b| b.name.clone())
+            .collect()
+    }
+
+    /// Whether everything being dragged is a script (Details' body takes only those).
+    pub fn dragging_scripts(&self) -> bool {
+        matches!(self.payload(), Some(DragPayload::Assets(a))
+            if !a.is_empty() && a.iter().all(|(_, k)| k == "Script"))
     }
 
     /// The asset an asset field of handle type `handle` takes from the drag, or why not.
@@ -282,6 +306,45 @@ fn asset_on(
             }
             _ => Err("Drop a material on a row of the Hierarchy".into()),
         },
+        // a script: its behaviour is added to the entity (S11), the way Add component adds it
+        "Script" => match target {
+            Target::Row(id) => {
+                let names = (ctx.scripts)(path);
+                if names.is_empty() {
+                    return Err(format!("{name} declares no behaviour"));
+                }
+                let ids: Vec<String> = if ctx.selection.contains(id) {
+                    ctx.selection.to_vec()
+                } else {
+                    vec![id.clone()]
+                };
+                let mut out = Vec::new();
+                for ty in names {
+                    let ids: Vec<String> = ids
+                        .iter()
+                        .filter(|i| {
+                            !(ctx.components)(i)
+                                .iter()
+                                .any(|t| prism_scene::sdm::same_type(t, &ty))
+                        })
+                        .cloned()
+                        .collect();
+                    if !ids.is_empty() {
+                        out.push(scene(SceneCmd::AddComponentTo {
+                            ids,
+                            ty,
+                            value: Value::Struct(None, Vec::new()),
+                        }));
+                    }
+                }
+                if out.is_empty() {
+                    Err(format!("The entity already has {name}"))
+                } else {
+                    Ok(out)
+                }
+            }
+            _ => Err("Drop a script on an entity of the Hierarchy, or on Details".into()),
+        },
         "" => Err("That asset is not in the library yet".into()),
         other => Err(format!("A {other} cannot be dropped here")),
     }
@@ -307,6 +370,7 @@ mod tests {
             selection: &sel,
             components: &comps,
             focus: [0.0; 3],
+            scripts: &|_| vec!["ship::Ship".to_string()],
         };
         let row = |s: &str| Target::Row(s.into());
         // a prefab becomes an instance under the row, at a point in the viewport
@@ -337,6 +401,12 @@ mod tests {
             plan(&assets("Texture"), &Target::Root, &c).unwrap()[..],
             [StudioCommand::Scene(SceneCmd::CreateFrom { .. })]
         ));
+        // a script adds its behaviour to the entity, once
+        assert!(matches!(
+            plan(&assets("Script"), &row("ship"), &c).unwrap()[..],
+            [StudioCommand::Scene(SceneCmd::AddComponentTo { .. })]
+        ));
+        assert!(plan(&assets("Script"), &Target::Root, &c).is_err());
         // audio goes nowhere in the scene
         assert!(plan(&assets("Audio"), &Target::Root, &c).is_err());
         // entities reparent, are not placed in the viewport and are not a field's value

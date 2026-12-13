@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bevy::picking::backend::HitData;
-use bevy::picking::events::{Pointer, PointerClick};
+use bevy::picking::events::{Pointer, PointerClick, PointerDragDrop};
 use bevy::picking::pointer::PointerButton;
 use bevy::picking::pointer::{Location, PointerId};
 use prism_studio_core::embed::EmbedStatus;
@@ -14,9 +14,52 @@ use super::*;
 use crate::browser::AssetCmd;
 use crate::game_view::GameView;
 use crate::play_ui::LiveCmd;
+use crate::scene_model::SceneCmd;
 
 const CS: &[KeyCode] = &[KeyCode::ControlLeft, KeyCode::ShiftLeft];
 static HIDDEN_BASE: AtomicUsize = AtomicUsize::new(0);
+
+/// A mouse pointer on the primary window, for the events a check triggers.
+fn pointer(w: &mut World) -> Pointer {
+    let primary = w
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(w)
+        .unwrap();
+    let target = bevy::camera::NormalizedRenderTarget::Window(
+        bevy::window::WindowRef::Primary
+            .normalize(Some(primary))
+            .unwrap(),
+    );
+    Pointer::new(
+        PointerId::Mouse,
+        Location {
+            target,
+            position: Vec2::ZERO,
+        },
+    )
+}
+
+/// Drops the asset drag on each of `targets`, as the mouse would (the observers decide).
+fn drop_on(w: &mut World, targets: Vec<Entity>) {
+    for e in targets {
+        let p = pointer(w);
+        w.trigger(PointerDragDrop {
+            entity: e,
+            pointer: p,
+            button: PointerButton::Primary,
+            dropped: Entity::PLACEHOLDER,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        });
+    }
+}
+
+fn texts_of(w: &mut World, text: &str) -> Vec<Entity> {
+    w.query::<(Entity, &Text)>()
+        .iter(w)
+        .filter(|(_, t)| t.0 == text)
+        .map(|(e, _)| e)
+        .collect()
+}
 
 fn exe() -> Option<PathBuf> {
     let p = std::env::var_os("PRISM_STUDIO_VOLLEY_EXE")
@@ -153,6 +196,149 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 "and Details can offer it as a component (drifter::Drifter)",
             );
         });
+    }
+    if !real {
+        let ship = "assets/prefabs/ship.scene.ron";
+        p.act(2, "item 5: open the Ship prefab", move |w, _| {
+            w.write_message(StudioCommand::OpenDocument {
+                rel: ship.into(),
+                line: None,
+            });
+        });
+        p.keys(CS, KeyCode::KeyH, 2);
+        p.until("the prefab in the Hierarchy", 20, move |w| {
+            page_ready(w, crate::pages::HIERARCHY)
+                && studio(w).scene.current.as_deref() == Some(ship)
+                && !texts_of(w, "Ship").is_empty()
+        });
+        p.act(4, "item 5: Add component offers the scripts", |w, r| {
+            scmd(
+                w,
+                SceneCmd::Select {
+                    id: "ship".into(),
+                    extend: false,
+                    range: false,
+                },
+            );
+            r.ok(
+                crate::details_ui::add_choice(w, "ship::Ship").is_some()
+                    && crate::details_ui::add_choice(w, "drifter::Drifter").is_some(),
+                "Add component lists the project's behaviours (ship::Ship, drifter::Drifter)",
+            );
+            let (ty, value) = crate::details_ui::add_choice(w, "ship::Ship").unwrap();
+            scmd(
+                w,
+                SceneCmd::AddComponentTo {
+                    ids: vec!["ship".into()],
+                    ty,
+                    value,
+                },
+            );
+        });
+        p.until("the behaviour is a component", 20, |w| {
+            crate::details_ui::view(w).is_some_and(|v| {
+                v.comps
+                    .iter()
+                    .any(|c| c.short == "Ship" && c.script.is_some())
+            })
+        });
+        p.act(6, "item 5: Details shows the script", |w, r| {
+            r.ok(
+                scene_text(w).contains("ship::Ship"),
+                "the scene file has the behaviour",
+            );
+            r.ok(
+                crate::play_ui::support::text_on_screen(w, "ship.gobo:"),
+                "Details shows the script (ship.gobo:<line>) in the component's header",
+            );
+            crate::details_ui::component_choice(w, "ship::Ship", "edit_script");
+        });
+        p.until("Edit script opens the script", 20, |w| {
+            studio(w).view.mode == crate::model::ViewMode::Script
+                && studio(w)
+                    .session()
+                    .and_then(|s| s.docs().active().map(str::to_string))
+                    .as_deref()
+                    == Some("scripts/ship.gobo")
+        });
+        p.act(
+            2,
+            "item 5: back to the prefab, remove the behaviour",
+            move |w, _| {
+                w.write_message(StudioCommand::OpenDocument {
+                    rel: ship.into(),
+                    line: None,
+                });
+            },
+        );
+        p.until("the prefab again", 20, move |w| {
+            studio(w).scene.current.as_deref() == Some(ship)
+                && crate::details_ui::view(w)
+                    .is_some_and(|v| v.comps.iter().any(|c| c.short == "Ship"))
+        });
+        p.act(4, "remove", |w, _| {
+            crate::details_ui::component_choice(w, "ship::Ship", "remove");
+        });
+        p.until("removed", 20, |w| !scene_text(w).contains("ship::Ship"));
+        p.act(
+            4,
+            "item 5: drag ship.gobo onto the Hierarchy row",
+            |w, _| {
+                w.resource_mut::<Studio>().browser.drag = Some(vec!["scripts/ship.gobo".into()]);
+                let rows = texts_of(w, "Ship");
+                drop_on(w, rows);
+                w.resource_mut::<Studio>().browser.drag = None;
+            },
+        );
+        p.until("the drop attached it", 20, |w| {
+            scene_text(w).contains("ship::Ship")
+        });
+        p.act(4, "item 5: drag drifter.gobo onto Details", |w, r| {
+            r.ok(
+                !crate::play_ui::support::text_on_screen(w, "Cannot drop here"),
+                "a drop on a row stays on the row (it does not also hit the list)",
+            );
+            w.resource_mut::<Studio>().browser.drag = Some(vec!["scripts/drifter.gobo".into()]);
+            let zones: Vec<Entity> = w
+                .query_filtered::<Entity, With<crate::details_ui::ScriptDrop>>()
+                .iter(w)
+                .collect();
+            drop_on(w, zones);
+            w.resource_mut::<Studio>().browser.drag = None;
+        });
+        p.until("the Details drop attached it", 20, |w| {
+            scene_text(w).contains("drifter::Drifter")
+        });
+        p.act(
+            4,
+            "item 5: both attached, undo takes the last away",
+            |w, r| {
+                let t = scene_text(w);
+                r.ok(
+                    t.contains("ship::Ship") && t.contains("drifter::Drifter"),
+                    "dropping scripts on a row and on Details attaches the behaviours",
+                );
+                w.write_message(StudioCommand::Undo);
+            },
+        );
+        p.until("undone", 20, |w| {
+            !scene_text(w).contains("drifter::Drifter")
+        });
+        p.act(2, "item 5: leave the prefab", |w, r| {
+            r.ok(
+                scene_text(w).contains("ship::Ship"),
+                "undo removed only the last attach",
+            );
+            w.write_message(StudioCommand::CloseDocument(None));
+        });
+        p.act(4, "item 5: discard the check's edits", |w, r| {
+            r.ok(
+                matches!(studio(w).prompts.front(), Some(Prompt::CloseDocument(_))),
+                "closing the edited prefab asks to save",
+            );
+            w.write_message(StudioCommand::Answer(Answer::Discard));
+        });
+        p.until("the prefab is closed", 20, |w| studio(w).prompts.is_empty());
     }
     p.act(3, "the Game tab, then Play", |w, _| {
         w.write_message(StudioCommand::ShowGame);
@@ -361,6 +547,43 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 .iter()
                 .any(|e| e.field.contains("translation")),
             "a live edit of Transform is listed as a change",
+        );
+    });
+    p.act(4, "item 5: select the running Ship", |w, _| {
+        let id = studio(w)
+            .session()
+            .unwrap()
+            .play()
+            .snapshot()
+            .unwrap()
+            .rows
+            .iter()
+            .find(|r| r.components.iter().any(|c| c == "Ship"))
+            .map(|r| r.id);
+        w.write_message(StudioCommand::Live(LiveCmd::Select(id)));
+    });
+    p.until("Details of the running Ship", 30, |w| {
+        crate::details_ui::view(w).is_some_and(|v| {
+            v.comps
+                .iter()
+                .any(|c| c.short == "Ship" && c.script.is_some())
+        })
+    });
+    p.act(10, "item 5: the live behaviour names its script", |w, r| {
+        let v = crate::details_ui::view(w).unwrap();
+        let site = v
+            .comps
+            .iter()
+            .find(|c| c.short == "Ship")
+            .and_then(|c| c.script.clone());
+        r.ok(
+            site.as_ref()
+                .is_some_and(|s| s.rel == "scripts/ship.gobo" && s.line > 0),
+            &format!("a running entity shows its Gobo behaviour with the script ({site:?})"),
+        );
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, "ship.gobo:"),
+            "and the script is on screen, one click from opening it",
         );
     });
     p.shot(shots, "i1_game");

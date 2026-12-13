@@ -160,7 +160,8 @@ pub fn plugin(app: &mut App) {
         .add_observer(details_ui::on_asset_clear)
         .add_observer(details_ui::on_asset_drag_enter)
         .add_observer(details_ui::on_asset_drag_leave)
-        .add_observer(details_ui::on_asset_drop);
+        .add_observer(details_ui::on_asset_drop)
+        .add_observer(details_ui::on_script_drop);
 }
 
 fn cmd(c: SceneCmd) -> StudioCommand {
@@ -1977,7 +1978,7 @@ pub fn drop_commands(studio: &Studio, target: Option<&str>) -> Vec<StudioCommand
 }
 
 fn on_drop(
-    ev: On<PointerDragDrop>,
+    mut ev: On<PointerDragDrop>,
     cells: Query<&HCell>,
     lists: Query<(), With<HList>>,
     studio: Res<Studio>,
@@ -1986,6 +1987,8 @@ fn on_drop(
 ) {
     let target = ev.event_target();
     let id = if let Ok(cell) = cells.get(target) {
+        // a drop on a row is that row's: it does not go on up to the list (the root)
+        ev.propagate(false);
         match id_of(&studio, cell) {
             Some(id) => Some(id),
             None => return,

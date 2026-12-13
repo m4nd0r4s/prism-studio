@@ -271,6 +271,7 @@ impl Studio {
             instance: true,
             material: None,
             others: Vec::new(),
+            script: None,
         });
         Some(view)
     }
