@@ -72,6 +72,7 @@ pub mod script_lsp;
 pub mod script_service;
 pub mod session;
 pub mod testrun;
+pub mod text_lang;
 pub mod thumbs;
 pub mod undo;
 mod util;

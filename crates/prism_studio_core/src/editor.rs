@@ -22,6 +22,14 @@ pub enum Lang {
     Gobo,
     /// A WESL or WGSL shader.
     Wesl,
+    /// RON (every `.ron` of a project).
+    Ron,
+    /// TOML (`Prism.toml`, `Cargo.toml`).
+    Toml,
+    /// JSON.
+    Json,
+    /// Markdown.
+    Markdown,
     /// Anything else.
     Plain,
 }
@@ -32,6 +40,10 @@ impl Lang {
         match rel.rsplit('.').next().unwrap_or_default() {
             "gobo" | "goboi" => Lang::Gobo,
             "wesl" | "wgsl" => Lang::Wesl,
+            "ron" => Lang::Ron,
+            "toml" => Lang::Toml,
+            "json" => Lang::Json,
+            "md" | "markdown" => Lang::Markdown,
             _ => Lang::Plain,
         }
     }
@@ -39,13 +51,20 @@ impl Lang {
     /// The line comment marker (`//`), or `""`.
     pub fn line_comment(self) -> &'static str {
         match self {
-            Lang::Gobo | Lang::Wesl => "//",
-            Lang::Plain => "",
+            Lang::Gobo | Lang::Wesl | Lang::Ron => "//",
+            Lang::Toml => "#",
+            Lang::Json | Lang::Markdown | Lang::Plain => "",
         }
     }
 
-    /// Whether files of this language open in the code editor.
+    /// Whether the language has a language service (the worker's completion, definition, outline
+    /// and diagnostics): Gobo and the shaders.
     pub fn is_code(self) -> bool {
+        matches!(self, Lang::Gobo | Lang::Wesl)
+    }
+
+    /// Whether files of this language are coloured by the editor (`false`: plain text).
+    pub fn is_highlighted(self) -> bool {
         self != Lang::Plain
     }
 }

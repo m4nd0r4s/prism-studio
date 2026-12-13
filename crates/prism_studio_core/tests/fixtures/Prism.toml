@@ -1,0 +1,24 @@
+format = 1                       # the manifest format; absent means 1 (`prism check` warns)
+
+[project]
+name          = "volley"      # required; also the Cargo package name `prism new` writes
+prism         = "0.9"            # the Prism minor this project targets
+bevy          = "0.20"           # the Bevy minor that goes with it
+startup_scene = "levels/arena.scene.ron"   # the main scene
+
+[assets]
+roots  = ["assets"]              # project-relative; the first is the primary root (holds the catalog)
+ignore = ["**/*.psd", "**/.DS_Store"]   # globs, relative to an asset root
+
+[scripts]
+root           = "scripts"   # Gobo module root: module path = file path
+fuel_per_frame = 2_000_000
+
+[studio]
+edit_world = "stock"             # "stock" (default) or "project"
+play       = "process"           # always a separate process
+extensions = ["extensions"]      # project-relative directories with Gobo extensions
+
+[targets.desktop]
+profile   = "release"
+platforms = ["macos-aarch64"]

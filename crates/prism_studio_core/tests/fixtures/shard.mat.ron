@@ -1,0 +1,15 @@
+// A prismatic shard: unlit, emissive, every facet its own tone (shard.wesl). The base of every gem
+// of the game: the row colours, the ship and the shots are variants of it (`parent:`), so they all
+// share one pipeline and change only these numbers.
+(
+    shader: "materials/shard.wesl",
+    name: "shard",
+    model: Unlit,
+    shadows: false,
+    prepass: false,
+    params: (
+        color: Rgba(1.0, 1.0, 1.0, 1.0),   // the body (linear)
+        hue: 0.0,                          // where on the spectrum the fringe starts
+        glow: 1.15,                        // the HDR multiplier bloom feeds on
+    ),
+)

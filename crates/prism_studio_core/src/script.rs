@@ -107,6 +107,14 @@ pub enum TokenClass {
     Ident,
     /// `@behaviour`, `@range`.
     Decorator,
+    /// A path or a URL that opens on a click (a RON asset path, a Markdown link).
+    Link,
+    /// A Markdown heading.
+    Heading,
+    /// Markdown emphasis (`*x*`, `**x**`).
+    Emphasis,
+    /// Code in Markdown (`` `x` ``, a fenced block).
+    Code,
     /// Anything else that is classified.
     Other,
 }

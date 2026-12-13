@@ -1,0 +1,182 @@
+{
+  "&str": {
+    "kind": "Value",
+    "reflectTypes": [
+      "Serialize"
+    ],
+    "shortPath": "&str",
+    "type": "object",
+    "typePath": "&str"
+  },
+  "()": {
+    "items": false,
+    "kind": "Tuple",
+    "shortPath": "()",
+    "type": "array",
+    "typePath": "()"
+  },
+  "(alloc::string::String, f32)": {
+    "items": false,
+    "kind": "Tuple",
+    "prefixItems": [
+      {
+        "type": {
+          "$ref": "#/$defs/alloc::string::String"
+        }
+      },
+      {
+        "type": {
+          "$ref": "#/$defs/f32"
+        }
+      }
+    ],
+    "shortPath": "(String, f32)",
+    "type": "array",
+    "typePath": "(alloc::string::String, f32)"
+  },
+  "bevy_transform::components::global_transform::GlobalTransform": {
+    "componentInfo": {
+      "isSendAndSync": true,
+      "mutable": true,
+      "storageType": "Table"
+    },
+    "crateName": "bevy_transform",
+    "items": false,
+    "kind": "TupleStruct",
+    "modulePath": "bevy_transform::components::global_transform",
+    "prefixItems": [
+      {
+        "type": {
+          "$ref": "#/$defs/glam::Affine3A"
+        }
+      }
+    ],
+    "reflectTypes": [
+      "Serialize",
+      "Component",
+      "Default",
+      "Deserialize"
+    ],
+    "shortPath": "GlobalTransform",
+    "type": "array",
+    "typePath": "bevy_transform::components::global_transform::GlobalTransform"
+  },
+  "bevy_transform::components::transform::Transform": {
+    "additionalProperties": false,
+    "componentInfo": {
+      "isSendAndSync": true,
+      "mutable": true,
+      "requiredComponentTypes": [
+        "bevy_transform::components::global_transform::GlobalTransform",
+        "bevy_transform::components::transform::TransformTreeChanged"
+      ],
+      "storageType": "Table"
+    },
+    "crateName": "bevy_transform",
+    "kind": "Struct",
+    "modulePath": "bevy_transform::components::transform",
+    "properties": {
+      "rotation": {
+        "type": {
+          "$ref": "#/$defs/glam::Quat"
+        }
+      },
+      "scale": {
+        "type": {
+          "$ref": "#/$defs/glam::Vec3"
+        }
+      },
+      "translation": {
+        "type": {
+          "$ref": "#/$defs/glam::Vec3"
+        }
+      }
+    },
+    "reflectTypes": [
+      "Serialize",
+      "Component",
+      "Default",
+      "Deserialize"
+    ],
+    "required": [
+      "translation",
+      "rotation",
+      "scale"
+    ],
+    "shortPath": "Transform",
+    "type": "object",
+    "typePath": "bevy_transform::components::transform::Transform"
+  },
+  "bevy_ui::ui_transform::UiGlobalTransform": {
+    "componentInfo": {
+      "isSendAndSync": true,
+      "mutable": true,
+      "storageType": "Table"
+    },
+    "crateName": "bevy_ui",
+    "items": false,
+    "kind": "TupleStruct",
+    "modulePath": "bevy_ui::ui_transform",
+    "prefixItems": [
+      {
+        "type": {
+          "$ref": "#/$defs/glam::Affine2"
+        }
+      }
+    ],
+    "reflectTypes": [
+      "Serialize",
+      "Component",
+      "Default",
+      "Deserialize"
+    ],
+    "shortPath": "UiGlobalTransform",
+    "type": "array",
+    "typePath": "bevy_ui::ui_transform::UiGlobalTransform"
+  },
+  "bevy_ui::ui_transform::UiTransform": {
+    "additionalProperties": false,
+    "componentInfo": {
+      "isSendAndSync": true,
+      "mutable": true,
+      "requiredComponentTypes": [
+        "bevy_ui::ui_transform::UiGlobalTransform"
+      ],
+      "storageType": "Table"
+    },
+    "crateName": "bevy_ui",
+    "kind": "Struct",
+    "modulePath": "bevy_ui::ui_transform",
+    "properties": {
+      "rotation": {
+        "type": {
+          "$ref": "#/$defs/bevy_math::rotation2d::Rot2"
+        }
+      },
+      "scale": {
+        "type": {
+          "$ref": "#/$defs/glam::Vec2"
+        }
+      },
+      "translation": {
+        "type": {
+          "$ref": "#/$defs/bevy_ui::ui_transform::Val2"
+        }
+      }
+    },
+    "reflectTypes": [
+      "Serialize",
+      "Component",
+      "Default",
+      "Deserialize"
+    ],
+    "required": [
+      "translation",
+      "scale",
+      "rotation"
+    ],
+    "shortPath": "UiTransform",
+    "type": "object",
+    "typePath": "bevy_ui::ui_transform::UiTransform"
+  }
+}

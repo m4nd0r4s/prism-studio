@@ -47,6 +47,10 @@ pub const ALL: &[C] = &[
     C::Punctuation,
     C::Ident,
     C::Decorator,
+    C::Link,
+    C::Heading,
+    C::Emphasis,
+    C::Code,
     C::Other,
 ];
 
@@ -83,6 +87,11 @@ pub const fn color(c: C) -> [u8; 3] {
         C::DocComment => [0x93, 0xa0, 0xbe],
         C::Operator => [0x89, 0xdd, 0xff],
         C::Decorator => [0xd7, 0xa1, 0xff],
+        // links: vivid cyan (the clickable); Markdown: headings amber, emphasis sand, code sage
+        C::Link => [0x2d, 0xb8, 0xff],
+        C::Heading => [0xff, 0xa6, 0x6c],
+        C::Emphasis => [0xe5, 0xc0, 0x7b],
+        C::Code => [0xa8, 0xd8, 0x8a],
         // plain on purpose: brackets, commas and identifiers nothing resolved
         C::Punctuation => [0x8d, 0x96, 0xa8],
         C::Ident | C::Other => [0xd4, 0xd9, 0xe4],
