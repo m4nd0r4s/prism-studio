@@ -19,14 +19,14 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use prism_scene::schema::{FieldTy, Ty, VariantShape, VariantTy};
 use prism_scene::value::Value;
+use prism_studio_core::editor::Lang;
 use prism_studio_core::script::{
     Behaviour, FieldDesc, ScriptReport, ScriptTable, Sev, TypeRef, Value as GValue,
 };
-use prism_studio_core::editor::Lang;
 use prism_studio_core::script_lsp::{Action, CompletionItem, FileEdits, Place, Signature, Symbol};
 use prism_studio_core::script_service::{
-    ACTIONS, ANALYSE, COMPLETE, DEFINITION, HOVER, REFERENCES, RENAME, SIGNATURE, SYMBOLS, WESL,
-    ScriptAnswer, ScriptCommand, ScriptQuery, ScriptService,
+    ACTIONS, ANALYSE, COMPLETE, DEFINITION, HOVER, REFERENCES, RENAME, SIGNATURE, SYMBOLS,
+    ScriptAnswer, ScriptCommand, ScriptQuery, ScriptService, WESL,
 };
 use prism_studio_core::worker::Worker;
 
@@ -382,6 +382,7 @@ pub fn sync(
             }
             ScriptAnswer::Hover(text) => {
                 rt.hover = text;
+                rt.answers.count += 1;
             }
             ScriptAnswer::Complete {
                 file,
@@ -428,7 +429,10 @@ pub fn sync(
                 let old = studio.scripts.reports.get(&rel).cloned();
                 let diags = match diagnostics {
                     Some(d) => d,
-                    None => old.as_ref().map(|r| r.diagnostics.clone()).unwrap_or_default(),
+                    None => old
+                        .as_ref()
+                        .map(|r| r.diagnostics.clone())
+                        .unwrap_or_default(),
                 };
                 // (the diagnostics are the last compile's: their offsets are only as good as
                 // the text it saw; the editor drops the ones past the end of the text)

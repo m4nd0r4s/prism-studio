@@ -572,7 +572,7 @@ impl Studio {
             self.view.mode = ViewMode::Viewport;
         } else if prism_studio_core::data::is_data(doc) {
             self.view.mode = ViewMode::Data;
-        } else if doc.rel().ends_with(".gobo") {
+        } else if prism_studio_core::editor::Lang::of(doc.rel()).is_code() {
             self.view.mode = ViewMode::Script;
         } else if matches!(
             self.view.mode,
@@ -587,7 +587,9 @@ impl Studio {
         match s.docs_mut().open(rel) {
             Ok(key) => {
                 self.view.game = false;
-                if let Some(line) = line.filter(|_| key.ends_with(".gobo")) {
+                if let Some(line) =
+                    line.filter(|_| prism_studio_core::editor::Lang::of(&key).is_code())
+                {
                     // a script opens in its editor at the line
                     self.view.mode = ViewMode::Script;
                     self.view.goto = Some((key, line, 1));

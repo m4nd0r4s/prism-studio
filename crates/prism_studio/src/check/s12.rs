@@ -94,9 +94,9 @@ pub fn run(p: &mut Prog, root: &Path) {
                 .and_then(|s| s.docs().active().map(str::to_string))
                 .as_deref()
                 == Some(BRAIN)
-            && w.query::<&crate::script_ui::Gutter>()
+            && w.query::<&crate::code::GutterContent>()
                 .iter(w)
-                .any(|g| g.built.0 != u64::MAX && g.rel == BRAIN)
+                .any(|g| g.rel == BRAIN)
     });
     p.act(
         4,
@@ -112,27 +112,14 @@ pub fn run(p: &mut Prog, root: &Path) {
             w.resource_mut::<Studio>().debug.addr = g.addr.clone();
             *GAME.lock().unwrap() = Some(g);
             r.ok(
-                press(
-                    w,
-                    &DebugCmd::ToggleBreakpoint {
-                        rel: BRAIN.into(),
-                        line: 6,
-                    },
-                ),
+                crate::code::testing::click_gutter(w, BRAIN, 6),
                 "the gutter has a click target on line 6",
             );
         },
     );
     p.until("the breakpoint is set and drawn", 10, |w| {
         let abs = abs_of(w, BRAIN);
-        dbg(w).has_breakpoint(&abs, 6)
-            && w.query::<&Clickable>().iter(w).any(|c| {
-                matches!(
-                    &c.command,
-                    StudioCommand::Debug(DebugCmd::ToggleBreakpoint { line: 6, .. })
-                )
-            })
-            && gutter_dots(w) == 1
+        dbg(w).has_breakpoint(&abs, 6) && gutter_dots(w) == 1
     });
     p.act(
         4,
@@ -218,15 +205,11 @@ pub fn run(p: &mut Prog, root: &Path) {
                 studio(w).debug.stopped_at() == Some((abs.as_str(), 6)),
                 "the editor knows the stopped line",
             );
-            let band = w.query::<(&Clickable, &Children)>().iter(w).any(|(c, k)| {
-                matches!(
-                    &c.command,
-                    StudioCommand::Debug(DebugCmd::ToggleBreakpoint { line: 6, .. })
-                ) && k.len() == 2
-            });
+            let band = crate::code::testing::breakpoint_dots(w) == 1
+                && crate::code::testing::stopped_line(w) == Some(6);
             r.ok(
                 band,
-                "line 6's gutter has the breakpoint dot and the stopped band",
+                "line 6's gutter has the breakpoint dot, and the stopped band is on it",
             );
             r.ok(
                 button_enabled(w, &DebugCmd::Continue),
@@ -279,13 +262,7 @@ pub fn run(p: &mut Prog, root: &Path) {
             );
             let abs = abs_of(w, BRAIN);
             r.ok(
-                press(
-                    w,
-                    &DebugCmd::ToggleBreakpoint {
-                        rel: BRAIN.into(),
-                        line: 6,
-                    },
-                ),
+                crate::code::testing::click_gutter(w, BRAIN, 6),
                 "the gutter click toggles it off",
             );
             let _ = abs;
@@ -515,15 +492,7 @@ fn dbg_scroll(w: &mut World) -> Option<Entity> {
 }
 
 fn gutter_dots(w: &mut World) -> usize {
-    w.query::<(&Clickable, &Children)>()
-        .iter(w)
-        .filter(|(c, k)| {
-            matches!(
-                &c.command,
-                StudioCommand::Debug(DebugCmd::ToggleBreakpoint { .. })
-            ) && !k.is_empty()
-        })
-        .count()
+    crate::code::testing::breakpoint_dots(w)
 }
 
 fn button_exists(w: &mut World, want: &DebugCmd) -> bool {

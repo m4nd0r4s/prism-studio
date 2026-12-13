@@ -4,10 +4,10 @@
 //! fields stored in the scene), and `@was` migrates a scene.
 
 use super::*;
+use crate::code::testing;
 use crate::details_ui;
 use crate::scene_model::SceneCmd;
-use crate::script_ui::{Diagnostics, Gutter, Overlay, ScriptEditor, Squiggles};
-use bevy::text::{TextLayoutInfo, TextSpan};
+use bevy::text::TextLayoutInfo;
 use bevy_prism::inspector_core::ErrorLog;
 use prism_scene::Value;
 
@@ -71,38 +71,16 @@ pub(super) fn current(w: &World, rel: &str) -> bool {
 }
 
 pub(super) fn editor(w: &mut World) -> Option<Entity> {
-    w.query::<(Entity, &ScriptEditor)>()
-        .iter(w)
-        .next()
-        .map(|(e, _)| e)
+    testing::view(w)
 }
 
-/// Replaces the whole text through the text field, as typing does.
+/// Replaces the whole text through the editor, as typing (a paste over a select-all) does.
 fn type_all(w: &mut World, text: &str) {
-    let e = editor(w).expect("the script editor");
-    let mut t = w.get_mut::<EditableText>(e).expect("a text field");
-    t.queue_edit(bevy::text::TextEdit::SelectAll);
-    t.queue_edit(bevy::text::TextEdit::Insert(text.into()));
-}
-
-fn layer(w: &mut World) -> Option<Entity> {
-    w.query::<(Entity, &Overlay)>()
-        .iter(w)
-        .next()
-        .map(|(e, _)| e)
+    testing::set_text(w, SHIP, text);
 }
 
 pub(super) fn spans(w: &mut World) -> Vec<(String, Color)> {
-    let Some(o) = layer(w) else {
-        return Vec::new();
-    };
-    let kids: Vec<Entity> = w
-        .get::<Children>(o)
-        .map(|c| c.iter().collect())
-        .unwrap_or_default();
-    kids.into_iter()
-        .filter_map(|k| Some((w.get::<TextSpan>(k)?.0.clone(), w.get::<TextColor>(k)?.0)))
-        .collect()
+    testing::spans(w)
 }
 
 fn goto_rows(w: &mut World) -> Vec<(String, usize, usize)> {
@@ -127,25 +105,6 @@ fn children_of<T: Component>(w: &mut World) -> usize {
         .unwrap_or(0)
 }
 
-/// The gutter's own children: its numbers and the marks (not the breakpoint click targets, S12).
-fn gutter_kids(w: &mut World) -> usize {
-    let Some(g) = w
-        .query::<(Entity, &Gutter)>()
-        .iter(w)
-        .next()
-        .map(|(e, _)| e)
-    else {
-        return 0;
-    };
-    let kids: Vec<Entity> = w
-        .get::<Children>(g)
-        .map(|c| c.iter().collect())
-        .unwrap_or_default();
-    kids.into_iter()
-        .filter(|k| w.get::<Clickable>(*k).is_none())
-        .count()
-}
-
 pub fn run(p: &mut Prog, root: &Path) {
     let dir = root.to_path_buf();
     p.act(
@@ -167,7 +126,8 @@ pub fn run(p: &mut Prog, root: &Path) {
         studio(w).view.mode == crate::model::ViewMode::Script
             && current(w, SHIP)
             && view(w).table.behaviour("ship::Ship").is_some()
-            && w.query::<&Overlay>().iter(w).any(|o| o.built.0 != u64::MAX)
+            && testing::view(w).is_some()
+            && !testing::spans(w).is_empty()
     });
     p.act(
         4,
@@ -196,38 +156,34 @@ pub fn run(p: &mut Prog, root: &Path) {
                 format!("it uses at least four colours ({})", colours.len()),
             );
             r.ok(
-                s.iter().any(|(t, _)| t == "struct") && s.iter().any(|(t, _)| t == "behaviour"),
-                format!("keywords and decorators are spans of their own ({:?})", s.iter().take(14).collect::<Vec<_>>()),
+                s.iter().any(|(t, _)| t == "struct") && s.iter().any(|(t, _)| t.starts_with("@behaviour")),
+                "keywords and decorators are spans of their own",
             );
             let joined: String = s.iter().map(|(t, _)| t.as_str()).collect();
             r.ok(joined == SHIP_TEXT, "the spans spell exactly the text");
-            // the layer and the field lay the text out the same: every glyph at the same place
-            let e = editor(w).expect("the editor");
-            let l = layer(w).expect("the layer");
-            let glyphs = |w: &World, x: Entity| -> Vec<Vec2> {
-                w.get::<TextLayoutInfo>(x)
-                    .map(|t| t.glyphs.iter().map(|g| g.position).collect())
-                    .unwrap_or_default()
+            // the editor's geometry is the font's: consecutive glyphs of a line are one advance
+            // apart (the carets, the selection and the underlines are placed with it)
+            let l = testing::text_layer(w).expect("the text layer");
+            let scale = w
+                .get::<bevy::ui::ComputedNode>(l)
+                .map_or(1.0, |n| 1.0 / n.inverse_scale_factor());
+            let xs: Vec<f32> = w
+                .get::<TextLayoutInfo>(l)
+                .map(|t| t.glyphs.iter().take(12).map(|g| g.position.x).collect())
+                .unwrap_or_default();
+            // glyph centres wobble with each bitmap: the mean step over the run is the advance
+            let mean = if xs.len() >= 8 {
+                (xs[xs.len() - 1] - xs[0]) / (xs.len() - 1) as f32 / scale
+            } else {
+                0.0
             };
-            let (a, b) = (glyphs(w, e), glyphs(w, l));
-            let worst = a
-                .iter()
-                .zip(&b)
-                .map(|(p, q)| (*p - *q).abs().max_element())
-                .fold(0.0f32, f32::max);
             r.ok(
-                !a.is_empty() && a.len() == b.len() && worst <= 1.0,
-                format!(
-                    "the highlight lays out every glyph where the field does ({} vs {} glyphs, worst {worst}px; {:?} vs {:?})",
-                    a.len(),
-                    b.len(),
-                    &a[..3.min(a.len())],
-                    &b[..3.min(b.len())]
-                ),
+                (mean - crate::code::ADV).abs() <= 0.2,
+                format!("glyphs advance by the editor's ADV ({} px; measured {mean:.2})", crate::code::ADV),
             );
             r.ok(
-                children_of::<Squiggles>(w) == 4 && diag_rows(w).is_empty(),
-                format!("an underline per warning (never-read exports) and no error row for a clean script ({} {:?} {:?})", children_of::<Squiggles>(w), diag_rows(w), view(w).report(SHIP).map(|r| r.diagnostics.clone())),
+                testing::squiggles(w) == 4 && diag_rows(w).is_empty(),
+                format!("an underline per warning (never-read exports) and no error row for a clean script ({} {:?} {:?})", testing::squiggles(w), diag_rows(w), view(w).report(SHIP).map(|r| r.diagnostics.clone())),
             );
         },
     );
@@ -256,15 +212,15 @@ pub fn run(p: &mut Prog, root: &Path) {
                 session(w).docs().get(SHIP).is_some_and(|d| d.is_dirty()),
                 "typing made the document dirty",
             );
-            let kids = gutter_kids(w);
+            let marks = testing::gutter_marks(w);
             r.ok(
-                kids == 2,
-                format!("the gutter has its numbers and one mark ({kids})"),
+                marks == [23],
+                format!("the gutter has one mark, on line 23 ({marks:?})"),
             );
-            let un = children_of::<Squiggles>(w);
+            let un = testing::squiggles(w);
             r.ok(un == 1, format!("one underline ({un})"));
             r.ok(
-                children_of::<Diagnostics>(w) == 2,
+                children_of::<crate::code::Diagnostics>(w) == 2,
                 "the list has the status line and the row",
             );
             r.ok(
@@ -292,7 +248,7 @@ pub fn run(p: &mut Prog, root: &Path) {
     p.until("the caret is moved", 10, |w| studio(w).view.goto.is_none());
     p.act(6, "S11: go to put the caret on the error", |w, r| {
         let d = view(w).report(SHIP).unwrap().diagnostics[0].clone();
-        let at = crate::script_ui::caret(w, SHIP);
+        let at = crate::code::caret(w, SHIP);
         r.ok(
             at == Some(d.start),
             format!("the caret is at the error ({at:?} vs {})", d.start),
@@ -322,27 +278,20 @@ pub fn run(p: &mut Prog, root: &Path) {
         let at = SHIP_TEXT.find("mode: Mode").unwrap() + 7;
         let (line, _) = prism_studio_core::script::line_col(SHIP_TEXT, at);
         let col = at - SHIP_TEXT[..at].rfind('\n').map_or(0, |i| i + 1);
-        let e = editor(w).expect("the editor");
-        let mut t = w.get_mut::<EditableText>(e).unwrap();
-        t.queue_edit(bevy::text::TextEdit::TextStart(false));
-        for _ in 1..line {
-            t.queue_edit(bevy::text::TextEdit::Down(false));
-        }
-        for _ in 0..col {
-            t.queue_edit(bevy::text::TextEdit::Right(false));
-        }
+        testing::set_caret(w, SHIP, at);
+        let _ = (line, col);
     });
     p.act(
         4,
         "S11: F12 asks for the definition under the caret",
         |w, r| {
-            let at = crate::script_ui::caret(w, SHIP);
+            let at = crate::code::caret(w, SHIP);
             r.ok(
                 at == Some(SHIP_TEXT.find("mode: Mode").unwrap() + 7),
                 format!("the caret is on `Mode` ({at:?})"),
             );
             r.ok(
-                crate::script_ui::definition(w, SHIP).is_some(),
+                crate::code::definition(w, SHIP).is_some(),
                 "the host finds the enum",
             );
         },
@@ -352,7 +301,7 @@ pub fn run(p: &mut Prog, root: &Path) {
     });
     p.act(4, "S11: the caret is on the declaration", |w, r| {
         let want = SHIP_TEXT.find("enum Mode").unwrap() + 5;
-        let at = crate::script_ui::caret(w, SHIP);
+        let at = crate::code::caret(w, SHIP);
         r.ok(
             at == Some(want),
             format!("the caret is on the name of `enum Mode` ({at:?} vs {want})"),
@@ -472,7 +421,7 @@ pub fn run(p: &mut Prog, root: &Path) {
     );
     p.act(4, "S11: the caret is on `struct Ship`", |w, r| {
         let want = SHIP_TEXT.find("struct Ship").unwrap();
-        let at = crate::script_ui::caret(w, SHIP);
+        let at = crate::code::caret(w, SHIP);
         r.ok(
             at == Some(want),
             format!("Edit script put the caret on the declaration ({at:?} vs {want})"),

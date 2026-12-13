@@ -16,6 +16,9 @@ use bevy_prism::inspector_core::ErrorLog;
 
 use super::s11::{HOST, SHIP, SHIP_TEXT};
 
+/// What the Tab of the real-input check inserted.
+static TABBED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 const SCENE: &str = "assets/i3.scene.ron";
 const SCENE_TEXT: &str = r#"(
     version: 1,
@@ -194,9 +197,9 @@ fn typing(p: &mut Prog, rel: &'static str) {
         KeyCode::KeyJ,
     ];
     p.act(4, "I3: the caret goes to the end of the text", |w, _| {
-        let e = super::s11::editor(w).expect("the editor");
-        if let Some(mut t) = w.get_mut::<EditableText>(e) {
-            t.queue_edit(bevy::text::TextEdit::TextEnd(false));
+        if let Some(rel) = crate::code::testing::rel(w) {
+            let n = crate::code::testing::text(w, &rel).len();
+            crate::code::testing::set_caret(w, &rel, n);
         }
     });
     let toasted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -411,20 +414,16 @@ const SLOW_P95_MS: f64 = 30.0;
 /// The frame that handled a key draws it: the text field, the document and the glyph layer all
 /// hold the same text (a window that waits for input has no second frame to catch up in).
 fn editor_shows_the_text(w: &mut World, rel: &str) -> bool {
-    let Some(e) = super::s11::editor(w) else {
+    use crate::code::testing;
+    if testing::view(w).is_none() {
         return false;
-    };
-    let field = w
-        .get::<EditableText>(e)
-        .map(|t| t.value().to_string())
-        .unwrap_or_default();
-    let shown = w
-        .query::<&crate::script_ui::Overlay>()
-        .iter(w)
-        .next()
-        .map(|o| o.shown.clone())
-        .unwrap_or_default();
-    field == text(w, rel) && field == shown
+    }
+    let shown = testing::text(w, rel);
+    let layer = testing::text_layer(w)
+        .and_then(|l| w.get::<crate::code::TextLayer>(l).map(|t| t.rev))
+        .unwrap_or(u64::MAX);
+    let rev = session(w).docs().get(rel).map_or(0, |d| d.revision());
+    shown == text(w, rel) && layer == rev
 }
 
 /// Real input on the script `rel` of the open project: click, type, edit, undo, save.
@@ -448,9 +447,7 @@ fn script(p: &mut Prog, rel: &'static str) {
         move |w| {
             super::s11::current(w, rel)
                 && super::s11::editor(w).is_some()
-                && w.query::<&crate::script_ui::Overlay>()
-                    .iter(w)
-                    .any(|o| o.built.0 != u64::MAX)
+                && !crate::code::testing::spans(w).is_empty()
         },
     );
     p.act(6, "I3: a click in the editor focuses it", |w, _| {
@@ -470,10 +467,9 @@ fn script(p: &mut Prog, rel: &'static str) {
                 "a click puts the text focus on the script editor (focus {got:?} {name:?}, over {hovered})"
             ),
         );
-        let ed = super::s11::editor(w).unwrap();
         r.ok(
-            w.get::<EditableText>(ed).is_some(),
-            "the script editor is an editable text field",
+            super::s11::editor(w).is_some(),
+            "the script editor is the code editor's view",
         );
     });
     p.keys(&[], KeyCode::KeyZ, 2);
@@ -529,9 +525,15 @@ fn script(p: &mut Prog, rel: &'static str) {
         let orig = orig.clone();
         p.act(6, "I3: Tab indents", move |w, r| {
             let (t, o) = (text(w, rel), was(&orig));
+            // Tab goes to the next stop of four columns: one to four spaces, by where the caret is
+            let added = t.len().saturating_sub(o.len());
+            TABBED.store(added, std::sync::atomic::Ordering::SeqCst);
             r.ok(
-                t.len() == o.len() + 4 && t.contains("    "),
-                format!("Tab inserts an indent ({} bytes)", t.len()),
+                (1..=4).contains(&added) && t.len() > o.len(),
+                format!(
+                    "Tab inserts spaces up to the next stop ({added} bytes, {} in all)",
+                    t.len()
+                ),
             );
             r.ok(
                 focused_editor(w),
@@ -548,11 +550,10 @@ fn script(p: &mut Prog, rel: &'static str) {
                 text(w, rel) == o,
                 "Cmd+Z undoes the typing in the editor and the field shows it",
             );
-            let ed = super::s11::editor(w).unwrap();
-            let shown = w.get::<EditableText>(ed).map(|e| e.value().to_string());
+            let shown = crate::code::testing::rel(w).map(|r| crate::code::testing::text(w, &r));
             r.ok(
                 shown.as_deref() == Some(o.as_str()),
-                "the field itself has the undone text",
+                "the editor itself has the undone text",
             );
             r.ok(
                 focused_editor(w),
@@ -565,7 +566,8 @@ fn script(p: &mut Prog, rel: &'static str) {
         let orig = orig.clone();
         p.act(8, "I3: redo", move |w, r| {
             r.ok(
-                text(w, rel).len() == was(&orig).len() + 4,
+                text(w, rel).len()
+                    == was(&orig).len() + TABBED.load(std::sync::atomic::Ordering::SeqCst),
                 format!("Cmd+Shift+Z redoes it ({} bytes)", text(w, rel).len()),
             );
         });

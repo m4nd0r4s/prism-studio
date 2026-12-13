@@ -25,6 +25,7 @@ pub mod budget;
 pub mod build_ui;
 pub mod check;
 pub mod clip;
+pub mod code;
 pub mod commands;
 pub mod data_model;
 pub mod data_ui;
@@ -47,7 +48,6 @@ pub mod play_ui;
 pub mod project_assets;
 pub mod scene_model;
 pub mod scene_ui;
-pub mod script_ui;
 pub mod scripts;
 pub mod stats;
 pub mod toasts;
@@ -137,7 +137,7 @@ impl Plugin for StudioPlugin {
             .add_observer(workspace::on_number)
             .add_observer(workspace::on_toggle)
             .add_observer(workspace::on_text)
-            .add_observer(script_ui::on_tab)
+            .add_plugins(code::plugin)
             .add_systems(
                 Startup,
                 (setup, dock::setup, open_given(self.0.project.clone())).chain(),
@@ -174,10 +174,8 @@ impl Plugin for StudioPlugin {
                 debug_ui::sync,
                 // the typed key reaches the field, the document and the glyph layer in this frame
                 bevy::text::apply_text_edits,
-                script_ui::notes_to_doc,
-                script_ui::sync,
-                script_ui::apply_goto,
-                script_ui::keys,
+                code::sync,
+                code::apply_goto,
             )
                 .chain()
                 .after(sync_regions),
@@ -453,7 +451,7 @@ fn undo_keys(
     }
     // A text field undoes its own typing, except one that *is* a document's text (a script, a
     // plain-text file): the field has no history of its own, the document's is the one (and the
-    // field shows the text it goes back to, `script_ui::sync`).
+    // field shows the text it goes back to, `code::sync`).
     if focus.and_then(|f| f.get()).is_some_and(|e| {
         editables.contains(e)
             && !wholes
