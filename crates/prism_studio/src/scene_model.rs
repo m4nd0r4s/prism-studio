@@ -2049,7 +2049,11 @@ mod tests {
             .scene
             .rows
             .iter()
-            .map(|r| s.scene.scene.as_ref().unwrap().entities[r.index].name.clone())
+            .map(|r| {
+                s.scene.scene.as_ref().unwrap().entities[r.index]
+                    .name
+                    .clone()
+            })
             .collect();
         assert!(ids.contains(&"Sun".to_string()) && ids.contains(&"Spot".to_string()));
         assert!(!ids.contains(&"Cube".to_string()));

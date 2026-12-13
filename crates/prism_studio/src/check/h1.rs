@@ -189,10 +189,20 @@ pub fn run(p: &mut Prog, root: &Path) {
 
     // ---- inline rename ------------------------------------------------------------------------
     // the last Create left "Camera 2D" in rename
-    p.until("the row shows a text field with the focus", 10, |w| {
-        scene_ui::rename_field(w).is_some_and(|(_, focused)| focused)
+    p.until("the row shows a text field", 10, |w| {
+        scene_ui::rename_field(w).is_some()
     });
     p.act(2, "H1: type a name", |w, r| {
+        let (field, focused) = scene_ui::rename_field(w).expect("the field");
+        let held = w.resource::<bevy::input_focus::InputFocus>().get();
+        r.ok(
+            focused,
+            format!("the field has the focus (focus is on {held:?}, field {field:?})"),
+        );
+        if !focused {
+            w.resource_mut::<bevy::input_focus::InputFocus>()
+                .set(field, bevy::input_focus::FocusCause::Navigated);
+        }
         r.ok(
             studio(w).scene.renaming.is_some(),
             "a new entity starts in rename",

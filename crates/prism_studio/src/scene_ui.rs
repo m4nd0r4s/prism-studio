@@ -807,12 +807,15 @@ pub struct RowRename {
     focused: bool,
     /// It was accepted or cancelled.
     done: bool,
+    /// Frames it has waited for the focus.
+    age: u32,
 }
 
 /// A rename field that lost the focus accepts what was typed.
 fn rename_watch(world: &mut World) {
     let focus = world.get_resource::<InputFocus>().and_then(|f| f.get());
     let mut lost: Vec<(Entity, String, String)> = Vec::new();
+    let mut retake: Option<Entity> = None;
     let mut q = world.query::<(Entity, &mut RowRename, &EditableText)>();
     for (e, mut r, t) in q.iter_mut(world) {
         if r.done {
@@ -820,10 +823,19 @@ fn rename_watch(world: &mut World) {
         }
         if focus == Some(e) {
             r.focused = true;
+        } else if !r.focused && r.age < 30 {
+            // something else took the focus in the frames after the field was made
+            r.age += 1;
+            retake = Some(e);
         } else if r.focused {
             r.done = true;
             lost.push((e, r.id.clone(), t.value().to_string()));
         }
+    }
+    if let Some(e) = retake
+        && let Some(mut f) = world.get_resource_mut::<InputFocus>()
+    {
+        f.set(e, bevy::input_focus::FocusCause::Navigated);
     }
     for (_, id, text) in lost {
         finish_rename(world, id, Some(text));
@@ -934,6 +946,7 @@ fn sync_rename(
                 id: e.id.clone(),
                 focused: false,
                 done: false,
+                age: 0,
             },
             ui::tid("studio.hierarchy.rename"),
         ))
@@ -2162,9 +2175,10 @@ pub fn row_menu_ids(world: &mut World, id: &str) -> Vec<String> {
 /// The inline rename field of a row, if one is shown, with whether it has the focus.
 pub fn rename_field(world: &mut World) -> Option<(Entity, bool)> {
     let focus = world.get_resource::<InputFocus>().and_then(|f| f.get());
+    let wanted = world.resource::<Studio>().scene.renaming.clone();
     world
         .query::<(Entity, &RowRename)>()
         .iter(world)
-        .next()
+        .find(|(_, r)| !r.done && wanted.as_deref().is_none_or(|w| w == r.id))
         .map(|(e, _)| (e, focus == Some(e)))
 }

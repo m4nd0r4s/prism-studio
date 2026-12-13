@@ -1282,6 +1282,8 @@ fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.act(3, "select the lamp", |w, _| {
         // Details is a page of the right dock now: show it
         w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+        // the zone's Details answers Cmd+Z with the document's history, not Assets'
+        w.resource_mut::<crate::dock::DockState>().focused = None;
         select(w, "lamp");
     });
     p.until("the Details page", 10, |w| page_ready(w, pages::DETAILS));
@@ -1455,6 +1457,13 @@ fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             "Delete takes the entity and what is under it",
         );
     });
+    p.act(
+        1,
+        "no text field holds the focus (a new row starts in rename)",
+        |w, _| {
+            w.resource_mut::<bevy::input_focus::InputFocus>().clear();
+        },
+    );
     p.keys(&[COMMAND], KeyCode::KeyZ, 3);
     p.act(6, "one undo", |w, r| {
         let sc = studio(w).scene.scene.as_ref().expect("a scene");
