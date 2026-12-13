@@ -5230,6 +5230,7 @@ name = "prism_studio_link"
 version = "0.0.0"
 dependencies = [
  "bevy",
+ "objc2-foundation 0.3.2",
  "prism_slp",
  "serde_json",
 ]

@@ -38,6 +38,8 @@
 //! * with `PRISM_DUMP_SCHEMA=<file>`: writes the type registry as BRP's `registry.schema` and
 //!   exits instead of running (the Studio's schema tool is a mode of the game binary).
 
+mod embed;
+
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -115,7 +117,9 @@ impl Plugin for StudioLink {
                 | "prism.world.entity"
                 | "prism.world.watch"
                 | "prism.world.entity.watch"
-                | "prism.play.control" => {
+                | "prism.play.control"
+                | "prism.frame.subscribe"
+                | "prism.frame.unsubscribe" => {
                     let (reply, wait) = mpsc::channel();
                     tx.send((method.to_string(), params.clone(), reply)).ok()?;
                     Some(wait.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|_| {
@@ -125,6 +129,7 @@ impl Plugin for StudioLink {
                     ))
                 }))
                 }
+                "prism.input" => Some(embed::push_input(params)),
                 _ => None,
             });
         let hello = Hello {
@@ -147,6 +152,8 @@ impl Plugin for StudioLink {
                 "assets",
                 "brp",
                 "play.control",
+                "frame.stream",
+                "input",
             ]
             .iter()
             .map(|s| s.to_string())
@@ -160,7 +167,13 @@ impl Plugin for StudioLink {
                 .init_resource::<Frames>()
                 .init_resource::<Mirror>()
                 .init_resource::<Stepping>()
-                .add_systems(Last, (finish_step, serve_requests, sample_frames).chain());
+                .init_resource::<embed::Embed>()
+                .add_systems(First, embed::apply_input)
+                .add_systems(
+                    Last,
+                    (finish_step, serve_requests, embed::capture, sample_frames).chain(),
+                );
+            embed::hide_at_start(app);
             app.studio_watch_asset::<Image>()
                 .studio_watch_asset::<Mesh>()
                 .studio_watch_asset::<Shader>();
@@ -299,6 +312,8 @@ fn serve_requests(world: &mut World) {
             }
             "prism.world.entity.watch" => entity_watch(world, &params),
             "prism.play.control" => play_control(world, &params),
+            "prism.frame.subscribe" => embed::subscribe(world, &params),
+            "prism.frame.unsubscribe" => embed::unsubscribe(world),
             _ => Err(RpcError::new(-32601, "unknown method")),
         };
         let _ = reply.send(answer);

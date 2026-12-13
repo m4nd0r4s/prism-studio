@@ -9,6 +9,11 @@ publish.workspace = true
 # Bevy only, on purpose: no bevy_prism, no Studio crate. A game links this next to *its own* Prism
 # checkout, and two copies of `bevy_prism` in one binary would be two different sets of types.
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["bevy_remote", "bevy_log", "bevy_asset", "bevy_image", "bevy_mesh", "bevy_shader"] }
+bevy = { version = "0.20.1", default-features = false, features = ["bevy_remote", "bevy_log", "bevy_asset", "bevy_image", "bevy_mesh", "bevy_shader", "bevy_render", "bevy_window"] }
 prism_slp = { path = "../prism_slp" }
 serde_json.workspace = true
+
+# A hidden window is what App Nap throttles: the embedded view tells macOS the game is doing
+# user-initiated work.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
