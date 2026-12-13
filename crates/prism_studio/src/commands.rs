@@ -217,6 +217,7 @@ impl Studio {
                         s.docs_mut().redo_active()
                     };
                     if did {
+                        self.undone += 1;
                         self.revs.bar += 1;
                         self.revs.doc += 1;
                     }

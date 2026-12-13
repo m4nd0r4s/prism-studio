@@ -82,7 +82,13 @@ pub struct ScriptRuntime {
     finger: Finger,
     checked: Option<Instant>,
     dirty: bool,
+    /// When a script document was last typed in: the analysis waits for the typing to stop.
+    typed: Option<Instant>,
 }
+
+/// How long after the last keystroke the analysis of the scripts runs (squiggles, gutter marks,
+/// the list and Problems follow it). The highlight and the line numbers do not wait.
+pub const ANALYSIS_DEBOUNCE: Duration = Duration::from_millis(300);
 
 impl ScriptRuntime {
     /// Where the name at byte `offset` of `file` is declared.
@@ -111,7 +117,11 @@ fn fingerprint(host: &ScriptHost) -> Finger {
 
 /// Looks at the project's scripts once a frame: opens the host for a new project, feeds it what
 /// changed (open documents, files on disk) and keeps [`ScriptsView`] current.
-pub fn sync(mut rt: NonSendMut<ScriptRuntime>, mut studio: ResMut<Studio>) {
+pub fn sync(
+    mut rt: NonSendMut<ScriptRuntime>,
+    mut studio: ResMut<Studio>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+) {
     let studio = studio.bypass_change_detection();
     let Some(s) = studio.session.as_ref() else {
         if rt.host.is_some() {
@@ -160,6 +170,10 @@ pub fn sync(mut rt: NonSendMut<ScriptRuntime>, mut studio: ResMut<Studio>) {
         if d.rel().ends_with(".gobo") {
             open.insert(d.rel().to_string(), d.revision());
             if rt.seen.get(d.rel()) != Some(&d.revision()) {
+                // a document already known that changes is being typed in (or undone): wait
+                if rt.seen.contains_key(d.rel()) {
+                    rt.typed = Some(Instant::now());
+                }
                 host.set_text(&root.join(d.rel()), d.text());
                 rt.seen.insert(d.rel().to_string(), d.revision());
                 rt.dirty = true;
@@ -192,6 +206,12 @@ pub fn sync(mut rt: NonSendMut<ScriptRuntime>, mut studio: ResMut<Studio>) {
     if !rt.dirty {
         return;
     }
+    if rt.typed.is_some_and(|t| t.elapsed() < ANALYSIS_DEBOUNCE) {
+        // a window that waits for input would never get to the analysis
+        redraw.write(bevy::window::RequestRedraw);
+        return;
+    }
+    rt.typed = None;
     rt.dirty = false;
     let mut reports = BTreeMap::new();
     let mut revs = BTreeMap::new();
@@ -500,6 +520,47 @@ impl Studio {
             })
             .collect()
     }
+}
+
+// ---- no toasts for diagnostics --------------------------------------------------------------
+
+/// Prism shows every entry of its error log as a toast (and records it in the notification list).
+/// The errors of a script are diagnostics: they live in the editor (squiggles, gutter, list) and in
+/// Problems, never as toasts, so what Prism raised for them is taken back the frame it is raised.
+/// Runs after Prism's toasts (they are made in `Update`), before the frame is drawn.
+pub fn no_script_toasts(world: &mut World) {
+    use bevy_prism::inspector::overlay::toast_key;
+    use bevy_prism::inspector_core::ErrorLog;
+    let Some(log) = world.get_resource::<ErrorLog>() else {
+        return;
+    };
+    let keys: Vec<String> = log
+        .entries()
+        .iter()
+        .filter(|e| is_script_entry(e))
+        .map(toast_key)
+        .collect();
+    if keys.is_empty() {
+        return;
+    }
+    for k in &keys {
+        bevy_prism::inspector::widgets::kit::dismiss_key(world, k);
+    }
+    if let Some(mut n) =
+        world.get_resource_mut::<bevy_prism::inspector::shell::popovers::NotificationLog>()
+    {
+        let before = n.entries.len();
+        n.entries.retain(|e| !keys.contains(&e.key));
+        if n.entries.len() != before {
+            n.unread = n.unread.saturating_sub((before - n.entries.len()) as u32);
+            n.generation += 1;
+        }
+    }
+}
+
+/// Whether an entry of Prism's error log is one of the Studio's script errors.
+fn is_script_entry(e: &bevy_prism::inspector_core::ErrorEntry) -> bool {
+    e.source == bevy_prism::inspector_core::ErrorSource::Asset && e.owner.starts_with("script ")
 }
 
 // ---- Problems -----------------------------------------------------------------------------------

@@ -195,6 +195,9 @@ pub struct Studio {
     /// Files that changed on disk (from outside, or saved by the Studio) that the Edit World may
     /// have loaded: the bridge asks the asset server to read them again (S6).
     pub reload_assets: Vec<String>,
+    /// How many undos and redos were done: a script editor that is built again after one puts its
+    /// caret at the end of the text; after any other rebuild, where it was.
+    pub undone: u64,
 }
 
 impl Studio {
@@ -239,6 +242,7 @@ impl Studio {
             debug: Default::default(),
             hosted: Default::default(),
             reload_assets: Vec::new(),
+            undone: 0,
         }
     }
 

@@ -137,6 +137,7 @@ impl Plugin for StudioPlugin {
             .add_observer(workspace::on_number)
             .add_observer(workspace::on_toggle)
             .add_observer(workspace::on_text)
+            .add_observer(script_ui::on_tab)
             .add_systems(
                 Startup,
                 (setup, dock::setup, open_given(self.0.project.clone())).chain(),
@@ -182,7 +183,12 @@ impl Plugin for StudioPlugin {
         // Prism's page once a frame at most (and only when the project or a data document changed).
         app.add_systems(
             PostUpdate,
-            (data_model::sync_problems, scripts::sync_problems),
+            (
+                data_model::sync_problems,
+                scripts::sync_problems,
+                scripts::no_script_toasts,
+            )
+                .chain(),
         );
         pages::register(app);
         commands::register(app);
@@ -413,6 +419,7 @@ fn undo_keys(
     dock: Option<Res<dock::DockState>>,
     focus: Option<Res<InputFocus>>,
     editables: Query<(), With<EditableText>>,
+    wholes: Query<&workspace::DocField>,
     mut out: MessageWriter<StudioCommand>,
 ) {
     let Some(keys) = keys else { return };
@@ -441,11 +448,15 @@ fn undo_keys(
     if ui.open && !on_assets && in_tool && !pages::is_studio_page(ui.panel) {
         return;
     }
-    // A text field undoes its own typing.
-    if focus
-        .and_then(|f| f.get())
-        .is_some_and(|e| editables.contains(e))
-    {
+    // A text field undoes its own typing, except one that *is* a document's text (a script, a
+    // plain-text file): the field has no history of its own, the document's is the one (and the
+    // field shows the text it goes back to, `script_ui::sync`).
+    if focus.and_then(|f| f.get()).is_some_and(|e| {
+        editables.contains(e)
+            && !wholes
+                .get(e)
+                .is_ok_and(|f| f.kind == workspace::FieldKind::Whole)
+    }) {
         return;
     }
     let redo = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);

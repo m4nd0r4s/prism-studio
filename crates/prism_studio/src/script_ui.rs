@@ -12,7 +12,9 @@
 //! The layer and the lists are built again in place when the analysis of the text arrives
 //! ([`crate::scripts::sync`]), never the field: rebuilding it would drop the focus and the caret.
 
-use bevy::input_focus::InputFocus;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::{ButtonInput, ButtonState};
+use bevy::input_focus::{FocusedInput, InputFocus};
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight, TextEdit};
 use bevy_prism::inspector::theme::{PrismTheme, TextRole, token};
@@ -49,9 +51,17 @@ pub struct ScriptEditor {
 pub struct Overlay {
     /// The document.
     pub rel: String,
-    /// `(analysis, document revision)` it shows.
+    /// `(analysis, document revision)` it shows. The analysis is [`SHIFTED`] while the colours are
+    /// the last analysis's moved to follow the typing (the next analysis replaces them).
     pub built: (u64, u64),
+    /// The text it shows.
+    pub shown: String,
+    /// The colours it shows, for that text.
+    pub tokens: Vec<ScriptToken>,
 }
+
+/// The analysis number of a highlight layer whose colours are an older analysis's, shifted.
+const SHIFTED: u64 = u64::MAX - 1;
 
 /// The gutter (line numbers and diagnostic marks).
 #[derive(Component, Clone, Debug)]
@@ -62,6 +72,8 @@ pub struct Gutter {
     pub built: (u64, u64),
     /// The breakpoints and the stopped line it shows (`DebugUi::marks`, S12).
     pub marks: u64,
+    /// The number of lines it numbers (the line numbers do not wait for the analysis).
+    pub lines: usize,
 }
 
 /// The underlines of the diagnostics, over the editor.
@@ -185,6 +197,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             rel: rel.to_string(),
             built: (u64::MAX, 0),
             marks: u64::MAX,
+            lines: 0,
         },
         ui::tid("studio.script.gutter"),
         ChildOf(scroll),
@@ -219,6 +232,9 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             flex_grow: 1.0,
             flex_basis: Val::Px(0.0),
             min_width: Val::Px(0.0),
+            // as tall as the text, like the gutter: without it the field's own box collapses to its
+            // padding and there is nothing under the pointer to click, select or type in
+            height: Val::Px(field_height(lines)),
             padding: UiRect::axes(Val::Px(PAD_X), Val::Px(PAD_Y)),
             border: UiRect::all(Val::Px(1.0)),
             border_radius: BorderRadius::all(Val::Px(4.0)),
@@ -244,6 +260,8 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         Overlay {
             rel: rel.to_string(),
             built: (u64::MAX, 0),
+            shown: String::new(),
+            tokens: Vec::new(),
         },
         ui::tid("studio.script.highlight"),
         ChildOf(field),
@@ -318,6 +336,44 @@ fn spans(
     span(&text[at..], plain);
 }
 
+/// `tokens` of `old`, moved to where they are in `new`: what lies before the edit stays, what lies
+/// after it moves by the change in length, what the edit touched loses its colour (until the next
+/// analysis).
+fn shift_tokens(old: &str, tokens: &[ScriptToken], new: &str) -> Vec<ScriptToken> {
+    let prefix = old
+        .char_indices()
+        .zip(new.chars())
+        .take_while(|((_, a), b)| a == b)
+        .last()
+        .map_or(0, |((i, a), _)| i + a.len_utf8());
+    let (o, n) = (&old[prefix..], &new[prefix..]);
+    let suffix = o
+        .chars()
+        .rev()
+        .zip(n.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+    let old_edit_end = old.len() - suffix;
+    let delta = new.len() as isize - old.len() as isize;
+    tokens
+        .iter()
+        .filter_map(|t| {
+            if t.end <= prefix {
+                Some(*t)
+            } else if t.start >= old_edit_end {
+                Some(ScriptToken {
+                    start: (t.start as isize + delta) as usize,
+                    end: (t.end as isize + delta) as usize,
+                    class: t.class,
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn despawn_children(world: &mut World, e: Entity) {
     let kids: Vec<Entity> = world
         .get::<Children>(e)
@@ -338,7 +394,8 @@ fn sev_color(theme: &PrismTheme, s: Sev) -> Color {
 /// Brings the highlight, the gutter, the underlines and the diagnostics of every script view up
 /// to the analysis, and the field to the number of lines of its text. Runs every frame; it does
 /// nothing when nothing changed.
-pub fn sync(world: &mut World) {
+pub fn sync(world: &mut World, mut had_focus: Local<Option<Held>>) {
+    keep_focus(world, &mut had_focus);
     let mut q = world.query::<(Entity, &ScriptEditor)>();
     let fields: Vec<(Entity, String)> = q.iter(world).map(|(e, f)| (e, f.rel.clone())).collect();
     for (field, rel) in fields {
@@ -366,6 +423,11 @@ pub fn sync(world: &mut World) {
         {
             ed.visible_lines = Some(lines as f32);
         }
+        if let Some(mut n) = world.get_mut::<Node>(field)
+            && n.height != Val::Px(field_height(lines))
+        {
+            n.height = Val::Px(field_height(lines));
+        }
         // the layers wait for the analysis of the text they show (a frame behind a keystroke)
         let target = key;
         let ready = |built: (u64, u64)| built != target && (current || built.0 == u64::MAX);
@@ -375,20 +437,29 @@ pub fn sync(world: &mut World) {
             .map(|c| c.iter().collect())
             .unwrap_or_default();
         for k in kids {
-            if let Some(o) = world.get::<Overlay>(k)
-                && ready(o.built)
-            {
-                despawn_children(world, k);
-                world.entity_mut(k).insert(Overlay {
-                    rel: rel.clone(),
-                    built: target,
-                });
-                let toks = if current && text.len() <= HIGHLIGHT_LIMIT {
-                    tokens.clone()
-                } else {
-                    Vec::new()
-                };
-                ui::build(world, |c, _| spans(c, &theme, k, &text, &toks));
+            if let Some(o) = world.get::<Overlay>(k) {
+                let full = ready(o.built);
+                // between two analyses the glyphs still follow every keystroke: the colours of the
+                // last analysis, moved to where the typing left them
+                let quick = !full && !current && o.built.1 != target.1;
+                if full || quick {
+                    let toks = if text.len() > HIGHLIGHT_LIMIT {
+                        Vec::new()
+                    } else if full {
+                        if current { tokens.clone() } else { Vec::new() }
+                    } else {
+                        shift_tokens(&o.shown, &o.tokens, &text)
+                    };
+                    let built = if full { target } else { (SHIFTED, target.1) };
+                    despawn_children(world, k);
+                    world.entity_mut(k).insert(Overlay {
+                        rel: rel.clone(),
+                        built,
+                        shown: text.clone(),
+                        tokens: toks.clone(),
+                    });
+                    ui::build(world, |c, _| spans(c, &theme, k, &text, &toks));
+                }
             }
             if let Some(s) = world.get::<Squiggles>(k)
                 && ready(s.built)
@@ -404,10 +475,10 @@ pub fn sync(world: &mut World) {
             }
         }
         let mut gq = world.query::<(Entity, &Gutter)>();
-        let gutters: Vec<(Entity, (u64, u64), u64)> = gq
+        let gutters: Vec<(Entity, (u64, u64), u64, usize)> = gq
             .iter(world)
             .filter(|(_, g)| g.rel == rel)
-            .map(|(e, g)| (e, g.built, g.marks))
+            .map(|(e, g)| (e, g.built, g.marks, g.lines))
             .collect();
         let (abs, marks, breaks, here) = {
             let studio = world.resource::<Studio>();
@@ -416,13 +487,14 @@ pub fn sync(world: &mut World) {
             (abs.clone(), studio.debug.marks(&abs), b, h)
         };
         let _ = abs;
-        for (g, built, shown) in gutters {
-            if ready(built) || shown != marks {
+        for (g, built, shown, numbered) in gutters {
+            if ready(built) || shown != marks || numbered != lines {
                 despawn_children(world, g);
                 world.entity_mut(g).insert(Gutter {
                     rel: rel.clone(),
                     built: if ready(built) { target } else { built },
                     marks,
+                    lines,
                 });
                 ui::build(world, |c, theme| {
                     gutter(c, theme, g, &rel, lines - 1, &diags, &breaks, here)
@@ -735,6 +807,140 @@ pub fn goto(world: &mut World, rel: &str, line: usize, col: usize) -> bool {
     true
 }
 
+/// The editor that had the focus, and where its caret and its scroll were.
+#[derive(Clone)]
+pub struct Held {
+    entity: Entity,
+    rel: String,
+    /// Byte offset of the caret.
+    caret: usize,
+    /// How far its scroll area was scrolled.
+    scroll: f32,
+    /// `Studio::undone` then: after an undo or a redo the caret goes to the end of the text.
+    undone: u64,
+}
+
+/// The document's region is built again by an undo, a redo, an external change or a change of the
+/// asset library: a new editor, which has no focus, no caret and no scroll. The editor that had the
+/// focus is gone and the typist is still typing: the new one for the same script takes the focus,
+/// the caret and the scroll, so Cmd+Z, Cmd+Shift+Z and the next key go to the same place.
+fn keep_focus(world: &mut World, had: &mut Option<Held>) {
+    // (a despawned editor leaves its id in the focus until the next key clears it)
+    let focus = world
+        .resource::<InputFocus>()
+        .get()
+        .filter(|e| world.get_entity(*e).is_ok());
+    let mut q = world.query::<(Entity, &ScriptEditor)>();
+    let editors: Vec<(Entity, String)> = q.iter(world).map(|(e, f)| (e, f.rel.clone())).collect();
+    if let Some(f) = focus
+        && let Some((_, rel)) = editors.iter().find(|(e, _)| *e == f)
+    {
+        let caret = world
+            .get::<EditableText>(f)
+            .map_or(0, |ed| ed.editor().raw_selection().focus().index());
+        let undone = world.resource::<Studio>().undone;
+        let scroll = world
+            .get::<ChildOf>(f)
+            .and_then(|p| world.get::<ScrollPosition>(p.parent()))
+            .map_or(0.0, |s| s.0.y);
+        *had = Some(Held {
+            entity: f,
+            rel: rel.clone(),
+            caret,
+            scroll,
+            undone,
+        });
+        return;
+    }
+    let Some(held) = had.clone() else {
+        return;
+    };
+    // the old editor is still there: the focus left it on purpose (Esc, a click elsewhere)
+    if editors.iter().any(|(e, _)| *e == held.entity) {
+        *had = None;
+        return;
+    }
+    let world_undone = world.resource::<Studio>().undone;
+    if focus.is_none()
+        && let Some((new, _)) = editors.iter().find(|(_, r)| *r == held.rel)
+    {
+        if let Some(mut ed) = world.get_mut::<EditableText>(*new) {
+            let text = ed.value().to_string();
+            if world_undone == held.undone {
+                let at = held.caret.min(text.len());
+                let chars = text.char_indices().take_while(|(i, _)| *i < at).count();
+                ed.queue_edit(TextEdit::TextStart(false));
+                for _ in 0..chars {
+                    ed.queue_edit(TextEdit::Right(false));
+                }
+            } else {
+                ed.queue_edit(TextEdit::TextEnd(false));
+            }
+        }
+        if let Some(parent) = world.get::<ChildOf>(*new).map(|p| p.parent())
+            && let Some(mut sp) = world.get_mut::<ScrollPosition>(parent)
+        {
+            sp.0.y = held.scroll;
+        }
+        world
+            .resource_mut::<InputFocus>()
+            .set(*new, bevy::input_focus::FocusCause::Navigated);
+        *had = Some(Held {
+            entity: *new,
+            undone: world_undone,
+            ..held
+        });
+    } else if focus.is_some() {
+        *had = None;
+    }
+}
+
+/// Tab in the editor indents (four spaces at the caret) and Shift+Tab takes the indent of the
+/// caret's line back; it never moves the focus out of the editor, as Tab does elsewhere.
+pub fn on_tab(
+    mut ev: On<FocusedInput<KeyboardInput>>,
+    editors: Query<(), With<ScriptEditor>>,
+    mut fields: Query<&mut EditableText>,
+    keys: Res<ButtonInput<Key>>,
+) {
+    if ev.input.logical_key != Key::Tab || editors.get(ev.focused_entity).is_err() {
+        return;
+    }
+    ev.propagate(false);
+    if ev.input.state != ButtonState::Pressed
+        || keys.any_pressed([Key::Super, Key::Control, Key::Alt])
+    {
+        return;
+    }
+    let Ok(mut ed) = fields.get_mut(ev.focused_entity) else {
+        return;
+    };
+    if !keys.pressed(Key::Shift) {
+        ed.queue_edit(TextEdit::Insert("    ".into()));
+        return;
+    }
+    // the leading spaces of the line, and where in it the caret is
+    let text = ed.value().to_string();
+    let at = ed.editor().raw_selection().focus().index().min(text.len());
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let lead = text[start..]
+        .chars()
+        .take(4)
+        .take_while(|c| *c == ' ')
+        .count();
+    if lead == 0 {
+        return;
+    }
+    let col = text[start..at].chars().count();
+    ed.queue_edit(TextEdit::HardLineStart(false));
+    for _ in 0..lead {
+        ed.queue_edit(TextEdit::Delete);
+    }
+    for _ in 0..col.saturating_sub(lead) {
+        ed.queue_edit(TextEdit::Right(false));
+    }
+}
+
 /// The byte offset of the caret of the editor of `rel`.
 pub fn caret(world: &mut World, rel: &str) -> Option<usize> {
     let mut q = world.query::<(&ScriptEditor, &EditableText)>();
@@ -797,4 +1003,36 @@ pub fn definition(world: &mut World, rel: &str) -> Option<()> {
         col: site.col,
     });
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tok(start: usize, end: usize) -> ScriptToken {
+        ScriptToken {
+            start,
+            end,
+            class: TokenClass::Keyword,
+        }
+    }
+
+    #[test]
+    fn typing_moves_the_colours_after_the_caret_and_drops_the_ones_it_touched() {
+        // "let a = 1" with `let` and `1` coloured; a character typed inside `a`
+        let old = "let a = 1";
+        let toks = [tok(0, 3), tok(8, 9)];
+        let new = "let ab = 1";
+        let shifted = shift_tokens(old, &toks, new);
+        assert_eq!(shifted, [tok(0, 3), tok(9, 10)]);
+        // typing inside `let` drops its colour (the next analysis gives it back)
+        let shifted = shift_tokens(old, &toks, "lext a = 1");
+        assert_eq!(shifted, [tok(9, 10)]);
+        // a deletion moves what follows back
+        let shifted = shift_tokens("let ab = 1", &[tok(0, 3), tok(9, 10)], "let a = 1");
+        assert_eq!(shifted, [tok(0, 3), tok(8, 9)]);
+        // multi-byte text does not split a character
+        let shifted = shift_tokens("é = 1", &[tok(5, 6)], "éé = 1");
+        assert_eq!(shifted, [tok(7, 8)]);
+    }
 }
