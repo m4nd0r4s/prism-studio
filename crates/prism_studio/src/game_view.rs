@@ -32,6 +32,8 @@ pub enum GamePreset {
     /// The size of the view, in the Studio's own pixels: the game sees a window of that size.
     #[default]
     Fit,
+    /// 1:1: one game pixel per screen pixel (the game sees a window at scale 1), the view's size.
+    Native,
     P1280x720,
     P1920x1080,
     P2560x1440,
@@ -40,8 +42,9 @@ pub enum GamePreset {
 }
 
 impl GamePreset {
-    pub const ALL: [GamePreset; 6] = [
+    pub const ALL: [GamePreset; 7] = [
         GamePreset::Fit,
+        GamePreset::Native,
         GamePreset::P1280x720,
         GamePreset::P1920x1080,
         GamePreset::P2560x1440,
@@ -52,7 +55,7 @@ impl GamePreset {
     /// The fixed size in pixels (`None`: fit the view).
     pub fn size(self) -> Option<(u32, u32)> {
         match self {
-            GamePreset::Fit => None,
+            GamePreset::Fit | GamePreset::Native => None,
             GamePreset::P1280x720 => Some((1280, 720)),
             GamePreset::P1920x1080 => Some((1920, 1080)),
             GamePreset::P2560x1440 => Some((2560, 1440)),
@@ -63,6 +66,7 @@ impl GamePreset {
 
     pub fn label(self) -> String {
         match self.size() {
+            None if self == GamePreset::Native => "1:1".into(),
             None => "Fit".into(),
             Some((w, h)) => format!("{w}\u{d7}{h}"),
         }
@@ -70,6 +74,7 @@ impl GamePreset {
 
     pub fn id(self) -> String {
         match self.size() {
+            None if self == GamePreset::Native => "1to1".into(),
             None => "fit".into(),
             Some((w, h)) => format!("{w}x{h}"),
         }
@@ -118,6 +123,8 @@ pub struct GameView {
     /// *Fit*: the stage's size and since when it has been that.
     fit: UVec2,
     fit_since: Option<Instant>,
+    /// The stage's last known size and scale (kept while the Game tab is not on screen).
+    last_stage: Option<(UVec2, f32)>,
     last_want: Option<EmbedWant>,
     last_status: Option<EmbedStatus>,
     stats_at: Option<Instant>,
@@ -171,12 +178,14 @@ pub fn resolution_items(current: GamePreset) -> Vec<bevy_prism::inspector::widge
     for p in GamePreset::ALL {
         let label = if p == GamePreset::Fit {
             "Fit the view".to_string()
+        } else if p == GamePreset::Native {
+            "1:1 (one game pixel per screen pixel)".to_string()
         } else {
             p.label()
         };
         let e = MenuEntry::new(p.id(), label);
         v.push(if p == current { e.icon(Icon::Check) } else { e }.into());
-        if p == GamePreset::Fit {
+        if p == GamePreset::Native {
             v.push(MenuItem::Separator);
         }
     }
@@ -208,13 +217,26 @@ fn wanted_size(
     if let Some((w, h)) = preset.size() {
         return (UVec2::new(w, h), 1.0);
     }
-    let Some((size, scale)) = stage.filter(|(s, _)| s.x >= 64 && s.y >= 64) else {
-        // no stage yet (the Game tab was not shown): any size, the first one the stage has replaces it
+    // the view's size is remembered: the Game tab may not be on screen when Play starts, and the
+    // first picture should already have the stage's shape (never a 16:9 default that is stretched
+    // or letterboxed once the tab shows)
+    if let Some(known) = stage.filter(|(s, _)| s.x >= 64 && s.y >= 64) {
+        view.last_stage = Some(known);
+    }
+    let Some((size, scale)) = stage
+        .filter(|(s, _)| s.x >= 64 && s.y >= 64)
+        .or(view.last_stage)
+    else {
         return if view.picture.x > 0 {
             (view.picture, view.scale.max(1.0))
         } else {
             (UVec2::new(1280, 720), 1.0)
         };
+    };
+    let scale = if preset == GamePreset::Native {
+        1.0
+    } else {
+        scale
     };
     if view.fit != size {
         view.fit = size;

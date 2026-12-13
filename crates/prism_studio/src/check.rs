@@ -1680,9 +1680,12 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=i2: the I2 steps that need no Volley build, alone.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i2") {
         i2::tools(&mut p, &shots, &root);
-        p.palette("Close project", "studio.close_project", |w, r| {
-            r.ok(!studio(w).is_open(), "Close project goes back to the hub");
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
         });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i2::play(&mut p, &shots, &tmp);
         p.act(8, "done", |_, _| {});
         return p.0;
     }
@@ -1792,6 +1795,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
         volley::run(&mut p, &shots, &tmp);
         i1::run(&mut p, &shots, &tmp);
+        i2::play(&mut p, &shots, &tmp);
         p.act(8, "done", |_, _| {});
         return p.0;
     }
@@ -2343,6 +2347,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         // ---- 12. The embedded Game view (S13): the built Volley, in the Game tab ---------------
         s13::run(&mut p, &shots, &tmp);
         i1::run(&mut p, &shots, &tmp);
+        i2::play(&mut p, &shots, &tmp);
     }
     p.act(8, "done", |_, _| {});
     p.0

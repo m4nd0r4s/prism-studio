@@ -423,7 +423,7 @@ fn build_region(world: &mut World, holder: Entity, which: HRegion) {
                         "studio.details.empty",
                         Icon::Sliders,
                         "Nothing selected",
-                        "Select an entity to see and edit its components.",
+                        "Select an entity in the Hierarchy, or a file in Assets, to see and edit its properties.",
                         None,
                     );
                 }

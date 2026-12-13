@@ -1313,7 +1313,50 @@ fn kind_body(
                 rows.push(("Base".into(), b.clone()));
             }
         }
-    } else if *kind == kinds::SCRIPT || *kind == kinds::DATA || *kind == kinds::SHADER {
+    } else if *kind == kinds::SCRIPT {
+        // the behaviours this file declares: what a scene can attach, and what each exports
+        rows.push(("Path".into(), path.to_string()));
+        let here = |f: &Option<std::path::PathBuf>| f.as_deref() == Some(abs.as_path());
+        for b in studio
+            .scripts
+            .table
+            .behaviours
+            .iter()
+            .filter(|b| here(&b.file))
+        {
+            rows.push(("Behaviour".into(), b.name.clone()));
+            if !b.hooks.is_empty() {
+                rows.push(("  hooks".into(), b.hooks.join(", ")));
+            }
+            if !b.requires.is_empty() {
+                rows.push(("  requires".into(), b.requires.join(", ")));
+            }
+            for f in b.exports() {
+                let d = if f.doc.is_empty() {
+                    String::new()
+                } else {
+                    format!("  {}", f.doc)
+                };
+                rows.push((format!("  export {}", f.name), d));
+            }
+        }
+        lines = text()
+            .map(|t| t.lines().take(8).map(str::to_string).collect())
+            .unwrap_or_default();
+    } else if *kind == kinds::DATA {
+        // the fields of the data asset, one row each
+        if let Some(Ok(v)) = text().map(|t| prism_scene::Value::parse(&t)) {
+            match v.field("value").unwrap_or(&v) {
+                prism_scene::Value::Struct(_, fs) => {
+                    for (k, x) in fs.iter().take(24) {
+                        let r = x.to_ron();
+                        rows.push((k.clone(), r.chars().take(60).collect()));
+                    }
+                }
+                other => rows.push(("value".into(), other.to_ron())),
+            }
+        }
+    } else if *kind == kinds::SHADER {
         lines = text()
             .map(|t| t.lines().take(8).map(str::to_string).collect())
             .unwrap_or_default();
@@ -1326,6 +1369,22 @@ fn kind_body(
     }
     for l in lines {
         ui::label(c, theme, col, TextRole::MonoSmall, token::TEXT_SECONDARY, l);
+    }
+    if *kind == kinds::MATERIAL {
+        // Prism's Materials tool edits the material's parameters live, as a tab next to Properties
+        let row = ui::hbox(c, col, 6.0);
+        ui::button(
+            c,
+            theme,
+            row,
+            "studio.assets.detail.materials",
+            "Open the Materials tool",
+            Some(Icon::File),
+            None,
+            ButtonKind::Secondary,
+            StudioCommand::Dock(crate::dock::DockCmd::Open("prism.Materials".into())),
+            true,
+        );
     }
 }
 

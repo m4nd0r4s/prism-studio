@@ -372,3 +372,281 @@ pub fn add(p: &mut Prog) {
         );
     });
 }
+
+// ---- Play against the real Volley ------------------------------------------------------------
+
+use super::volley::{copy_dir, find};
+use crate::debug_ui::DebugCmd;
+use crate::game_view::{GameCmd, GamePicture, GamePreset, GameStage, GameView};
+use prism_studio_core::debug::State as DbgState;
+use prism_studio_core::embed::EmbedStatus;
+
+const SHIP: &str = "scripts/ship.gobo";
+/// The first statement of `Ship::update` (runs every frame).
+const SHIP_LINE: u32 = 24;
+
+fn exe() -> Option<PathBuf> {
+    let p = std::env::var_os("PRISM_STUDIO_VOLLEY_EXE")
+        .map(PathBuf::from)
+        .or_else(|| find().map(|d| d.join("target/debug/volley")))?;
+    p.is_file().then_some(p)
+}
+
+/// The stage's and the picture's rectangle, logical px, and the picture's pixel size.
+fn game_rects(w: &mut World) -> Option<(Vec2, Vec2, UVec2)> {
+    let stage = w
+        .query_filtered::<&ComputedNode, With<GameStage>>()
+        .iter(w)
+        .next()
+        .map(|n| n.size() * n.inverse_scale_factor())?;
+    let pic = w
+        .query_filtered::<&ComputedNode, With<GamePicture>>()
+        .iter(w)
+        .next()
+        .map(|n| n.size() * n.inverse_scale_factor())?;
+    Some((stage, pic, w.resource::<GameView>().picture))
+}
+
+/// Play (debug): embedded, aspect kept, the debugger attaches by itself, a breakpoint in
+/// `ship.gobo` stops the game and Continue resumes it. Needs Volley's debug build with `studio`.
+pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
+    let (Some(src), Some(exe)) = (find(), exe()) else {
+        p.act(1, "I2: no Volley build with the studio feature", |_, r| {
+            r.ok(true, "no Volley binary: I2's Play scenario is skipped");
+        });
+        return;
+    };
+    let dir = tmp.join("i2");
+    {
+        let (dir, src) = (dir.clone(), src.clone());
+        p.act(2, "I2: open a copy of Volley", move |w, _| {
+            copy_dir(&src.join("assets"), &dir.join("assets"));
+            copy_dir(&src.join("scripts"), &dir.join("scripts"));
+            let _ = fs::copy(src.join("Prism.toml"), dir.join("Prism.toml"));
+            let _ = fs::write(
+                dir.join("Cargo.toml"),
+                "[package]\nname = \"volley\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            );
+            let _ = fs::create_dir_all(dir.join(".prism"));
+            let _ = fs::write(
+                dir.join(".prism/last_good_build.json"),
+                serde_json::json!({"exe": exe, "linked": true, "at": 1}).to_string(),
+            );
+            w.write_message(StudioCommand::OpenProject(dir.clone()));
+        });
+    }
+    p.until("the project", 60, |w| {
+        studio(w).is_open() && studio(w).scripts.table.behaviour("ship::Ship").is_some()
+    });
+    // the breakpoint is set while nothing runs: the debugger sends it when it attaches
+    {
+        // the game runs the scripts of Volley's own folder (the paths in its debug info), so the
+        // breakpoint is on that file
+        let real = src.join(SHIP).to_string_lossy().to_string();
+        p.act(3, "I2: a breakpoint in ship.gobo", move |w, r| {
+            let on = w
+                .resource_mut::<Studio>()
+                .debug
+                .dbg
+                .toggle_breakpoint(&real, SHIP_LINE);
+            r.ok(on, "a breakpoint on ship.gobo");
+        });
+    }
+    p.act(
+        3,
+        "the Game tab, the Debugger tab, then Play (debug)",
+        |w, _| {
+            w.write_message(StudioCommand::ShowGame);
+            w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+                "studio.debugger".into(),
+            )));
+            w.write_message(StudioCommand::PlayLastGood);
+        },
+    );
+    p.until("the game streams", 900, |w| {
+        studio(w)
+            .session()
+            .is_some_and(|s| s.play().embed().status() == EmbedStatus::Streaming)
+            && w.resource::<GameView>().showing()
+    });
+    p.until(
+        "the debugger attached by itself and stopped at the breakpoint",
+        900,
+        |w| studio(w).debug.dbg.state == DbgState::Stopped,
+    );
+    p.act(10, "I2: attached and stopped", |w, r| {
+        let paused = crate::play_ui::support::text_on_screen(w, "Paused at");
+        let s = studio(w);
+        r.ok(
+            s.session()
+                .is_some_and(|x| x.play().mode() == prism_studio_core::play::PlayMode::Debug),
+            "Play is the debug launch",
+        );
+        r.ok(
+            s.debug
+                .stopped_at()
+                .is_some_and(|(p, l)| p.ends_with(SHIP) && l == SHIP_LINE),
+            format!(
+                "the game stopped at ship.gobo:{SHIP_LINE} ({:?}, reason {})",
+                s.debug.stopped_at(),
+                s.debug
+                    .dbg
+                    .stop
+                    .as_ref()
+                    .map(|x| x.reason.clone())
+                    .unwrap_or_default()
+            ),
+        );
+        r.ok(paused, "the Debugger says \"Paused at …\"");
+        r.ok(
+            s.session().and_then(|x| x.play().embed().window_hidden()) == Some(true),
+            "the game's window stays hidden (it is embedded in the Game tab)",
+        );
+    });
+    p.act(2, "I2: Continue (the breakpoint cleared first)", |w, _| {
+        w.write_message(StudioCommand::Debug(DebugCmd::ClearBreakpoints));
+        w.write_message(StudioCommand::Debug(DebugCmd::Continue));
+    });
+    p.until("running again", 120, |w| {
+        studio(w).debug.dbg.state == DbgState::Running
+    });
+    p.act(40, "I2: it keeps running", |w, r| {
+        r.ok(
+            studio(w).debug.dbg.state == DbgState::Running,
+            "Continue resumes the game and it keeps running",
+        );
+        r.ok(
+            crate::play_ui::support::text_on_screen(w, "Attached to"),
+            "the Debugger's status reads \"Attached to …\"",
+        );
+    });
+    // ---- the Game view's shape (the stop opened the script: the Game tab comes back) ----
+    p.act(2, "I2: back to the Game tab", |w, _| {
+        w.write_message(StudioCommand::ShowGame);
+    });
+    p.until("the stage is on screen", 60, |w| {
+        game_rects(w).is_some_and(|(s, p, _)| s.x > 100.0 && p.x > 10.0)
+    });
+    p.until(
+        "Fit re-renders at the stage's shape (debounced)",
+        400,
+        |w| {
+            game_rects(w).is_some_and(|(s, _, px)| {
+                let st = s.x / s.y;
+                ((px.x as f32 / px.y as f32) - st).abs() / st < 0.05
+            }) && w.resource::<GameView>().lit > 0.2
+        },
+    );
+    p.act(
+        10,
+        "I2: Fit keeps the picture's aspect inside the stage",
+        |w, r| {
+            let Some((stage, pic, px)) = game_rects(w) else {
+                r.ok(false, "the stage and the picture exist");
+                return;
+            };
+            let want = px.x as f32 / px.y as f32;
+            let got = pic.x / pic.y;
+            r.ok(
+                (want - got).abs() / want < 0.02,
+                format!(
+                    "the picture is not stretched ({px:?} drawn {pic:?}: {got:.3} vs {want:.3})"
+                ),
+            );
+            r.ok(
+                pic.x <= stage.x + 1.5 && pic.y <= stage.y + 1.5,
+                format!("and it is inside the stage ({pic:?} in {stage:?})"),
+            );
+            let fit = px.x as f32 / px.y as f32;
+            let st = stage.x / stage.y;
+            r.ok(
+                (fit - st).abs() / st < 0.05,
+                format!("Fit renders at the stage's aspect ({fit:.3} vs {st:.3})"),
+            );
+        },
+    );
+    p.shot(shots, "i2_game_fit");
+    p.act(2, "I2: a fixed 800x600", |w, _| {
+        w.write_message(StudioCommand::Game(GameCmd::SetPreset(
+            GamePreset::P800x600,
+        )));
+    });
+    p.until("the picture is 800x600", 240, |w| {
+        w.resource::<GameView>().picture == UVec2::new(800, 600)
+    });
+    p.act(
+        12,
+        "I2: a 4:3 picture is letterboxed in the wide stage, not stretched",
+        |w, r| {
+            let Some((stage, pic, _)) = game_rects(w) else {
+                r.ok(false, "the stage and the picture exist");
+                return;
+            };
+            r.ok(
+                (pic.x / pic.y - 800.0 / 600.0).abs() < 0.03,
+                format!("the drawn picture keeps 4:3 ({pic:?})"),
+            );
+            r.ok(
+                pic.x <= stage.x + 1.5 && pic.y <= stage.y + 1.5,
+                format!("inside the stage ({pic:?} in {stage:?})"),
+            );
+            w.write_message(StudioCommand::Game(GameCmd::SetPreset(GamePreset::Native)));
+        },
+    );
+    p.until("1:1 renders at the stage's own pixels", 300, |w| {
+        let Some((stage, _, px)) = game_rects(w) else {
+            return false;
+        };
+        let scale = w
+            .query_filtered::<&ComputedNode, With<GameStage>>()
+            .iter(w)
+            .next()
+            .map_or(1.0, |n| 1.0 / n.inverse_scale_factor());
+        (px.x as f32 - stage.x * scale).abs() <= 3.0 && (px.y as f32 - stage.y * scale).abs() <= 3.0
+    });
+    p.act(6, "I2: 1:1", |_, r| {
+        r.ok(true, "1:1 matches the stage in device pixels")
+    });
+    p.act(2, "I2: back to Fit", |w, _| {
+        w.write_message(StudioCommand::Game(GameCmd::SetPreset(GamePreset::Fit)));
+    });
+    p.act(2, "I2: the bottom dock hides, the stage grows", |w, _| {
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Toggle(
+            Dock::Bottom,
+        )));
+    });
+    p.until("the picture follows the stage's new size", 400, |w| {
+        let Some((stage, _, px)) = game_rects(w) else {
+            return false;
+        };
+        let scale = w
+            .query_filtered::<&ComputedNode, With<GameStage>>()
+            .iter(w)
+            .next()
+            .map_or(1.0, |n| 1.0 / n.inverse_scale_factor());
+        (px.x as f32 - stage.x * scale).abs() <= 3.0 && (px.y as f32 - stage.y * scale).abs() <= 3.0
+    });
+    p.act(6, "I2: Fit followed the resize", |w, r| {
+        let Some((stage, pic, px)) = game_rects(w) else {
+            r.ok(false, "stage and picture");
+            return;
+        };
+        r.ok(
+            (pic.x / pic.y - px.x as f32 / px.y as f32).abs() < 0.03,
+            format!("still not stretched ({pic:?} for {px:?} in {stage:?})"),
+        );
+    });
+    p.shot(shots, "i2_game_resized");
+    p.act(2, "I2: Stop", |w, _| {
+        w.write_message(StudioCommand::Stop);
+    });
+    p.until("the game has ended", 60, |w| {
+        !studio(w)
+            .session()
+            .is_some_and(|s| s.play().state().has_process())
+    });
+    p.act(2, "close", |w, _| {
+        w.write_message(StudioCommand::CloseProject);
+    });
+    p.until("back at the hub", 20, |w| !studio(w).is_open());
+}
