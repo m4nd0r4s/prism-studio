@@ -79,7 +79,6 @@ const LIST_H: f32 = 40.0;
 /// Tree row height, px.
 const TREE_H: f32 = 24.0;
 /// Width of the tree column, px.
-const DETAIL_W: f32 = 300.0;
 const TREE_W: f32 = 150.0;
 /// Most thumbnails kept as images.
 const THUMB_CAP: usize = 600;
@@ -102,8 +101,6 @@ pub enum Region {
     Crumbs,
     /// The grid and list buttons.
     Modes,
-    /// The selection's details.
-    Detail,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -449,20 +446,6 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
         ))
         .id();
     spawn_vlist(world, content_col, ListKind::Content);
-    // the details: a column on the right of the grid, so the tree and the grid always fill the
-    // dock height (build_detail hides it while nothing is selected)
-    let detail = world
-        .spawn((
-            Node {
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(theme.color(token::SURFACE_RAISED)),
-            BorderColor::all(theme.color(token::BORDER_SUBTLE)),
-            ChildOf(split),
-        ))
-        .id();
-    region(world, split, Region::Detail, detail, revs);
 }
 
 /// Marks `holder` as a region and builds it.
@@ -477,7 +460,6 @@ fn rev_of(r: Region, revs: BRevs) -> u64 {
         Region::Chips => revs.chips,
         Region::Crumbs => revs.crumbs,
         Region::Modes => revs.modes,
-        Region::Detail => revs.detail,
     }
 }
 
@@ -557,7 +539,6 @@ fn build_region(world: &mut World, holder: Entity, which: Region) {
             Region::Chips => build_chips(c, theme, holder, &studio),
             Region::Crumbs => build_crumbs(c, theme, holder, &studio),
             Region::Modes => build_modes(c, theme, holder, &studio),
-            Region::Detail => build_detail(c, theme, holder, &studio),
         });
     });
 }
@@ -888,26 +869,8 @@ fn link_row(
     }
 }
 
-fn build_detail(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
-    let b = &studio.browser;
-    let shown = !b.selection.is_empty();
-    c.entity(parent).insert(Node {
-        display: if shown { Display::Flex } else { Display::None },
-        width: Val::Px(DETAIL_W),
-        flex_shrink: 0.0,
-        min_height: Val::Px(0.0),
-        border: UiRect::left(Val::Px(1.0)),
-        flex_direction: FlexDirection::Column,
-        ..default()
-    });
-    let scroll = ui::scroll_area(c, parent);
-    c.entity(scroll).insert(ui::tid("studio.assets.detail"));
-    build_detail_body(c, theme, scroll, studio, false);
-}
-
 /// What the selected asset is: the header, the actions, the kind's own body, what it uses and
-/// what uses it. The strip of the Assets panel and Details (asset Details, D1) both draw it;
-/// `in_details` adds the kind's own body.
+/// what uses it. Details (asset Details, D1) draws it; `in_details` adds the kind's own body.
 pub fn build_detail_body(
     c: &mut Commands,
     theme: &PrismTheme,
@@ -3039,9 +3002,9 @@ pub mod probe {
     /// Every text under the details region.
     pub fn detail_texts(world: &mut World) -> Vec<String> {
         let regions: Vec<Entity> = world
-            .query::<(Entity, &Region)>()
+            .query::<(Entity, &crate::scene_ui::HRegion)>()
             .iter(world)
-            .filter(|(_, r)| **r == Region::Detail)
+            .filter(|(_, r)| **r == crate::scene_ui::HRegion::Details)
             .map(|(e, _)| e)
             .collect();
         let mut out = Vec::new();
