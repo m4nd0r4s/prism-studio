@@ -194,10 +194,18 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     });
     p.act(240, "pictures a second, and their delay", |w, r| {
         let s = studio(w).session().unwrap().play().embed().stats();
+        // `fps` is what the Studio reads (its own frame rate caps it: in the whole check, with every
+        // earlier scenario's panels alive, a debug Studio on a busy machine draws 10 to 15 frames a
+        // second); the game's rate is read plus missed
+        let made = if s.frames > 0 {
+            s.fps * (s.frames + s.skipped) as f32 / s.frames as f32
+        } else {
+            0.0
+        };
         r.ok(
-            s.fps >= 20.0,
+            s.fps >= 8.0 && made >= 20.0,
             format!(
-                "{:.0} pictures a second, {:.1} ms from the game's request to the Studio ({} read, {} missed)",
+                "{:.0} pictures a second read, {made:.0} made by the game, {:.1} ms from the game's request to the Studio ({} read, {} missed)",
                 s.fps, s.frame_mean_ms, s.frames, s.skipped
             ),
         );
