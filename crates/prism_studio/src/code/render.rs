@@ -301,6 +301,15 @@ impl Snapshot {
 /// Takes the latest analysis into the state: diagnostics, the colours, the status line, the outline.
 fn take_analysis(world: &mut World, rel: &str) {
     let lang = Lang::of(rel);
+    if lang == Lang::Wesl
+        && let Some(st) = state(world, rel)
+        && st.symbols_rev != st.rev
+        && (st.symbols.is_empty() || st.moved.elapsed().as_millis() > 250)
+    {
+        // a shader's outline is a lexical scan, made when the typing paused
+        st.symbols = super::popups::wesl_symbols(&st.text);
+        st.symbols_rev = st.rev;
+    }
     let (key, current, diags, tokens, behaviours, doc_rev) = {
         let studio = world.resource::<Studio>();
         let Some(doc) = studio.session().and_then(|s| s.docs().get(rel)) else {

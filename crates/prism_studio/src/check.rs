@@ -81,6 +81,7 @@ mod hosted;
 mod i1;
 mod i2;
 mod i3;
+mod i4;
 mod instances;
 mod play;
 mod s11;
@@ -385,6 +386,23 @@ fn logical(code: KeyCode) -> (Key, Option<String>) {
         KeyCode::Backspace => (Key::Backspace, None),
         KeyCode::Tab => (Key::Tab, None),
         KeyCode::End => (Key::End, None),
+        KeyCode::Home => (Key::Home, None),
+        KeyCode::Delete => (Key::Delete, None),
+        KeyCode::PageUp => (Key::PageUp, None),
+        KeyCode::PageDown => (Key::PageDown, None),
+        KeyCode::ArrowUp => (Key::ArrowUp, None),
+        KeyCode::ArrowDown => (Key::ArrowDown, None),
+        KeyCode::ArrowLeft => (Key::ArrowLeft, None),
+        KeyCode::ArrowRight => (Key::ArrowRight, None),
+        KeyCode::F2 => (Key::F2, None),
+        KeyCode::F3 => (Key::F3, None),
+        KeyCode::F12 => (Key::F12, None),
+        KeyCode::Space => (Key::Space, Some(" ".into())),
+        KeyCode::Period => (Key::Character(".".into()), Some(".".into())),
+        KeyCode::Comma => (Key::Character(",".into()), Some(",".into())),
+        KeyCode::Slash => (Key::Character("/".into()), Some("/".into())),
+        KeyCode::BracketLeft => (Key::Character("[".into()), Some("[".into())),
+        KeyCode::BracketRight => (Key::Character("]".into()), Some("]".into())),
         _ if name.starts_with("Key") && name.len() == 4 => {
             let c = name[3..].to_lowercase();
             (Key::Character(c.clone().into()), Some(c))
@@ -1784,6 +1802,19 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=i4: the code editor on a copy of Volley (its scripts and a shader).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i4") {
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i3::open_volley(&mut p, &tmp);
+        i4::on_volley(&mut p, &shots);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=i3play: Play on a copy of Volley, with a script edited while the game
     // runs (needs the built Volley with the studio feature).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i3play") {
@@ -2414,6 +2445,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
         volley::run(&mut p, &shots, &tmp);
         i3::on_volley(&mut p);
+        i4::on_volley(&mut p, &shots);
         // ---- 12. The embedded Game view (S13): the built Volley, in the Game tab ---------------
         s13::run(&mut p, &shots, &tmp);
         i1::run(&mut p, &shots, &tmp);

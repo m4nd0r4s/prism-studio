@@ -268,6 +268,8 @@ pub struct EditorState {
     pub reveal: bool,
     /// When the caret last moved (it shows solid for a moment).
     pub moved: Instant,
+    /// The revision the outline of a shader was made for (shaders are scanned here, lexically).
+    pub symbols_rev: u64,
     /// `Studio::undone` when the state last followed the document.
     pub undone: u64,
 }
@@ -290,6 +292,7 @@ impl EditorState {
             tokens: Vec::new(),
             analysis: (String::new(), Vec::new()),
             analysis_key: (u64::MAX, 0),
+            symbols_rev: u64::MAX,
             diags: Vec::new(),
             current: false,
             behaviours: (String::new(), 0),
@@ -1220,6 +1223,16 @@ fn commit(world: &mut World, rel: &str, out: Outcome, kind: Kind) -> bool {
         }
     };
     let Some(rev) = ok else { return false };
+    // the worker has the text before any question about it: the frame's sync would be too late
+    let sent = world.resource::<Studio>().session().and_then(|s| {
+        let d = s.docs().get(rel)?;
+        Some((s.project().root().join(rel), d.text().to_string()))
+    });
+    if let Some((file, text)) = sent
+        && let Some(mut rt) = world.get_non_send_mut::<crate::scripts::ScriptRuntime>()
+    {
+        rt.push_text(rel, file, &text, rev);
+    }
     let undone = world.resource::<Studio>().undone;
     let analysis_current = world
         .resource::<Studio>()
@@ -1542,6 +1555,295 @@ pub mod testing {
     /// How many underlines the editor draws.
     pub fn squiggles(w: &mut World) -> usize {
         w.query::<&SquiggleRect>().iter(w).count()
+    }
+
+    /// Gives the editor of `rel` the focus.
+    pub fn focus(w: &mut World) {
+        if let Some(v) = view(w) {
+            w.resource_mut::<InputFocus>().set(v, FocusCause::Navigated);
+        }
+    }
+
+    /// Types `s` as the keyboard does (auto-close, indent and the completion triggers follow).
+    pub fn type_text(w: &mut World, rel: &str, s: &str) {
+        for c in s.chars() {
+            run(w, rel, Cmd::Type(c.to_string()));
+        }
+    }
+
+    /// Enter, as the key does it (the new line is indented).
+    pub fn enter(w: &mut World, rel: &str) {
+        run(w, rel, Cmd::Enter);
+    }
+
+    /// Selects `anchor..head`.
+    pub fn set_sel(w: &mut World, rel: &str, anchor: usize, head: usize) {
+        if let Some(st) = state(w, rel) {
+            st.sels = vec![Sel {
+                anchor,
+                head,
+                goal: None,
+            }];
+        }
+    }
+
+    /// A click on the fold chevron of 1-based `line`.
+    pub fn click_fold(w: &mut World, rel: &str, line: usize) -> bool {
+        let Some(st) = state(w, rel) else {
+            return false;
+        };
+        let Some(row) = st.rows.iter().position(|&l| l + 1 == line) else {
+            return false;
+        };
+        let y = PAD_Y + row as f32 * LINE_PX + LINE_PX * 0.5 - st.scroll.y;
+        w.resource_mut::<Editors>().queue.push(Input::Gutter(
+            rel.to_string(),
+            Vec2::new(GUTTER_W - 10.0, y),
+        ));
+        true
+    }
+
+    /// The clipboard's text, when it has any.
+    pub fn clipboard(w: &mut World) -> Option<String> {
+        clipboard_text(w)
+    }
+
+    /// Puts `text` on the clipboard.
+    pub fn set_clipboard_text(w: &mut World, text: &str) {
+        set_clipboard(w, text);
+    }
+
+    /// How many caret rectangles are drawn.
+    pub fn carets(w: &mut World) -> usize {
+        w.query::<&CaretRect>().iter(w).count()
+    }
+
+    /// How many rectangles the decoration layer holds (selection, hits, brackets, squiggles, carets).
+    pub fn decor_rects(w: &mut World) -> usize {
+        let Some(l) = w
+            .query::<(Entity, &DecorLayer)>()
+            .iter(w)
+            .next()
+            .map(|(e, _)| e)
+        else {
+            return 0;
+        };
+        w.get::<Children>(l).map_or(0, |c| c.len())
+    }
+
+    /// The signature help shown: its label and the active parameter.
+    pub fn signature(w: &World) -> Option<(String, usize)> {
+        w.resource::<popups::Popup>()
+            .sig
+            .as_ref()
+            .map(|s| (s.sig.label.clone(), s.sig.active))
+    }
+
+    /// Where byte `off` is, in the view's coordinates (the pointer position that hits it).
+    pub fn local_of(w: &mut World, rel: &str, off: usize) -> Vec2 {
+        let Some(st) = state(w, rel) else {
+            return Vec2::ZERO;
+        };
+        let line = st.line_of(off);
+        let row = st.row_of.get(line).copied().unwrap_or(0);
+        let (_, vcol) = st.line_vcol(off);
+        Vec2::new(
+            PAD_X + vcol as f32 * ADV + ADV * 0.5 - st.scroll.x,
+            PAD_Y + row as f32 * LINE_PX + LINE_PX * 0.5 - st.scroll.y,
+        )
+    }
+
+    /// A press with the modifiers held, on byte `off`, as the pointer sends it.
+    pub fn click(w: &mut World, rel: &str, off: usize, cmd: bool, alt: bool, count: u8) {
+        let at = local_of(w, rel, off);
+        let mods = Mods {
+            cmd,
+            alt,
+            ..Mods::default()
+        };
+        let mut ed = w.resource_mut::<Editors>();
+        ed.queue
+            .push(Input::Press(rel.to_string(), at, count, mods));
+        ed.queue.push(Input::Release(rel.to_string()));
+    }
+
+    /// The pointer rests on byte `off` (the tooltip comes after the pause).
+    pub fn hover(w: &mut World, rel: &str, off: usize) {
+        let at = local_of(w, rel, off);
+        w.resource_mut::<Editors>()
+            .queue
+            .push(Input::Hover(rel.to_string(), at));
+    }
+
+    /// A wheel scroll, in px.
+    pub fn scroll_by(w: &mut World, rel: &str, dy: f32) {
+        w.resource_mut::<Editors>()
+            .queue
+            .push(Input::Scroll(rel.to_string(), Vec2::new(0.0, dy)));
+    }
+
+    /// The completion list: the labels shown, the selected row, its kind and its documentation.
+    pub fn completion(w: &World) -> Option<(Vec<String>, usize, String, String)> {
+        let c = w.resource::<popups::Popup>().completion.as_ref()?;
+        let sel = c.shown.get(c.sel).map(|(i, _)| &c.items[*i]);
+        Some((
+            c.shown
+                .iter()
+                .map(|(i, _)| c.items[*i].label.clone())
+                .collect(),
+            c.sel,
+            sel.map_or(String::new(), |i| format!("{:?}", i.kind)),
+            sel.map_or(String::new(), |i| i.doc.clone()),
+        ))
+    }
+
+    /// The kinds of everything the completion offered, before the typed prefix filtered it.
+    pub fn completion_kinds(w: &World) -> Vec<(String, String, usize)> {
+        w.resource::<popups::Popup>()
+            .completion
+            .as_ref()
+            .map(|c| {
+                c.items
+                    .iter()
+                    .map(|i| (i.label.clone(), format!("{:?}", i.kind), i.doc.len()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The titles of the quick fix menu.
+    pub fn menu(w: &World) -> Vec<String> {
+        w.resource::<popups::Popup>()
+            .menu
+            .as_ref()
+            .map(|m| m.actions.iter().map(|a| a.title.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The prompt open: its kind, the rows shown (label, detail) and the note.
+    pub fn prompt(w: &World) -> Option<(String, Vec<(String, String)>, String)> {
+        let p = w.resource::<popups::Popup>().prompt.as_ref()?;
+        Some((
+            format!("{:?}", p.kind),
+            p.shown
+                .iter()
+                .map(|(i, _)| (p.items[*i].label.clone(), p.items[*i].detail.clone()))
+                .collect(),
+            p.note.clone(),
+        ))
+    }
+
+    /// Types into the prompt's field.
+    pub fn set_prompt(w: &mut World, text: &str) {
+        popups::set_prompt_text(w, text);
+    }
+
+    /// Types into the find bar's query (or the replace field).
+    pub fn set_find(w: &mut World, rel: &str, replace: bool, text: &str) {
+        popups::set_find_text(w, rel, replace, text);
+    }
+
+    /// Clicks a find bar toggle: `regex`, `case` or `word`.
+    pub fn find_toggle(w: &mut World, rel: &str, which: &str) {
+        let act = match which {
+            "regex" => popups::FindAct::Regex,
+            "case" => popups::FindAct::Case,
+            _ => popups::FindAct::Word,
+        };
+        w.resource_mut::<popups::Popup>()
+            .fclicks
+            .push((rel.to_string(), act));
+    }
+
+    /// The find state: `(regex, case, word, error)`.
+    pub fn find_flags(w: &mut World, rel: &str) -> (bool, bool, bool, Option<String>) {
+        state(w, rel).map_or((false, false, false, None), |s| {
+            (s.find.regex, s.find.case, s.find.word, s.find.err.clone())
+        })
+    }
+
+    /// The breadcrumb: the symbols around the caret.
+    pub fn crumbs(w: &mut World, rel: &str) -> Vec<String> {
+        state(w, rel).map(|s| popups::crumbs(s)).unwrap_or_default()
+    }
+
+    /// The outline symbols the worker answered: `(name, line)`.
+    pub fn symbols(w: &mut World, rel: &str) -> Vec<(String, usize)> {
+        state(w, rel)
+            .map(|s| s.symbols.iter().map(|y| (y.name.clone(), y.line)).collect())
+            .unwrap_or_default()
+    }
+
+    /// How many fold chevrons the gutter could show.
+    pub fn fold_count(w: &mut World, rel: &str) -> usize {
+        state(w, rel).map_or(0, |s| s.folds.len())
+    }
+
+    /// The colour of the layer's run that shows byte `off` of the document (tabs are shown as
+    /// spaces up to the next stop of four, and the layer holds the visible rows only).
+    pub fn colour_at(w: &mut World, off: usize) -> Option<Color> {
+        let layer: String = spans(w).into_iter().map(|(t, _)| t).collect();
+        let runs = spans(w);
+        let rel = rel(w)?;
+        let text = state(w, &rel)?.text.clone();
+        let expand = |s: &str| -> String {
+            let mut out = String::new();
+            let mut col = 0usize;
+            for c in s.chars() {
+                match c {
+                    '\n' => {
+                        out.push(c);
+                        col = 0;
+                    }
+                    '\t' => {
+                        let n = 4 - col % 4;
+                        out.push_str(&" ".repeat(n));
+                        col += n;
+                    }
+                    _ => {
+                        out.push(c);
+                        col += 1;
+                    }
+                }
+            }
+            out
+        };
+        let ex = expand(&text);
+        let probe: String = layer.chars().take(60).collect();
+        let base = ex.find(&probe)?;
+        let target = expand(&text[..off.min(text.len())])
+            .len()
+            .checked_sub(base)?;
+        let mut at = 0usize;
+        for (t, c) in runs {
+            if target < at + t.len() {
+                return Some(c);
+            }
+            at += t.len();
+        }
+        None
+    }
+
+    /// The whole text of the layer's runs.
+    pub fn layer_text(w: &mut World) -> String {
+        spans(w).into_iter().map(|(t, _)| t).collect()
+    }
+
+    /// The current analysis of `rel` is of the document's text.
+    pub fn analysed(w: &mut World, rel: &str) -> bool {
+        state(w, rel).is_some_and(|s| s.current)
+    }
+
+    /// The diagnostics of `rel`: `(line, severity name, message)`.
+    pub fn diags(w: &mut World, rel: &str) -> Vec<(usize, String, String)> {
+        state(w, rel)
+            .map(|s| {
+                s.diags
+                    .iter()
+                    .map(|d| (d.line, format!("{:?}", d.severity), d.message.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// A click in the gutter on 1-based `line`, as the pointer sends it: a breakpoint toggles.

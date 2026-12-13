@@ -319,6 +319,11 @@ pub struct Popup {
     pub layer_key: u64,
     /// The text of the last rename: the worker is computing its edits.
     pub renaming: Option<(String, u64)>,
+    /// The project search on its thread: what it was for and where its answer comes.
+    pub search: Option<(
+        u64,
+        std::sync::Mutex<std::sync::mpsc::Receiver<Result<Vec<editor::Hit>, String>>>,
+    )>,
 }
 
 static BLINKING: AtomicBool = AtomicBool::new(false);
@@ -583,7 +588,11 @@ fn request_complete(world: &mut World, rel: &str) {
         // answered here: the shader support is on the main thread's side of the channel too
         let assets = assets_of(world);
         let st = state(world, rel).expect("the state");
-        let items = prism_studio_core::wesl_lang::complete(&st.text, caret, &assets, rel);
+        // the shader's path as the materials name it: under the assets folder
+        let shader_rel = abs
+            .strip_prefix(&assets)
+            .map_or_else(|_| rel.to_string(), |p| p.to_string_lossy().into_owned());
+        let items = prism_studio_core::wesl_lang::complete(&st.text, caret, &assets, &shader_rel);
         set_completion(world, rel, items, rev);
         return;
     }
@@ -707,6 +716,27 @@ pub fn on_cmd(world: &mut World, rel: &str, cmd: &Cmd) -> bool {
         let p = world.resource::<Popup>();
         (p.menu.is_some(), p.completion.is_some())
     };
+    // a list prompt without a field (references) is driven from the editor's keys
+    if !has_menu
+        && !has_completion
+        && world
+            .resource::<Popup>()
+            .prompt
+            .as_ref()
+            .is_some_and(|p| !p.input)
+    {
+        let k = match cmd {
+            Cmd::Move(editor::Motion::Up(_), false) => Some(PKey::Up),
+            Cmd::Move(editor::Motion::Down(_), false) => Some(PKey::Down),
+            Cmd::Enter | Cmd::Tab => Some(PKey::Enter),
+            Cmd::Escape => Some(PKey::Esc),
+            _ => None,
+        };
+        if let Some(k) = k {
+            world.resource_mut::<Popup>().pkeys.push(k);
+            return true;
+        }
+    }
     if has_menu {
         match cmd {
             Cmd::Move(editor::Motion::Up(_), false) => step_menu(world, -1),
@@ -1263,6 +1293,30 @@ fn open_find(world: &mut World, rel: &str, replace: bool) {
         set_field(world, rel, Which::Query, &q);
     }
     close_transient(world);
+}
+
+pub(crate) fn set_find_text(world: &mut World, rel: &str, replace: bool, text: &str) {
+    set_field(
+        world,
+        rel,
+        if replace {
+            Which::Replace
+        } else {
+            Which::Query
+        },
+        text,
+    );
+}
+
+/// Puts `text` in the prompt's field, as typing would.
+pub(crate) fn set_prompt_text(world: &mut World, text: &str) {
+    let mut q = world.query_filtered::<Entity, With<PromptInput>>();
+    if let Some(e) = q.iter(world).next()
+        && let Some(mut t) = world.get_mut::<EditableText>(e)
+    {
+        t.editor_mut().set_text(text);
+        t.queue_edit(TextEdit::TextEnd(false));
+    }
 }
 
 fn set_field(world: &mut World, rel: &str, which: Which, text: &str) {
@@ -2073,6 +2127,9 @@ fn prompt_tick(world: &mut World) {
             }
         }
     }
+    if p.kind == PromptKind::Project {
+        take_search(world, &mut p);
+    }
     // typing
     if p.input {
         let mut q = world.query_filtered::<&EditableText, With<PromptInput>>();
@@ -2232,9 +2289,12 @@ fn choose(world: &mut World, p: &Prompt) -> bool {
 }
 
 /// Searches the project's text files (open documents as they are, the rest from disk).
+/// The search of the project: the file reading and the matching run on their own thread, the
+/// answer is taken by [`prompt_tick`] when it is there.
 fn search_project(world: &mut World, p: &mut Prompt) {
     let query = p.query.clone();
-    p.waiting = Some(hash_query(&query));
+    let key = hash_query(&query);
+    p.waiting = Some(key);
     p.items.clear();
     p.shown.clear();
     p.sel = 0;
@@ -2255,33 +2315,56 @@ fn search_project(world: &mut World, p: &mut Prompt) {
                 .collect(),
         )
     };
-    let mut texts: Vec<(String, String)> = open.clone();
-    for f in files {
-        if texts.iter().any(|(r, _)| *r == f) {
-            continue;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut texts: Vec<(String, String)> = open;
+        for f in files {
+            if texts.iter().any(|(r, _)| *r == f) {
+                continue;
+            }
+            let path = root.join(&f);
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if meta.len() > 512 * 1024 || !text_like(&f) {
+                continue;
+            }
+            if let Ok(t) = std::fs::read_to_string(&path) {
+                texts.push((f, t));
+            }
         }
-        let path = root.join(&f);
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
+        let opts = editor::FindOpts {
+            query,
+            regex: false,
+            case: false,
+            word: false,
         };
-        if meta.len() > 512 * 1024 || !text_like(&f) {
-            continue;
-        }
-        if let Ok(t) = std::fs::read_to_string(&path) {
-            texts.push((f, t));
-        }
-    }
-    let opts = editor::FindOpts {
-        query: query.clone(),
-        regex: false,
-        case: false,
-        word: false,
+        let hits = editor::search_texts(
+            texts.iter().map(|(r, t)| (r.as_str(), t.as_str())),
+            &opts,
+            300,
+        );
+        let _ = tx.send(hits);
+    });
+    world.resource_mut::<Popup>().search = Some((key, std::sync::Mutex::new(rx)));
+    p.note = "Searching...".to_string();
+    p.rev += 1;
+}
+
+/// Takes the answer of the project search, when it came and is for what is typed.
+fn take_search(world: &mut World, p: &mut Prompt) {
+    let got = {
+        let pop = world.resource::<Popup>();
+        pop.search
+            .as_ref()
+            .and_then(|(k, rx)| rx.lock().ok()?.try_recv().ok().map(|r| (*k, r)))
     };
-    let hits = editor::search_texts(
-        texts.iter().map(|(r, t)| (r.as_str(), t.as_str())),
-        &opts,
-        300,
-    );
+    let Some((key, hits)) = got else { return };
+    world.resource_mut::<Popup>().search = None;
+    if key != hash_query(&p.query) {
+        return;
+    }
+    p.items.clear();
     match hits {
         Ok(hits) => {
             let n = hits.len();
