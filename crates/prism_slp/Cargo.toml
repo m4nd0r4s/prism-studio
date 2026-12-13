@@ -11,3 +11,7 @@ publish.workspace = true
 # to build in seconds.
 [dependencies]
 serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# The frame ring (S13): POSIX shared memory.
+libc.workspace = true

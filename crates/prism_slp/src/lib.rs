@@ -11,6 +11,8 @@
 //! | `prism.ping`, `prism.log.recent` | liveness, the last log events |
 //! | `prism.world.snapshot`, `prism.world.entity` | answered by the game's main thread (the Bevy plugin) |
 //! | `prism.world.watch`, `prism.world.entity.watch` | the same as changes since the last call ([`watch`]): the Hierarchy's diff and Details' live values (PM1) |
+//! | `prism.frame.subscribe`, `prism.frame.unsubscribe` | S13: the game writes its picture into a shared-memory ring the Studio made ([`frames`]) and hides its window |
+//! | `prism.input` | S13: key, mouse and wheel events the game applies as if its window had received them ([`input`]) |
 //! | anything else | BRP (`world.query`, `registry.schema`, …), forwarded to the game's BRP server |
 //! | `GET /watch?topics=log,profile,asset` | server-sent events: log events, profiler samples, asset reloads |
 //!
@@ -21,7 +23,9 @@
 //! test fixture game link it.
 
 pub mod client;
+pub mod frames;
 pub mod http;
+pub mod input;
 pub mod hub;
 pub mod model;
 pub mod server;
