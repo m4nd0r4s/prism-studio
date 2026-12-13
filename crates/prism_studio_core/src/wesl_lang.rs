@@ -608,13 +608,48 @@ pub fn complete(
         }
         return out;
     }
+    // the modules Prism generates for the materials of this shader (`import prism_generated::shard`)
+    let generated: Vec<String> = imports(text)
+        .into_iter()
+        .filter(|(p, _)| p == "prism_generated")
+        .flat_map(|(_, names)| names)
+        .collect();
+    // `shard::params.`: the material's parameters
+    if let Some(path) = before.strip_suffix('.')
+        && let Some(module) = path.strip_suffix("::params")
+        && generated.iter().any(|g| {
+            module
+                .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
+                == Some(g)
+        })
+    {
+        for (p, mat) in material_params(asset_root, shader_rel) {
+            out.push(item(
+                &p,
+                ItemKind::Variable,
+                &format!("material parameter ({mat})"),
+                "",
+                None,
+            ));
+        }
+        return out;
+    }
     // after `path::`: the names of that module
     if let Some(path) = before.strip_suffix("::") {
         let start = path
             .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
             .map_or(0, |i| i + 1);
         let path = &path[start..];
-        if path == "bevy_prism" {
+        if generated.iter().any(|g| g == path) {
+            out.push(item(
+                "params",
+                ItemKind::Variable,
+                "material parameters",
+                "The parameters of the material, as the `.mat.ron` sets them.",
+                None,
+            ));
+        } else if path == "bevy_prism" {
             for (n, _) in LIBRARY {
                 out.push(item(n, ItemKind::Module, "bevy_prism", "", None));
             }

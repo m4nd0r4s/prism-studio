@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::script::{ScriptHost, ScriptReport, ScriptTable, Site};
 use crate::script::{ScriptDiag, ScriptToken};
+use crate::script::{ScriptHost, ScriptReport, ScriptTable, Site};
 use crate::script_lsp::{Action, CompletionItem, FileEdits, Place, Signature, Symbol};
 use crate::worker::{Cancel, Service, Worker};
 
@@ -224,7 +224,8 @@ pub struct Analysis {
 }
 
 fn is_gobo(file: &Path) -> bool {
-    file.extension().is_some_and(|e| e == "gobo" || e == "goboi")
+    file.extension()
+        .is_some_and(|e| e == "gobo" || e == "goboi")
 }
 
 fn is_shader(file: &Path) -> bool {

@@ -176,7 +176,10 @@ pub fn number_end(b: &[u8], mut i: usize) -> usize {
         while j < b.len() && b[j].is_ascii_digit() {
             j += 1;
         }
-        if !b.get(j).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
+        if !b
+            .get(j)
+            .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+        {
             i = j;
         }
     }
@@ -188,8 +191,8 @@ pub fn number_end(b: &[u8], mut i: usize) -> usize {
 pub fn op_or_punct(text: &str, i: usize) -> (usize, C) {
     let rest = &text[i..];
     for op in [
-        "..=", "<<=", ">>=", "=>", "->", "||", "&&", "??", "?=", "..", "==", "!=", "<=", ">=", "+=",
-        "-=", "*=", "/=", "%=", "<<", ">>", "|=", "&=", "^=", "++", "--",
+        "..=", "<<=", ">>=", "=>", "->", "||", "&&", "??", "?=", "..", "==", "!=", "<=", ">=",
+        "+=", "-=", "*=", "/=", "%=", "<<", ">>", "|=", "&=", "^=", "++", "--",
     ] {
         if rest.starts_with(op) {
             return (op.len(), C::Operator);
@@ -362,8 +365,8 @@ fn string(
         match b[i] {
             b'\\' => {
                 flush(out, seg, i, C::String);
-                let e = (i + 1 + text[i + 1..].chars().next().map_or(0, char::len_utf8))
-                    .min(b.len());
+                let e =
+                    (i + 1 + text[i + 1..].chars().next().map_or(0, char::len_utf8)).min(b.len());
                 flush(out, i, e, C::StringEscape);
                 i = e;
                 seg = e;
@@ -458,23 +461,14 @@ fn gobo_word(text: &str, s: usize, e: usize, prev: Option<(usize, usize)>) -> C 
 /// The class of one of gobo-lsp's semantic tokens: its type name, its modifier bits (the legend's
 /// order) and the word.
 pub fn from_semantic(ty: &str, mods: u32, word: &str) -> C {
-    let default_lib = mods & (1 << 4) != 0;
     let documentation = mods & (1 << 7) != 0;
     match ty {
         "keyword" => keyword_class(word).unwrap_or(C::Keyword),
-        "type" | "class" | "struct" | "interface" | "enum" => {
-            if default_lib {
-                C::Builtin
-            } else {
-                C::Type
-            }
-        }
+        "type" | "class" | "struct" | "interface" | "enum" => C::Type,
         "typeParameter" => C::TypeParam,
         "namespace" => C::Namespace,
         "function" | "method" => {
-            if default_lib {
-                C::Builtin
-            } else if ty == "method" {
+            if ty == "method" {
                 C::Method
             } else {
                 C::Function
@@ -522,7 +516,10 @@ pub fn merge(lex: Vec<ScriptToken>, semantic: &[ScriptToken]) -> Vec<ScriptToken
             );
             if refinable
                 && let Some(&c) = by_start.get(&t.start)
-                && !matches!(c, C::Other | C::Keyword | C::KeywordControl | C::KeywordDecl)
+                && !matches!(
+                    c,
+                    C::Other | C::Keyword | C::KeywordControl | C::KeywordDecl
+                )
             {
                 t.class = c;
             }

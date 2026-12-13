@@ -221,6 +221,82 @@ fn changes_of(ws: &Workspace, j: &Json) -> Vec<FileEdits> {
     out
 }
 
+/// The Studio's own snippets for Gobo (the language service offers none for statements): a
+/// block of code for what is being typed, indented like the line it goes on. Not offered after a
+/// `.`, a `::` or an `@`, where a member or an attribute is wanted.
+pub fn snippets(text: &str, offset: usize) -> Vec<CompletionItem> {
+    let offset = offset.min(text.len());
+    let b = text.as_bytes();
+    let mut from = offset;
+    while from > 0 && (b[from - 1].is_ascii_alphanumeric() || b[from - 1] == b'_') {
+        from -= 1;
+    }
+    if from > 0 && matches!(b[from - 1], b'.' | b':' | b'@') {
+        return Vec::new();
+    }
+    let line_start = text[..from].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = text[line_start..]
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
+    // only where nothing but the indent comes before the word: the start of a statement
+    if text[line_start..from].trim() != "" {
+        return Vec::new();
+    }
+    const TABLE: &[(&str, &str, &str)] = &[
+        ("fn function", "A function", "fn ${1:name}($2) {\n    $0\n}"),
+        ("if block", "if ... { }", "if ${1:condition} {\n    $0\n}"),
+        (
+            "if else",
+            "if ... { } else { }",
+            "if ${1:condition} {\n    $2\n} else {\n    $0\n}",
+        ),
+        (
+            "for loop",
+            "for ... in ... { }",
+            "for ${1:item} in ${2:items} {\n    $0\n}",
+        ),
+        (
+            "while loop",
+            "while ... { }",
+            "while ${1:condition} {\n    $0\n}",
+        ),
+        (
+            "match",
+            "match ... { }",
+            "match ${1:value} {\n    ${2:pattern} => $0\n}",
+        ),
+        ("struct", "A struct", "struct ${1:Name} {\n    $0\n}"),
+        ("impl block", "impl ... { }", "impl ${1:Name} {\n    $0\n}"),
+        (
+            "behaviour",
+            "A behaviour with its struct",
+            "@behaviour\nstruct ${1:Name} {\n    $0\n}",
+        ),
+        (
+            "on update",
+            "A method run every frame",
+            "@on(update)\nfn update(var self, dt: float) {\n    $0\n}",
+        ),
+    ];
+    TABLE
+        .iter()
+        .map(|(label, detail, body)| {
+            let (text, caret) = expand_snippet(&body.replace('\n', &format!("\n{indent}")));
+            CompletionItem {
+                label: (*label).to_string(),
+                kind: ItemKind::Snippet,
+                detail: (*detail).to_string(),
+                doc: format!("```gobo\n{}\n```", text.trim_end()),
+                replace: (from, offset),
+                text,
+                caret,
+                extra: Vec::new(),
+            }
+        })
+        .collect()
+}
+
 /// Turns a snippet (`${1:name}`, `$0`) into plain text and where the caret goes.
 pub fn expand_snippet(s: &str) -> (String, Option<usize>) {
     let mut out = String::new();
@@ -341,6 +417,9 @@ impl ScriptHost {
                         extra,
                     })
                 })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .chain(snippets(&doc.text, offset))
                 .collect()
         })
         .unwrap_or_default()
@@ -550,6 +629,28 @@ mod tests {
         let sig = h.signature(&f, at).expect("a signature");
         assert!(sig.label.contains("go("), "{}", sig.label);
         assert_eq!((sig.active, sig.params.len()), (0, 1));
+    }
+
+    #[test]
+    fn statement_snippets_are_indented_like_their_line_and_not_offered_after_a_dot() {
+        let text = "impl A {\n    fn f() {\n        fo\n    }\n}\n";
+        let at = text.find("fo").unwrap() + 2;
+        let items = snippets(text, at);
+        let f = items
+            .iter()
+            .find(|i| i.label == "for loop")
+            .expect("for loop");
+        assert_eq!(f.kind, ItemKind::Snippet);
+        assert_eq!(f.replace, (at - 2, at));
+        assert!(
+            f.text.starts_with("for item in items {\n            "),
+            "{:?}",
+            f.text
+        );
+        assert!(f.text.ends_with("\n        }"), "{:?}", f.text);
+        assert!(snippets("x.fo", 4).is_empty());
+        assert!(snippets("a::fo", 5).is_empty());
+        assert!(snippets("let a = fo", 10).is_empty());
     }
 
     #[test]

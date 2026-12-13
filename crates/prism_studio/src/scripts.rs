@@ -227,6 +227,23 @@ impl ScriptRuntime {
             .query(ACTIONS, ScriptQuery::Actions { file, start, end });
     }
 
+    /// Sends the text of `rel` (at revision `rev`) to the worker now, when it has not been sent: a
+    /// query made right after an edit then sees the edit (the frame's `sync` would send it after).
+    pub fn push_text(&mut self, rel: &str, file: PathBuf, text: &str, rev: u64) {
+        if self.project.is_none() || self.seen.get(rel) == Some(&rev) {
+            return;
+        }
+        if self.seen.contains_key(rel) {
+            self.typed = Some(Instant::now());
+        }
+        self.worker().command(ScriptCommand::SetText {
+            file,
+            text: text.to_string(),
+        });
+        self.seen.insert(rel.to_string(), rev);
+        self.dirty = true;
+    }
+
     /// The test flag: every query takes `ms` milliseconds longer from now on.
     pub fn set_delay(&self, ms: u64) {
         self.delay.store(ms, Ordering::Relaxed);
