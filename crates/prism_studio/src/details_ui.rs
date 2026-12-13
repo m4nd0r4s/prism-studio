@@ -3456,61 +3456,6 @@ pub fn picker_entries(world: &World) -> Vec<AddEntry> {
     out
 }
 
-/// The Add component picker of the selected entity: every component, the recent ones first, then
-/// by category; the ones the entity has are dimmed. A menu entry's label is the type with the
-/// first line of its doc comment, so the search finds both; its shortcut column is the category.
-pub fn add_menu(world: &World) -> Vec<MenuItem> {
-    let st = &world.resource::<Studio>().scene;
-    let present: Vec<String> = st
-        .scene
-        .as_ref()
-        .zip(st.primary())
-        .and_then(|(s, id)| s.get(id))
-        .map(|e| e.components.iter().map(|c| c.ty.clone()).collect())
-        .unwrap_or_default();
-    let recents = world
-        .get_resource::<AddRecents>()
-        .map(|r| r.0.clone())
-        .unwrap_or_default();
-    let mut entries = picker_entries(world);
-    entries.retain(|e| !prism_scene::sdm::same_type(&e.path, "Disabled"));
-    let rank = |e: &AddEntry| {
-        recents
-            .iter()
-            .position(|r| *r == e.path)
-            .map_or((1usize, e.category.clone(), 0usize), |i| {
-                (0, String::new(), i)
-            })
-    };
-    entries.sort_by(|a, b| (rank(a), &a.short).cmp(&(rank(b), &b.short)));
-    entries
-        .into_iter()
-        .map(|e| {
-            let on = present
-                .iter()
-                .any(|p| prism_scene::sdm::same_type(p, &e.path));
-            let recent = recents.contains(&e.path);
-            let mut label = e.short.clone();
-            if let Some(d) = &e.doc {
-                let d: String = d.chars().take(48).collect();
-                label.push_str(&format!("  \u{b7}  {d}"));
-            }
-            if on {
-                label.push_str("  (already on this entity)");
-            }
-            let mut m = MenuEntry::new(e.path.clone(), label).shortcut(if recent {
-                format!("Recent \u{b7} {}", e.category)
-            } else {
-                e.category.clone()
-            });
-            if on {
-                m = m.disabled();
-            }
-            m.into()
-        })
-        .collect()
-}
-
 /// What an entry of the Add menu adds: its type path and starting value.
 pub fn add_choice(world: &World, path: &str) -> Option<(String, Value)> {
     picker_entries(world)

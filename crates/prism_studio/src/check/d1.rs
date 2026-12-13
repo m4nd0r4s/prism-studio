@@ -400,11 +400,8 @@ pub fn run(p: &mut Prog, root: &Path) {
                     cat("Ship")
                 ),
             );
-            let menu = details_ui::add_menu(w);
-            r.ok(
-                menu.len() > 20,
-                format!("the menu lists the registry ({})", menu.len()),
-            );
+            let n = details_ui::picker_entries(w).len();
+            r.ok(n > 20, format!("the picker lists the registry ({n})"));
             sel(w, "lamp_a", false);
             sel(w, "lamp_c", true);
         },
@@ -432,16 +429,9 @@ pub fn run(p: &mut Prog, root: &Path) {
                 undo_label(w).as_deref() == Some("Add PointLight to 2 entities"),
                 format!("one step ({:?})", undo_label(w)),
             );
-            let first = details_ui::add_menu(w).into_iter().find_map(|i| match i {
-                bevy_prism::inspector::widgets::kit::menu::MenuItem::Entry(e) => Some(e),
-                _ => None,
-            });
-            r.ok(
-                first.is_some_and(|e| e.label.starts_with("PointLight") && !e.enabled),
-                "the recent one is first, and dimmed because lamp_c has it",
-            );
         },
     );
+    super::i2::add(p);
     // ---- the asset field -----------------------------------------------------------------------------
     p.act(
         2,

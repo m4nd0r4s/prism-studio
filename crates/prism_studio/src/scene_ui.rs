@@ -2048,6 +2048,10 @@ fn on_menu_button(
     let pick = picks.get(ev.entity).ok().cloned();
     let target = ev.entity;
     commands.queue(move |w: &mut World| {
+        if kind == MenuButton::Add {
+            crate::add_dialog::open(w, target);
+            return;
+        }
         let (items, search) = match kind {
             MenuButton::Asset => (
                 details_ui::asset_menu(w, pick.as_ref().map_or("", |p| p.asset.as_str())),
@@ -2058,7 +2062,7 @@ fn on_menu_button(
                 (details_ui::component_menu(w, &key), false)
             }
             MenuButton::Entity => (details_ui::entity_menu(w), false),
-            MenuButton::Add => (details_ui::add_menu(w), true),
+            MenuButton::Add => (Vec::new(), false),
             MenuButton::Create => (create_menu(w, "", true), false),
             MenuButton::Apply => (details_ui::apply_menu(w), false),
             MenuButton::NewData => (crate::data_ui::type_menu(w), true),

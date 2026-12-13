@@ -132,3 +132,243 @@ pub fn tools(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
 }
+
+fn has(w: &World, id: &str, ty: &str) -> bool {
+    studio(w)
+        .scene
+        .scene
+        .as_ref()
+        .and_then(|s| s.get(id))
+        .is_some_and(|e| e.components.iter().any(|c| c.ty.ends_with(ty)))
+}
+
+fn set_search(w: &mut World, text: &str) {
+    let input = {
+        let mut q = w.query_filtered::<&bevy_prism::inspector::widgets::kit::search::SearchField, With<crate::add_dialog::AddSearch>>();
+        q.iter(w).next().map(|f| f.input)
+    };
+    if let Some(input) = input
+        && let Some(mut e) = w.get_mut::<EditableText>(input)
+    {
+        e.editor_mut().set_text(text);
+        e.queue_edit(bevy::text::TextEdit::TextEnd(false));
+    }
+}
+
+/// The Add Component dialog (item 1): categories, recents first, descriptions, search, keyboard,
+/// scrolling. Runs with two lamps selected (D1's scene), where PointLight was added last.
+pub fn add(p: &mut Prog) {
+    p.shot(
+        &std::env::var_os("PRISM_STUDIO_SHOTS").map(PathBuf::from),
+        "i2_before_add",
+    );
+    p.act(
+        3,
+        "I2: open the Add Component dialog from its button",
+        |w, r| {
+            let button = w
+                .query::<(Entity, &crate::details_ui::MenuButton)>()
+                .iter(w)
+                .find(|(_, k)| **k == crate::details_ui::MenuButton::Add)
+                .map(|(e, _)| e);
+            r.ok(button.is_some(), "Properties has the Add Component button");
+            if let Some(b) = button {
+                crate::add_dialog::open(w, b);
+            }
+        },
+    );
+    p.act(6, "the dialog's layout", |w, r| {
+        use crate::add_dialog::{AddDialog, Row};
+        let d = w.resource::<AddDialog>();
+        r.ok(d.is_open(), "the dialog is open");
+        let rows = d.rows();
+        let heads: Vec<String> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Head(n, ..) => Some(n.clone()),
+                _ => None,
+            })
+            .collect();
+        r.ok(
+            matches!(rows.first(), Some(Row::Head(n, ..)) if n == "Recent"),
+            format!("the recent ones come first ({heads:?})"),
+        );
+        let internal = [
+            "DeferredPrepassDoubleBuffer",
+            "ComputedNode",
+            "FeathersButton",
+        ];
+        let listed_wrong = (0..2000)
+            .filter_map(|i| d.entry(i))
+            .filter(|e| {
+                internal.contains(&e.short.as_str()) && crate::add_dialog::group_of(e) != "Engine"
+            })
+            .count();
+        r.ok(
+            listed_wrong == 0,
+            "engine internals are under Engine, not Rendering or UI",
+        );
+        let light = (0..2000)
+            .filter_map(|i| d.entry(i))
+            .any(|e| e.short == "PointLight" && crate::add_dialog::group_of(e) == "Rendering");
+        r.ok(light, "PointLight is under Rendering");
+        let first = match rows.get(1) {
+            Some(Row::Item(i)) => d.entry(*i).map(|e| e.short.clone()),
+            _ => None,
+        };
+        r.ok(
+            first.as_deref() == Some("PointLight"),
+            format!("the last added is the first row ({first:?})"),
+        );
+        let hl = d.highlighted().map(|e| e.short.clone());
+        r.ok(
+            hl.as_deref() != Some("PointLight") && hl.is_some(),
+            format!("the highlight skips what both lamps have ({hl:?})"),
+        );
+        for want in ["Transform / Core", "Rendering", "Game"] {
+            r.ok(heads.iter().any(|h| h == want), format!("category {want}"));
+        }
+        let order: Vec<usize> = heads
+            .iter()
+            .filter_map(|h| crate::add_dialog::ORDER.iter().position(|c| c == h))
+            .collect();
+        r.ok(
+            order.windows(2).all(|p| p[0] < p[1]),
+            "the categories are in the documented order",
+        );
+        r.ok(
+            rows.iter()
+                .any(|r| matches!(r, Row::Head(n, _, true) if n == "Engine")),
+            "Engine is collapsed",
+        );
+        let with_doc = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Item(i) => d.entry(*i),
+                _ => None,
+            })
+            .filter(|e| e.doc.is_some())
+            .count();
+        r.ok(
+            with_doc >= 3,
+            format!("entries carry a description ({with_doc})"),
+        );
+        let panel = d
+            .root()
+            .and_then(|e| w.get::<ComputedNode>(e))
+            .map(|c| c.size());
+        r.ok(
+            panel.is_some_and(|s| s.x > 100.0 && s.y > 150.0),
+            format!("the panel has a size ({panel:?})"),
+        );
+    });
+    p.shot(
+        &std::env::var_os("PRISM_STUDIO_SHOTS").map(PathBuf::from),
+        "i2_add_dialog",
+    );
+    p.act(4, "scrolling", |w, r| {
+        let list = w.resource::<crate::add_dialog::AddDialog>().list();
+        let (size, content) = list
+            .and_then(|l| w.get::<ComputedNode>(l))
+            .map_or((Vec2::ZERO, Vec2::ZERO), |c| (c.size(), c.content_size()));
+        r.ok(
+            content.y > size.y,
+            format!(
+                "the list is taller than its view ({} > {})",
+                content.y, size.y
+            ),
+        );
+        r.ok(
+            list.is_some_and(|l| w.get::<bevy::ui_widgets::ScrollArea>(l).is_some()),
+            "and it is a scroll area, the wheel scrolls it",
+        );
+    });
+    for _ in 0..4 {
+        p.keys(&[], KeyCode::PageDown, 2);
+    }
+    p.act(
+        6,
+        "arrow keys move the highlight and keep it in view",
+        |w, r| {
+            let d = w.resource::<crate::add_dialog::AddDialog>();
+            let sel = d.highlighted().map(|e| e.short.clone());
+            let y = d
+                .list()
+                .and_then(|l| w.get::<bevy::ui::ScrollPosition>(l))
+                .map_or(0.0, |s| s.y);
+            r.ok(
+                sel.is_some() && sel.as_deref() != Some("Name"),
+                format!("PgDn moved the highlight ({sel:?})"),
+            );
+            r.ok(y > 0.0, format!("and the list scrolled with it ({y})"));
+        },
+    );
+    p.act(2, "search by description or name", |w, _| {
+        set_search(w, "spot");
+    });
+    p.act(8, "the matches", |w, r| {
+        use crate::add_dialog::{AddDialog, Row};
+        let d = w.resource::<AddDialog>();
+        let rows = d.rows();
+        let items = rows.iter().filter(|r| matches!(r, Row::Item(_))).count();
+        let top = d.highlighted().map(|e| e.short.clone());
+        r.ok(
+            items >= 1 && items < 12,
+            format!("\"spot\" filters the list ({items})"),
+        );
+        r.ok(
+            top.as_deref() == Some("SpotLight"),
+            format!("the best match is highlighted ({top:?})"),
+        );
+        chord(w, &[], KeyCode::Enter, true);
+    });
+    p.act(1, "release enter", |w, _| {
+        chord(w, &[], KeyCode::Enter, false)
+    });
+    p.act(
+        6,
+        "enter adds to both selected entities and closes",
+        |w, r| {
+            r.ok(
+                !w.resource::<crate::add_dialog::AddDialog>().is_open(),
+                "the dialog closed",
+            );
+            r.ok(
+                has(w, "lamp_a", "SpotLight") && has(w, "lamp_c", "SpotLight"),
+                "SpotLight was added to both lamps",
+            );
+        },
+    );
+    p.act(2, "reopen: SpotLight is the newest recent", |w, r| {
+        let button = w
+            .query::<(Entity, &crate::details_ui::MenuButton)>()
+            .iter(w)
+            .find(|(_, k)| **k == crate::details_ui::MenuButton::Add)
+            .map(|(e, _)| e);
+        if let Some(b) = button {
+            crate::add_dialog::open(w, b);
+        }
+        r.ok(button.is_some(), "the button is still there");
+    });
+    p.act(6, "recent order", |w, r| {
+        let d = w.resource::<crate::add_dialog::AddDialog>();
+        let first = match d.rows().get(1) {
+            Some(crate::add_dialog::Row::Item(i)) => d.entry(*i).map(|e| e.short.clone()),
+            _ => None,
+        };
+        r.ok(
+            first.as_deref() == Some("SpotLight"),
+            format!("the newest is on top ({first:?})"),
+        );
+        chord(w, &[], KeyCode::Escape, true);
+    });
+    p.act(1, "release esc", |w, _| {
+        chord(w, &[], KeyCode::Escape, false)
+    });
+    p.act(4, "esc closes", |w, r| {
+        r.ok(
+            !w.resource::<crate::add_dialog::AddDialog>().is_open(),
+            "esc closes the dialog",
+        );
+    });
+}

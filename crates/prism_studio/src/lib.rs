@@ -18,6 +18,7 @@
 //!
 //! The guide is `docs/studio.md`.
 
+pub mod add_dialog;
 pub mod assets_ui;
 pub mod browser;
 pub mod budget;
@@ -192,6 +193,7 @@ fn ui_plugin(app: &mut App) {
     ui::plugin(app);
     assets_ui::plugin(app);
     scene_ui::plugin(app);
+    add_dialog::plugin(app);
     play_ui::plugin(app);
     topbar::plugin(app);
     build_ui::plugin(app);
