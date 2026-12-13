@@ -91,6 +91,22 @@ pub(super) fn alive(pid: u32) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Where the game thinks its cursor is (physical px), from its own `Window` (BRP).
+fn game_cursor(w: &World) -> Option<(f64, f64)> {
+    let client = studio(w).session()?.play().client()?;
+    let v = client
+        .call(
+            "world.query",
+            json!({"data": {"components": ["bevy_window::window::Window"]},
+                   "filter": {"with": ["bevy_window::window::PrimaryWindow"]}}),
+            std::time::Duration::from_secs(3),
+        )
+        .ok()?;
+    let c =
+        v.pointer("/0/components/bevy_window::window::Window/internal/physical_cursor_position")?;
+    Some((c.get(0)?.as_f64()?, c.get(1)?.as_f64()?))
+}
+
 /// The game's virtual window as the game itself reports it (BRP): physical size and scale factor.
 fn game_window(w: &World) -> Option<(u32, u32, f64)> {
     let client = studio(w).session()?.play().client()?;
@@ -329,6 +345,27 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             keys.as_ref()
                 .is_some_and(|k| !k.iter().any(|k| k == "KeyD")),
             format!("the release reached it too ({keys:?})"),
+        );
+    });
+    // the cursor: the game's own window has it where the Studio said (scaled to physical px)
+    p.act(2, "the cursor moves in the picture", |w, _| {
+        studio(w).session().unwrap().play().embed().send_input(
+            prism_slp::input::InputEvent::Move {
+                x: 120.0,
+                y: 80.0,
+                dx: 4.0,
+                dy: 2.0,
+            },
+        );
+    });
+    p.act(25, "the game's window has the cursor", |w, r| {
+        let scale = game_window(w).map_or(1.0, |x| x.2);
+        let cursor = game_cursor(w);
+        r.ok(
+            cursor.is_some_and(|(x, y)| {
+                (x - 120.0 * scale).abs() < 1.0 && (y - 80.0 * scale).abs() < 1.0
+            }),
+            format!("the cursor reached the game's window ({cursor:?}, scale {scale})"),
         );
     });
     // a run of presses for the latency
