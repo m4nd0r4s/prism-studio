@@ -420,7 +420,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         let s = st(w);
         let n = s.scene.as_ref().map_or(0, |x| x.entities.len());
         r.ok(
-            n == 11 && s.resolution.problems.is_empty() && s.spawn.problems.is_empty(),
+            n == 12 && s.resolution.problems.is_empty() && s.spawn.problems.is_empty(),
             format!("the gallery resolves and spawns: {n} entities, no problem"),
         );
         let scale = w
