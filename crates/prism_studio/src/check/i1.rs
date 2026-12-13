@@ -122,7 +122,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             .map_or(0, |c| c.1);
         r.ok(
             n >= 5,
-            &format!("the Assets filter has a Script chip with a count ({n})"),
+            format!("the Assets filter has a Script chip with a count ({n})"),
         );
         r.ok(
             crate::play_ui::support::text_on_screen(w, &format!("Scripts {n}")),
@@ -134,7 +134,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         let rows = rows(w);
         r.ok(
             rows.contains(&"scripts/ship.gobo".to_string()),
-            &format!("scripts/ship.gobo is listed ({} rows)", rows.len()),
+            format!("scripts/ship.gobo is listed ({} rows)", rows.len()),
         );
         acmd(w, AssetCmd::Open("scripts/ship.gobo".into()));
     });
@@ -189,7 +189,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             });
             r.ok(
                 errors == 0,
-                &format!("the new script has no errors ({errors})"),
+                format!("the new script has no errors ({errors})"),
             );
             r.ok(
                 s.scripts.table.behaviour("drifter::Drifter").is_some(),
@@ -364,7 +364,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         let lit = w.resource::<GameView>().lit;
         r.ok(
             lit > 0.2,
-            &format!(
+            format!(
                 "the Game tab is not black ({:.0}% of the picture is lit)",
                 lit * 100.0
             ),
@@ -396,7 +396,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             .collect();
         r.ok(
             total > 20,
-            &format!("the running world is listed ({total} rows)"),
+            format!("the running world is listed ({total} rows)"),
         );
         r.ok(
             !names.iter().any(|n| {
@@ -409,7 +409,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         );
         r.ok(
             s.play_view.live_internal > 0,
-            &format!("and counted ({} hidden)", s.play_view.live_internal),
+            format!("and counted ({} hidden)", s.play_view.live_internal),
         );
         let header = format!("{} entities", s.play_view.live_total);
         r.ok(
@@ -418,7 +418,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         );
         r.ok(
             crate::play_ui::support::text_on_screen(w, &header),
-            &format!("the header says '{header}' (not '0 entities')"),
+            format!("the header says '{header}' (not '0 entities')"),
         );
         let s = studio(w);
         let enemy = s.play_view.live_rows.iter().find(|e| e.name == "Enemy 1.1");
@@ -426,7 +426,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             enemy.is_some_and(|e| {
                 !e.runtime && e.origin.contains("enemy_0_0") && e.origin.contains("arena")
             }),
-            &format!(
+            format!(
                 "a scene entity shows its scene and id ({:?})",
                 enemy.map(|e| e.origin.clone())
             ),
@@ -583,7 +583,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         r.ok(
             site.as_ref()
                 .is_some_and(|s| s.rel == "scripts/ship.gobo" && s.line > 0),
-            &format!("a running entity shows its Gobo behaviour with the script ({site:?})"),
+            format!("a running entity shows its Gobo behaviour with the script ({site:?})"),
         );
         r.ok(
             crate::play_ui::support::text_on_screen(w, "ship.gobo:"),
@@ -617,7 +617,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             .collect();
         r.ok(
             bad.is_empty(),
-            &format!("no Warn or Error from a plain Play ({bad:?})"),
+            format!("no Warn or Error from a plain Play ({bad:?})"),
         );
     });
     p.act(2, "close", |w, _| {

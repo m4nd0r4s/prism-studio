@@ -356,7 +356,7 @@ fn drive(
 /// The share of the (sampled) pixels of a BGRA or RGBA picture that are not black.
 fn lit_share(buf: &[u8]) -> f32 {
     let (mut n, mut lit) = (0usize, 0usize);
-    for px in buf.chunks_exact(4).step_by(37) {
+    for px in buf.as_chunks::<4>().0.iter().step_by(37) {
         n += 1;
         lit += usize::from(px[0] > 6 || px[1] > 6 || px[2] > 6);
     }
