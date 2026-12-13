@@ -77,9 +77,9 @@ impl Studio {
                     .iter()
                     .map(|p| {
                         let kind = lib
-                            .catalog()
-                            .by_path(p)
-                            .map(|(_, e)| e.kind.as_str().to_string())
+                            .files()
+                            .get(p)
+                            .map(|i| i.kind.as_str().to_string())
                             .unwrap_or_default();
                         (p.clone(), kind)
                     })

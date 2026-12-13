@@ -1478,10 +1478,10 @@ fn prefab_paths(world: &World) -> Vec<String> {
     });
     let mut out: Vec<String> = session
         .with_library(|lib| {
-            lib.catalog()
+            lib.files()
                 .iter()
-                .filter(|(_, e)| e.kind.as_str() == "Scene")
-                .map(|(_, e)| e.path.clone())
+                .filter(|(_, i)| i.kind.as_str() == "Scene")
+                .map(|(p, _)| p.clone())
                 .collect()
         })
         .unwrap_or_default();
@@ -2124,4 +2124,47 @@ pub fn keys(
     } else if command && keys.just_pressed(KeyCode::KeyD) {
         out.write(cmd(SceneCmd::Duplicate));
     }
+}
+
+// ---- probes for the scripted check ------------------------------------------------------------
+
+/// The ids of every entry (submenus included) of the context menu of the row showing `id`.
+pub fn row_menu_ids(world: &mut World, id: &str) -> Vec<String> {
+    fn walk(items: &[MenuItem], out: &mut Vec<String>) {
+        for i in items {
+            if let MenuItem::Entry(e) = i {
+                out.push(e.id.to_string());
+                walk(&e.submenu, out);
+            }
+        }
+    }
+    let cells: Vec<(Entity, usize)> = world
+        .query::<(Entity, &HCell)>()
+        .iter(world)
+        .map(|(e, c)| (e, c.index))
+        .collect();
+    let mut out = Vec::new();
+    for (e, index) in cells {
+        let studio = world.resource::<Studio>();
+        let shown = studio
+            .scene
+            .rows
+            .get(index)
+            .and_then(|r| studio.scene.scene.as_ref()?.entities.get(r.index))
+            .is_some_and(|x| x.id == id);
+        if shown && let Some(m) = world.get::<ContextMenu>(e) {
+            walk(&m.0, &mut out);
+        }
+    }
+    out
+}
+
+/// The inline rename field of a row, if one is shown, with whether it has the focus.
+pub fn rename_field(world: &mut World) -> Option<(Entity, bool)> {
+    let focus = world.get_resource::<InputFocus>().and_then(|f| f.get());
+    world
+        .query::<(Entity, &RowRename)>()
+        .iter(world)
+        .next()
+        .map(|(e, _)| (e, focus == Some(e)))
 }

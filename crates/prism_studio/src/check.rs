@@ -76,6 +76,7 @@ const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{ans
 mod d1;
 mod data;
 mod dock;
+mod h1;
 mod hosted;
 mod instances;
 mod play;
@@ -132,6 +133,9 @@ impl Check {
             MOSSY,
             "// Inherits from rock and shows the moss.\n( parent: \"materials/rock.mat.ron\", params: ( moss_amount: 0.9 ), textures: ( moss: \"textures/moss.png\" ) )\n",
         );
+        // H1: a prefab the library knows from the start (the Create menu and drops read its kind)
+        fs::create_dir_all(root.join("assets/prefabs")).expect("the fixture's directory");
+        write(h1::PED, h1::PED_TEXT);
         write(
             "assets/notes.md",
             "# Notes\nThe demo project of the scripted check.\n",
@@ -1701,6 +1705,16 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=hierarchy: Hierarchy II and typed drag and drop (H1) alone.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("hierarchy") {
+        h1::run(&mut p, &root);
+        p.palette("Close project", "studio.close_project", |w, r| {
+            r.ok(!studio(w).is_open(), "Close project goes back to the hub");
+        });
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=hosted: the hosted panels' steps alone, to work on them.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("hosted") {
         hosted::s6(&mut p, &shots, &root);
@@ -2262,6 +2276,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9j. Details II: Enabled, multi-edit, the component menu (D1) ----------------------------
     d1::run(&mut p, &root);
+
+    // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
+    h1::run(&mut p, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {
