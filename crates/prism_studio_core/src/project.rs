@@ -463,6 +463,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn scripts_outside_the_asset_roots_are_mounted_as_their_own_root() {
+        let (_guard, project) = temp_project();
+        // the default scripts root lies inside `assets/`: nothing is added
+        assert_eq!(project.asset_roots().len(), 1);
+        let outside = project.root().join("scripts");
+        let manifest = std::fs::read_to_string(project.manifest_path()).unwrap();
+        let manifest = manifest.replace("root = \"assets/scripts\"", "root = \"scripts\"");
+        fs::write(project.manifest_path(), manifest).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("ship.gobo"), "// ship").unwrap();
+        let project = Project::open(project.root()).unwrap();
+        // so the scripts have an asset prefix now
+        assert_eq!(project.scripts_asset_prefix().as_deref(), Some("scripts"));
+        let roots = project.asset_roots();
+        assert_eq!(roots.len(), 2);
+        assert_eq!(roots[1].only.as_deref(), Some("scripts"));
+        assert!(roots[1].holds("scripts/ship.gobo") && !roots[1].holds("src/main.rs"));
+        assert_eq!(project.scripts_asset_dir().as_deref(), Some("scripts"));
+        assert_eq!(
+            project.asset_path_of(&outside.join("ship.gobo")),
+            Some((1, "scripts/ship.gobo".to_string()))
+        );
+        assert_eq!(
+            project.asset_path_of(&project.root().join("src/main.rs")),
+            None
+        );
+    }
+
+    #[test]
     fn find_root_fails_outside_a_project() {
         let dir = tempfile::tempdir().unwrap();
         let err = Project::find_root(dir.path()).unwrap_err();
