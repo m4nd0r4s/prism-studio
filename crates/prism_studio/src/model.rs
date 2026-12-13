@@ -186,6 +186,8 @@ pub struct Studio {
     pub scripts: crate::scripts::ScriptsView,
     /// The Console's filter and the Live page's folding (S7).
     pub play_view: crate::play_ui::PlayView,
+    /// The debugger, the REPL and the test runner (S12).
+    pub debug: crate::debug_ui::DebugUi,
     /// The Build output's filter, selection and folds (SH2).
     pub build_ui: crate::build_ui::BuildUi,
     /// What the bridge knows of each hosted document (S6): the document view shows it.
@@ -234,6 +236,7 @@ impl Studio {
             viewport: Default::default(),
             play_view: Default::default(),
             build_ui: Default::default(),
+            debug: Default::default(),
             hosted: Default::default(),
             reload_assets: Vec::new(),
         }

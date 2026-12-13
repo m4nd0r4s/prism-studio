@@ -81,6 +81,7 @@ mod hosted;
 mod instances;
 mod play;
 mod s11;
+mod s12;
 mod s13;
 mod sh2;
 mod sh3;
@@ -1716,9 +1717,10 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
-    // PRISM_STUDIO_CHECK_ONLY=script: the script editor and script integration (S11) alone.
+    // PRISM_STUDIO_CHECK_ONLY=script: the script editor and script integration (S11, S12) alone.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("script") {
         s11::run(&mut p, &root);
+        s12::run(&mut p, &root);
         p.palette("Close project", "studio.close_project", |w, r| {
             r.ok(!studio(w).is_open(), "Close project goes back to the hub");
         });
@@ -2300,6 +2302,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
     h1::run(&mut p, &root);
     s11::run(&mut p, &root);
+    s12::run(&mut p, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
     p.palette("Close project", "studio.close_project", |w, r| {

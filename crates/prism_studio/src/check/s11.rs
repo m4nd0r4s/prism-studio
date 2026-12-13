@@ -127,6 +127,25 @@ fn children_of<T: Component>(w: &mut World) -> usize {
         .unwrap_or(0)
 }
 
+/// The gutter's own children: its numbers and the marks (not the breakpoint click targets, S12).
+fn gutter_kids(w: &mut World) -> usize {
+    let Some(g) = w
+        .query::<(Entity, &Gutter)>()
+        .iter(w)
+        .next()
+        .map(|(e, _)| e)
+    else {
+        return 0;
+    };
+    let kids: Vec<Entity> = w
+        .get::<Children>(g)
+        .map(|c| c.iter().collect())
+        .unwrap_or_default();
+    kids.into_iter()
+        .filter(|k| w.get::<Clickable>(*k).is_none())
+        .count()
+}
+
 pub fn run(p: &mut Prog, root: &Path) {
     let dir = root.to_path_buf();
     p.act(
@@ -237,7 +256,7 @@ pub fn run(p: &mut Prog, root: &Path) {
                 session(w).docs().get(SHIP).is_some_and(|d| d.is_dirty()),
                 "typing made the document dirty",
             );
-            let kids = children_of::<Gutter>(w);
+            let kids = gutter_kids(w);
             r.ok(
                 kids == 2,
                 format!("the gutter has its numbers and one mark ({kids})"),

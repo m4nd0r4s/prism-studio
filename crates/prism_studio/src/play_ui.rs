@@ -472,14 +472,35 @@ impl Studio {
         }
         for n in &ch.notes {
             let name = n.rel.rsplit('/').next().unwrap_or(&n.rel);
+            match &n.outcome {
+                ReloadOutcome::Reloaded { ms } => {
+                    self.debug
+                        .note_reload(&n.rel, true, n.report.as_ref(), Some(*ms))
+                }
+                ReloadOutcome::Rejected(why) => {
+                    let r = n.report.clone().unwrap_or_else(|| {
+                        prism_studio_core::reload::ReloadReport {
+                            rejected: Some(why.clone()),
+                            ..Default::default()
+                        }
+                    });
+                    self.debug.note_reload(&n.rel, false, Some(&r), None)
+                }
+                _ => {}
+            }
             fx.push(match &n.outcome {
                 ReloadOutcome::Reloaded { ms } => Effect::Toast(ShowToast::success(
                     "Hot reload",
-                    format!("{name} reloaded in the game ({ms} ms)"),
+                    match &n.report {
+                        Some(r) => {
+                            format!("{name} reloaded in the game ({ms} ms) · {}", r.summary())
+                        }
+                        None => format!("{name} reloaded in the game ({ms} ms)"),
+                    },
                 )),
                 ReloadOutcome::Rejected(why) => Effect::Toast(ShowToast::error(
                     "The game rejected the change",
-                    format!("{name}: {why}"),
+                    format!("{name}: {why} · the old code keeps running"),
                 )),
                 ReloadOutcome::NotSeen => Effect::Toast(ShowToast::warning(
                     "Saved, but not reloaded",

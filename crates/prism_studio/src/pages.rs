@@ -30,6 +30,12 @@ pub const HIERARCHY: Panel = Panel::new("studio.hierarchy");
 pub const BUILD: Panel = Panel::new("studio.build");
 /// The console (S7).
 pub const CONSOLE: Panel = Panel::new("studio.console");
+/// The debugger (S12).
+pub const DEBUGGER: Panel = Panel::new("studio.debugger");
+/// The REPL (S12).
+pub const REPL: Panel = Panel::new("studio.repl");
+/// The test runner (S12).
+pub const TESTS: Panel = Panel::new("studio.tests");
 /// Details of the selected entity (SH1: out of the Hierarchy page, a page of the right dock).
 pub const DETAILS: Panel = Panel::new("studio.details");
 
@@ -40,7 +46,7 @@ pub const DOCUMENT: Panel = Panel::new("studio.document");
 pub const ALL: [Panel; 2] = [DETAILS, DOCUMENT];
 
 /// The Studio's panels the dock tree draws (SH1): not pages of the shell any more.
-pub const DOCK_PANELS: [Panel; 4] = [HIERARCHY, ASSETS, CONSOLE, BUILD];
+pub const DOCK_PANELS: [Panel; 7] = [HIERARCHY, ASSETS, CONSOLE, BUILD, DEBUGGER, REPL, TESTS];
 
 /// Whether the shell's own `Cmd+Z` takes the document's steps on this page (it names the host
 /// history `studio.doc`), so the Studio's key handler leaves it alone.
@@ -92,17 +98,26 @@ pub fn register(app: &mut App) {
             "cargo,compile,errors,diagnostics",
         ),
         (CONSOLE, "Console", "Ctrl+Shift+C", "log,output,play,game"),
+        (
+            DEBUGGER,
+            "Debugger",
+            "",
+            "breakpoint,step,stack,locals,watch,dap,gobo",
+        ),
+        (REPL, "REPL", "", "evaluate,console,gobo,script"),
+        (TESTS, "Tests", "", "test,run,gobo,assert"),
     ] {
         let id: &'static str = Box::leak(format!("panel.{}", panel.id()).into_boxed_str());
-        app.register_command(
-            Command::message(
-                id,
-                format!("Studio: {title}"),
-                StudioCommand::Dock(crate::dock::DockCmd::Open(panel.id().to_string())),
-            )
-            .shortcut(key)
-            .keywords(keywords),
-        );
+        let mut cmd = Command::message(
+            id,
+            format!("Studio: {title}"),
+            StudioCommand::Dock(crate::dock::DockCmd::Open(panel.id().to_string())),
+        )
+        .keywords(keywords);
+        if !key.is_empty() {
+            cmd = cmd.shortcut(key);
+        }
+        app.register_command(cmd);
     }
 }
 
@@ -123,6 +138,9 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         DOCUMENT => crate::hosted_ui::build_page(world, body),
         BUILD => crate::build_ui::build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
+        DEBUGGER => crate::debug_ui::build_debugger(world, body),
+        REPL => crate::debug_ui::build_repl(world, body),
+        TESTS => crate::debug_ui::build_tests(world, body),
         _ => {}
     }
 }
@@ -140,6 +158,7 @@ pub fn refresh(world: &mut World) {
                 && p.0 != DETAILS
                 && p.0 != DOCUMENT
                 && !crate::play_ui::own_regions(p.0)
+                && !crate::debug_ui::own_regions(p.0)
                 && built.0 != rev
         })
         .map(|(e, p, _)| (e, p.0))

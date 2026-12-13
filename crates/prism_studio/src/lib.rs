@@ -27,6 +27,7 @@ pub mod clip;
 pub mod commands;
 pub mod data_model;
 pub mod data_ui;
+pub mod debug_ui;
 pub mod details_ui;
 pub mod dialogs;
 pub mod dock;
@@ -166,7 +167,13 @@ impl Plugin for StudioPlugin {
         // The script editor follows the analysis and the regions (S11).
         app.add_systems(
             Update,
-            (script_ui::sync, script_ui::apply_goto, script_ui::keys)
+            (
+                debug_ui::keys,
+                debug_ui::sync,
+                script_ui::sync,
+                script_ui::apply_goto,
+                script_ui::keys,
+            )
                 .chain()
                 .after(sync_regions),
         );
@@ -188,6 +195,7 @@ fn ui_plugin(app: &mut App) {
     play_ui::plugin(app);
     topbar::plugin(app);
     build_ui::plugin(app);
+    debug_ui::plugin(app);
     viewport::plugin(app);
     game_view::plugin(app);
     hosted::plugin(app);

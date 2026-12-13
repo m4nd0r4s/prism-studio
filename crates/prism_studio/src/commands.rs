@@ -125,6 +125,8 @@ pub enum StudioCommand {
     Dock(crate::dock::DockCmd),
     /// Something on the Console's toolbar (S7).
     Console(crate::play_ui::ConsoleCmd),
+    /// Something on the debugger, the REPL or the test runner (S12).
+    Debug(crate::debug_ui::DebugCmd),
     /// Something in play mode: the running world's tree, Details' live values (S7, PM1).
     Live(crate::play_ui::LiveCmd),
 }
@@ -340,6 +342,7 @@ impl Studio {
                 fx.push(Effect::Ui(InspectorUiCommand::Show(panel)));
             }
             C::Console(c) => self.run_console(c),
+            C::Debug(c) => self.run_debug(c, fx),
             C::Live(l) => self.run_live(l, fx),
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {

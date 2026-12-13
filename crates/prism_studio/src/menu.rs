@@ -301,6 +301,9 @@ pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 panel("window.build_output", "Build Output", "studio.build"),
                 panel("window.problems", "Problems", "studio.problems"),
                 panel("window.profiler", "Profiler", "studio.profiler"),
+                panel("window.debugger", "Debugger", "studio.debugger"),
+                panel("window.repl", "REPL", "studio.repl"),
+                panel("window.tests", "Tests", "studio.tests"),
             ],
         },
     ]

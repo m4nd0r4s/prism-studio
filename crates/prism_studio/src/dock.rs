@@ -285,6 +285,9 @@ pub fn panel_info(id: &str) -> (&'static str, Icon) {
         "studio.build" => ("Build output", Icon::Bolt),
         "studio.problems" => ("Problems", Icon::Warning),
         "studio.profiler" => ("Profiler", Icon::Gauge),
+        "studio.debugger" => ("Debugger", Icon::Bug),
+        "studio.repl" => ("REPL", Icon::Terminal),
+        "studio.tests" => ("Tests", Icon::Check),
         _ => ("Panel", Icon::Cube),
     }
 }

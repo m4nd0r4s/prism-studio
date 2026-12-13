@@ -60,6 +60,8 @@ pub struct Gutter {
     pub rel: String,
     /// `(analysis, document revision)` it shows.
     pub built: (u64, u64),
+    /// The breakpoints and the stopped line it shows (`DebugUi::marks`, S12).
+    pub marks: u64,
 }
 
 /// The underlines of the diagnostics, over the editor.
@@ -182,6 +184,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         Gutter {
             rel: rel.to_string(),
             built: (u64::MAX, 0),
+            marks: u64::MAX,
         },
         ui::tid("studio.script.gutter"),
         ChildOf(scroll),
@@ -401,19 +404,29 @@ pub fn sync(world: &mut World) {
             }
         }
         let mut gq = world.query::<(Entity, &Gutter)>();
-        let gutters: Vec<(Entity, (u64, u64))> = gq
+        let gutters: Vec<(Entity, (u64, u64), u64)> = gq
             .iter(world)
             .filter(|(_, g)| g.rel == rel)
-            .map(|(e, g)| (e, g.built))
+            .map(|(e, g)| (e, g.built, g.marks))
             .collect();
-        for (g, built) in gutters {
-            if ready(built) {
+        let (abs, marks, breaks, here) = {
+            let studio = world.resource::<Studio>();
+            let abs = studio.debug_path(&rel).unwrap_or_default();
+            let (b, h) = crate::debug_ui::gutter_marks(&studio.debug, &abs);
+            (abs.clone(), studio.debug.marks(&abs), b, h)
+        };
+        let _ = abs;
+        for (g, built, shown) in gutters {
+            if ready(built) || shown != marks {
                 despawn_children(world, g);
                 world.entity_mut(g).insert(Gutter {
                     rel: rel.clone(),
-                    built: target,
+                    built: if ready(built) { target } else { built },
+                    marks,
                 });
-                ui::build(world, |c, theme| gutter(c, theme, g, lines - 1, &diags));
+                ui::build(world, |c, theme| {
+                    gutter(c, theme, g, &rel, lines - 1, &diags, &breaks, here)
+                });
                 if let Some(mut n) = world.get_mut::<Node>(g) {
                     n.height = Val::Px(field_height(lines));
                 }
@@ -440,7 +453,75 @@ pub fn sync(world: &mut World) {
     }
 }
 
-fn gutter(c: &mut Commands, theme: &PrismTheme, g: Entity, lines: usize, diags: &[ScriptDiag]) {
+/// The most lines that get a click target for a breakpoint.
+const BREAKPOINT_LINES: usize = 4000;
+
+#[allow(clippy::too_many_arguments)]
+fn gutter(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    g: Entity,
+    rel: &str,
+    lines: usize,
+    diags: &[ScriptDiag],
+    breaks: &std::collections::BTreeSet<u32>,
+    stopped: Option<u32>,
+) {
+    // a click on the left of a line toggles its breakpoint (S12)
+    for n in 1..=lines.max(1).min(BREAKPOINT_LINES) {
+        let line = n as u32;
+        let r = ui::clickable_row(
+            c,
+            theme,
+            g,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(PAD_Y + 1.0 + (n - 1) as f32 * LINE_PX),
+                width: Val::Px(48.0),
+                height: Val::Px(LINE_PX),
+                ..default()
+            },
+            StudioCommand::Debug(crate::debug_ui::DebugCmd::ToggleBreakpoint {
+                rel: rel.to_string(),
+                line,
+            }),
+        );
+        c.entity(r).insert(ui::tid(format!("studio.script.bp.{n}")));
+        if breaks.contains(&line) {
+            c.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(3.0),
+                    top: Val::Px(4.0),
+                    width: Val::Px(9.0),
+                    height: Val::Px(9.0),
+                    border_radius: BorderRadius::all(Val::Px(5.0)),
+                    ..default()
+                },
+                BackgroundColor(theme.color(token::STATUS_ERROR)),
+                inert(),
+                ui::tid(format!("studio.script.bpdot.{n}")),
+                ChildOf(r),
+            ));
+        }
+        if stopped == Some(line) {
+            c.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    width: Val::Px(48.0),
+                    height: Val::Px(LINE_PX),
+                    ..default()
+                },
+                BackgroundColor(theme.color(token::STATUS_WARNING).with_alpha(0.35)),
+                inert(),
+                ui::tid("studio.script.stopped"),
+                ChildOf(r),
+            ));
+        }
+    }
     let numbers = (1..=lines.max(1))
         .map(|n| n.to_string())
         .collect::<Vec<_>>()
