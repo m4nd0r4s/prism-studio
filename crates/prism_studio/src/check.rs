@@ -133,9 +133,6 @@ impl Check {
             MOSSY,
             "// Inherits from rock and shows the moss.\n( parent: \"materials/rock.mat.ron\", params: ( moss_amount: 0.9 ), textures: ( moss: \"textures/moss.png\" ) )\n",
         );
-        // H1: a prefab the library knows from the start (the Create menu and drops read its kind)
-        fs::create_dir_all(root.join("assets/prefabs")).expect("the fixture's directory");
-        write(h1::PED, h1::PED_TEXT);
         write(
             "assets/notes.md",
             "# Notes\nThe demo project of the scripted check.\n",
@@ -957,7 +954,11 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.keys(&[COMMAND], KeyCode::KeyZ, 2);
     p.act(8, "icon back", |_, _| {});
 
-    // The dependency view.
+    // The dependency view: Details shows the selected asset (the Assets panel has no strip).
+    p.act(2, "Details in the zone", |w, _| {
+        w.write_message(InspectorUiCommand::Show(pages::DETAILS));
+    });
+    p.until("the Details page", 10, |w| page_ready(w, pages::DETAILS));
     p.act(2, "select the rock material", |w, _| {
         acmd(w, AssetCmd::Reveal("materials/rock.mat.ron".into()));
     });

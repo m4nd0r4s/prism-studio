@@ -10,7 +10,7 @@ use crate::scene_ui;
 use bevy_prism::inspector::widgets::kit::MenuItem;
 
 const H1: &str = "assets/h1.scene.ron";
-pub(super) const PED: &str = "assets/prefabs/h1_ped.scene.ron";
+const PED: &str = "assets/prefabs/h1_ped.scene.ron";
 const PED_ASSET: &str = "prefabs/h1_ped.scene.ron";
 
 const H1_TEXT: &str = r#"(
@@ -25,7 +25,7 @@ const H1_TEXT: &str = r#"(
 )
 "#;
 
-pub(super) const PED_TEXT: &str = r#"(
+const PED_TEXT: &str = r#"(
     version: 1,
     role: Prefab,
     name: "Ped",
@@ -120,7 +120,7 @@ pub fn run(p: &mut Prog, root: &Path) {
     p.until("the library has loaded", 30, |w| {
         session(w).library_status() == prism_studio_core::session::LibraryStatus::Ready
     });
-    p.until("the library knows the prefab", 20, |w| {
+    p.until("the library knows the prefab", 40, |w| {
         studio(w)
             .session()
             .and_then(|s| s.with_library(|lib| lib.files().contains_key(PED_ASSET)))
