@@ -563,15 +563,19 @@ fn main_scene(p: &mut Prog, root: &Path) {
                 prism_scene::format::template(prism_scene::Role::Level, "start"),
             )
             .expect("scene");
+            // (an earlier section may have named a main scene already: replace the line)
             let m = fs::read_to_string(root.join("Prism.toml")).expect("manifest");
-            fs::write(
-                root.join("Prism.toml"),
-                m.replace(
-                    "[project]\n",
-                    "[project]\nstartup_scene = \"start.scene.ron\"\n",
-                ),
-            )
-            .expect("manifest");
+            let mut lines: Vec<String> = m
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("startup_scene"))
+                .map(str::to_string)
+                .collect();
+            let at = lines.iter().position(|l| l.trim() == "[project]");
+            lines.insert(
+                at.expect("[project]") + 1,
+                "startup_scene = \"start.scene.ron\"".to_string(),
+            );
+            fs::write(root.join("Prism.toml"), lines.join("\n") + "\n").expect("manifest");
             w.resource_mut::<DockState>().flush();
             w.write_message(StudioCommand::CloseProject);
         });
@@ -580,13 +584,20 @@ fn main_scene(p: &mut Prog, root: &Path) {
     {
         let root = root.to_path_buf();
         p.act(2, "open it with a session", move |w, _| {
+            // written here, with the project closed: nothing else writes it meanwhile
+            let sf = SessionFile {
+                docs: vec![A.to_string()],
+                active: Some(A.to_string()),
+                collapsed: Vec::new(),
+            };
+            sf.save(&root).expect("session.ron");
             w.write_message(StudioCommand::OpenProject(root.clone()));
         });
     }
-    p.until("the session tabs are back", 40, |w| {
+    p.until("the session tab is back", 40, |w| {
         studio(w)
             .session()
-            .is_some_and(|s| s.docs().get(A).is_some() && s.docs().get(B).is_some())
+            .is_some_and(|s| s.docs().get(A).is_some())
     });
     p.act(20, "the session won", |w, r| {
         r.ok(
@@ -595,7 +606,6 @@ fn main_scene(p: &mut Prog, root: &Path) {
             }),
             "with a session to restore, its tabs open and the main scene does not",
         );
-        w.resource_mut::<DockState>().flush();
         w.write_message(StudioCommand::CloseProject);
     });
     p.until("the hub a third time", 20, |w| !studio(w).is_open());
