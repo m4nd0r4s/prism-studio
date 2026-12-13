@@ -22,8 +22,11 @@ use prism_scene::value::Value;
 use prism_studio_core::script::{
     Behaviour, FieldDesc, ScriptReport, ScriptTable, Sev, TypeRef, Value as GValue,
 };
+use prism_studio_core::editor::Lang;
+use prism_studio_core::script_lsp::{Action, CompletionItem, FileEdits, Place, Signature, Symbol};
 use prism_studio_core::script_service::{
-    ANALYSE, DEFINITION, HOVER, ScriptAnswer, ScriptCommand, ScriptQuery, ScriptService,
+    ACTIONS, ANALYSE, COMPLETE, DEFINITION, HOVER, REFERENCES, RENAME, SIGNATURE, SYMBOLS, WESL,
+    ScriptAnswer, ScriptCommand, ScriptQuery, ScriptService,
 };
 use prism_studio_core::worker::Worker;
 
@@ -74,6 +77,28 @@ impl ScriptsView {
     }
 }
 
+/// The latest answers to the editor's language queries (I4). The code editor reads what it asked
+/// for and takes it (`Option::take`); a new answer replaces an older one of its kind.
+#[derive(Default)]
+pub struct Answers {
+    /// Completion: the file and offset asked, and the items.
+    pub completion: Option<(PathBuf, usize, Vec<CompletionItem>)>,
+    /// Signature help (`Some(None)`: asked, nothing to show).
+    pub signature: Option<Option<Signature>>,
+    /// References of the name asked about.
+    pub references: Option<Vec<Place>>,
+    /// Whether a rename is possible: range, name, or why not.
+    pub prepare: Option<Result<(usize, usize, String), String>>,
+    /// The edits of a rename, or why not.
+    pub rename: Option<Result<Vec<FileEdits>, String>>,
+    /// An outline.
+    pub symbols: Option<(PathBuf, Vec<Symbol>)>,
+    /// Quick fixes.
+    pub actions: Option<Vec<Action>>,
+    /// Bumped by every answer (a check waits on it).
+    pub count: u64,
+}
+
 /// The analysis of the scripts, kept off the main thread (I3b): [`ScriptHost`] lives on a worker
 /// thread ([`ScriptService`]) and this is the main thread's end of the channel. Not `Send`/`Sync`
 /// (the channel's receiver), so a non-send resource.
@@ -102,6 +127,12 @@ pub struct ScriptRuntime {
     pub hover: Option<String>,
     /// How many analyses were applied (a check reads it).
     pub applied: u64,
+    /// What the editor's language queries answered.
+    pub answers: Answers,
+    /// The shader the worker was last asked about: `(rel, revision, dirty)`.
+    wesl_key: Option<(String, u64, bool)>,
+    /// The revision of the shader text each shader report was made from.
+    wesl_rev: HashMap<String, u64>,
 }
 
 impl Default for ScriptRuntime {
@@ -117,6 +148,9 @@ impl Default for ScriptRuntime {
             debounce: ANALYSIS_DEBOUNCE,
             hover: None,
             applied: 0,
+            answers: Answers::default(),
+            wesl_key: None,
+            wesl_rev: HashMap::new(),
         }
     }
 }
@@ -144,6 +178,53 @@ impl ScriptRuntime {
     pub fn request_hover(&mut self, file: PathBuf, offset: usize) {
         self.worker()
             .query(HOVER, ScriptQuery::Hover { file, offset });
+    }
+
+    /// Asks for the completion items at `offset` of `file`.
+    pub fn request_complete(&mut self, file: PathBuf, offset: usize, assets: PathBuf) {
+        self.worker().query(
+            COMPLETE,
+            ScriptQuery::Complete {
+                file,
+                offset,
+                assets,
+            },
+        );
+    }
+
+    /// Asks for the signature of the call at `offset`.
+    pub fn request_signature(&mut self, file: PathBuf, offset: usize) {
+        self.worker()
+            .query(SIGNATURE, ScriptQuery::Signature { file, offset });
+    }
+
+    /// Asks for every use of the name at `offset`.
+    pub fn request_references(&mut self, file: PathBuf, offset: usize) {
+        self.worker()
+            .query(REFERENCES, ScriptQuery::References { file, offset });
+    }
+
+    /// Asks whether the name at `offset` can be renamed.
+    pub fn request_prepare_rename(&mut self, file: PathBuf, offset: usize) {
+        self.worker()
+            .query(RENAME, ScriptQuery::PrepareRename { file, offset });
+    }
+
+    /// Asks for the edits that rename the name at `offset`.
+    pub fn request_rename(&mut self, file: PathBuf, offset: usize, name: String) {
+        self.worker()
+            .query(RENAME, ScriptQuery::Rename { file, offset, name });
+    }
+
+    /// Asks for the outline of `file`.
+    pub fn request_symbols(&mut self, file: PathBuf) {
+        self.worker().query(SYMBOLS, ScriptQuery::Symbols { file });
+    }
+
+    /// Asks for the quick fixes of a range.
+    pub fn request_actions(&mut self, file: PathBuf, start: usize, end: usize) {
+        self.worker()
+            .query(ACTIONS, ScriptQuery::Actions { file, start, end });
     }
 
     /// The test flag: every query takes `ms` milliseconds longer from now on.
@@ -203,7 +284,7 @@ pub fn sync(
     let mut open: HashMap<String, u64> = HashMap::new();
     let mut sends: Vec<ScriptCommand> = Vec::new();
     for d in s.docs().iter() {
-        if d.rel().ends_with(".gobo") {
+        if Lang::of(d.rel()).is_code() {
             open.insert(d.rel().to_string(), d.revision());
             if rt.seen.get(d.rel()) != Some(&d.revision()) {
                 // a document already known that changes is being typed in (or undone): wait
@@ -260,6 +341,15 @@ pub fn sync(
                     revs.insert(rel.clone(), a.tag.get(&rel).copied().unwrap_or(0));
                     reports.insert(rel, r);
                 }
+                // shader reports are the shader queries': the gobo analysis leaves them alone
+                for (rel, r) in &studio.scripts.reports {
+                    if Lang::of(rel) == Lang::Wesl {
+                        reports.insert(rel.clone(), r.clone());
+                        if let Some(v) = studio.scripts.revs.get(rel) {
+                            revs.insert(rel.clone(), *v);
+                        }
+                    }
+                }
                 if studio.scripts.reports == reports
                     && studio.scripts.table == an.table
                     && studio.scripts.revs == revs
@@ -293,6 +383,68 @@ pub fn sync(
             ScriptAnswer::Hover(text) => {
                 rt.hover = text;
             }
+            ScriptAnswer::Complete {
+                file,
+                offset,
+                items,
+            } => {
+                rt.answers.completion = Some((file, offset, items));
+                rt.answers.count += 1;
+            }
+            ScriptAnswer::Signature(sig) => {
+                rt.answers.signature = Some(sig);
+                rt.answers.count += 1;
+            }
+            ScriptAnswer::References(places) => {
+                rt.answers.references = Some(places);
+                rt.answers.count += 1;
+            }
+            ScriptAnswer::PrepareRename(r) => {
+                rt.answers.prepare = Some(r);
+                rt.answers.count += 1;
+            }
+            ScriptAnswer::Rename(r) => {
+                rt.answers.rename = Some(r);
+                rt.answers.count += 1;
+            }
+            ScriptAnswer::Symbols { file, symbols } => {
+                rt.answers.symbols = Some((file, symbols));
+                rt.answers.count += 1;
+            }
+            ScriptAnswer::Actions(a) => {
+                rt.answers.actions = Some(a);
+                rt.answers.count += 1;
+            }
+            ScriptAnswer::Wesl {
+                file,
+                tokens,
+                diagnostics,
+            } => {
+                let rel = file.strip_prefix(&root).map_or_else(
+                    |_| file.to_string_lossy().into_owned(),
+                    |p| p.to_string_lossy().into_owned(),
+                );
+                let rev = rt.wesl_rev.get(&rel).copied().unwrap_or(0);
+                let old = studio.scripts.reports.get(&rel).cloned();
+                let diags = match diagnostics {
+                    Some(d) => d,
+                    None => old.as_ref().map(|r| r.diagnostics.clone()).unwrap_or_default(),
+                };
+                // (the diagnostics are the last compile's: their offsets are only as good as
+                // the text it saw; the editor drops the ones past the end of the text)
+                let report = ScriptReport {
+                    file: file.clone(),
+                    module: String::new(),
+                    diagnostics: diags,
+                    tokens,
+                    table: ScriptTable::default(),
+                };
+                if old.as_ref() != Some(&report) || studio.scripts.revs.get(&rel) != Some(&rev) {
+                    studio.scripts.reports.insert(rel.clone(), report);
+                    studio.scripts.revs.insert(rel, rev);
+                    studio.scripts.rev += 1;
+                }
+            }
         }
     }
     let typing = rt.typed.is_some_and(|t| t.elapsed() < rt.debounce);
@@ -311,6 +463,28 @@ pub fn sync(
                 root: scripts_root,
                 force: dirty,
                 tag,
+            },
+        );
+    }
+    // The active shader: its colours follow the text, what compiling it says follows a save.
+    let active = s_active_shader(studio);
+    if let Some((rel, rev, dirty)) = active
+        && !typing
+        && rt.wesl_key.as_ref() != Some(&(rel.clone(), rev, dirty))
+    {
+        rt.wesl_key = Some((rel.clone(), rev, dirty));
+        rt.wesl_rev.insert(rel.clone(), rev);
+        let assets = studio
+            .session
+            .as_ref()
+            .and_then(|s| s.project().primary_root())
+            .map_or_else(|| root.join("assets"), |r| r.path);
+        rt.worker().query(
+            WESL,
+            ScriptQuery::Wesl {
+                file: root.join(&rel),
+                assets,
+                diagnose: !dirty,
             },
         );
     }
@@ -691,4 +865,10 @@ pub fn sync_problems(
             quarantined: false,
         });
     }
+}
+
+/// The active document when it is a shader: `(rel, revision, dirty)`.
+fn s_active_shader(studio: &Studio) -> Option<(String, u64, bool)> {
+    let d = studio.session.as_ref()?.docs().active_doc()?;
+    (Lang::of(d.rel()) == Lang::Wesl).then(|| (d.rel().to_string(), d.revision(), d.is_dirty()))
 }
