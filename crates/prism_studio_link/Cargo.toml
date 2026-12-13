@@ -9,7 +9,7 @@ publish.workspace = true
 # Bevy only, on purpose: no bevy_prism, no Studio crate. A game links this next to *its own* Prism
 # checkout, and two copies of `bevy_prism` in one binary would be two different sets of types.
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["bevy_remote", "bevy_log", "bevy_asset", "bevy_image", "bevy_mesh", "bevy_shader", "bevy_render", "bevy_window"] }
+bevy = { version = "0.20.1", default-features = false, features = ["bevy_remote", "bevy_log", "bevy_asset", "bevy_image", "bevy_mesh", "bevy_shader", "bevy_render", "bevy_window", "bevy_camera"] }
 prism_slp = { path = "../prism_slp" }
 serde_json.workspace = true
 

@@ -39,6 +39,8 @@
 //!   exits instead of running (the Studio's schema tool is a mode of the game binary).
 
 mod embed;
+mod headless;
+mod stream;
 
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -177,7 +179,10 @@ impl Plugin for StudioLink {
                     Last,
                     (finish_step, serve_requests, embed::capture, sample_frames).chain(),
                 );
-            embed::hide_at_start(app);
+            // `PRISM_EMBED=1` (the Studio's Play): the game has no OS window (see `headless`)
+            if std::env::var_os("PRISM_EMBED").is_some_and(|v| v != "0") {
+                headless::install(app);
+            }
             // so BRP can read what input the game holds (the registry has only the gamepad's)
             app.register_type::<ButtonInput<KeyCode>>()
                 .register_type::<ButtonInput<MouseButton>>();

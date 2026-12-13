@@ -1,27 +1,22 @@
-//! The game's half of the embedded Game view (S13): `prism.frame.subscribe` /
+//! The game's half of the embedded Game view (S13, windowless since I3b): `prism.frame.subscribe` /
 //! `prism.frame.unsubscribe` and `prism.input`.
 //!
-//! * **Subscribe** (the Studio made a shared-memory ring, `prism_slp::frames`): the game opens it,
-//!   resizes its primary window to the size the view asked for (a scale factor override makes the
-//!   logical size the preset's), and **conceals the window** (see [`conceal`]). Each frame, at most `fps` times a
-//!   second and with at most three captures in flight, a [`Screenshot`] of the window is asked;
-//!   when it is read back the pixels (opaque, in the ring's channel order, scaled if the window is
-//!   not the size of the ring yet) are written into the ring.
+//! * **Subscribe** (the Studio made a shared-memory ring, `prism_slp::frames`): the game opens it
+//!   and sizes its **virtual window** (see [`crate::headless`]: the game has no OS window) to the
+//!   size the view asked for (a scale factor override makes the logical size the preset's). Each
+//!   frame, at most `fps` times a second and with at most three reads in flight, the offscreen
+//!   picture the window draws on is read back ([`crate::stream`]); the pixels (opaque, in the ring's
+//!   channel order) are written into the ring.
 //! * **Input**: the events of `prism.input` wait in a queue the server's thread fills; a `First`
 //!   system turns them into Bevy's own messages (`KeyboardInput`, `MouseButtonInput`,
 //!   `CursorMoved`, `MouseMotion`, `MouseWheel`, `CursorLeft`) and sets the window's cursor
 //!   position, so the game cannot tell them from a real window's. The newest batch's number is
 //!   stamped on the frames drawn after it: the Studio's end-to-end latency.
-//! * **Unsubscribe** (the pop-out): the window comes back with the size it had.
+//! * **Unsubscribe**: the stream stops. There is no window to give back: a game that wants its
+//!   own window is run standalone.
 //!
-//! With `PRISM_EMBED=1` in the environment the window is concealed from the first frame (the Studio
-//! sets it when the Game view is embedded), so it never flashes.
-//!
-//! **Why not `Window::visible = false`.** On macOS a hidden window gets no drawables worth the
-//! name: a `Screenshot` of it comes back all zeros (the Game tab was black, I1). A window that is
-//! *shown* but far off every screen renders and captures normally, and nobody sees it. So on
-//! macOS "hidden" means shown at [`OFFSCREEN`], and the position it had is put back on unsubscribe;
-//! elsewhere it still means `visible = false`.
+//! The game must have been started with `PRISM_EMBED=1` (the Studio does that): without it the
+//! game has its own window and `prism.frame.subscribe` is refused.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -34,15 +29,15 @@ use bevy::input::mouse::{MouseButton, MouseButtonInput, MouseMotion, MouseScroll
 use bevy::prelude::*;
 use bevy::reflect::FromReflect;
 use bevy::reflect::enums::{DynamicEnum, DynamicVariant};
-use bevy::render::render_resource::TextureFormat;
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::window::{CursorLeft, CursorMoved, PrimaryWindow};
 use prism_slp::RpcError;
 use prism_slp::frames::{FrameMeta, PixelFormat, Ring};
 use prism_slp::input::{InputEvent, batch_from_json};
 use serde_json::{Value, json};
 
-/// Captures in flight at once (the ring has three slots).
+use crate::headless::{self, VirtualSurface};
+
+/// Reads in flight at once (the ring has three slots).
 const IN_FLIGHT: u32 = 3;
 
 static QUEUE: Mutex<Vec<InputEvent>> = Mutex::new(Vec::new());
@@ -60,44 +55,10 @@ pub(crate) fn push_input(params: &Value) -> Result<Value, RpcError> {
     Ok(json!({"ok": true, "seq": seq}))
 }
 
-struct SavedWindow {
-    width: f32,
-    height: f32,
-    scale_override: Option<f32>,
-    present_mode: bevy::window::PresentMode,
-    position: bevy::window::WindowPosition,
-}
-
-/// Where a concealed window sits on macOS: shown, but on no screen.
-const OFFSCREEN: IVec2 = IVec2::new(-30_000, -30_000);
-
-/// Hides the window from the user's eyes (`hide`) or gives it back. See the module's docs for why
-/// macOS does not use `visible = false`. `saved` is the position to come back to.
-fn conceal(window: &mut Window, hide: bool, saved: Option<&bevy::window::WindowPosition>) {
-    if cfg!(target_os = "macos") {
-        window.visible = true;
-        if hide {
-            window.position = bevy::window::WindowPosition::At(OFFSCREEN);
-        } else if let Some(p) = saved {
-            // `Automatic` only places a window when it is created: a window that moved needs a place
-            window.position = match p {
-                bevy::window::WindowPosition::Automatic => {
-                    bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary)
-                }
-                p => *p,
-            };
-        }
-    } else {
-        window.visible = !hide;
-    }
-}
-
 #[derive(Resource)]
 pub(crate) struct Embed {
     ring: Option<Arc<Ring>>,
     fps: u32,
-    hidden: bool,
-    saved: Option<SavedWindow>,
     frames: Arc<AtomicU64>,
     in_flight: Arc<AtomicU32>,
     next_capture: Instant,
@@ -105,25 +66,19 @@ pub(crate) struct Embed {
     held_keys: HashSet<KeyCode>,
     held_buttons: HashSet<String>,
     cursor: Option<Vec2>,
-    /// Where the window was before `PRISM_EMBED` concealed it at the start.
-    start_position: Option<bevy::window::WindowPosition>,
 }
 
 impl Default for Embed {
     fn default() -> Self {
-        let now = Instant::now();
         Embed {
             ring: None,
             fps: 60,
-            hidden: std::env::var_os("PRISM_EMBED").is_some_and(|v| v != "0"),
-            saved: None,
             frames: Arc::default(),
             in_flight: Arc::default(),
-            next_capture: now,
+            next_capture: Instant::now(),
             held_keys: HashSet::new(),
             held_buttons: HashSet::new(),
             cursor: None,
-            start_position: None,
         }
     }
 }
@@ -135,8 +90,14 @@ fn now_us() -> u64 {
         .unwrap_or(0)
 }
 
-/// `prism.frame.subscribe { name?, width, height, scale?, fps?, hide? }` on the main thread.
+/// `prism.frame.subscribe { name?, width, height, scale?, fps? }` on the main thread.
 pub(crate) fn subscribe(world: &mut World, params: &Value) -> Result<Value, RpcError> {
+    if !world.contains_resource::<VirtualSurface>() {
+        return Err(RpcError::new(
+            -32011,
+            "the game has a window of its own (it was not started embedded, PRISM_EMBED=1)",
+        ));
+    }
     let u = |k: &str| params.get(k).and_then(Value::as_u64);
     let new_ring = match params.get("name").and_then(Value::as_str) {
         Some(name) => Some(Arc::new(Ring::open(name).map_err(|e| {
@@ -156,42 +117,22 @@ pub(crate) fn subscribe(world: &mut World, params: &Value) -> Result<Value, RpcE
         _ => (0, 0),
     };
     no_nap();
-    let hide = params.get("hide").and_then(Value::as_bool).unwrap_or(true);
     let mut embed = world.remove_resource::<Embed>().unwrap_or_default();
     if let Some(r) = new_ring {
         embed.ring = Some(r);
     }
     if let Some(fps) = u("fps") {
         embed.fps = fps as u32;
+        // the loop's pace follows the stream (a little above it: the stream's own timer decides)
+        headless::set_target_fps((fps as u32).max(30));
     }
-    embed.hidden = hide;
     embed.next_capture = Instant::now();
     let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
     let ok = if let Ok(mut window) = q.single_mut(world) {
-        if embed.saved.is_none() {
-            embed.saved = Some(SavedWindow {
-                width: window.resolution.width(),
-                height: window.resolution.height(),
-                scale_override: window.resolution.scale_factor_override(),
-                present_mode: window.present_mode,
-                position: embed.start_position.take().unwrap_or(window.position),
-            });
-        }
         if width > 0 && height > 0 {
             window.resolution.set_scale_factor_override(Some(scale));
-            window
-                .resolution
-                .set(width as f32 / scale, height as f32 / scale);
-        }
-        conceal(&mut window, hide, embed.saved.as_ref().map(|s| &s.position));
-        if !hide {
-            window.focused = true;
-        }
-        // a hidden window has no screen to wait for: a vsynced swap chain would only block the game
-        if hide {
-            window.present_mode = bevy::window::PresentMode::AutoNoVsync;
-        } else if let Some(s) = &embed.saved {
-            window.present_mode = s.present_mode;
+            // physical = the ring's size exactly (the logical size follows from the scale)
+            window.resolution.set_physical_resolution(width, height);
         }
         true
     } else {
@@ -205,60 +146,23 @@ pub(crate) fn subscribe(world: &mut World, params: &Value) -> Result<Value, RpcE
     Ok(json!({
         "ok": true, "width": width, "height": height,
         "format": format.map(|f| format!("{f:?}")),
-        "visible": !hide,
+        "visible": false,
     }))
 }
 
-/// `prism.frame.unsubscribe`: the window is the game's own again.
+/// `prism.frame.unsubscribe`: the stream stops. (There is no window to give back.)
 pub(crate) fn unsubscribe(world: &mut World) -> Result<Value, RpcError> {
     let mut embed = world.remove_resource::<Embed>().unwrap_or_default();
     embed.ring = None;
-    embed.hidden = false;
-    let saved = embed.saved.take();
-    let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
-    if let Ok(mut window) = q.single_mut(world) {
-        if let Some(s) = saved {
-            window
-                .resolution
-                .set_scale_factor_override(s.scale_override);
-            window.resolution.set(s.width, s.height);
-            window.present_mode = s.present_mode;
-            conceal(&mut window, false, Some(&s.position));
-        } else {
-            // never subscribed: only the start-up concealment is to be undone
-            conceal(&mut window, false, embed.start_position.as_ref());
-        }
-    }
     world.insert_resource(embed);
-    Ok(json!({"ok": true, "visible": true}))
+    Ok(json!({"ok": true, "visible": false}))
 }
 
-/// `PRISM_EMBED=1`: the window never shows until the Studio lets go of it.
-pub(crate) fn hide_at_start(app: &mut App) {
-    if std::env::var_os("PRISM_EMBED").is_some_and(|v| v != "0") {
-        let world = app.world_mut();
-        let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
-        let mut first = None;
-        for mut w in q.iter_mut(world) {
-            first.get_or_insert(w.position);
-            conceal(&mut w, true, None);
-        }
-        if let Some(mut embed) = world.get_resource_mut::<Embed>() {
-            embed.start_position = first;
-        }
-    }
-}
-
-/// Asks for pictures.
-pub(crate) fn capture(
-    mut commands: Commands,
-    embed: Option<ResMut<Embed>>,
-    windows: Query<(), With<PrimaryWindow>>,
-) {
-    let Some(mut embed) = embed else { return };
-    if windows.is_empty() {
+/// Asks for pictures (they are read back in the render world, see [`crate::stream`]).
+pub(crate) fn capture(embed: Option<ResMut<Embed>>, surface: Option<Res<VirtualSurface>>) {
+    let (Some(mut embed), Some(_surface)) = (embed, surface) else {
         return;
-    }
+    };
     let Some(ring) = embed.ring.clone() else {
         return;
     };
@@ -277,32 +181,25 @@ pub(crate) fn capture(
     };
     let in_flight = embed.in_flight.clone();
     in_flight.fetch_add(1, Ordering::SeqCst);
-    commands.spawn(Screenshot::primary_window()).observe(
-        move |captured: On<ScreenshotCaptured>| {
-            let image = &captured.image;
-            if let Some(data) = image.data.as_deref() {
-                let format = match image.texture_descriptor.format {
-                    TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => {
-                        Some(PixelFormat::Rgba8)
-                    }
-                    TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb => {
-                        Some(PixelFormat::Bgra8)
-                    }
-                    _ => None,
-                };
-                if let Some(from) = format {
-                    write_frame(&ring, data, image.width(), image.height(), from, meta);
-                }
-            }
-            in_flight.fetch_sub(1, Ordering::SeqCst);
-        },
-    );
+    crate::stream::request(crate::stream::Request {
+        ring,
+        meta,
+        in_flight,
+    });
 }
 
-/// Copies `src` into the ring: opaque, in the ring's channel order, nearest-neighbour scaled when
-/// the window is not (yet) the ring's size.
-fn write_frame(ring: &Ring, src: &[u8], sw: u32, sh: u32, from: PixelFormat, meta: FrameMeta) {
-    if sw == 0 || sh == 0 || src.len() < sw as usize * sh as usize * 4 {
+/// Copies `src` (`stride` bytes a row) into the ring: opaque, in the ring's channel order,
+/// nearest-neighbour scaled when the picture is not (yet) the ring's size.
+pub(crate) fn write_frame(
+    ring: &Ring,
+    src: &[u8],
+    sw: u32,
+    sh: u32,
+    stride: usize,
+    from: PixelFormat,
+    meta: FrameMeta,
+) {
+    if sw == 0 || sh == 0 || stride < sw as usize * 4 || src.len() < stride * sh as usize {
         return;
     }
     let (dw, dh) = (ring.width(), ring.height());
@@ -316,19 +213,18 @@ fn write_frame(ring: &Ring, src: &[u8], sw: u32, sh: u32, from: PixelFormat, met
     };
     let mut out = vec![0u8; ring.frame_len()];
     let (out_px, _) = out.as_chunks_mut::<4>();
-    let (src_px, _) = src.as_chunks::<4>();
     for y in 0..dh as usize {
         let sy = (y as u64 * sh as u64 / dh as u64) as usize;
+        let (src_row, _) = src[sy * stride..sy * stride + sw as usize * 4].as_chunks::<4>();
         let row = &mut out_px[y * dw as usize..(y + 1) * dw as usize];
         if sw == dw {
-            let s = &src_px[sy * sw as usize..(sy + 1) * sw as usize];
-            for (d, p) in row.iter_mut().zip(s) {
+            for (d, p) in row.iter_mut().zip(src_row) {
                 px(d, p);
             }
         } else {
             for (x, d) in row.iter_mut().enumerate() {
                 let sx = (x as u64 * sw as u64 / dw as u64) as usize;
-                px(d, &src_px[sy * sw as usize + sx]);
+                px(d, &src_row[sx]);
             }
         }
     }
@@ -564,6 +460,7 @@ mod tests {
             &[10, 20, 30, 0],
             1,
             1,
+            4,
             PixelFormat::Rgba8,
             FrameMeta {
                 frame: 1,
