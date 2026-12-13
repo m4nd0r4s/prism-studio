@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::script::{ScriptHost, ScriptReport, ScriptTable, Site};
+use crate::script::{ScriptDiag, ScriptToken};
+use crate::script_lsp::{Action, CompletionItem, FileEdits, Place, Signature, Symbol};
 use crate::worker::{Cancel, Service, Worker};
 
 /// The slot of [`ScriptQuery::Refresh`].
@@ -30,6 +32,20 @@ pub const ANALYSE: &str = "analyse";
 pub const DEFINITION: &str = "definition";
 /// The slot of [`ScriptQuery::Hover`].
 pub const HOVER: &str = "hover";
+/// The slot of [`ScriptQuery::Complete`].
+pub const COMPLETE: &str = "complete";
+/// The slot of [`ScriptQuery::Signature`].
+pub const SIGNATURE: &str = "signature";
+/// The slot of [`ScriptQuery::References`].
+pub const REFERENCES: &str = "references";
+/// The slot of [`ScriptQuery::PrepareRename`] and [`ScriptQuery::Rename`].
+pub const RENAME: &str = "rename";
+/// The slot of [`ScriptQuery::Symbols`].
+pub const SYMBOLS: &str = "symbols";
+/// The slot of [`ScriptQuery::Actions`].
+pub const ACTIONS: &str = "actions";
+/// The slot of [`ScriptQuery::Wesl`].
+pub const WESL: &str = "wesl";
 
 /// The environment variable that makes every query take that many milliseconds longer (a test
 /// flag: it shows the editor does not wait for the analysis).
@@ -77,6 +93,68 @@ pub enum ScriptQuery {
         /// Byte offset.
         offset: usize,
     },
+    /// The completion items at byte `offset` of `file` (a script, or a shader with `assets`).
+    Complete {
+        /// Absolute path.
+        file: PathBuf,
+        /// Byte offset.
+        offset: usize,
+        /// The project's asset root (shaders resolve imports and materials there).
+        assets: PathBuf,
+    },
+    /// The signature of the call at `offset`.
+    Signature {
+        /// Absolute path.
+        file: PathBuf,
+        /// Byte offset.
+        offset: usize,
+    },
+    /// Every use of the name at `offset`.
+    References {
+        /// Absolute path.
+        file: PathBuf,
+        /// Byte offset.
+        offset: usize,
+    },
+    /// Whether the name at `offset` can be renamed.
+    PrepareRename {
+        /// Absolute path.
+        file: PathBuf,
+        /// Byte offset.
+        offset: usize,
+    },
+    /// The edits that rename the name at `offset`.
+    Rename {
+        /// Absolute path.
+        file: PathBuf,
+        /// Byte offset.
+        offset: usize,
+        /// The new name.
+        name: String,
+    },
+    /// The outline of `file`.
+    Symbols {
+        /// Absolute path.
+        file: PathBuf,
+    },
+    /// The quick fixes for a range of `file`.
+    Actions {
+        /// Absolute path.
+        file: PathBuf,
+        /// Start (byte offset).
+        start: usize,
+        /// End (byte offset).
+        end: usize,
+    },
+    /// The tokens of a shader and, with `diagnose`, what compiling it says (on save).
+    Wesl {
+        /// Absolute path.
+        file: PathBuf,
+        /// The project's asset root.
+        assets: PathBuf,
+        /// Compile it (on save), not only colour it.
+        diagnose: bool,
+    },
 }
 
 /// What the service answers.
@@ -88,6 +166,41 @@ pub enum ScriptAnswer {
     Definition(Option<Site>),
     /// To [`ScriptQuery::Hover`].
     Hover(Option<String>),
+    /// To [`ScriptQuery::Complete`].
+    Complete {
+        /// The file asked about.
+        file: PathBuf,
+        /// The offset asked about.
+        offset: usize,
+        /// The items.
+        items: Vec<CompletionItem>,
+    },
+    /// To [`ScriptQuery::Signature`].
+    Signature(Option<Signature>),
+    /// To [`ScriptQuery::References`].
+    References(Vec<Place>),
+    /// To [`ScriptQuery::PrepareRename`]: the range and the name, or why not.
+    PrepareRename(Result<(usize, usize, String), String>),
+    /// To [`ScriptQuery::Rename`]: the edits, or why not.
+    Rename(Result<Vec<FileEdits>, String>),
+    /// To [`ScriptQuery::Symbols`].
+    Symbols {
+        /// The file.
+        file: PathBuf,
+        /// Its outline.
+        symbols: Vec<Symbol>,
+    },
+    /// To [`ScriptQuery::Actions`].
+    Actions(Vec<Action>),
+    /// To [`ScriptQuery::Wesl`].
+    Wesl {
+        /// The shader.
+        file: PathBuf,
+        /// Its tokens.
+        tokens: Vec<ScriptToken>,
+        /// What compiling it said, when it was asked to.
+        diagnostics: Option<Vec<ScriptDiag>>,
+    },
 }
 
 /// The answer to a [`ScriptQuery::Refresh`].
@@ -108,6 +221,14 @@ pub struct Analysis {
     pub reports: Vec<(PathBuf, ScriptReport)>,
     /// The project's type table.
     pub table: ScriptTable,
+}
+
+fn is_gobo(file: &Path) -> bool {
+    file.extension().is_some_and(|e| e == "gobo" || e == "goboi")
+}
+
+fn is_shader(file: &Path) -> bool {
+    file.extension().is_some_and(|e| e == "wesl" || e == "wgsl")
 }
 
 type Finger = Vec<(PathBuf, Option<SystemTime>, u64)>;
@@ -162,6 +283,15 @@ impl ScriptService {
         }
     }
 
+    /// The text of `file`: the editor's copy, else the disk's.
+    fn text_of(&self, file: &Path) -> String {
+        self.texts
+            .get(file)
+            .cloned()
+            .or_else(|| std::fs::read_to_string(file).ok())
+            .unwrap_or_default()
+    }
+
     /// Makes the host when there is none and the directory exists. Whether it was just made.
     fn open(&mut self, root: &Path) -> bool {
         if self.host.is_some() {
@@ -170,7 +300,7 @@ impl ScriptService {
         let Some(mut h) = ScriptHost::open(root) else {
             return false;
         };
-        for (f, t) in &self.texts {
+        for (f, t) in self.texts.iter().filter(|(f, _)| is_gobo(f)) {
             h.set_text(f, t);
         }
         self.finger = fingerprint(&h);
@@ -192,13 +322,17 @@ impl Service for ScriptService {
                 self.finger.clear();
             }
             ScriptCommand::SetText { file, text } => {
-                if let Some(h) = self.host.as_mut() {
+                if let Some(h) = self.host.as_mut()
+                    && is_gobo(&file)
+                {
                     h.set_text(&file, &text);
                 }
                 self.texts.insert(file, text);
             }
             ScriptCommand::Close(file) => {
-                if let Some(h) = self.host.as_mut() {
+                if let Some(h) = self.host.as_mut()
+                    && is_gobo(&file)
+                {
                     h.close(&file);
                 }
                 self.texts.remove(&file);
@@ -262,6 +396,106 @@ impl Service for ScriptService {
             ScriptQuery::Hover { file, offset } => {
                 self.slow(cancel);
                 ScriptAnswer::Hover(self.host.as_ref().and_then(|h| h.hover(&file, offset)))
+            }
+            ScriptQuery::Complete {
+                file,
+                offset,
+                assets,
+            } => {
+                self.slow(cancel);
+                let items = if is_shader(&file) {
+                    let text = self.text_of(&file);
+                    let rel = file
+                        .strip_prefix(&assets)
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    crate::wesl_lang::complete(&text, offset, &assets, &rel)
+                } else {
+                    self.host
+                        .as_ref()
+                        .map(|h| h.complete(&file, offset))
+                        .unwrap_or_default()
+                };
+                ScriptAnswer::Complete {
+                    file,
+                    offset,
+                    items,
+                }
+            }
+            ScriptQuery::Signature { file, offset } => {
+                self.slow(cancel);
+                ScriptAnswer::Signature(self.host.as_ref().and_then(|h| h.signature(&file, offset)))
+            }
+            ScriptQuery::References { file, offset } => {
+                self.slow(cancel);
+                ScriptAnswer::References(
+                    self.host
+                        .as_ref()
+                        .map(|h| h.references(&file, offset))
+                        .unwrap_or_default(),
+                )
+            }
+            ScriptQuery::PrepareRename { file, offset } => {
+                self.slow(cancel);
+                ScriptAnswer::PrepareRename(match self.host.as_ref() {
+                    Some(h) => h.prepare_rename(&file, offset),
+                    None => Err("there are no scripts here".into()),
+                })
+            }
+            ScriptQuery::Rename { file, offset, name } => {
+                self.slow(cancel);
+                ScriptAnswer::Rename(match self.host.as_ref() {
+                    Some(h) => h.rename(&file, offset, &name),
+                    None => Err("there are no scripts here".into()),
+                })
+            }
+            ScriptQuery::Symbols { file } => {
+                self.slow(cancel);
+                let symbols = if is_shader(&file) {
+                    let text = self.text_of(&file);
+                    crate::wesl_lang::declarations(&text)
+                        .into_iter()
+                        .filter_map(|(_, name, _)| {
+                            let offset = text.find(&name)?;
+                            Some(Symbol {
+                                name,
+                                detail: String::new(),
+                                depth: 0,
+                                offset,
+                                line: crate::editor::line_of(&text, offset) + 1,
+                            })
+                        })
+                        .collect()
+                } else {
+                    self.host
+                        .as_ref()
+                        .map(|h| h.symbols(&file))
+                        .unwrap_or_default()
+                };
+                ScriptAnswer::Symbols { file, symbols }
+            }
+            ScriptQuery::Actions { file, start, end } => {
+                self.slow(cancel);
+                ScriptAnswer::Actions(
+                    self.host
+                        .as_ref()
+                        .map(|h| h.code_actions(&file, start, end))
+                        .unwrap_or_default(),
+                )
+            }
+            ScriptQuery::Wesl {
+                file,
+                assets,
+                diagnose,
+            } => {
+                self.slow(cancel);
+                let text = self.text_of(&file);
+                ScriptAnswer::Wesl {
+                    tokens: crate::wesl_lang::tokens(&text),
+                    diagnostics: diagnose
+                        .then(|| crate::wesl_lang::diagnose(&file, &text, &assets)),
+                    file,
+                }
             }
         }
     }
