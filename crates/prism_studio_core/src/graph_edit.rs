@@ -9,10 +9,9 @@
 //!
 //! No Bevy here.
 
+pub use prism_nodes::Graph;
 use prism_nodes::edit::{self, Accepts, InPort, OutPort, PaletteItem};
-use prism_nodes::{
-    Graph, GraphStore, Kind, Lit, Node, NodeLibrary, Op, Ty, Wire, node_types, type_check,
-};
+use prism_nodes::{GraphStore, Kind, Lit, Node, NodeLibrary, Op, Ty, Wire, node_types, type_check};
 
 /// Is this document a shader graph?
 pub fn is_graph(doc: &crate::document::Document) -> bool {
@@ -66,6 +65,8 @@ pub struct NodeBox {
     pub ins: Vec<Pin>,
     pub outs: Vec<Pin>,
     pub mute: bool,
+    /// A `Const` node's number.
+    pub konst: Option<f32>,
     /// The type pass found an error on it.
     pub error: Option<String>,
 }
@@ -197,6 +198,10 @@ pub fn snapshot(g: &Graph, k: &Know) -> Snapshot {
             ins,
             outs,
             mute: n.mute,
+            konst: match &n.op {
+                Op::Const(Lit::F32(v)) => Some(*v),
+                _ => None,
+            },
             error,
         });
     }
