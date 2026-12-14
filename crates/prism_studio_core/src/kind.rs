@@ -83,6 +83,11 @@ pub enum RefClass {
     /// A module path (`use ai::shade`) resolved to the file that holds it. Rewriting a module
     /// reference is not a text replacement of the file path, so repair skips these.
     Module,
+    /// A link no path spells out (I7): a script's `Action::Fire` to the input map that defines
+    /// it, a scene's `"ship::Ship"` to the script that declares it, a script's `@node` to the UI
+    /// document it controls. The span is the text that makes the link; a move never rewrites it
+    /// and repair skips it.
+    Symbol,
 }
 
 /// What a reader gets to see.
@@ -94,6 +99,8 @@ pub struct ReadContext<'a> {
     /// The asset path of the file being read.
     pub path: &'a str,
     pub text: &'a str,
+    /// What the other files say that this one's links need (I7).
+    pub links: &'a crate::links::LinkTable,
 }
 
 /// A problem reading a file's references (it is reported, never fatal).
@@ -308,6 +315,23 @@ impl ReferenceReader for SceneReader {
                 .iter()
                 .any(|k| before.ends_with(k))
         });
+        // A behaviour a component key names (`"ship::Ship": (..)`) is the script that declares it.
+        if let Some(prefix) = ctx.project.scripts_asset_prefix() {
+            for lit in ron_string_literals(ctx.text)? {
+                let value = &ctx.text[lit.clone()];
+                let is_key = ctx.text[lit.end + 1..].trim_start().starts_with(':');
+                if is_key
+                    && let Some(file) = crate::links::behaviour_file(&prefix, value)
+                    && ctx.scan.files.contains_key(&file)
+                {
+                    refs.push(RawRef {
+                        target: file,
+                        span: lit,
+                        class: RefClass::Symbol,
+                    });
+                }
+            }
+        }
         Ok(refs)
     }
 }
@@ -499,8 +523,112 @@ impl ReferenceReader for GoboReader {
                 class: RefClass::Module,
             });
         }
+        // An asset path in a string (`ui::spawn("ui/hud.ui.ron")`, `asset::data_file("data/x.data.ron")`).
+        for lit in ron_string_literals(ctx.text).unwrap_or_default() {
+            let value = &ctx.text[lit.clone()];
+            if ctx.scan.files.contains_key(value) && !refs.iter().any(|r| r.span == lit) {
+                refs.push(RawRef {
+                    target: value.to_string(),
+                    span: lit,
+                    class: RefClass::Path,
+                });
+            }
+        }
+        // `Action::Fire` is the input map that defines `fire`.
+        for (span, name) in action_uses(ctx.text) {
+            for map in ctx.links.actions.get(&name).into_iter().flatten() {
+                refs.push(RawRef {
+                    target: map.clone(),
+                    span: span.clone(),
+                    class: RefClass::Symbol,
+                });
+            }
+        }
+        // `@node` ids are the widgets of the UI documents whose controller this script declares.
+        if let Some(at) = code_find(ctx.text, "@node(")
+            && let Some(docs) = ctx.links.controllers.get(ctx.path)
+        {
+            for d in docs {
+                refs.push(RawRef {
+                    target: d.clone(),
+                    span: at..at + "@node".len(),
+                    class: RefClass::Symbol,
+                });
+            }
+        }
         Ok(refs)
     }
+}
+
+/// `Action::Fire` in code (not in a comment or a string): the span of the whole `Action::Fire` and
+/// the variant's name.
+pub fn action_uses(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let code = code_part(line);
+        let mut from = 0;
+        while let Some(i) = code[from..].find("Action::") {
+            let start = from + i;
+            let after = start + "Action::".len();
+            let boundary_ok = start == 0 || !is_ident(code.as_bytes()[start - 1]);
+            let end = code[after..]
+                .bytes()
+                .position(|b| !is_ident(b))
+                .map_or(code.len(), |n| after + n);
+            if boundary_ok && end > after {
+                out.push((offset + start..offset + end, code[after..end].to_string()));
+            }
+            from = end.max(after);
+        }
+        offset += line.len();
+    }
+    out
+}
+
+/// The part of a script line that is code: before a `//` that is outside a string, and with the
+/// text of strings blanked, so a search does not find a word inside either.
+fn code_part(line: &str) -> String {
+    let b = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let (mut i, mut in_str) = (0, false);
+    while i < b.len() {
+        let c = b[i];
+        if in_str {
+            if c == b'\\' {
+                out.push_str("  ");
+                i += 2;
+                continue;
+            }
+            if c == b'"' {
+                in_str = false;
+                out.push('"');
+            } else {
+                out.push(if c < 0x80 { ' ' } else { 'x' });
+            }
+        } else if c == b'"' {
+            in_str = true;
+            out.push('"');
+        } else if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            break;
+        } else {
+            out.push(c as char);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The offset of the first `needle` in the code of `text`.
+fn code_find(text: &str, needle: &str) -> Option<usize> {
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        if let Some(i) = code_part(line).find(needle) {
+            return Some(offset + i);
+        }
+        offset += line.len();
+    }
+    None
 }
 
 #[cfg(test)]

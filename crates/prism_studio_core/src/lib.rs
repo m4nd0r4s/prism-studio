@@ -58,6 +58,7 @@ pub mod input_map;
 pub mod instance;
 pub mod kind;
 pub mod library;
+pub mod links;
 pub mod manifest;
 pub mod matfields;
 pub mod ops;

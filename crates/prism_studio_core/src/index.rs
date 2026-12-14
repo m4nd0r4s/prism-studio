@@ -15,7 +15,8 @@ use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::kind::{KindId, KindRegistry, ReadContext, RefClass, Refs};
+use crate::kind::{KindId, KindRegistry, ReadContext, RefClass, Refs, kinds};
+use crate::links::LinkTable;
 use crate::project::Project;
 use crate::scan::Scan;
 use crate::util::line_col;
@@ -61,13 +62,26 @@ pub struct Index {
     nodes: BTreeMap<String, Node>,
     /// target → referrers (including targets that do not exist, so they resolve when they appear)
     reverse: BTreeMap<String, BTreeSet<String>>,
+    /// What the input maps and the UI documents say that the scripts' links need.
+    links: LinkTable,
 }
 
 impl Index {
     pub fn build(project: &Project, registry: &KindRegistry, scan: &Scan) -> Index {
-        let mut index = Index::default();
+        let mut index = Index {
+            links: LinkTable::build(project, registry, scan),
+            ..Index::default()
+        };
         for (path, info) in &scan.files {
-            let node = read_node(project, registry, scan, path, &info.kind, info.root);
+            let node = read_node(
+                project,
+                registry,
+                scan,
+                &index.links,
+                path,
+                &info.kind,
+                info.root,
+            );
             index.insert_node(path.clone(), node);
         }
         index
@@ -83,12 +97,47 @@ impl Index {
         changed: &[String],
     ) {
         let mut existence_changed = false;
+        // an input map or a UI document that changed can change what a script links to
+        let links = LinkTable::build(project, registry, scan);
+        let links_changed = links != self.links;
+        self.links = links;
         for path in changed {
             existence_changed |= self.nodes.contains_key(path) != scan.files.contains_key(path);
             self.drop_node(path);
             if let Some(info) = scan.files.get(path) {
-                let node = read_node(project, registry, scan, path, &info.kind, info.root);
+                let node = read_node(
+                    project,
+                    registry,
+                    scan,
+                    &self.links,
+                    path,
+                    &info.kind,
+                    info.root,
+                );
                 self.insert_node(path.clone(), node);
+            }
+        }
+        if links_changed {
+            let scripts: Vec<String> = self
+                .nodes
+                .iter()
+                .filter(|(p, n)| n.kind == kinds::SCRIPT && !changed.contains(p))
+                .map(|(p, _)| p.clone())
+                .collect();
+            for path in scripts {
+                self.drop_node(&path);
+                if let Some(info) = scan.files.get(&path) {
+                    let node = read_node(
+                        project,
+                        registry,
+                        scan,
+                        &self.links,
+                        &path,
+                        &info.kind,
+                        info.root,
+                    );
+                    self.insert_node(path, node);
+                }
             }
         }
         // A module reference resolves to the longest existing prefix: it can change when any
@@ -98,14 +147,25 @@ impl Index {
                 .nodes
                 .iter()
                 .filter(|(p, n)| {
-                    !changed.contains(p) && n.refs.iter().any(|r| r.class == RefClass::Module)
+                    !changed.contains(p)
+                        && n.refs
+                            .iter()
+                            .any(|r| matches!(r.class, RefClass::Module | RefClass::Symbol))
                 })
                 .map(|(p, _)| p.clone())
                 .collect();
             for path in modules {
                 self.drop_node(&path);
                 if let Some(info) = scan.files.get(&path) {
-                    let node = read_node(project, registry, scan, &path, &info.kind, info.root);
+                    let node = read_node(
+                        project,
+                        registry,
+                        scan,
+                        &self.links,
+                        &path,
+                        &info.kind,
+                        info.root,
+                    );
                     self.insert_node(path, node);
                 }
             }
@@ -251,6 +311,7 @@ fn read_node(
     project: &Project,
     registry: &KindRegistry,
     scan: &Scan,
+    links: &LinkTable,
     path: &str,
     kind: &KindId,
     root: usize,
@@ -277,6 +338,7 @@ fn read_node(
         scan,
         path,
         text: &text,
+        links,
     };
     match reader.references(&ctx) {
         Ok(raw) => {
@@ -428,6 +490,122 @@ pub(crate) mod tests {
                 ("scripts/game/missing.gobo", RefClass::Module, false, 6),
                 ("scripts/ai/nope/deep.gobo", RefClass::Module, false, 7),
             ]
+        );
+    }
+
+    #[test]
+    fn scripts_link_to_the_maps_uis_scenes_and_paths_they_use() {
+        let (_g, project) = temp_project();
+        put(
+            &project,
+            "input/pad.input.ron",
+            "(actions: [(name: \"fire\", kind: Button, bindings: [Key(\"Space\")]), (name: \"ui_up\", kind: Button, bindings: [Key(\"ArrowUp\")])])",
+        );
+        put(&project, "input/unused.input.ron", "(actions: [])");
+        put(&project, "data/ship.data.ron", "()");
+        put(
+            &project,
+            "scripts/hud.gobo",
+            "// Action::Fire in a comment\nuse ui::@node\n@behaviour\nstruct Hud {\n    var @node(\"play\") play: Entity\n}\nfn go() {\n    if input::pressed(Action::Fire) { ui::spawn(\"ui/hud.ui.ron\") }\n    let d = asset::data_file(\"data/ship.data.ron\")\n    let s = \"Action::UiUp is only text\"\n}\n",
+        );
+        put(
+            &project,
+            "scripts/ship.gobo",
+            "@behaviour\nstruct Ship {}\n",
+        );
+        put(
+            &project,
+            "ui/hud.ui.ron",
+            "(entities: [(id: \"hud\", name: \"HUD\", components: { \"hud::Hud\": () })])",
+        );
+        put(
+            &project,
+            "levels/arena.scene.ron",
+            "(entities: [(id: \"ship\", name: \"Ship\", components: { \"ship::Ship\": () })])",
+        );
+        let (_reg, _scan, index) = build(&project);
+        let deps = |p: &str| -> Vec<(String, RefClass)> {
+            let mut v: Vec<_> = index
+                .dependencies_of(p)
+                .iter()
+                .map(|r| (r.target.clone(), r.class))
+                .collect();
+            v.dedup();
+            v
+        };
+        let hud = deps("scripts/hud.gobo");
+        assert!(
+            hud.contains(&("input/pad.input.ron".into(), RefClass::Symbol)),
+            "Action::Fire reaches the map that defines fire: {hud:?}"
+        );
+        assert!(
+            hud.contains(&("ui/hud.ui.ron".into(), RefClass::Path)),
+            "a spawned UI path: {hud:?}"
+        );
+        assert!(
+            hud.contains(&("data/ship.data.ron".into(), RefClass::Path)),
+            "a data path in a string: {hud:?}"
+        );
+        assert!(
+            hud.contains(&("ui/hud.ui.ron".into(), RefClass::Symbol)),
+            "@node reaches the UI document the controller belongs to: {hud:?}"
+        );
+        assert!(
+            !hud.iter().any(|(t, _)| t == "input/unused.input.ron"),
+            "a map that defines none of the actions is not used"
+        );
+        // Action::UiUp in a string or a comment is nothing
+        let lines: Vec<usize> = index
+            .references_to("input/pad.input.ron")
+            .map(|(_, r)| r.line)
+            .collect();
+        assert_eq!(lines, [8], "only the code line counts: {lines:?}");
+        // the other direction
+        assert_eq!(
+            index.referrers_of("input/pad.input.ron"),
+            ["scripts/hud.gobo"]
+        );
+        assert!(index.referrers_of("input/unused.input.ron").is_empty());
+        assert_eq!(
+            deps("ui/hud.ui.ron"),
+            [("scripts/hud.gobo".to_string(), RefClass::Symbol)],
+            "a UI document uses the script of its controller"
+        );
+        assert_eq!(
+            deps("levels/arena.scene.ron"),
+            [("scripts/ship.gobo".to_string(), RefClass::Symbol)],
+            "a scene uses the script of a behaviour"
+        );
+        assert_eq!(
+            index.referrers_of("scripts/ship.gobo"),
+            ["levels/arena.scene.ron"]
+        );
+    }
+
+    #[test]
+    fn script_links_follow_edits_of_the_maps() {
+        let (_g, project) = temp_project();
+        put(&project, "input/pad.input.ron", "(actions: [])");
+        put(
+            &project,
+            "scripts/ship.gobo",
+            "fn f() { input::pressed(Action::Fire) }\n",
+        );
+        let reg = KindRegistry::builtin();
+        let scan = Scan::run(&project, &reg, None).unwrap();
+        let mut index = Index::build(&project, &reg, &scan);
+        assert!(index.referrers_of("input/pad.input.ron").is_empty());
+        put(
+            &project,
+            "input/pad.input.ron",
+            "(actions: [(name: \"fire\", kind: Button, bindings: [])])",
+        );
+        let scan = Scan::run(&project, &reg, None).unwrap();
+        index.update(&project, &reg, &scan, &["input/pad.input.ron".to_string()]);
+        assert_eq!(
+            index.referrers_of("input/pad.input.ron"),
+            ["scripts/ship.gobo"],
+            "adding the action to the map links the script that was already there"
         );
     }
 

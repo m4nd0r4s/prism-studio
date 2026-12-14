@@ -518,6 +518,7 @@ fn check_references(
         let what = match r.class {
             RefClass::Path => format!("`{}` does not exist", r.target),
             RefClass::Module => format!("the module file `{}` does not exist", r.target),
+            RefClass::Symbol => format!("`{}` does not exist", r.target),
         };
         let hint = rec
             .and_then(|rec| rec.vanished.iter().find(|v| v.path == r.target))
