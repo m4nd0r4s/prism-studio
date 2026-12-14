@@ -429,3 +429,254 @@ fn run() {
     s.undo_assets().unwrap();
     assert!(!root.join("assets/scenes/grid.scene.ron").exists());
 }
+
+// ---- the proof extensions ---------------------------------------------------------------------
+
+fn seed(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages")
+        .join(name)
+}
+
+const LEVEL: &str = r#"(
+    entities: [
+        ( id: "formation", name: "Formation" ),
+        ( id: "enemy", name: "Enemy 1.1", parent: "formation", of: "scenes/tile.scene.ron",
+          at: ( translation: (-1.0, 4.0, 0.0) ), overrides: { "root:Enemy.col": 0 } ),
+    ],
+)"#;
+
+/// The array tool extension and the built-in I9 tool make the same scene.
+fn array_parity(
+    shape: prism_studio_core::array::Shape,
+    plane: prism_studio_core::array::Plane,
+    numbering: Option<&str>,
+    steps: &[(&str, gobo_host::Value)],
+    summary: &str,
+) {
+    use gobo_host::Value;
+    use prism_studio_core::array::{self, ArraySpec, By, Numbering};
+    let t = tempfile::tempdir().unwrap();
+    let mk = |name: &str| {
+        let root = t.path().join(name);
+        project(&root);
+        fs::write(root.join("assets/scenes/main.scene.ron"), LEVEL).unwrap();
+        root
+    };
+    let (a, b) = (mk("a"), mk("b"));
+
+    // the built-in tool
+    let mut sa = open(&a);
+    sa.docs_mut().open("assets/scenes/main.scene.ron").unwrap();
+    let spec = ArraySpec {
+        shape,
+        plane,
+        name: None,
+        numbering: numbering.and_then(|n| Numbering::parse(n, By::Col)),
+        start: 0,
+        row_start: 0,
+        origin: [-1.0, 4.0, 0.0],
+    };
+    array::make(
+        sa.docs_mut()
+            .get_mut("assets/scenes/main.scene.ron")
+            .unwrap(),
+        "enemy",
+        &spec,
+    )
+    .unwrap();
+    let want = sa
+        .docs()
+        .get("assets/scenes/main.scene.ron")
+        .unwrap()
+        .text()
+        .to_string();
+
+    // the extension
+    let mut sb = open(&b);
+    sb.docs_mut().open("assets/scenes/main.scene.ron").unwrap();
+    let dir = seed("prism.array-tool");
+    let mut h = ExtHost::new();
+    h.sync(&b, &[mount(&dir)], &Settings::default());
+    let e = h.get("prism.array-tool").unwrap();
+    assert_eq!(e.status, Status::Active, "{:?}", e.problems);
+    let call = |h: &mut ExtHost, s: &mut Session, f: &str, args: &[Value]| {
+        let mut en = Env {
+            session: s,
+            selection: vec!["enemy".to_string()],
+            selection_changed: false,
+        };
+        h.call(&mut en, "prism.array-tool", f, args, "Array")
+            .unwrap_or_else(|e| panic!("{f}: {e}"))
+    };
+    for (f, v) in steps {
+        call(&mut h, &mut sb, f, std::slice::from_ref(v));
+    }
+    if let Some(n) = numbering {
+        call(&mut h, &mut sb, "main::set_number", &[Value::Str(n.into())]);
+    }
+    // the panel shows the summary
+    let r = call(&mut h, &mut sb, "main::build_panel", &[]);
+    let tree = r.tree.expect("a tree");
+    assert!(
+        tree.find("summary").is_some_and(|w| w.text == summary),
+        "{:?}",
+        tree.find("summary")
+    );
+    call(&mut h, &mut sb, "main::apply", &[]);
+    let got = sb
+        .docs()
+        .get("assets/scenes/main.scene.ron")
+        .unwrap()
+        .text()
+        .to_string();
+    assert_eq!(got, want);
+    // and it is one undo step
+    assert!(
+        sb.docs_mut()
+            .get_mut("assets/scenes/main.scene.ron")
+            .unwrap()
+            .undo()
+    );
+    assert_eq!(
+        sb.docs()
+            .get("assets/scenes/main.scene.ron")
+            .unwrap()
+            .text(),
+        LEVEL
+    );
+}
+
+#[test]
+fn the_array_tool_extension_matches_the_builtin_grid() {
+    use gobo_host::Value::{Float, Str};
+    use prism_studio_core::array::{Plane, Shape};
+    let _ = Str(String::new());
+    array_parity(
+        Shape::Grid {
+            rows: 2,
+            cols: 3,
+            dx: 1.0,
+            dy: -1.0,
+        },
+        Plane::Xy,
+        Some("Enemy.col"),
+        &[
+            ("main::set_rows", Float(2.0)),
+            ("main::set_cols", Float(3.0)),
+            ("main::set_dy", Float(-1.0)),
+        ],
+        "6 in all",
+    );
+}
+
+#[test]
+fn the_array_tool_extension_matches_the_builtin_circle_arc_and_path() {
+    use gobo_host::Value::Float;
+    use prism_studio_core::array::{Plane, Shape};
+    // a full circle on the ground plane
+    array_parity(
+        Shape::Arc {
+            count: 4,
+            radius: 2.0,
+            start_deg: 0.0,
+            sweep_deg: 360.0,
+        },
+        Plane::Xz,
+        None,
+        &[
+            ("main::set_mode", Float(1.0)),
+            ("main::set_count", Float(4.0)),
+            ("main::set_radius", Float(2.0)),
+            ("main::set_plane", Float(1.0)),
+        ],
+        "4 in all",
+    );
+    // half a circle
+    array_parity(
+        Shape::Arc {
+            count: 3,
+            radius: 1.5,
+            start_deg: 30.0,
+            sweep_deg: 180.0,
+        },
+        Plane::Xy,
+        None,
+        &[
+            ("main::set_mode", Float(2.0)),
+            ("main::set_count", Float(3.0)),
+            ("main::set_radius", Float(1.5)),
+            ("main::set_start", Float(30.0)),
+            ("main::set_sweep", Float(180.0)),
+        ],
+        "3 in all",
+    );
+}
+
+#[test]
+fn the_dungeon_generator_is_deterministic_and_one_undo_step() {
+    use gobo_host::Value;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("demo");
+    project(&root);
+    let mut s = open(&root);
+    let dir = seed("prism.dungeon-gen");
+    let mut h = ExtHost::new();
+    h.sync(&root, &[mount(&dir)], &Settings::default());
+    let e = h.get("prism.dungeon-gen").unwrap();
+    assert_eq!(e.status, Status::Active, "{:?}", e.problems);
+    let g = e.regs().unwrap().generators[0].clone();
+    assert_eq!(g.params.len(), 7);
+    let mut run = |h: &mut ExtHost, s: &mut Session, seed: i64, name: &str| {
+        let mut en = Env {
+            session: s,
+            selection: Vec::new(),
+            selection_changed: false,
+        };
+        let values = [
+            ("seed".to_string(), Value::Int(seed)),
+            ("name".to_string(), Value::Str(name.into())),
+        ]
+        .into_iter()
+        .collect();
+        let t0 = Instant::now();
+        h.run_generator(&mut en, "prism.dungeon-gen", "dungeon", &values)
+            .unwrap_or_else(|e| panic!("generate: {e}"));
+        eprintln!("dungeon: {:?}", t0.elapsed());
+    };
+    run(&mut h, &mut s, 7, "scenes/d7a");
+    run(&mut h, &mut s, 7, "scenes/d7b");
+    run(&mut h, &mut s, 8, "scenes/d8");
+    let read =
+        |n: &str| fs::read_to_string(root.join(format!("assets/scenes/{n}.scene.ron"))).unwrap();
+    let (a, b, c) = (read("d7a"), read("d7b"), read("d8"));
+    // the name is in the file; the same seed makes the same dungeon otherwise
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+    let scene = prism_scene::format::read(&a).unwrap();
+    let floors = scene
+        .entities
+        .iter()
+        .filter(|e| {
+            e.instance
+                .as_ref()
+                .is_some_and(|i| i.of.ends_with("floor.scene.ron"))
+        })
+        .count();
+    let walls = scene
+        .entities
+        .iter()
+        .filter(|e| {
+            e.instance
+                .as_ref()
+                .is_some_and(|i| i.of.ends_with("wall.scene.ron"))
+        })
+        .count();
+    assert!(floors > 100 && walls > 50, "{floors} floors, {walls} walls");
+    assert!(scene.entities.iter().any(|e| e.name == "Start"));
+    // each generation is one step of the project history
+    assert_eq!(s.project_undo().undo_label(), Some("Generate dungeon"));
+    s.undo_assets().unwrap();
+    assert!(!root.join("assets/scenes/d8.scene.ron").exists());
+    assert!(root.join("assets/scenes/d7b.scene.ron").exists());
+}

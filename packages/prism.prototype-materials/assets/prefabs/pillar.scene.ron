@@ -1,0 +1,14 @@
+// A narrow pillar, for marking a spot in a blocked-out level.
+(
+    version: 1,
+    role: Prefab,
+    name: "Pillar",
+    entities: [
+        ( id: "pillar", name: "Pillar",
+          components: {
+              "Transform": ( translation: (0.0, 1.0, 0.0) ),
+              "PrimitiveMesh": ( shape: Cuboid(0.4, 2.0, 0.4) ),
+              "DynamicMaterial3d": "pkg://prism.prototype-materials/materials/grid_orange.mat.ron",
+          } ),
+    ],
+)

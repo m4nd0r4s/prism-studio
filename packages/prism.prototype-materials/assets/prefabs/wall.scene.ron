@@ -1,0 +1,14 @@
+// A one-metre wall block, two metres high, for blocking out levels (the dungeon generator uses it).
+(
+    version: 1,
+    role: Prefab,
+    name: "Wall block",
+    entities: [
+        ( id: "wall", name: "Wall block",
+          components: {
+              "Transform": ( translation: (0.0, 1.0, 0.0) ),
+              "PrimitiveMesh": ( shape: Cuboid(1.0, 2.0, 1.0) ),
+              "DynamicMaterial3d": "pkg://prism.prototype-materials/materials/grid_dark.mat.ron",
+          } ),
+    ],
+)

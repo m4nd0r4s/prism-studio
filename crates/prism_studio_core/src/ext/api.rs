@@ -460,23 +460,18 @@ impl EditorApi {
         )
     }
 
-    /// Adds a choice to a generator's form: `param_text(name)` is the chosen option.
+    /// Adds a choice to a generator's form: `param_text(name)` is the chosen option, the first one until the person picks another.
     pub fn generator_choice(
         ctx: &mut ExtCtx,
         generator: String,
         name: String,
         label: String,
         options: Vec<String>,
-        default: String,
     ) -> Result<(), String> {
         if options.is_empty() {
             return Err("a choice needs at least one option".into());
         }
-        let d = if options.contains(&default) {
-            default
-        } else {
-            options[0].clone()
-        };
+        let d = options[0].clone();
         add_param(
             ctx,
             &generator,
@@ -854,16 +849,19 @@ impl EditorApi {
         scene::rename(d, &id, &name).map_err(|e| e.to_string())
     }
 
-    /// Sets a field of a component. `path` is the field (`a.b` for a nested one), `value` its new value as text in the scene file's syntax (`3.5`, `(1.0, 0.0, 0.0)`, `"text"`). An instance gets an override.
+    /// Sets a field of a component. `field` is the component and the field: `Enemy.col`, `Transform.scale` (`Component.a.b` for a nested one); `value` is its new value as text in the scene file's syntax (`3.5`, `(1.0, 0.0, 0.0)`, `"text"`). An instance gets an override. (One text for both, because a Gobo call takes at most four text arguments.)
     pub fn set_field(
         ctx: &mut ExtCtx,
         doc: String,
         id: String,
-        component: String,
-        path: String,
+        field: String,
         value: String,
     ) -> Result<(), String> {
         ctx.editing()?;
+        let (component, path) = field
+            .split_once('.')
+            .ok_or_else(|| format!("`{field}` is not Component.field"))?;
+        let (component, path) = (component.to_string(), path.to_string());
         let v = prism_scene::Value::parse(&value)
             .map_err(|e| format!("`{value}` is not a value: {e}"))?;
         let parts: Vec<String> = path

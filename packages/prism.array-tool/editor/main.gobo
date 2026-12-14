@@ -1,0 +1,348 @@
+// The array tool (I9) as an editor extension. The layout maths is `cells()`; `apply()` is the one
+// command that edits the scene (one undo step).
+
+use editor
+use ui
+use ui::Widget
+use math
+use math::Vec3
+
+struct Cell { row: int, col: int, index: int, x: float, y: float }
+
+fn max_cells() -> int { 2000 }
+
+fn activate() {
+    editor::command("array", "Array...", "open_array")
+    editor::command_menu("array", "Tools/Array...")
+    editor::command("array_apply", "Array: apply", "apply")
+    editor::panel("array", "Array", "build_panel")
+    editor::tool("array", "Array", "pointer", "draw")
+}
+
+// ---- the layout ------------------------------------------------------------------------------
+
+fn along(line: [Vec3], lens: [float], d: float) -> Vec3 {
+    var left = d
+    var found = line[0]
+    var done = false
+    for i in math::range(lens.len()) {
+        if not done {
+            let l = lens[i]
+            if left <= l or i + 1 == lens.len() {
+                var t = 0.0
+                if l > 0.000001 { t = math::min(left / l, 1.0) }
+                let a = line[i]
+                let b = line[i + 1]
+                found = Vec3::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 0.0)
+                done = true
+            } else {
+                left -= l
+            }
+        }
+    }
+    found
+}
+
+fn cells() -> [Cell] {
+    var out: [Cell] = []
+    let mode = editor::state_int("mode", 0)
+    if mode == 0 {
+        let rows = editor::state_int("rows", 3)
+        let cols = editor::state_int("cols", 4)
+        let dx = editor::state_float("dx", 1.0)
+        let dy = editor::state_float("dy", 1.0)
+        for r in math::range(rows) {
+            for c in math::range(cols) {
+                if out.len() < max_cells() {
+                    out.push(Cell { row: r, col: c, index: out.len(), x: c as float * dx, y: r as float * dy })
+                }
+            }
+        }
+    } else if mode == 1 or mode == 2 {
+        let n = math::min(editor::state_int("count", 6), max_cells())
+        let radius = editor::state_float("radius", 3.0)
+        let s = math::radians(editor::state_float("start", 0.0))
+        var sweep = 360.0
+        if mode == 2 { sweep = editor::state_float("sweep", 180.0) }
+        let full = math::abs(sweep) >= 360.0
+        for k in math::range(n) {
+            var t = 0.0
+            if n >= 2 {
+                if full { t = k as float / n as float } else { t = k as float / (n - 1) as float }
+            }
+            let a = s + math::radians(sweep) * t
+            out.push(Cell { row: 0, col: k, index: k, x: radius * (math::cos(a) - math::cos(s)), y: radius * (math::sin(a) - math::sin(s)) })
+        }
+    } else {
+        let n = math::min(editor::state_int("count", 6), max_cells())
+        var line: [Vec3] = [Vec3::new(0.0, 0.0, 0.0)]
+        for p in points() { line.push(p) }
+        var lens: [float] = []
+        var total = 0.0
+        for i in math::range(line.len() - 1) {
+            let l = line[i + 1].distance(line[i])
+            lens.push(l)
+            total += l
+        }
+        for k in math::range(n) {
+            var d = 0.0
+            if n >= 2 { d = total * k as float / (n - 1) as float }
+            var at = Vec3::new(0.0, 0.0, 0.0)
+            if lens.len() > 0 { at = along(line, lens, d) }
+            out.push(Cell { row: 0, col: k, index: k, x: at.x, y: at.y })
+        }
+    }
+    out
+}
+
+// The clicked path points: "x,y;x,y" in the state.
+fn points() -> [Vec3] {
+    var out: [Vec3] = []
+    let text = editor::state_text("points", "")
+    if text.len() > 0 {
+        for pair in text.split(";") {
+            let xy = pair.split(",")
+            if xy.len() == 2 {
+                out.push(Vec3::new(xy[0].parse_float() ?? 0.0, xy[1].parse_float() ?? 0.0, 0.0))
+            }
+        }
+    }
+    out
+}
+
+// ---- names -----------------------------------------------------------------------------------
+
+fn numeric(p: string) -> bool {
+    var ok = p.len() > 0
+    for ch in p.chars() {
+        if not "0123456789.".contains(ch) { ok = false }
+    }
+    ok
+}
+
+// "Enemy 1.1" is "Enemy", "Wall 3" is "Wall".
+fn base_name(name: string) -> string {
+    var parts = name.split(" ")
+    while parts.len() > 1 and numeric(parts[parts.len() - 1]) {
+        let _gone = parts.pop()
+    }
+    parts.join(" ")
+}
+
+fn slug(name: string) -> string {
+    var out = ""
+    var pending = false
+    for ch in name.chars() {
+        let low = ch.lower()
+        if "abcdefghijklmnopqrstuvwxyz0123456789".contains(low) {
+            if pending and out.len() > 0 { out = out + "_" }
+            pending = false
+            out = out + low
+        } else {
+            pending = true
+        }
+    }
+    if out.len() == 0 { out = "entity" }
+    out
+}
+
+fn cell_name(base: string, c: Cell) -> string {
+    let col = c.col + editor::state_int("first", 0)
+    let row = c.row + editor::state_int("first_row", 0)
+    var out = "{base} {col + 1}"
+    if editor::state_int("mode", 0) == 0 { out = "{base} {row + 1}.{col + 1}" }
+    out
+}
+
+fn cell_id(base: string, c: Cell) -> string {
+    let s = slug(base)
+    let col = c.col + editor::state_int("first", 0)
+    let row = c.row + editor::state_int("first_row", 0)
+    var out = "{s}_{col}"
+    if editor::state_int("mode", 0) == 0 { out = "{s}_{row}_{col}" }
+    out
+}
+
+// ---- the command ------------------------------------------------------------------------------
+
+fn open_array() {
+    editor::open_panel("array")
+    editor::activate_tool("array")
+}
+
+fn lift(origin: Vec3, c: Cell) -> Vec3 {
+    var out = Vec3::new(origin.x + c.x, origin.y, origin.z + c.y)
+    if editor::state_int("plane", 0) == 0 { out = Vec3::new(origin.x + c.x, origin.y + c.y, origin.z) }
+    out
+}
+
+// Writes the numbered field (`Enemy.col`) of each copy.
+fn number_copies(doc: string, ids: [string], list: [Cell]) {
+    let num = editor::state_text("number", "")
+    if num.contains(".") {
+        let cf = num.split(".")
+        let comp = cf[0].trim()
+        let field = cf[1].trim()
+        let key = "{comp}.{field}"
+        let by = editor::state_int("by", 0)
+        let first = editor::state_int("first", 0)
+        for j in math::range(list.len()) {
+            var v = list[j].col
+            if by == 1 { v = list[j].row }
+            if by == 2 { v = list[j].index }
+            let target = ids[j]
+            let text = "{v + first}"
+            editor::set_field(doc, target, key, text)
+        }
+    }
+}
+
+// The entity becomes the first cell; the others are copies, the last first: each goes right
+// after the entity, which leaves them in order.
+fn make_copies(doc: string, id: string, base: string, origin: Vec3, list: [Cell]) -> [string] {
+    var ids: [string] = []
+    for k in math::range(list.len()) { ids.push(id) }
+    var k = list.len() - 1
+    while k >= 1 {
+        let nm = cell_name(base, list[k])
+        let want_id = cell_id(base, list[k])
+        ids[k] = editor::duplicate(doc, id, nm, want_id)
+        k -= 1
+    }
+    editor::rename(doc, id, cell_name(base, list[0]))
+    for j in math::range(list.len()) {
+        editor::set_position(doc, ids[j], lift(origin, list[j]))
+    }
+    ids
+}
+
+fn apply() {
+    let sel = editor::selection()
+    let doc = editor::active_document()
+    if sel.len() == 0 or doc == "" {
+        editor::toast("Select an entity to make an array of.")
+    } else {
+        let e = editor::entity(doc, sel[0]).unwrap()
+        let list = cells()
+        if list.len() < 2 {
+            editor::toast("An array needs at least two copies.")
+        } else {
+            var base = editor::state_text("name", "")
+            if base.trim().len() == 0 { base = base_name(e.name) }
+            let ids = make_copies(doc, sel[0], base, e.position, list)
+            number_copies(doc, ids, list)
+            editor::select(ids)
+            editor::toast("{list.len()} copies")
+        }
+    }
+}
+
+// ---- the panel ----------------------------------------------------------------------------------
+
+fn set_mode(i: float) { editor::set_state_int("mode", i as int) }
+fn set_plane(i: float) { editor::set_state_int("plane", i as int) }
+fn set_by(i: float) { editor::set_state_int("by", i as int) }
+fn set_rows(v: float) { editor::set_state_int("rows", v as int) }
+fn set_cols(v: float) { editor::set_state_int("cols", v as int) }
+fn set_dx(v: float) { editor::set_state_float("dx", v) }
+fn set_dy(v: float) { editor::set_state_float("dy", v) }
+fn set_count(v: float) { editor::set_state_int("count", v as int) }
+fn set_radius(v: float) { editor::set_state_float("radius", v) }
+fn set_start(v: float) { editor::set_state_float("start", v) }
+fn set_sweep(v: float) { editor::set_state_float("sweep", v) }
+fn set_first(v: float) { editor::set_state_int("first", v as int) }
+fn set_first_row(v: float) { editor::set_state_int("first_row", v as int) }
+fn set_name(t: string) { editor::set_state_text("name", t) }
+fn set_number(t: string) { editor::set_state_text("number", t) }
+fn clear_points() { editor::set_state_text("points", "") }
+
+fn build_panel() -> Widget {
+    let mode = editor::state_int("mode", 0)
+    let rows = editor::state_int("rows", 3)
+    let cols = editor::state_int("cols", 4)
+    let dx = editor::state_float("dx", 1.0)
+    let dy = editor::state_float("dy", 1.0)
+    let count = editor::state_int("count", 6)
+    let radius = editor::state_float("radius", 3.0)
+    let start = editor::state_float("start", 0.0)
+    let sweep = editor::state_float("sweep", 180.0)
+    let plane = editor::state_int("plane", 0)
+    let name = editor::state_text("name", "")
+    let number = editor::state_text("number", "")
+    let by = editor::state_int("by", 0)
+    let first = editor::state_int("first", 0)
+    let first_row = editor::state_int("first_row", 0)
+    let npoints = points().len()
+    let total = cells().len()
+    var kids: [Widget] = []
+    kids.push(ui::list(["Grid", "Circle", "Arc", "Path"], "id: mode; selected: {mode}; on_change: set_mode"))
+    if mode == 0 {
+        kids.push(ui::slider("id: rows; label: Rows; min: 1; max: 50; step: 1; precision: 0; value: {rows}; on_change: set_rows"))
+        kids.push(ui::slider("id: cols; label: Columns; min: 1; max: 50; step: 1; precision: 0; value: {cols}; on_change: set_cols"))
+        kids.push(ui::slider("id: dx; label: Spacing X; min: -100; max: 100; step: 0.1; precision: 2; value: {dx}; on_change: set_dx"))
+        kids.push(ui::slider("id: dy; label: Spacing Y; min: -100; max: 100; step: 0.1; precision: 2; value: {dy}; on_change: set_dy"))
+    } else {
+        kids.push(ui::slider("id: count; label: Copies; min: 2; max: 500; step: 1; precision: 0; value: {count}; on_change: set_count"))
+        if mode != 3 {
+            kids.push(ui::slider("id: radius; label: Radius; min: 0; max: 1000; step: 0.25; precision: 2; value: {radius}; on_change: set_radius"))
+            kids.push(ui::slider("id: start; label: Start; min: -360; max: 360; step: 5; precision: 1; value: {start}; on_change: set_start"))
+        }
+        if mode == 2 {
+            kids.push(ui::slider("id: sweep; label: Sweep; min: -360; max: 360; step: 5; precision: 1; value: {sweep}; on_change: set_sweep"))
+        }
+        if mode == 3 {
+            kids.push(ui::row("gap: 8", [
+                ui::text("{npoints} points (click the ground in the viewport)", ""),
+                ui::button("Clear", "id: clear; on_click: clear_points")
+            ]))
+        }
+    }
+    kids.push(ui::text("Plane", "color: #9aa3b2"))
+    kids.push(ui::list(["XY", "XZ"], "id: plane; selected: {plane}; on_change: set_plane"))
+    kids.push(ui::text("Name", "color: #9aa3b2"))
+    kids.push(ui::text_input("id: name; value: {name}; placeholder: from the entity; on_change: set_name"))
+    kids.push(ui::text("Numbered field (Component.field)", "color: #9aa3b2"))
+    kids.push(ui::text_input("id: number; value: {number}; placeholder: Enemy.col; on_change: set_number"))
+    kids.push(ui::list(["Column", "Row", "Index"], "id: by; selected: {by}; on_change: set_by"))
+    kids.push(ui::slider("id: first; label: First column; min: -1000; max: 1000; step: 1; precision: 0; value: {first}; on_change: set_first"))
+    kids.push(ui::slider("id: first_row; label: First row; min: -1000; max: 1000; step: 1; precision: 0; value: {first_row}; on_change: set_first_row"))
+    kids.push(ui::text("{total} in all", "id: summary"))
+    kids.push(ui::button("Apply", "id: apply; kind: primary; on_click: apply"))
+    ui::column("gap: 6", kids)
+}
+
+// ---- the viewport tool ----------------------------------------------------------------------------
+
+fn pointer(e: Pointer) {
+    // a click on the ground adds a point to the path (XZ plane)
+    if editor::state_int("mode", 0) == 3 and e.kind == "press" and e.hit {
+        let sel = editor::selection()
+        let doc = editor::active_document()
+        if sel.len() > 0 and doc != "" {
+            let o = editor::entity(doc, sel[0]).unwrap().position
+            var text = editor::state_text("points", "")
+            if text.len() > 0 { text = text + ";" }
+            let x = math::round((e.at.x - o.x) * 100.0) / 100.0
+            let y = math::round((e.at.z - o.z) * 100.0) / 100.0
+            editor::set_state_text("points", "{text}{x},{y}")
+            editor::set_state_int("plane", 1)
+        }
+    }
+}
+
+fn draw() {
+    let sel = editor::selection()
+    let doc = editor::active_document()
+    if sel.len() > 0 and doc != "" {
+        let o = editor::entity(doc, sel[0]).unwrap().position
+        let list = cells()
+        for k in math::range(list.len()) {
+            let at = lift(o, list[k])
+            if k == 0 {
+                editor::gizmo_box(at, Vec3::new(0.7, 0.7, 0.7), "orange")
+            } else {
+                editor::preview_box(at, Vec3::new(0.6, 0.6, 0.6), "cyan")
+            }
+        }
+    }
+}

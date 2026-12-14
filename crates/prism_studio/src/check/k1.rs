@@ -16,8 +16,8 @@
 //! * **remove** takes the package, its lock line and its manifest entry away;
 //! * the **lockfile is deterministic**: the same packages installed in another order give the
 //!   same bytes;
-//! * an **invalid package** is refused with every problem listed, and a **code kind** (editor
-//!   tool, runtime) with "not supported yet".
+//! * an **invalid package** is refused with every problem listed, and a **runtime** package
+//!   (K3) with "not supported yet" (editor tools arrived with K2: `k2`).
 
 use std::fs;
 use std::path::PathBuf;
@@ -238,7 +238,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
         );
         r.ok(
             sends_market(w, |c| matches!(c, MarketCmd::Kind(Some(k)) if k.is_code())) == 0,
-            "the code kinds are not offered as a filter (K2/K3)",
+            "the runtime kind is not offered as a filter (K3)",
         );
         m(w, MarketCmd::Search("lib".into()));
     });
@@ -689,7 +689,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
         let tmp = tmp.clone();
         p.act(
             2,
-            "an invalid package and a code kind are refused",
+            "an invalid package and a runtime package are refused",
             move |w, r| {
                 let bad = make(
                     &tmp.join("src-bad"),
@@ -705,13 +705,13 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
                 );
                 let tool = make(
                     &tmp.join("src-tool"),
-                    "[package]\nid = \"t.tool\"\nversion = \"1.0.0\"\nname = \"Tool\"\nkinds = [\"editor-tool\"]\n[contents]\nscripts = \"scripts/\"\n",
+                    "[package]\nid = \"t.tool\"\nversion = \"1.0.0\"\nname = \"Tool\"\nkinds = [\"runtime\"]\n[contents]\nscripts = \"scripts/\"\n",
                     &[("scripts/t.gobo", "//\n")],
                 );
-                let e = publish(&tool).expect_err("a code kind");
+                let e = publish(&tool).expect_err("a runtime package");
                 r.ok(
                     e.contains("not supported yet"),
-                    format!("publish refuses an editor tool ({e})"),
+                    format!("publish refuses a runtime package ({e})"),
                 );
                 let plan = session(w).pkg_plan(&Op::Link { dir: tool.clone() });
                 r.ok(

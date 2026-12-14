@@ -1,0 +1,161 @@
+// Generate dungeon: BSP rooms and corridors written as a scene of prototype-materials prefabs.
+
+use editor
+use math
+use math::Vec3
+use rand
+
+struct Rect { x: int, y: int, w: int, h: int }
+
+fn floor_prefab() -> string { "pkg://prism.prototype-materials/prefabs/floor.scene.ron" }
+fn wall_prefab() -> string { "pkg://prism.prototype-materials/prefabs/wall.scene.ron" }
+fn pillar_prefab() -> string { "pkg://prism.prototype-materials/prefabs/pillar.scene.ron" }
+
+fn activate() {
+    editor::generator("dungeon", "Generate dungeon", "run")
+    editor::generator_int("dungeon", "seed", "Seed", 7, 0, 99999)
+    editor::generator_int("dungeon", "width", "Width", 48, 16, 120)
+    editor::generator_int("dungeon", "depth", "Depth", 36, 16, 120)
+    editor::generator_int("dungeon", "splits", "Splits", 4, 1, 6)
+    editor::generator_int("dungeon", "min_room", "Smallest room", 4, 3, 10)
+    editor::generator_bool("dungeon", "pillars", "Pillars in big rooms", true)
+    editor::generator_text("dungeon", "name", "Scene", "levels/dungeon")
+}
+
+// Cut the map in two along its longer side, `depth` times over.
+fn split_all(w: int, h: int, depth: int, min_leaf: int) -> [Rect] {
+    var leaves: [Rect] = [Rect { x: 1, y: 1, w: w - 2, h: h - 2 }]
+    for round in math::range(depth) {
+        var next: [Rect] = []
+        for r in leaves {
+            let can_w = r.w >= min_leaf * 2
+            let can_h = r.h >= min_leaf * 2
+            if can_w or can_h {
+                var across = can_w
+                if can_w and can_h { across = r.w >= r.h }
+                if across {
+                    let cut = rand::int(min_leaf, r.w - min_leaf)
+                    next.push(Rect { x: r.x, y: r.y, w: cut, h: r.h })
+                    next.push(Rect { x: r.x + cut, y: r.y, w: r.w - cut, h: r.h })
+                } else {
+                    let cut = rand::int(min_leaf, r.h - min_leaf)
+                    next.push(Rect { x: r.x, y: r.y, w: r.w, h: cut })
+                    next.push(Rect { x: r.x, y: r.y + cut, w: r.w, h: r.h - cut })
+                }
+            } else {
+                next.push(r)
+            }
+        }
+        leaves = next
+    }
+    leaves
+}
+
+// A room in a part of the map: at least `min_room` wide, one cell clear of the edge.
+fn room_in(r: Rect, min_room: int) -> Rect {
+    let rw = rand::int(min_room, r.w - 2)
+    let rh = rand::int(min_room, r.h - 2)
+    let rx = r.x + 1 + rand::int(0, r.w - 2 - rw)
+    let ry = r.y + 1 + rand::int(0, r.h - 2 - rh)
+    Rect { x: rx, y: ry, w: rw, h: rh }
+}
+
+fn mid_x(r: Rect) -> int { r.x + r.w / 2 }
+fn mid_y(r: Rect) -> int { r.y + r.h / 2 }
+
+// The cells (y * width + x) of an L-shaped corridor from one room's middle to another's.
+fn corridor(a: Rect, b: Rect, width: int) -> [int] {
+    var cells: [int] = []
+    let ax = mid_x(a)
+    let ay = mid_y(a)
+    let bx = mid_x(b)
+    let by = mid_y(b)
+    var x = ax
+    while x != bx {
+        cells.push(ay * width + x)
+        if bx > x { x += 1 } else { x -= 1 }
+    }
+    var y = ay
+    while y != by {
+        cells.push(y * width + bx)
+        if by > y { y += 1 } else { y -= 1 }
+    }
+    cells.push(by * width + bx)
+    cells
+}
+
+fn is_floor(flag: [bool], w: int, h: int, x: int, y: int) -> bool {
+    var found = false
+    if x >= 0 and y >= 0 and x < w and y < h { found = flag[y * w + x] }
+    found
+}
+
+// A cell that is not floor but touches one (sides and corners): it gets a wall block.
+fn touches_floor(flag: [bool], w: int, h: int, x: int, y: int) -> bool {
+    var found = false
+    for dy in math::range(3) {
+        for dx in math::range(3) {
+            if is_floor(flag, w, h, x + dx - 1, y + dy - 1) { found = true }
+        }
+    }
+    found
+}
+
+fn tile(h: int, prefab: string, name: string, parent: string, x: int, y: int) {
+    let at = Vec3::new(x as float, 0.0, y as float)
+    let _id = editor::scene_instance(h, prefab, name, parent, at)
+}
+
+fn run() {
+    let w = editor::param_int("width")
+    let d = editor::param_int("depth")
+    let min_room = editor::param_int("min_room")
+    rand::seed(editor::param_int("seed"))
+    let leaves = split_all(w, d, editor::param_int("splits"), min_room + 2)
+    var rooms: [Rect] = []
+    for leaf in leaves { rooms.push(room_in(leaf, min_room)) }
+
+    // floor: the rooms, and a corridor from each room to the next
+    var flag: [bool] = []
+    for i in math::range(w * d) { flag.push(false) }
+    for room in rooms {
+        for y in math::range(room.h) {
+            for x in math::range(room.w) { flag[(room.y + y) * w + room.x + x] = true }
+        }
+    }
+    for i in math::range(rooms.len() - 1) {
+        for c in corridor(rooms[i], rooms[i + 1], w) { flag[c] = true }
+    }
+
+    // the scene: floor tiles, wall blocks and pillars, each under a group
+    let name = editor::param_text("name")
+    let scene = editor::new_scene("Dungeon")
+    let floors = editor::scene_entity(scene, "Floor", "", Vec3::new(0.0, 0.0, 0.0))
+    let walls = editor::scene_entity(scene, "Walls", "", Vec3::new(0.0, 0.0, 0.0))
+    for y in math::range(d) {
+        for x in math::range(w) {
+            if flag[y * w + x] {
+                tile(scene, floor_prefab(), "Floor", floors, x, y)
+            } else if touches_floor(flag, w, d, x, y) {
+                tile(scene, wall_prefab(), "Wall", walls, x, y)
+            }
+        }
+    }
+    if editor::param_bool("pillars") {
+        let pillars = editor::scene_entity(scene, "Pillars", "", Vec3::new(0.0, 0.0, 0.0))
+        for room in rooms {
+            if room.w >= 8 and room.h >= 8 {
+                tile(scene, pillar_prefab(), "Pillar", pillars, room.x + 1, room.y + 1)
+                tile(scene, pillar_prefab(), "Pillar", pillars, room.x + room.w - 2, room.y + 1)
+                tile(scene, pillar_prefab(), "Pillar", pillars, room.x + 1, room.y + room.h - 2)
+                tile(scene, pillar_prefab(), "Pillar", pillars, room.x + room.w - 2, room.y + room.h - 2)
+            }
+        }
+    }
+    let first = rooms[0]
+    let last = rooms[rooms.len() - 1]
+    let _start = editor::scene_entity(scene, "Start", "", Vec3::new(mid_x(first) as float, 0.0, mid_y(first) as float))
+    let _exit = editor::scene_entity(scene, "Exit", "", Vec3::new(mid_x(last) as float, 0.0, mid_y(last) as float))
+    editor::scene_write(scene, "{name}.scene.ron", true)
+    editor::toast("{rooms.len()} rooms, {w} x {d}")
+}

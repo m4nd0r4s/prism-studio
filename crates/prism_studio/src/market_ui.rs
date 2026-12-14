@@ -839,6 +839,12 @@ fn installed(
                 true,
             );
         }
+        if p.manifest
+            .as_ref()
+            .is_some_and(|m| m.kinds.contains(&Kind::EditorTool))
+        {
+            extension_controls(c, theme, row, s, p);
+        }
         ui::button(
             c,
             theme,
@@ -852,6 +858,71 @@ fn installed(
             true,
         );
     }
+}
+
+/// What an editor tool adds to its row: whether it runs in this project, and its permissions.
+fn extension_controls(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    row: Entity,
+    s: &Session,
+    p: &prism_studio_core::pkg::PkgMount,
+) {
+    use crate::ext_ui::ExtCmd;
+    let settings = prism_studio_core::ext::settings::load(s.project().root());
+    let on = !settings.disabled.contains(&p.id);
+    let declared = p
+        .manifest
+        .as_ref()
+        .map(|m| m.permissions.clone())
+        .unwrap_or_default();
+    if !declared.is_empty() {
+        let approved = settings.approved.get(&p.id).cloned().unwrap_or_default();
+        let all = declared.iter().all(|d| approved.contains(d));
+        let names = declared
+            .iter()
+            .map(|d| d.id())
+            .collect::<Vec<_>>()
+            .join(", ");
+        ui::button(
+            c,
+            theme,
+            row,
+            format!("studio.marketplace.approve.{}", p.id),
+            &if all {
+                format!("Revoke {names}")
+            } else {
+                format!("Allow {names}")
+            },
+            Some(Icon::Check),
+            None,
+            if all {
+                ButtonKind::Ghost
+            } else {
+                ButtonKind::Secondary
+            },
+            StudioCommand::Ext(ExtCmd::Approve {
+                ext: p.id.clone(),
+                on: !all,
+            }),
+            true,
+        );
+    }
+    ui::button(
+        c,
+        theme,
+        row,
+        format!("studio.marketplace.enable.{}", p.id),
+        if on { "Turn off" } else { "Turn on" },
+        None,
+        None,
+        ButtonKind::Ghost,
+        StudioCommand::Ext(ExtCmd::Enable {
+            ext: p.id.clone(),
+            on: !on,
+        }),
+        true,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1178,11 +1249,41 @@ fn details(
             page,
             TextRole::Small,
             token::TEXT_SECONDARY,
-            format!("{p:?}"),
+            format!("{}: {}", p.id(), p.describe()),
         );
         c.entity(l).insert(ui::tid(format!(
             "studio.marketplace.details.permission.{i}"
         )));
+    }
+    if !e.permissions.is_empty()
+        && let Some(m) = s.project().packages().iter().find(|m| m.id == e.id)
+    {
+        // an editor tool runs without the permissions the person at this keyboard has not approved
+        let approved = prism_studio_core::ext::settings::load(s.project().root())
+            .approved
+            .get(&m.id)
+            .cloned()
+            .unwrap_or_default();
+        let all = e.permissions.iter().all(|p| approved.contains(p));
+        let l = ui::label(
+            c,
+            theme,
+            page,
+            TextRole::Small,
+            if all {
+                token::TEXT_SECONDARY
+            } else {
+                token::TEXT_TERTIARY
+            },
+            if all {
+                "Approved in this project.".to_string()
+            } else {
+                "Not approved in this project: a call that needs one fails with an error. Approve it in Installed."
+                    .to_string()
+            },
+        );
+        c.entity(l)
+            .insert(ui::tid("studio.marketplace.details.approved"));
     }
     if !e.tags.is_empty() {
         ui::label(

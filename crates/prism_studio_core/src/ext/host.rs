@@ -31,6 +31,8 @@ use crate::pkg::{Permission, PkgMount};
 pub const FUEL: i64 = 60_000_000;
 /// The wall-clock limit of one call.
 pub const CALL_TIME: Duration = Duration::from_millis(400);
+/// The wall-clock limit of a generator (it builds a whole scene, so it may take a few seconds).
+pub const GENERATE_TIME: Duration = Duration::from_secs(8);
 /// The entry module of an extension and its function.
 pub const ENTRY: &str = "main::activate";
 
@@ -362,6 +364,20 @@ impl ExtHost {
         args: &[Value],
         label: &str,
     ) -> Result<CallResult, String> {
+        self.call_within(env, ext, func, args, label, CALL_TIME)
+    }
+
+    /// As [`call`](Self::call) with another wall-clock budget (a generator may take longer than a
+    /// click: [`GENERATE_TIME`]). The VM's fuel is the same limit either way.
+    pub fn call_within(
+        &mut self,
+        env: &mut Env<'_>,
+        ext: &str,
+        func: &str,
+        args: &[Value],
+        label: &str,
+        budget: Duration,
+    ) -> Result<CallResult, String> {
         let e = self
             .exts
             .iter_mut()
@@ -376,7 +392,7 @@ impl ExtHost {
             .program()
             .resolve_fn(func)
             .ok_or_else(|| format!("{ext} has no function `{func}`"))?;
-        run.ctx.set_budget(CALL_TIME);
+        run.ctx.set_budget(budget);
         // SAFETY: `env` outlives the call; `finish_call` takes the pointer back before it returns.
         unsafe { run.ctx.begin_call(env, label) };
         let r = run.rt.call_values(&mut run.ctx, fid, args);
@@ -436,7 +452,7 @@ impl ExtHost {
                 })
                 .collect();
         }
-        self.call(env, ext, &g.run, &[], &g.title)
+        self.call_within(env, ext, &g.run, &[], &g.title, GENERATE_TIME)
     }
 
     /// The registrations of every running extension, flattened (id of the extension first).

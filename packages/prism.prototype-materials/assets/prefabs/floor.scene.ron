@@ -1,0 +1,14 @@
+// A one-metre floor tile on the ground, for blocking out levels (the dungeon generator uses it).
+(
+    version: 1,
+    role: Prefab,
+    name: "Floor tile",
+    entities: [
+        ( id: "floor", name: "Floor tile",
+          components: {
+              "Transform": ( translation: (0.0, -0.05, 0.0) ),
+              "PrimitiveMesh": ( shape: Cuboid(1.0, 0.1, 1.0) ),
+              "DynamicMaterial3d": "pkg://prism.prototype-materials/materials/grid_light.mat.ron",
+          } ),
+    ],
+)
