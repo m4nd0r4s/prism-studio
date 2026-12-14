@@ -54,6 +54,7 @@ pub mod stats;
 pub mod toasts;
 pub mod topbar;
 pub mod ui;
+pub mod ui_editor;
 pub mod viewport;
 pub mod workspace;
 
@@ -208,6 +209,7 @@ fn ui_plugin(app: &mut App) {
     build_ui::plugin(app);
     debug_ui::plugin(app);
     viewport::plugin(app);
+    ui_editor::plugin(app);
     game_view::plugin(app);
     hosted::plugin(app);
     dock::plugin(app);

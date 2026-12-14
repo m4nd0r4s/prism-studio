@@ -90,6 +90,7 @@ mod s12;
 mod s13;
 mod sh2;
 mod sh3;
+mod ui;
 mod viewport;
 mod volley;
 
@@ -1814,6 +1815,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
         i3::open_volley(&mut p, &tmp);
         i4::on_volley(&mut p, &shots);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=ui: the visual UI editor (U2) alone.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("ui") {
+        ui::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

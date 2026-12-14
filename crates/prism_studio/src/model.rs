@@ -35,6 +35,11 @@ pub enum ViewMode {
     /// A script's editor (S11): highlighting, diagnostics, go to. Other documents show their
     /// values in this mode.
     Script,
+    /// A UI document's visual editor (U2): canvas, palette and layout controls. Other documents show
+    /// their values in this mode.
+    Ui,
+    /// A style sheet's editor (U2): tokens and classes. Other documents show their values.
+    Style,
 }
 
 /// A question the user has to answer before the Studio goes on.
@@ -180,6 +185,8 @@ pub struct Studio {
     pub viewport: crate::viewport::model::ViewportSettings,
     /// Data assets (S9): the parsed chains.
     pub data: crate::data_model::DataState,
+    /// The visual UI editor (U2).
+    pub ui: crate::ui_editor::model::UiEditor,
     /// The analysis of the project's Gobo scripts: diagnostics, tokens, the type table (S11).
     pub scripts: crate::scripts::ScriptsView,
     /// The Console's filter and the Live page's folding (S7).
@@ -233,6 +240,7 @@ impl Studio {
             opening: None,
             scene: Default::default(),
             data: Default::default(),
+            ui: Default::default(),
             scripts: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),

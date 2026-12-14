@@ -94,6 +94,8 @@ pub enum StudioCommand {
     Data(crate::data_model::DataCmd),
     /// Something on the viewport's toolbar or keys (S5).
     Viewport(crate::viewport::model::ViewportCmd),
+    /// Something in the UI editor: canvas, palette, layout, styles, controller (U2).
+    Ui(crate::ui_editor::model::UiCmd),
     /// Build the game (debug, with the Studio link) and run it embedded in the Game tab (S7).
     Play,
     /// Build the game in release and run it in its own window, as it ships (I2).
@@ -265,6 +267,7 @@ impl Studio {
                 self.run_scene(c, fx)
             }
             C::Data(c) => self.run_data(c, fx),
+            C::Ui(c) => self.run_ui(c, fx),
             C::Viewport(v) => {
                 if self.viewport.run(v) {
                     self.revs.doc += 1;
@@ -573,21 +576,22 @@ impl Studio {
         let Some(doc) = self.session.as_ref().and_then(|s| s.docs().active_doc()) else {
             return;
         };
-        if prism_studio_core::scene::is_scene(doc) {
+        if prism_studio_core::ui_edit::is_ui(doc) {
+            // a UI document opens in the visual editor (U2); Text is one click away
+            if !(self.view.mode == ViewMode::Text && self.view.focus_line.is_some()) {
+                self.view.mode = ViewMode::Ui;
+            }
+        } else if prism_studio_core::scene::is_scene(doc) {
             self.view.mode = ViewMode::Viewport;
+        } else if prism_studio_core::ui_edit::is_style(doc) {
+            self.view.mode = ViewMode::Style;
         } else if prism_studio_core::data::is_data(doc) {
             self.view.mode = ViewMode::Data;
         } else if prism_studio_core::editor::Lang::of(doc.rel()).is_code() {
             self.view.mode = ViewMode::Script;
         } else if matches!(
-            doc.kind(),
-            Some(k) if *k == prism_studio_core::kind::kinds::UI || *k == prism_studio_core::kind::kinds::STYLE
-        ) {
-            // a UI document or style sheet opens as text, highlighted as RON (the visual editor is U2)
-            self.view.mode = ViewMode::Text;
-        } else if matches!(
             self.view.mode,
-            ViewMode::Viewport | ViewMode::Data | ViewMode::Script
+            ViewMode::Viewport | ViewMode::Data | ViewMode::Script | ViewMode::Ui | ViewMode::Style
         ) {
             self.view.mode = ViewMode::Values;
         }
