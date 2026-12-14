@@ -58,6 +58,10 @@ pub mod kinds {
     pub const GRADIENT: KindId = KindId::from_static("Gradient");
     pub const KERNEL_PRESET: KindId = KindId::from_static("KernelPreset");
     pub const PIPELINES: KindId = KindId::from_static("Pipelines");
+    /// A UI document (`.ui.ron`): a scene of Bevy UI nodes (G3+U1).
+    pub const UI: KindId = KindId::from_static("Ui");
+    /// A style sheet (`.style.ron`): tokens and classes for UI documents (G3+U1).
+    pub const STYLE: KindId = KindId::from_static("Style");
 }
 
 /// A reference found in an asset: the text of a path (or module) inside the file.
@@ -183,6 +187,9 @@ impl KindRegistry {
             KindSpec::new(kinds::GRADIENT, &[".gradient.ron"], Refs::Leaf),
             KindSpec::new(kinds::KERNEL_PRESET, &[".kernel.ron"], reader(&ron)),
             KindSpec::new(kinds::PIPELINES, &["pipelines.ron"], reader(&ron)),
+            // A UI document is a scene: its `of:` (a widget prefab) and any handle name assets.
+            KindSpec::new(kinds::UI, &[".ui.ron"], Refs::Reader(Arc::new(SceneReader))),
+            KindSpec::new(kinds::STYLE, &[".style.ron"], reader(&ron)),
         ] {
             reg.register(spec);
         }
@@ -527,6 +534,9 @@ mod tests {
             "a bare extension is not a name"
         );
         assert_eq!(reg.kind_of("notes.txt"), None);
+        // G3+U1: a UI document and a style sheet are kinds of their own, not "a .ron"
+        assert_eq!(reg.kind_of("ui/hud.ui.ron"), Some(kinds::UI));
+        assert_eq!(reg.kind_of("ui/theme.style.ron"), Some(kinds::STYLE));
         assert_eq!(
             reg.kind_of("graphs/nodes/dissolve.wesl"),
             Some(kinds::SHADER)

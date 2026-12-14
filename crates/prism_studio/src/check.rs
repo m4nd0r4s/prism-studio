@@ -159,6 +159,8 @@ impl Check {
         // SAFETY: called first thing in `main`, before Bevy starts any thread.
         unsafe {
             std::env::set_var("CARGO_TARGET_DIR", tmp.join("target"));
+            // the Volley this check plays starts at its main menu; the scenarios go straight to the round
+            std::env::set_var("VOLLEY_NO_MENU", "1");
             std::env::set_var(
                 bevy_prism::inspector::theme::PREFS_ENV,
                 config.join("ui.ron"),

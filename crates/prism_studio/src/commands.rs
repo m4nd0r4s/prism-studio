@@ -580,6 +580,12 @@ impl Studio {
         } else if prism_studio_core::editor::Lang::of(doc.rel()).is_code() {
             self.view.mode = ViewMode::Script;
         } else if matches!(
+            doc.kind(),
+            Some(k) if *k == prism_studio_core::kind::kinds::UI || *k == prism_studio_core::kind::kinds::STYLE
+        ) {
+            // a UI document or style sheet opens as text, highlighted as RON (the visual editor is U2)
+            self.view.mode = ViewMode::Text;
+        } else if matches!(
             self.view.mode,
             ViewMode::Viewport | ViewMode::Data | ViewMode::Script
         ) {

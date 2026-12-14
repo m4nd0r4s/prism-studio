@@ -500,15 +500,7 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     }
     p.act(4, "I2: every game component is under Game", |w, r| {
         let entries = crate::details_ui::picker_entries(w);
-        for name in [
-            "Pad",
-            "Enemy",
-            "Bullet",
-            "GameCamera",
-            "ScoreText",
-            "LivesText",
-            "BannerText",
-        ] {
+        for name in ["Player", "Enemy", "Bullet", "GameCamera"] {
             let e = entries.iter().find(|e| e.short == name);
             r.ok(
                 e.is_some_and(|e| crate::add_dialog::group_of(e) == "Game"),
@@ -553,7 +545,7 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.until(
         "the debugger attached by itself and stopped at the breakpoint",
         900,
-        |w| studio(w).debug.dbg.state == DbgState::Stopped,
+        |w| studio(w).debug.dbg.state == DbgState::Stopped && !studio(w).debug.dbg.stack.is_empty(),
     );
     p.act(10, "I2: attached and stopped", |w, r| {
         let paused = crate::play_ui::support::text_on_screen(w, "Paused at");

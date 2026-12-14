@@ -837,6 +837,7 @@ fn sync_world(world: &mut World) {
         rel: target.0.clone(),
     });
     let report = spawn_scene(world, &scene, root, &SpawnOptions::default());
+    hide_game_ui(world, root);
     let mut studio = world.resource_mut::<Studio>();
     let studio = studio.bypass_change_detection();
     let changed = studio.scene.spawn != report;
@@ -847,6 +848,23 @@ fn sync_world(world: &mut World) {
         // The header and the details show the spawn problems.
         studio.scene.revs.header += 1;
         studio.scene.revs.details += 1;
+    }
+}
+
+/// A scene's UI roots (a `Node` directly under the scene root) never draw in the Edit World: the
+/// Studio's camera is the default UI camera, so a game's HUD would paint over the Studio window.
+/// Hidden, the nodes stay in the tree (Hierarchy, Details) and the game draws them when it runs.
+fn hide_game_ui(world: &mut World, root: Entity) {
+    let roots: Vec<Entity> = world
+        .get::<Children>(root)
+        .map(|c| {
+            c.iter()
+                .filter(|e| world.get::<Node>(*e).is_some())
+                .collect()
+        })
+        .unwrap_or_default();
+    for e in roots {
+        world.entity_mut(e).insert(Visibility::Hidden);
     }
 }
 

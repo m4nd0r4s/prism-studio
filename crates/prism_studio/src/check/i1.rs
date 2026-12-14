@@ -432,6 +432,54 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             "a runtime entity says so",
         );
     });
+    // ---- G3+U1: the game's UI tree is a tree of named widgets with their ids -------------------
+    p.act(4, "U1: the game's UI tree is in the Hierarchy", |w, r| {
+        let s = studio(w);
+        let rows = &s.play_view.live_rows;
+        let at = |id: &str| rows.iter().position(|e| e.scene_id.as_deref() == Some(id));
+        // the parent of a row is the nearest row above it that is less deep
+        let parent =
+            at("score").and_then(|i| rows[..i].iter().rposition(|e| e.depth < rows[i].depth));
+        r.ok(
+            ["score", "lives", "banner"]
+                .iter()
+                .all(|id| at(id).is_some()),
+            format!(
+                "the HUD's widgets are listed by their ids ({:?})",
+                rows.iter()
+                    .filter(|e| e.origin.contains("hud"))
+                    .map(|e| (&e.name, &e.origin))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        r.ok(
+            parent.is_some_and(|p| rows[p].has_kids && rows[p].name.to_lowercase().contains("hud")),
+            format!(
+                "they are the children of the UI document's root, named for the document ({:?})",
+                parent.map(|p| (rows[p].depth, &rows[p].name, &rows[p].origin))
+            ),
+        );
+        r.ok(
+            at("score").is_some_and(|i| rows[i].name == "Score" && !rows[i].runtime),
+            "a widget has its name and is not a runtime-only entity",
+        );
+        let id = at("score").map(|i| rows[i].id);
+        w.write_message(StudioCommand::Live(LiveCmd::Select(id)));
+    });
+    p.until("Details of the Score widget", 30, |w| {
+        crate::details_ui::view(w)
+            .is_some_and(|v| v.name == "Score" && v.comps.iter().any(|c| c.short == "UiWidget"))
+    });
+    p.act(6, "U1: Details shows the UI components", |w, r| {
+        let v = crate::details_ui::view(w).unwrap();
+        let shorts: Vec<&str> = v.comps.iter().map(|c| c.short.as_str()).collect();
+        r.ok(
+            ["UiWidget", "Node", "Text"]
+                .iter()
+                .all(|c| shorts.contains(c)),
+            format!("Details lists UiWidget, Node and Text of the running widget ({shorts:?})"),
+        );
+    });
     p.act(4, "item 2: show the internal entities", |w, _| {
         HIDDEN_BASE.store(studio(w).play_view.live_rows.len(), Ordering::Relaxed);
         w.write_message(StudioCommand::Live(LiveCmd::ToggleInternal));

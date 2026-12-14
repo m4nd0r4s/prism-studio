@@ -334,6 +334,8 @@ pub fn kind_label(k: &KindId) -> &'static str {
         "Gradient" => "Gradients",
         "KernelPreset" => "Kernels",
         "Pipelines" => "Pipelines",
+        "Ui" => "UI",
+        "Style" => "Styles",
         _ => "Other",
     }
 }
@@ -357,6 +359,8 @@ pub fn kind_name(k: &KindId) -> &'static str {
         "Gradient" => "Gradient",
         "KernelPreset" => "Kernel preset",
         "Pipelines" => "Pipelines",
+        "Ui" => "UI document",
+        "Style" => "Style sheet",
         _ => "Asset",
     }
 }
@@ -376,6 +380,8 @@ pub fn kind_icon(k: &KindId) -> Icon {
         "Curve" => Icon::Curve,
         "Gradient" => Icon::Gradient,
         "KernelPreset" | "Pipelines" => Icon::Compute,
+        "Ui" => Icon::Tree,
+        "Style" => Icon::Sliders,
         _ => Icon::File,
     }
 }

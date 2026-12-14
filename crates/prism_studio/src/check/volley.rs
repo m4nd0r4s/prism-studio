@@ -30,6 +30,10 @@ const GALLERY: &str = "assets/demo/gallery.scene.ron";
 const AMBER: &str = "assets/prefabs/enemy_amber.scene.ron";
 const PRACTICE: &str = "assets/demo/practice.data.ron";
 const CRYSTAL: &str = "assets/demo/crystal.mat.ron";
+const HUD: &str = "assets/ui/hud.ui.ron";
+const THEME: &str = "assets/ui/theme.style.ron";
+const PROBE: &str = "assets/levels/ui_probe.scene.ron";
+const PROBE_REL: &str = "assets/levels/ui_probe.scene.ron";
 
 /// Where Volley is: `PRISM_STUDIO_VOLLEY`, or the sibling checkout.
 pub fn find() -> Option<PathBuf> {
@@ -187,8 +191,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         let s = st(w);
         let n = s.scene.as_ref().map_or(0, |x| x.entities.len());
         r.ok(
-            n == 48,
-            format!("the arena resolves to {n} entities (camera, backdrop, ship, director, group, 40 enemies, the 3 HUD texts)"),
+            n == 45,
+            format!("the arena resolves to {n} entities (camera, backdrop, ship, director, group, 40 enemies; the HUD is a UI document now)"),
         );
         r.ok(
             s.resolution.problems.is_empty(),
@@ -199,9 +203,9 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             format!("nothing failed to spawn ({:?})", s.spawn.problems),
         );
         r.ok(
-            s.spawn.foreign.len() == 48,
+            s.spawn.foreign.len() == 45,
             format!(
-                "the game's own components (40 Enemy, the ship's Pad, the Ship and Director behaviours, the camera and HUD markers) are kept and counted, not reported ({})",
+                "the game's own components (40 Enemy, the ship's Pad, the Ship and Director behaviours, the camera marker) are kept and counted, not reported ({})",
                 s.spawn.foreign.len()
             ),
         );
@@ -445,6 +449,77 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.act(8, "the group in the viewport", |_, _| {});
     p.shot(shots, "volley_gallery");
     view_shot(p, shots, "volley_gallery");
+
+    // ---- G3+U1: the UI kinds ------------------------------------------------------------------
+    p.act(2, "open the HUD document", |w, _| open(w, HUD));
+    p.until("the HUD document is the active one, as text", 100, |w| {
+        studio(w)
+            .session()
+            .and_then(|s| s.docs().active())
+            .is_some_and(|a| a == HUD)
+            && studio(w).view.mode == crate::model::ViewMode::Text
+    });
+    p.act(6, "a UI document is an asset of its own kind", |w, r| {
+        use prism_studio_core::kind::kinds;
+        let kind_of = |w: &World, rel: &str| {
+            studio(w)
+                .session()
+                .and_then(|s| s.docs().get(rel).and_then(|d| d.kind().cloned()))
+        };
+        r.ok(
+            kind_of(w, HUD) == Some(kinds::UI),
+            "hud.ui.ron is a UI document (kind Ui)",
+        );
+        r.ok(
+            crate::browser::kind_name(&kinds::UI) == "UI document"
+                && crate::browser::kind_name(&kinds::STYLE) == "Style sheet",
+            "the browser names the kinds",
+        );
+        r.ok(
+            crate::browser::kind_icon(&kinds::UI) != bevy_prism::inspector::fonts::Icon::File
+                && crate::browser::kind_icon(&kinds::STYLE)
+                    != bevy_prism::inspector::fonts::Icon::File,
+            "and gives them an icon of their own",
+        );
+        r.ok(
+            prism_studio_core::editor::Lang::of(HUD).is_highlighted(),
+            "the text view colours it as RON",
+        );
+        let reg = prism_studio_core::kind::KindRegistry::builtin();
+        r.ok(
+            reg.kind_of(THEME) == Some(kinds::STYLE),
+            "theme.style.ron is a style sheet (kind Style)",
+        );
+    });
+    p.shot(shots, "volley_ui_text");
+    // a game's UI roots in a scene never draw in the Edit World (they would cover the Studio)
+    {
+        let probe = dir.join(PROBE);
+        p.act(2, "a scene with a UI root", move |w, _| {
+            let _ = fs::write(
+                &probe,
+                "(version: 1, role: Level, name: \"Probe\", entities: [\n\
+                 ( id: \"panel\", name: \"Panel\", components: { \"Node\": ( width: Percent(100.0), height: Percent(100.0) ) } ),\n\
+                 ( id: \"label\", name: \"Label\", parent: \"panel\", components: { \"Text\": ( \"HUD\" ) } ),\n\
+                 ])",
+            );
+            open(w, PROBE_REL);
+        });
+    }
+    p.until("the probe in the viewport", 400, |w| {
+        built(w, PROBE_REL, "label")
+    });
+    p.act(6, "its UI root is hidden in the Edit World", |w, r| {
+        let panel = entity(w, "panel");
+        r.ok(
+            w.get::<Visibility>(panel) == Some(&Visibility::Hidden),
+            "the UI root of a scene is hidden: the game's UI does not paint over the Studio window",
+        );
+        r.ok(
+            w.get::<Node>(panel).is_some() && w.get::<ChildOf>(entity(w, "label")).is_some(),
+            "but it is in the tree, with its child",
+        );
+    });
 
     // ---- close ---------------------------------------------------------------------------------
     p.act(2, "close the project", |w, _| {
