@@ -222,6 +222,8 @@ pub struct PlayChange {
     pub console: bool,
     /// A profiler sample arrived.
     pub profile: bool,
+    /// A profiler detail (the Profiler tab's analyses) arrived.
+    pub detail: bool,
     /// A world snapshot or entity values arrived.
     pub live: bool,
     /// Hot-reload confirmations (the UI shows each as a toast).
@@ -230,7 +232,12 @@ pub struct PlayChange {
 
 impl PlayChange {
     pub fn any(&self) -> bool {
-        self.state || self.console || self.profile || self.live || !self.notes.is_empty()
+        self.state
+            || self.console
+            || self.profile
+            || self.detail
+            || self.live
+            || !self.notes.is_empty()
     }
 }
 
@@ -276,6 +283,8 @@ enum Msg {
     InputLive(Option<(Vec<LiveAction>, u64)>),
     /// The game answered `prism.play.control`: is it paused now.
     Paused(bool),
+    /// The game answered `prism.profile.poll`.
+    Profile(Box<prism_slp::profile::Detail>),
     LinkLost(String),
     Exited {
         code: Option<i32>,
@@ -444,6 +453,19 @@ struct Want {
     control: Arc<Mutex<Vec<&'static str>>>,
     /// The input editor is on screen: read the game's action values (`bevy_gobo::InputLive`).
     input: Arc<AtomicBool>,
+    /// The profiler's configuration and what to ask of the game (I8).
+    profile: Arc<Mutex<ProfileWant>>,
+}
+
+/// What the Profiler asks of the game: the analyses to run (sent when they change) and a
+/// request to capture a frame for the flame graph.
+#[derive(Clone, Debug, Default)]
+struct ProfileWant {
+    cfg: prism_slp::profile::ProfileConfig,
+    /// `cfg` changed since it was sent.
+    dirty: bool,
+    /// Capture the next frame as a flame graph.
+    capture: bool,
 }
 
 /// One action's live value in the game (U3): what `bevy_gobo::InputLive` mirrors.
@@ -490,6 +512,9 @@ pub struct Play {
     structured_logs: bool,
     profile: Option<Sample>,
     history: VecDeque<f32>,
+    /// What the game last measured for the Profiler tab (empty while nothing is on).
+    profile_detail: prism_slp::profile::Detail,
+    detail_revision: u64,
     snapshot: Option<WorldSnapshot>,
     entity: Option<EntityValues>,
     /// The game's action values (U3), and how many times the game reloaded its map.
@@ -536,6 +561,8 @@ impl Play {
             structured_logs: false,
             profile: None,
             history: VecDeque::new(),
+            profile_detail: Default::default(),
+            detail_revision: 0,
             snapshot: None,
             entity: None,
             input_live: None,
@@ -551,6 +578,7 @@ impl Play {
                 edits: Arc::default(),
                 control: Arc::default(),
                 input: Arc::new(AtomicBool::new(false)),
+                profile: Arc::default(),
             },
             timings: Timings::default(),
             link_up_ms: 0,
@@ -646,6 +674,45 @@ impl Play {
     /// The latest profiler sample.
     pub fn profile(&self) -> Option<&Sample> {
         self.profile.as_ref()
+    }
+
+    /// Turns the Profiler's analyses on or off in the game (sent when they change; `active: false`
+    /// stops every collection on the game's side).
+    pub fn set_profile_config(&self, cfg: prism_slp::profile::ProfileConfig) {
+        let mut w = self.want.profile.lock().unwrap_or_else(|e| e.into_inner());
+        if w.cfg != cfg {
+            w.cfg = cfg;
+            w.dirty = true;
+        }
+    }
+
+    /// The configuration the Studio asked for.
+    pub fn profile_config(&self) -> prism_slp::profile::ProfileConfig {
+        self.want
+            .profile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cfg
+            .clone()
+    }
+
+    /// Capture the next frame of the game as a flame graph.
+    pub fn capture_frame(&self) {
+        self.want
+            .profile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .capture = true;
+    }
+
+    /// What the game last measured for the Profiler.
+    pub fn profile_detail(&self) -> &prism_slp::profile::Detail {
+        &self.profile_detail
+    }
+
+    /// Moves whenever [`Play::profile_detail`] does.
+    pub fn detail_revision(&self) -> u64 {
+        self.detail_revision
     }
 
     /// The mean frame time of the last samples, oldest first, ms.
@@ -1397,6 +1464,11 @@ impl Play {
                 self.live_revision += 1;
                 ch.live = true;
             }
+            Msg::Profile(d) => {
+                self.profile_detail = *d;
+                self.detail_revision += 1;
+                ch.detail = true;
+            }
             Msg::Paused(p) => {
                 if p != self.paused {
                     self.paused = p;
@@ -1732,11 +1804,15 @@ fn link_thread(
             }
         })
     };
+    // a new game knows nothing of the Profiler's configuration: send it
+    want.profile.lock().unwrap_or_else(|e| e.into_inner()).dirty = true;
     // 3. requests while the Hierarchy and Details are on screen
     let long_ago = Instant::now() - Duration::from_secs(60);
     let (mut snap_at, mut ent_at) = (long_ago, long_ago);
     let mut was_live = false;
     let mut input_at = long_ago;
+    let mut prof_at = long_ago;
+    let mut prof_cursor = 0u64;
     let mut cursor: Option<u64> = None;
     let mut mirror = WorldSnapshot::default();
     let mut held = WatchedEntity::default();
@@ -1807,6 +1883,36 @@ fn link_thread(
                 ) && let Some(s) = WorldSnapshot::from_json(&v)
                 {
                     send(Msg::Snapshot(s), false);
+                }
+            }
+        }
+        // the Profiler: its analyses when they change, then what they measured, four times a second
+        {
+            let (cfg, dirty, capture) = {
+                let mut w = want.profile.lock().unwrap_or_else(|e| e.into_inner());
+                let out = (w.cfg.clone(), w.dirty, w.capture);
+                w.dirty = false;
+                w.capture = false;
+                out
+            };
+            if dirty {
+                let _ = client.call(
+                    "prism.profile.config",
+                    cfg.to_json(),
+                    Duration::from_secs(3),
+                );
+                prof_cursor = 0;
+            }
+            if cfg.active && (dirty || capture || prof_at.elapsed() >= Duration::from_millis(250)) {
+                prof_at = Instant::now();
+                if let Ok(v) = client.call(
+                    "prism.profile.poll",
+                    json!({"since": prof_cursor, "capture": capture}),
+                    Duration::from_secs(3),
+                ) {
+                    let d = prism_slp::profile::Detail::from_json(&v);
+                    prof_cursor = d.frame;
+                    send(Msg::Profile(Box::new(d)), false);
                 }
             }
         }

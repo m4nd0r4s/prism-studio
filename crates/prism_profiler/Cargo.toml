@@ -1,0 +1,12 @@
+[package]
+name = "prism_profiler"
+description = "The profiler's collector: schedule marks that are in the app only while an analysis is on, and the analyses a Studio asks for (shared by a game's link and by the Studio itself)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Bevy only, like the link: a game links this next to its own Prism.
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["bevy_asset", "bevy_image", "bevy_log", "bevy_render", "bevy_window", "debug"] }
+prism_slp = { path = "../prism_slp" }

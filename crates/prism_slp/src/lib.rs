@@ -28,6 +28,7 @@ pub mod http;
 pub mod hub;
 pub mod input;
 pub mod model;
+pub mod profile;
 pub mod server;
 pub mod watch;
 

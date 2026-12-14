@@ -54,6 +54,49 @@ pub struct Entry {
     pub at: Option<SourceRef>,
     /// A raw line that is in Bevy's log format (dropped when the link delivers it structured).
     pub raw_bevy: bool,
+    /// The text the filter searches: target, message (every line) and the place, lower case.
+    hay: String,
+}
+
+impl Entry {
+    /// How many lines the message has (a panic with its backtrace, a pretty-printed value).
+    pub fn line_count(&self) -> usize {
+        self.message.lines().count().max(1)
+    }
+
+    /// The message's first line.
+    pub fn first_line(&self) -> &str {
+        self.message.lines().next().unwrap_or("")
+    }
+
+    /// What copying the entry puts on the clipboard: the target, the message (every line) and
+    /// the place it names.
+    pub fn copy_text(&self) -> String {
+        let mut t = String::new();
+        if !self.target.is_empty() && self.source != Source::Studio {
+            t.push_str(&self.target);
+            t.push_str("  ");
+        }
+        t.push_str(&self.message);
+        if let Some(at) = &self.at {
+            t.push_str(&format!("  ({}:{})", at.rel, at.line));
+        }
+        t
+    }
+
+    fn make_hay(target: &str, message: &str, at: Option<&SourceRef>) -> String {
+        let mut h = String::with_capacity(target.len() + message.len() + 16);
+        h.push_str(target);
+        h.push(' ');
+        h.push_str(message);
+        if let Some(at) = at {
+            h.push(' ');
+            h.push_str(&at.rel);
+            h.push(':');
+            h.push_str(&at.line.to_string());
+        }
+        h.to_lowercase()
+    }
 }
 
 /// What the console shows: levels, sources and a search.
@@ -105,8 +148,9 @@ impl Filter {
         if q.is_empty() {
             return true;
         }
-        let hay = format!("{} {}", e.target, e.message).to_lowercase();
-        q.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+        q.to_lowercase()
+            .split_whitespace()
+            .all(|w| e.hay.contains(w))
     }
 }
 
@@ -157,6 +201,17 @@ pub struct Console {
     revision: u64,
     counts: [usize; 5],
     dropped: u64,
+    /// The last raw line, so a continuation (an indented line, a backtrace frame) joins it.
+    tail: Option<RawTail>,
+}
+
+/// The raw entry the next line may continue.
+#[derive(Clone, Copy, Debug)]
+struct RawTail {
+    stderr: bool,
+    id: u64,
+    /// Lines after a panic message that still belong to it (the message, the `note:`).
+    panic_budget: u8,
 }
 
 impl Console {
@@ -174,6 +229,7 @@ impl Console {
             revision: 0,
             counts: [0; 5],
             dropped: 0,
+            tail: None,
         }
     }
 
@@ -201,6 +257,8 @@ impl Console {
     }
 
     fn push(&mut self, mut e: Entry) {
+        self.tail = None;
+        e.hay = Entry::make_hay(&e.target, &e.message, e.at.as_ref());
         e.id = self.next_id;
         self.next_id += 1;
         if self.entries.len() == CAPACITY {
@@ -258,6 +316,7 @@ impl Console {
             message,
             at,
             raw_bevy: false,
+            hay: String::new(),
         });
     }
 
@@ -272,6 +331,9 @@ impl Console {
         if parsed.is_some() && drop_bevy_logs {
             return;
         }
+        if parsed.is_none() && self.continue_tail(stderr, &text) {
+            return;
+        }
         let (level, target, message, raw_bevy) = match parsed {
             Some((l, t, m)) => (l, t, m, true),
             None => {
@@ -282,6 +344,7 @@ impl Console {
         let mut candidates: Vec<(String, usize)> = Vec::new();
         candidates.extend(find_source(&message));
         let at = self.place(&candidates);
+        let message_panics = message.contains("panicked at");
         self.push(Entry {
             id: 0,
             ts_ms: now_ms,
@@ -295,7 +358,62 @@ impl Console {
             message,
             at,
             raw_bevy,
+            hay: String::new(),
         });
+        self.tail = Some(RawTail {
+            stderr,
+            id: self.next_id - 1,
+            panic_budget: if message_panics { 3 } else { 0 },
+        });
+    }
+
+    /// Joins a continuation line to the raw entry before it (an indented line, a backtrace frame,
+    /// the lines a panic prints after its first), so a stack trace is one entry that folds.
+    fn continue_tail(&mut self, stderr: bool, text: &str) -> bool {
+        let Some(tail) = self.tail else { return false };
+        if tail.stderr != stderr {
+            return false;
+        }
+        let t = text.trim_end();
+        let trimmed = t.trim_start();
+        let indented = t.starts_with([' ', '\t']);
+        let frame = trimmed
+            .split_once(':')
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        let backtrace = trimmed.starts_with("stack backtrace:")
+            || trimmed.starts_with("note: Some details are omitted")
+            || trimmed.starts_with("note: run with `RUST_BACKTRACE");
+        let panic_tail = tail.panic_budget > 0;
+        if !(indented || frame || backtrace || panic_tail) {
+            return false;
+        }
+        let Some(last) = self.entries.back_mut() else {
+            return false;
+        };
+        if last.id != tail.id {
+            return false;
+        }
+        last.message.push('\n');
+        last.message.push_str(t);
+        last.hay = Entry::make_hay(&last.target, &last.message, last.at.as_ref());
+        if last.at.is_none() {
+            // `at src/logic.rs:9:3` in a backtrace names the place when the first line did not
+            if let Some(c) = find_source(trimmed)
+                && let Some(r) = self.resolver.resolve(&c.0)
+            {
+                last.at = Some(SourceRef { rel: r, line: c.1 });
+                last.hay = Entry::make_hay(&last.target, &last.message, last.at.as_ref());
+            }
+        }
+        if let Some(t) = &mut self.tail {
+            t.panic_budget = if backtrace || frame || indented {
+                0
+            } else {
+                t.panic_budget.saturating_sub(1)
+            };
+        }
+        self.revision += 1;
+        true
     }
 
     /// A note from the Studio itself.
@@ -315,6 +433,7 @@ impl Console {
             message: text.into(),
             at,
             raw_bevy: false,
+            hay: String::new(),
         });
     }
 
@@ -369,6 +488,14 @@ impl Console {
             .collect();
         v.reverse();
         v
+    }
+
+    /// The entry with this id (ids rise with the entries, so this is a binary search).
+    pub fn get(&self, id: u64) -> Option<&Entry> {
+        self.entries
+            .binary_search_by_key(&id, |e| e.id)
+            .ok()
+            .map(|i| &self.entries[i])
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Entry> {
@@ -541,9 +668,10 @@ mod tests {
             false,
             1,
         );
+        // a line of its own, far from the panic: its place is not in the project
         c.push_line(
-            true,
-            "at /rustc/abc/library/core/src/panicking.rs:100:5",
+            false,
+            "after /rustc/abc/library/core/src/panicking.rs:100:5",
             false,
             2,
         );
@@ -557,6 +685,50 @@ mod tests {
             })
         );
         assert_eq!(v[1].at, None);
+    }
+
+    #[test]
+    fn a_panic_and_its_backtrace_are_one_entry_that_search_reads_whole() {
+        let (_d, mut c) = console();
+        c.push_line(
+            true,
+            "thread 'main' panicked at src/logic.rs:9:3:",
+            false,
+            1,
+        );
+        c.push_line(true, "index out of bounds", false, 2);
+        c.push_line(true, "stack backtrace:", false, 3);
+        c.push_line(true, "   0: rust_begin_unwind", false, 4);
+        c.push_line(
+            true,
+            "             at /rustc/abc/library/std/src/panicking.rs:690:5",
+            false,
+            5,
+        );
+        c.push_line(true, "   1: volley::logic::fire", false, 6);
+        c.push_line(
+            true,
+            "note: Some details are omitted, run with `RUST_BACKTRACE=full`",
+            false,
+            7,
+        );
+        c.push_line(false, "next thing", false, 8);
+        assert_eq!(c.len(), 2, "the trace is one entry");
+        let e = c.iter().next().unwrap();
+        assert_eq!(e.line_count(), 7);
+        assert!(e.first_line().contains("panicked at"));
+        assert!(e.copy_text().contains("volley::logic::fire"));
+        let f = Filter {
+            search: "logic::fire".into(),
+            ..Filter::default()
+        };
+        assert_eq!(c.visible(&f, 10).1, 1, "search reads every line");
+        // the place of a line names a file: found by file:line too
+        let f = Filter {
+            search: "logic.rs:9".into(),
+            ..Filter::default()
+        };
+        assert_eq!(c.visible(&f, 10).1, 1);
     }
 
     #[test]

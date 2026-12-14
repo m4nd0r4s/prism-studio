@@ -63,6 +63,8 @@ use prism_slp::{
 };
 use serde_json::Value;
 
+pub use prism_profiler as profiler;
+
 /// The Bevy minor this build of the plugin targets (the Studio reads it from `prism.hello`).
 pub const BEVY_MINOR: &str = "0.20";
 
@@ -124,6 +126,8 @@ impl Plugin for StudioLink {
                 | "prism.world.watch"
                 | "prism.world.entity.watch"
                 | "prism.play.control"
+                | "prism.profile.config"
+                | "prism.profile.poll"
                 | "prism.frame.subscribe"
                 | "prism.frame.unsubscribe" => {
                     let (reply, wait) = mpsc::channel();
@@ -158,6 +162,7 @@ impl Plugin for StudioLink {
                 "assets",
                 "brp",
                 "play.control",
+                "profile.detail",
                 "frame.stream",
                 "input",
             ]
@@ -174,6 +179,7 @@ impl Plugin for StudioLink {
                 .init_resource::<Mirror>()
                 .init_resource::<Stepping>()
                 .init_resource::<embed::Embed>()
+                .add_plugins(profiler::ProfilerPlugin)
                 .add_systems(First, embed::apply_input)
                 .add_systems(
                     Last,
@@ -324,6 +330,18 @@ fn serve_requests(world: &mut World) {
             }
             "prism.world.entity.watch" => entity_watch(world, &params),
             "prism.play.control" => play_control(world, &params),
+            "prism.profile.config" => {
+                profiler::apply(world, prism_slp::profile::ProfileConfig::from_json(&params));
+                Ok(serde_json::json!({"ok": true}))
+            }
+            "prism.profile.poll" => {
+                let since = params.get("since").and_then(Value::as_u64).unwrap_or(0);
+                let capture = params
+                    .get("capture")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Ok(profiler::poll(world, since, capture).to_json())
+            }
             "prism.frame.subscribe" => embed::subscribe(world, &params),
             "prism.frame.unsubscribe" => embed::unsubscribe(world),
             _ => Err(RpcError::new(-32601, "unknown method")),

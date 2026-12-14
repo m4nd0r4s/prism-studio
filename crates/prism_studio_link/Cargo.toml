@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["bevy_remote", "bevy_log", "bevy_asset", "bevy_image", "bevy_mesh", "bevy_shader", "bevy_render", "bevy_window", "bevy_camera"] }
 prism_slp = { path = "../prism_slp" }
+prism_profiler = { path = "../prism_profiler" }
 serde_json.workspace = true
 
 # A hidden window is what App Nap throttles: the embedded view tells macOS the game is doing
