@@ -1882,6 +1882,20 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=refclick: real pointer clicks on the reference field's buttons on a
+    // copy of Volley (the Director's `waves`), and on the other controls of Properties.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("refclick") {
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i3::open_volley(&mut p, &tmp);
+        i6::real_clicks(&mut p, &shots);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=i7: the shell layout, the input tree, Used by and the graph editor on
     // a copy of Volley.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i7") {

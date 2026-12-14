@@ -515,14 +515,8 @@ pub fn spawn(
             ChildOf(chip),
         ))
         .id();
-    let pick = ui::clickable_row(
-        c,
-        theme,
-        field,
-        button_node(),
-        StudioCommand::Scene(SceneCmd::Deselect),
-    );
-    c.entity(pick).remove::<crate::ui::StudioButton>().insert((
+    let pick = ui::action_row(c, theme, field, button_node());
+    c.entity(pick).insert((
         crate::details_ui::MenuButton::Asset,
         crate::details_ui::ApplyScope(None),
         RefPick(field),
@@ -534,14 +528,8 @@ pub fn spawn(
     ));
     c.entity(pick).despawn_related::<Children>();
     ui::icon(c, theme, pick, Icon::Search, 12.0, token::TEXT_SECONDARY);
-    let clear = ui::clickable_row(
-        c,
-        theme,
-        field,
-        button_node(),
-        StudioCommand::Scene(SceneCmd::Deselect),
-    );
-    c.entity(clear).remove::<crate::ui::StudioButton>().insert((
+    let clear = ui::action_row(c, theme, field, button_node());
+    c.entity(clear).insert((
         RefClear(field),
         ui::tid(format!("{id}.clear")),
         Tooltip::new("Clear"),

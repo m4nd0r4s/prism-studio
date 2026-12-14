@@ -1303,7 +1303,7 @@ pub(crate) fn menu_button(
     id: String,
     tip: &str,
 ) -> Entity {
-    let b = ui::clickable_row(
+    let b = ui::action_row(
         c,
         theme,
         parent,
@@ -1315,9 +1315,8 @@ pub(crate) fn menu_button(
             border_radius: BorderRadius::all(Val::Px(4.0)),
             ..default()
         },
-        StudioCommand::Scene(SceneCmd::Deselect),
     );
-    c.entity(b).remove::<crate::ui::StudioButton>().insert((
+    c.entity(b).insert((
         kind,
         ApplyScope(scope),
         ui::tid(id),
@@ -1798,7 +1797,7 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
             Tooltip::new(format!("Revert {} to the prefab", comp.short)),
         ));
         ui::icon(c, theme, rv, Icon::Reset, 12.0, token::TEXT_SECONDARY);
-        let ap = ui::clickable_row(
+        let ap = ui::action_row(
             c,
             theme,
             head,
@@ -1810,9 +1809,8 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
                 border_radius: BorderRadius::all(Val::Px(4.0)),
                 ..default()
             },
-            StudioCommand::Scene(SceneCmd::Deselect),
         );
-        c.entity(ap).remove::<crate::ui::StudioButton>().insert((
+        c.entity(ap).insert((
             MenuButton::Apply,
             ApplyScope(Some(comp.key.clone())),
             ui::tid(id_of(&["studio.details.apply", &comp.short])),

@@ -39,12 +39,77 @@ pub struct Clickable {
     pub hover: Color,
 }
 
-/// Registers the observers of [`StudioButton`] and [`Clickable`].
+/// A small control that is a button without a command of its own: it lights up under the pointer
+/// and sends `Activate` on a click and on `Enter`/`Space`, and the component that names what it is
+/// (`RefClear`, `MenuButton`, ...) decides what that does. A click on it is its own: it stops there,
+/// so no row or panel behind it sees it (a `Clickable` that sent a command here once deselected the
+/// entity under the Details panel).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ActionRow {
+    /// The colour at rest.
+    pub rest: Color,
+    /// The colour under the pointer.
+    pub hover: Color,
+}
+
+/// Registers the observers of [`StudioButton`], [`Clickable`] and [`ActionRow`].
 pub fn plugin(app: &mut App) {
     app.add_observer(on_activate)
         .add_observer(on_click)
         .add_observer(on_over)
-        .add_observer(on_out);
+        .add_observer(on_out)
+        .add_observer(on_action_click)
+        .add_observer(on_action_key)
+        .add_observer(on_action_over)
+        .add_observer(on_action_out);
+}
+
+fn on_action_click(
+    mut ev: On<PointerClick>,
+    rows: Query<Has<InteractionDisabled>, With<ActionRow>>,
+    mut commands: Commands,
+) {
+    if ev.button != bevy::picking::pointer::PointerButton::Primary {
+        return;
+    }
+    let Ok(disabled) = rows.get(ev.entity) else {
+        return;
+    };
+    ev.propagate(false);
+    if !disabled {
+        commands.trigger(Activate { entity: ev.entity });
+    }
+}
+
+fn on_action_key(
+    mut ev: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
+    rows: Query<Has<InteractionDisabled>, With<ActionRow>>,
+    mut commands: Commands,
+) {
+    use bevy::input::keyboard::Key;
+    let hop = ev.event_target();
+    let Ok(disabled) = rows.get(hop) else { return };
+    if ev.original_event_target() != hop || ev.input.state != bevy::input::ButtonState::Pressed {
+        return;
+    }
+    if matches!(ev.input.logical_key, Key::Enter | Key::Space) {
+        ev.propagate(false);
+        if !disabled {
+            commands.trigger(Activate { entity: hop });
+        }
+    }
+}
+
+fn on_action_over(ev: On<PointerOver>, mut rows: Query<(&ActionRow, &mut BackgroundColor)>) {
+    if let Ok((r, mut bg)) = rows.get_mut(ev.event_target()) {
+        bg.0 = r.hover;
+    }
+}
+
+fn on_action_out(ev: On<PointerOut>, mut rows: Query<(&ActionRow, &mut BackgroundColor)>) {
+    if let Ok((r, mut bg)) = rows.get_mut(ev.event_target()) {
+        bg.0 = r.rest;
+    }
 }
 
 fn on_activate(
@@ -200,6 +265,23 @@ pub fn clickable_row(
             rest,
             hover,
         },
+        EntityCursor::System(SystemCursorIcon::Pointer),
+        focusable(),
+        ChildOf(parent),
+    ))
+    .id()
+}
+
+/// A small control under `parent` that sends `Activate` when clicked (see [`ActionRow`]); give it
+/// the component that says what it does. Use this, never [`clickable_row`] with a throwaway
+/// command: a `Clickable` always sends its command.
+pub fn action_row(c: &mut Commands, theme: &PrismTheme, parent: Entity, node: Node) -> Entity {
+    let rest = Color::NONE;
+    let hover = theme.color(token::SURFACE_HIGH);
+    c.spawn((
+        node,
+        BackgroundColor(rest),
+        ActionRow { rest, hover },
         EntityCursor::System(SystemCursorIcon::Pointer),
         focusable(),
         ChildOf(parent),

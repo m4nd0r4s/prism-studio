@@ -691,3 +691,246 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
         );
     });
 }
+
+// ---- real pointer clicks on the reference field's buttons ---------------------------------------
+//
+// The other steps of this file trigger `Activate` and `PointerClick` on the buttons themselves, as a
+// script does. A real click is the window's cursor and button messages, picked by Bevy, and it
+// bubbles: a `Clickable` row that sent `Deselect` under the Details panel emptied Properties on every
+// click on the `×` and the `⌕`, and no step of this file could see it.
+
+use bevy::input::ButtonState;
+
+use crate::details_ui::MenuButton;
+use crate::ui::Clickable;
+
+/// Volley's Director: the `waves` field of its behaviour.
+fn waves(w: &mut World) -> Option<(Entity, RefField)> {
+    field_of(w, "Director", Some("waves"))
+}
+
+fn waves_clear(w: &mut World) -> Option<Entity> {
+    let (f, _) = waves(w)?;
+    w.query::<(Entity, &RefClear)>()
+        .iter(w)
+        .find(|(_, c)| c.0 == f)
+        .map(|(e, _)| e)
+}
+
+fn waves_pick(w: &mut World) -> Option<Entity> {
+    let (f, _) = waves(w)?;
+    w.query::<(Entity, &RefPick)>()
+        .iter(w)
+        .find(|(_, c)| c.0 == f)
+        .map(|(e, _)| e)
+}
+
+fn waves_chip(w: &mut World) -> Option<Entity> {
+    waves(w).map(|(f, _)| chip_of(w, f))
+}
+
+/// The `⋮` of the Director behaviour's header.
+fn director_menu(w: &mut World) -> Option<Entity> {
+    w.query::<(Entity, &MenuButton, &crate::details_ui::ApplyScope)>()
+        .iter(w)
+        .find(|(_, k, s)| {
+            **k == MenuButton::Component && s.0.as_deref().is_some_and(|c| c.ends_with("Director"))
+        })
+        .map(|(e, _, _)| e)
+}
+
+/// Whether the pointer is over `target` or something inside it.
+fn pointer_on(w: &World, target: Entity) -> bool {
+    use bevy::picking::hover::HoverMap;
+    let Some(map) = w.get_resource::<HoverMap>() else {
+        return false;
+    };
+    map.values().flat_map(|h| h.keys().copied()).any(|mut e| {
+        loop {
+            if e == target {
+                return true;
+            }
+            match w.get::<ChildOf>(e) {
+                Some(p) => e = p.parent(),
+                None => return false,
+            }
+        }
+    })
+}
+
+/// A real click on what `find` returns: the cursor moves onto it (and the check says whether the
+/// pointer is over it), the button goes down, and up.
+fn real_click(p: &mut Prog, what: &'static str, find: fn(&mut World) -> Option<Entity>) {
+    p.act(
+        4,
+        &format!("I6: {what}: the pointer moves onto it"),
+        move |w, r| {
+            let Some(e) = find(w) else {
+                r.ok(false, "the control is on screen");
+                return;
+            };
+            match super::i3::center_of(w, e) {
+                Some(at) => super::i3::mouse_to(w, at),
+                None => r.ok(false, "the control has a place on screen"),
+            }
+        },
+    );
+    p.act(
+        2,
+        &format!("I6: {what}: the pointer is over it, press"),
+        move |w, r| {
+            if let Some(e) = find(w) {
+                r.ok(
+                    pointer_on(w, e),
+                    format!("the pointer is on it ({})", super::i3::hover(w)),
+                );
+            }
+            super::i3::mouse(w, ButtonState::Pressed);
+        },
+    );
+    p.act(10, &format!("I6: {what}: release"), |w, _| {
+        super::i3::mouse(w, ButtonState::Released);
+    });
+}
+
+fn director_selected(w: &World) -> bool {
+    studio(w).scene.primary() == Some("director")
+}
+
+/// What the buttons of Director's `waves` field do under a real pointer, and that nothing in the
+/// Details panel turns a click into a `Deselect`. On the copy of Volley the scenario opened.
+pub fn real_clicks(p: &mut Prog, shots: &Option<PathBuf>) {
+    p.act(2, "I6 clicks: open the arena", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: "assets/levels/arena.scene.ron".into(),
+            line: None,
+        });
+    });
+    p.until("I6 clicks: the arena is the scene", 60, |w| {
+        studio(w).scene.current.as_deref() == Some("assets/levels/arena.scene.ron")
+            && studio(w).scene.rows.len() >= 5
+    });
+    p.act(2, "I6 clicks: select the Director", |w, _| {
+        select(w, "director")
+    });
+    p.until("I6 clicks: its waves is a reference field", 90, |w| {
+        waves(w).is_some_and(|(_, r)| {
+            r.kind == RefKind::Asset("Data".into()) && r.target == "data/waves/wave_1.data.ron"
+        }) && waves_clear(w).is_some()
+            && waves_pick(w).is_some()
+    });
+    p.act(4, "I6 clicks: no row of Properties deselects", |w, r| {
+        let deselecting = w
+            .query::<&Clickable>()
+            .iter(w)
+            .filter(|c| matches!(c.command, StudioCommand::Scene(SceneCmd::Deselect)))
+            .count();
+        r.ok(
+            deselecting == 0,
+            format!("no clickable row sends Deselect ({deselecting})"),
+        );
+        let doubled = w
+            .query_filtered::<Entity, (With<crate::ui::ActionRow>, With<Clickable>)>()
+            .iter(w)
+            .count();
+        r.ok(doubled == 0, "no control is both an action and a row");
+        r.ok(director_selected(w), "the Director is selected");
+    });
+    p.shot(shots, "i6_click_director");
+
+    // ---- the chip: a click reveals the asset in Assets (Properties follows the asset) -----------
+    real_click(p, "the field", waves_chip);
+    p.act(4, "I6 clicks: the field click reveals the asset", |w, r| {
+        r.ok(
+            studio(w)
+                .browser
+                .single()
+                .is_some_and(|f| f.ends_with("wave_1.data.ron")),
+            format!("Assets selects the wave ({:?})", studio(w).browser.single()),
+        );
+        r.ok(director_selected(w), "the scene's selection is untouched");
+        select(w, "director");
+    });
+    p.until("I6 clicks: Properties is the Director's again", 40, |w| {
+        director_selected(w)
+            && waves(w).is_some_and(|(_, r)| r.target == "data/waves/wave_1.data.ron")
+            && waves_clear(w).is_some()
+            && waves_pick(w).is_some()
+    });
+
+    // ---- ⌕ opens the picker -------------------------------------------------------------------
+    real_click(p, "⌕", waves_pick);
+    p.act(4, "I6 clicks: ⌕ opened the picker", |w, r| {
+        r.ok(menu::is_open(w), "the picker is open");
+        r.ok(director_selected(w), "and the Director is still selected");
+        r.ok(waves(w).is_some(), "and the field is still on screen");
+        menu::close_all(w, false);
+    });
+
+    // ---- × clears ------------------------------------------------------------------------------
+    real_click(p, "×", waves_clear);
+    p.act(4, "I6 clicks: × cleared the value", |w, r| {
+        r.ok(director_selected(w), "the Director is still selected");
+        r.ok(
+            waves(w).is_some_and(|(_, r)| r.target.is_empty()),
+            "the field is empty",
+        );
+        r.ok(
+            !scene_text(w).contains("data/waves/wave_1.data.ron\""),
+            "and the scene no longer names the wave",
+        );
+    });
+    p.shot(shots, "i6_click_cleared");
+    p.act(2, "I6 clicks: undo", |w, _| {
+        w.write_message(StudioCommand::Undo);
+    });
+    p.until("I6 clicks: the wave is back", 20, |w| {
+        waves(w).is_some_and(|(_, r)| r.target == "data/waves/wave_1.data.ron")
+    });
+
+    // ---- the picker, then a choice, with the pointer; the choice is written -----------------------
+    real_click(p, "⌕ again", waves_pick);
+    let chosen = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let chose = chosen.clone();
+    p.act(6, "I6 clicks: choose from the picker", move |w, r| {
+        r.ok(menu::is_open(w), "the picker opens a second time");
+        let button = waves_pick(w).expect("the button");
+        // the menu's own pick, as a click on one of its rows sends it
+        let other = ids(w, &RefKind::Asset("Data".into()), false)
+            .into_iter()
+            .find(|i| i != "data/waves/wave_1.data.ron");
+        match other {
+            Some(id) => {
+                w.trigger(MenuChosen {
+                    entity: button,
+                    id: id.clone().into(),
+                    index: 1,
+                });
+                *chose.lock().unwrap() = Some(id);
+            }
+            None => r.ok(false, "another data asset to choose"),
+        }
+        menu::close_all(w, false);
+    });
+    p.act(8, "I6 clicks: the choice is written", move |w, r| {
+        let id = chosen.lock().unwrap().take();
+        if let Some(id) = id {
+            r.ok(
+                scene_text(w).contains(&format!("\"{id}\"")),
+                format!("{id} is in the scene"),
+            );
+        }
+        r.ok(director_selected(w), "and the Director is still selected");
+    });
+    p.act(2, "I6 clicks: undo the choice", |w, _| {
+        w.write_message(StudioCommand::Undo);
+    });
+
+    // ---- the other controls of Properties: the same click, the same selection ------------------
+    real_click(p, "the behaviour's ⋮", director_menu);
+    p.act(4, "I6 clicks: ⋮ opened its menu", |w, r| {
+        r.ok(menu::is_open(w), "the component menu is open");
+        r.ok(director_selected(w), "and the Director is still selected");
+        menu::close_all(w, false);
+    });
+}
