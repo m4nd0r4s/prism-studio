@@ -695,6 +695,19 @@ impl Assets<'_> {
         )
     }
 
+    /// A new shader graph `name` (`.pgraph` is added if missing) in `parent`: a surface graph with
+    /// its output node, tracked in the catalog (I7).
+    pub fn create_graph(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".pgraph",
+            crate::kind::kinds::SHADER_GRAPH,
+            "graph",
+            crate::graph_edit::template,
+        )
+    }
+
     /// A new Gobo script `name` (`.gobo` is added if missing) in `parent`: a behaviour with one
     /// exported field and an `update`, tracked in the catalog.
     pub fn create_script(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {

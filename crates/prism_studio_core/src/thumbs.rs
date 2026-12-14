@@ -77,6 +77,8 @@ pub enum Make {
     Script,
     /// The card of an input map.
     Input,
+    /// The card of a shader graph.
+    Graph,
     /// The waveform of a `.wav`.
     Wave,
     /// Only what the cache has (a picture the Studio rendered before); [`MISS`] otherwise.
@@ -230,6 +232,7 @@ fn make(
         }
         Make::Data => card(&crate::previews::data_card),
         Make::Input => card(&crate::previews::input_card),
+        Make::Graph => card(&crate::previews::graph_card),
         Make::Script => {
             let name = src
                 .file_name()

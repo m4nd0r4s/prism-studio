@@ -114,6 +114,7 @@ fn how_name(h: &How) -> &'static str {
         How::Data => "Data",
         How::Script => "Script",
         How::Input => "Input",
+        How::Graph => "Graph",
         How::Wave => "Wave",
         How::Material => "Material",
         How::Scene => "Scene",

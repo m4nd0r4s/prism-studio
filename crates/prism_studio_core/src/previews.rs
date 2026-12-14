@@ -39,6 +39,8 @@ pub enum How {
     Script,
     /// A card of an input map: the action count (a worker).
     Input,
+    /// A card of a shader graph: kind, nodes and wires (a worker).
+    Graph,
     /// A waveform (a worker).
     Wave,
     /// A lit sphere with the material (the Studio renders it).
@@ -61,7 +63,7 @@ impl How {
 
     /// Whether the result is a [`Card`] (a `.json` in the cache) and not a picture.
     pub fn is_card(&self) -> bool {
-        matches!(self, How::Data | How::Script | How::Input)
+        matches!(self, How::Data | How::Script | How::Input | How::Graph)
     }
 
     fn tag(&self) -> &'static str {
@@ -70,6 +72,7 @@ impl How {
             How::Data => "data",
             How::Script => "script",
             How::Input => "input",
+            How::Graph => "graph",
             How::Wave => "wave",
             How::Material => "material",
             How::Scene => "scene",
@@ -124,6 +127,7 @@ pub fn plan(lib: &Library, path: &str) -> Option<Plan> {
         k if *k == kinds::DATA => How::Data,
         k if *k == kinds::SCRIPT => How::Script,
         k if *k == kinds::INPUT_MAP => How::Input,
+        k if *k == kinds::SHADER_GRAPH => How::Graph,
         k if *k == kinds::AUDIO => {
             if path.to_ascii_lowercase().ends_with(".wav") {
                 How::Wave
@@ -305,6 +309,40 @@ pub fn script_card(text: &str, name: &str) -> Card {
         lines,
         mono: true,
     }
+}
+
+/// The card of a shader graph: its kind, how many nodes, and the first ones that matter.
+pub fn graph_card(text: &str) -> Card {
+    let mut card = Card {
+        icon: kinds::SHADER_GRAPH.as_str().into(),
+        title: "Graph".into(),
+        lines: vec![],
+        mono: false,
+    };
+    match crate::graph_edit::read(text) {
+        Ok(g) => {
+            card.title = clip(&format!("{} graph", g.kind.name()), 22);
+            let wires: usize = g
+                .nodes
+                .iter()
+                .map(|n| {
+                    n.inputs
+                        .0
+                        .iter()
+                        .filter(|p| matches!(p.wire, prism_nodes::Wire::From(..)))
+                        .count()
+                })
+                .sum();
+            card.lines.push(clip(&plural(g.nodes.len(), "node"), 24));
+            card.lines.push(clip(&plural(wires, "wire"), 24));
+            if !g.properties.is_empty() {
+                card.lines
+                    .push(clip(&plural(g.properties.len(), "property"), 24));
+            }
+        }
+        Err(_) => card.lines.push("cannot be read".into()),
+    }
+    card
 }
 
 /// The card of an input map: how many actions and contexts, and the first names.

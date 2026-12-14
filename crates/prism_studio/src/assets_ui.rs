@@ -816,6 +816,13 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             AssetCmd::NewInput,
             "New input map (actions and what drives them) in input/",
         ),
+        (
+            Icon::Nodes,
+            "studio.assets.new_graph",
+            "Graph",
+            AssetCmd::NewGraph,
+            "New shader graph (nodes and wires, edited in a tab) in materials/",
+        ),
     ] {
         let btn = ui::button(
             c,
@@ -2470,6 +2477,7 @@ pub(crate) fn request_plan(studio: &mut Studio, cache: &mut ThumbCache, plan: &P
         How::Data => Make::Data,
         How::Script => Make::Script,
         How::Input => Make::Input,
+        How::Graph => Make::Graph,
         How::Wave => Make::Wave,
         _ => Make::Cached,
     };
@@ -3500,6 +3508,14 @@ pub fn build_prompt(
                     "Create",
                     format!(
                         "in {} (a behaviour; the .gobo is added)",
+                        if parent.is_empty() { "assets" } else { parent }
+                    ),
+                ),
+                NameAction::NewGraph { parent } => (
+                    "New shader graph".to_string(),
+                    "Create",
+                    format!(
+                        "in {} (the .pgraph is added)",
                         if parent.is_empty() { "assets" } else { parent }
                     ),
                 ),

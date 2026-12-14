@@ -12,6 +12,9 @@ publish.workspace = true
 prism_doc = { path = "../prism_doc" }
 prism_scene = { path = "../prism_scene", default-features = false }
 prism_slp = { path = "../prism_slp" }
+# I7: the graph editor reads and writes `.pgraph` with Prism's own model, type rules and palette
+# (Bevy-free; the path follows bevy_prism's: Prism is a sibling checkout).
+prism_nodes = { path = "../../../prism/crates/prism_nodes" }
 gobo-syntax.workspace = true
 gobo-core.workspace = true
 gobo-lsp.workspace = true

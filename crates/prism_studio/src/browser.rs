@@ -85,6 +85,8 @@ pub enum AssetCmd {
     NewScript,
     /// Ask for the name of a new input map (`.input.ron`, U3).
     NewInput,
+    /// Ask for the name of a new shader graph (`.pgraph`, I7).
+    NewGraph,
     /// Ask for the name of a new variant of this prefab (a scene with a `base:`).
     NewVariant(String),
     /// Ask for the name of a new data asset of this type (a type path or name), S9.
@@ -156,6 +158,11 @@ pub enum NameAction {
     },
     /// A new input map in `parent`.
     NewInput {
+        /// The folder it goes in.
+        parent: String,
+    },
+    /// A new shader graph in `parent`.
+    NewGraph {
         /// The folder it goes in.
         parent: String,
     },
@@ -888,6 +895,16 @@ impl Studio {
                 };
                 self.ask_name(NameAction::NewInput { parent }, "game".into())
             }
+            A::NewGraph => {
+                // the graphs of a game live in `materials/` unless the user is inside a folder
+                let here = self.browser.dir.clone();
+                let parent = if here.is_empty() {
+                    "materials".to_string()
+                } else {
+                    here
+                };
+                self.ask_name(NameAction::NewGraph { parent }, "glow".into())
+            }
             A::NewVariant(base) => {
                 let stem = base
                     .rsplit('/')
@@ -1078,6 +1095,7 @@ impl Studio {
             NameAction::NewScene { parent } => s.create_scene(parent, &name),
             NameAction::NewScript { parent } => s.create_script(parent, &name),
             NameAction::NewInput { parent } => s.create_input_map(parent, &name),
+            NameAction::NewGraph { parent } => s.create_graph(parent, &name),
             NameAction::NewVariant { parent, base } => s.create_variant(parent, &name, base),
             NameAction::NewData {
                 parent,
@@ -1122,6 +1140,14 @@ impl Studio {
                             name.clone()
                         } else {
                             format!("{name}.input.ron")
+                        };
+                        join(parent, &file)
+                    }
+                    NameAction::NewGraph { parent } => {
+                        let file = if name.ends_with(".pgraph") {
+                            name.clone()
+                        } else {
+                            format!("{name}.pgraph")
                         };
                         join(parent, &file)
                     }
