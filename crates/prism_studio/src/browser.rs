@@ -74,6 +74,8 @@ pub enum AssetCmd {
     NewScene,
     /// Ask for the name of a new Gobo script.
     NewScript,
+    /// Ask for the name of a new input map (`.input.ron`, U3).
+    NewInput,
     /// Ask for the name of a new variant of this prefab (a scene with a `base:`).
     NewVariant(String),
     /// Ask for the name of a new data asset of this type (a type path or name), S9.
@@ -140,6 +142,11 @@ pub enum NameAction {
     },
     /// A new Gobo script in `parent`.
     NewScript {
+        /// The folder it goes in.
+        parent: String,
+    },
+    /// A new input map in `parent`.
+    NewInput {
         /// The folder it goes in.
         parent: String,
     },
@@ -382,6 +389,7 @@ pub fn kind_icon(k: &KindId) -> Icon {
         "KernelPreset" | "Pipelines" => Icon::Compute,
         "Ui" => Icon::Tree,
         "Style" => Icon::Sliders,
+        "InputMap" => Icon::Keyboard,
         _ => Icon::File,
     }
 }
@@ -817,6 +825,16 @@ impl Studio {
                 };
                 self.ask_name(NameAction::NewScript { parent }, "new_behaviour".into())
             }
+            A::NewInput => {
+                // the maps of a game live in `input/` unless the user is inside a folder
+                let here = self.browser.dir.clone();
+                let parent = if here.is_empty() {
+                    "input".to_string()
+                } else {
+                    here
+                };
+                self.ask_name(NameAction::NewInput { parent }, "game".into())
+            }
             A::NewVariant(base) => {
                 let stem = base
                     .rsplit('/')
@@ -1006,6 +1024,7 @@ impl Studio {
             NameAction::NewMaterial { parent } => s.create_material(parent, &name),
             NameAction::NewScene { parent } => s.create_scene(parent, &name),
             NameAction::NewScript { parent } => s.create_script(parent, &name),
+            NameAction::NewInput { parent } => s.create_input_map(parent, &name),
             NameAction::NewVariant { parent, base } => s.create_variant(parent, &name, base),
             NameAction::NewData {
                 parent,
@@ -1042,6 +1061,14 @@ impl Studio {
                             name.clone()
                         } else {
                             format!("{name}.gobo")
+                        };
+                        join(parent, &file)
+                    }
+                    NameAction::NewInput { parent } => {
+                        let file = if name.ends_with(".input.ron") {
+                            name.clone()
+                        } else {
+                            format!("{name}.input.ron")
                         };
                         join(parent, &file)
                     }

@@ -1882,6 +1882,19 @@ fn link_thread(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_input_live_resource_is_read_from_brp() {
+        let v = serde_json::json!({"value": {"actions": [
+            {"name": "fire", "kind": "Button", "x": 1.0, "y": 0.0, "pressed": true},
+            {"name": "move", "kind": "Axis", "x": -0.5, "y": 0.0, "pressed": false}
+        ], "version": 0, "reloads": 2}});
+        let (a, reloads) = super::parse_input_live(&v).unwrap();
+        assert_eq!(reloads, 2);
+        assert_eq!(a.len(), 2);
+        assert!(a[0].pressed && a[1].x == -0.5);
+        assert!(super::parse_input_live(&serde_json::json!({})).is_none());
+    }
+
     use prism_slp::LogEvent;
 
     use super::*;

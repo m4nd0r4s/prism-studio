@@ -40,6 +40,9 @@ pub enum ViewMode {
     Ui,
     /// A style sheet's editor (U2): tokens and classes. Other documents show their values.
     Style,
+    /// An input map's editor (U3): actions, bindings and the live test. Other documents show their
+    /// values.
+    Input,
 }
 
 /// A question the user has to answer before the Studio goes on.
@@ -187,6 +190,8 @@ pub struct Studio {
     pub data: crate::data_model::DataState,
     /// The visual UI editor (U2).
     pub ui: crate::ui_editor::model::UiEditor,
+    /// The input editor (U3).
+    pub input: crate::input_editor::model::InputEditor,
     /// The analysis of the project's Gobo scripts: diagnostics, tokens, the type table (S11).
     pub scripts: crate::scripts::ScriptsView,
     /// The Console's filter and the Live page's folding (S7).
@@ -241,6 +246,7 @@ impl Studio {
             scene: Default::default(),
             data: Default::default(),
             ui: Default::default(),
+            input: Default::default(),
             scripts: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),

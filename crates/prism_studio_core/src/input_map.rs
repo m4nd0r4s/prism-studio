@@ -12,6 +12,14 @@ use std::ops::Range;
 
 use serde::Deserialize;
 
+/// A new, empty action map.
+pub const TEMPLATE: &str = "// The actions of the game and what drives each one. A script reads them as\n// `input::pressed(Action::Fire)`: each name becomes a variant of `Action`.\n// kind: Button (pressed or not), Axis (-1 to 1) or Vec2 (length at most 1).\n(\n    actions: [\n    ],\n)\n";
+
+/// Is this document an input map?
+pub fn is_input(doc: &crate::document::Document) -> bool {
+    doc.kind() == Some(&crate::kind::kinds::INPUT_MAP)
+}
+
 /// What an action's value is.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -84,7 +92,10 @@ impl InputMap {
         let mut seen = std::collections::HashSet::new();
         for a in &f.actions {
             if !seen.insert(variant_name(&a.name)) {
-                return Err(format!("two actions are called `{}`", variant_name(&a.name)));
+                return Err(format!(
+                    "two actions are called `{}`",
+                    variant_name(&a.name)
+                ));
             }
             for b in &a.bindings {
                 check_binding(b).map_err(|e| format!("action `{}`: {e}", a.name))?;
@@ -343,7 +354,12 @@ pub fn has_analog(kind: Kind) -> bool {
 
 /// What a binding says, for a row.
 pub fn describe(b: &Binding) -> String {
-    let keys = |ks: &[String]| ks.iter().map(|k| key_label(k)).collect::<Vec<_>>().join(" ");
+    let keys = |ks: &[String]| {
+        ks.iter()
+            .map(|k| key_label(k))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     match b {
         Binding::Key(n) => format!("Key {}", key_label(n)),
         Binding::Mouse(n) => format!("Mouse {n}"),
@@ -746,10 +762,7 @@ pub fn render_bindings(bs: &[Binding], multiline: bool, indent: &str) -> String 
     } else {
         format!(
             "[{}]",
-            bs.iter()
-                .map(render_binding)
-                .collect::<Vec<_>>()
-                .join(", ")
+            bs.iter().map(render_binding).collect::<Vec<_>>().join(", ")
         )
     }
 }
@@ -845,7 +858,11 @@ pub fn set_bindings(text: &str, i: usize, bs: &[Binding]) -> Result<String, Stri
             let old = &text[r.clone()];
             let multi = old.contains('\n');
             let indent = line_indent(text, r.start);
-            Ok(splice(text, r.clone(), &render_bindings(bs, multi, &indent)))
+            Ok(splice(
+                text,
+                r.clone(),
+                &render_bindings(bs, multi, &indent),
+            ))
         }
         None => Ok(splice(
             text,
@@ -1069,8 +1086,9 @@ pub fn evaluate(a: &Action, d: &Devices) -> (f32, f32, bool) {
     }
     if a.invert {
         match a.kind {
-            Kind::Axis => best.0 = -best.0,
-            Kind::Vec2 => best.1 = -best.1,
+            // `0.0 - x`, not `-x`: an idle axis stays +0.0
+            Kind::Axis => best.0 = 0.0 - best.0,
+            Kind::Vec2 => best.1 = 0.0 - best.1,
             Kind::Button => {}
         }
     }

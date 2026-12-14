@@ -682,6 +682,19 @@ impl Assets<'_> {
         )
     }
 
+    /// A new empty action map `name` (`.input.ron` is added if missing) in `parent`, tracked in
+    /// the catalog (U3).
+    pub fn create_input_map(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".input.ron",
+            crate::kind::kinds::INPUT_MAP,
+            "input map",
+            |_| crate::input_map::TEMPLATE.to_string(),
+        )
+    }
+
     /// A new Gobo script `name` (`.gobo` is added if missing) in `parent`: a behaviour with one
     /// exported field and an `update`, tracked in the catalog.
     pub fn create_script(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {

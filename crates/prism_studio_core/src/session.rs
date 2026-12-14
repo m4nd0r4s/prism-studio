@@ -916,6 +916,15 @@ impl Session {
         self.asset_op(|a, _| a.create_scene(parent, name))
     }
 
+    /// A new empty input map in `parent` (U3).
+    pub fn create_input_map(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_input_map(parent, name))
+    }
+
     /// A new Gobo script in `parent`.
     pub fn create_script(
         &mut self,

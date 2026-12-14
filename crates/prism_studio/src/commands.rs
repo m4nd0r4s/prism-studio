@@ -96,6 +96,8 @@ pub enum StudioCommand {
     Viewport(crate::viewport::model::ViewportCmd),
     /// Something in the UI editor: canvas, palette, layout, styles, controller (U2).
     Ui(crate::ui_editor::model::UiCmd),
+    /// Something in the input editor: actions, bindings, Listen (U3).
+    Input(crate::input_editor::model::InputCmd),
     /// Build the game (debug, with the Studio link) and run it embedded in the Game tab (S7).
     Play,
     /// Build the game in release and run it in its own window, as it ships (I2).
@@ -272,6 +274,7 @@ impl Studio {
             }
             C::Data(c) => self.run_data(c, fx),
             C::Ui(c) => self.run_ui(c, fx),
+            C::Input(c) => self.run_input(c, fx),
             C::Viewport(v) => {
                 if self.viewport.run(v) {
                     self.revs.doc += 1;
@@ -585,6 +588,11 @@ impl Studio {
             if !(self.view.mode == ViewMode::Text && self.view.focus_line.is_some()) {
                 self.view.mode = ViewMode::Ui;
             }
+        } else if prism_studio_core::input_map::is_input(doc) {
+            // an input map opens in its editor (U3); Text is one click away
+            if !(self.view.mode == ViewMode::Text && self.view.focus_line.is_some()) {
+                self.view.mode = ViewMode::Input;
+            }
         } else if prism_studio_core::scene::is_scene(doc) {
             self.view.mode = ViewMode::Viewport;
         } else if prism_studio_core::ui_edit::is_style(doc) {
@@ -595,7 +603,12 @@ impl Studio {
             self.view.mode = ViewMode::Script;
         } else if matches!(
             self.view.mode,
-            ViewMode::Viewport | ViewMode::Data | ViewMode::Script | ViewMode::Ui | ViewMode::Style
+            ViewMode::Viewport
+                | ViewMode::Data
+                | ViewMode::Script
+                | ViewMode::Ui
+                | ViewMode::Style
+                | ViewMode::Input
         ) {
             self.view.mode = ViewMode::Values;
         }
@@ -659,7 +672,10 @@ impl Studio {
         else {
             return;
         };
-        self.save_one(&rel, fx, true);
+        if self.save_one(&rel, fx, true) {
+            // an input map's rename also changed scripts: they go with it
+            self.save_input_links(&rel, fx);
+        }
     }
 
     /// Saves one document; `true` if it is now saved (or had nothing to save).

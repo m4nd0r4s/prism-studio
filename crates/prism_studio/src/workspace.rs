@@ -341,6 +341,8 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             seg(c, "Editor", ViewMode::Ui, "studio.view.ui");
         } else if prism_studio_core::ui_edit::is_style(doc) {
             seg(c, "Editor", ViewMode::Style, "studio.view.style");
+        } else if prism_studio_core::input_map::is_input(doc) {
+            seg(c, "Editor", ViewMode::Input, "studio.view.input");
         } else if prism_studio_core::scene::is_scene(doc) {
             seg(c, "Viewport", ViewMode::Viewport, "studio.view.viewport");
         }
@@ -506,6 +508,9 @@ pub fn build_doc(
         ViewMode::Ui => ViewMode::Values,
         ViewMode::Style if prism_studio_core::ui_edit::is_style(doc) => ViewMode::Style,
         ViewMode::Style => ViewMode::Values,
+        // the input editor is an input map's
+        ViewMode::Input if prism_studio_core::input_map::is_input(doc) => ViewMode::Input,
+        ViewMode::Input => ViewMode::Values,
         // The data view is a data asset's; any other document in that mode shows its values.
         ViewMode::Data if prism_studio_core::data::is_data(doc) => ViewMode::Data,
         ViewMode::Data => ViewMode::Values,
@@ -519,6 +524,7 @@ pub fn build_doc(
         ViewMode::Viewport => crate::viewport::ui::build(c, theme, parent, studio),
         ViewMode::Ui => crate::ui_editor::view::build(c, theme, parent, studio),
         ViewMode::Style => crate::ui_editor::style::build(c, theme, parent, studio),
+        ViewMode::Input => crate::input_editor::view::build(c, theme, parent, studio),
         ViewMode::Data => match data {
             Some(v) => crate::data_ui::build(c, theme, parent, v),
             None => crate::code::build(c, theme, parent, studio, doc.rel()),

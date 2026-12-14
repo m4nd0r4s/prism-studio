@@ -39,6 +39,7 @@ pub mod game_view;
 pub mod hosted;
 pub mod hosted_ui;
 pub mod hub;
+pub mod input_editor;
 pub mod live_value;
 pub mod menu;
 pub mod model;
@@ -210,6 +211,7 @@ fn ui_plugin(app: &mut App) {
     debug_ui::plugin(app);
     viewport::plugin(app);
     ui_editor::plugin(app);
+    input_editor::plugin(app);
     game_view::plugin(app);
     hosted::plugin(app);
     dock::plugin(app);

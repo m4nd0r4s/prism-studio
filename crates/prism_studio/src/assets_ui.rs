@@ -724,6 +724,13 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             AssetCmd::NewScript,
             "New Gobo script (a behaviour) in the scripts folder",
         ),
+        (
+            Icon::Keyboard,
+            "studio.assets.new_input",
+            "Input map",
+            AssetCmd::NewInput,
+            "New input map (actions and what drives them) in input/",
+        ),
     ] {
         let btn = ui::button(
             c,
@@ -2748,6 +2755,14 @@ pub fn build_prompt(
                     "Create",
                     format!(
                         "in {} (a behaviour; the .gobo is added)",
+                        if parent.is_empty() { "assets" } else { parent }
+                    ),
+                ),
+                NameAction::NewInput { parent } => (
+                    "New input map".to_string(),
+                    "Create",
+                    format!(
+                        "in {} (the .input.ron is added)",
                         if parent.is_empty() { "assets" } else { parent }
                     ),
                 ),
