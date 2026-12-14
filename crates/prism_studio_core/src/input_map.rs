@@ -72,6 +72,10 @@ pub struct Action {
     /// Negates an axis (the y of a vec2).
     #[serde(default)]
     pub invert: bool,
+    /// The group the action belongs to (`"menu"`, `"game"`); empty is the default group. Two
+    /// actions on one input are a conflict only inside the same context.
+    #[serde(default)]
+    pub context: String,
 }
 
 #[derive(Deserialize)]
@@ -417,19 +421,22 @@ pub fn inputs_of(b: &Binding) -> Vec<String> {
 pub struct Conflict {
     /// `key:KeyW`.
     pub input: String,
+    /// The context both actions are in (empty: the default one).
+    pub context: String,
     /// What it is called (`W`).
     pub label: String,
     /// The actions that use it, in file order.
     pub actions: Vec<String>,
 }
 
-/// Every input bound to two different actions.
+/// Every input bound to two different actions of the same context (the same key may drive `fire`
+/// in `game` and `accept` in `menu`).
 pub fn conflicts(map: &InputMap) -> Vec<Conflict> {
-    let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut by: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for a in &map.actions {
         for b in &a.bindings {
             for i in inputs_of(b) {
-                let v = by.entry(i).or_default();
+                let v = by.entry((a.context.clone(), i)).or_default();
                 if !v.contains(&a.name) {
                     v.push(a.name.clone());
                 }
@@ -438,9 +445,10 @@ pub fn conflicts(map: &InputMap) -> Vec<Conflict> {
     }
     by.into_iter()
         .filter(|(_, v)| v.len() > 1)
-        .map(|(input, actions)| Conflict {
+        .map(|((context, input), actions)| Conflict {
             label: input_label(&input),
             input,
+            context,
             actions,
         })
         .collect()
@@ -790,6 +798,9 @@ pub fn render_action(a: &Action) -> String {
     if a.invert {
         s.push_str(", invert: true");
     }
+    if !a.context.is_empty() {
+        s.push_str(&format!(", context: {}", q(&a.context)));
+    }
     s.push(')');
     s
 }
@@ -910,6 +921,32 @@ fn set_optional(
 
 pub fn set_deadzone(text: &str, i: usize, dz: Option<f32>) -> Result<String, String> {
     set_optional(text, i, "deadzone", dz.map(|d| format!("Some({})", num(d))))
+}
+
+/// Puts an action in a context (`context: "menu"`); an empty one takes the field away.
+pub fn set_context(text: &str, i: usize, context: &str) -> Result<String, String> {
+    let c = context.trim();
+    if c.chars()
+        .any(|ch| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+    {
+        return Err(format!(
+            "`{c}` is not a context name (letters, digits, `_` and `-`)"
+        ));
+    }
+    set_optional(text, i, "context", (!c.is_empty()).then(|| q(c)))
+}
+
+/// The contexts the map uses, sorted, without the default one.
+pub fn contexts(map: &InputMap) -> Vec<String> {
+    let mut v: Vec<String> = map
+        .actions
+        .iter()
+        .filter(|a| !a.context.is_empty())
+        .map(|a| a.context.clone())
+        .collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 pub fn set_invert(text: &str, i: usize, on: bool) -> Result<String, String> {
@@ -1179,6 +1216,7 @@ mod tests {
             bindings: vec![Binding::Key("ShiftLeft".into())],
             deadzone: None,
             invert: false,
+            context: String::new(),
         };
         let t = add_action(VOLLEY, &a).unwrap();
         let m = InputMap::read(&t).unwrap();
@@ -1203,6 +1241,7 @@ mod tests {
             bindings: vec![],
             deadzone: None,
             invert: false,
+            context: String::new(),
         };
         let t = add_action("(\n    actions: [\n    ],\n)\n", &a).unwrap();
         assert_eq!(InputMap::read(&t).unwrap().actions[0].name, "go");
@@ -1238,6 +1277,43 @@ mod tests {
         assert!(conflicts(&InputMap::read(VOLLEY).unwrap()).is_empty());
         // W and KeyW are one key
         assert_eq!(key_id("W"), key_id("KeyW"));
+    }
+
+    #[test]
+    fn conflicts_count_within_a_context() {
+        let t = set_bindings(
+            VOLLEY,
+            2,
+            &[Binding::Key("Space".into()), Binding::Key("R".into())],
+        )
+        .unwrap();
+        // fire (Space) and restart (Space) in the default context: a conflict
+        assert_eq!(conflicts(&InputMap::read(&t).unwrap()).len(), 1);
+        // restart into "menu": no longer one
+        let t = set_context(&t, 2, "menu").unwrap();
+        assert!(t.contains("context: \"menu\""));
+        let m = InputMap::read(&t).unwrap();
+        assert_eq!(m.actions[2].context, "menu");
+        assert!(conflicts(&m).is_empty());
+        assert_eq!(contexts(&m), vec!["menu"]);
+        // and into the same context again: a conflict that names it
+        let t = set_context(&t, 1, "menu").unwrap();
+        let c = conflicts(&InputMap::read(&t).unwrap());
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].context, "menu");
+        // back to none takes the field away
+        let t = set_context(&set_context(&t, 1, "").unwrap(), 2, "").unwrap();
+        assert_eq!(t.matches("context").count(), 0);
+        assert!(set_context(&t, 0, "a b").is_err());
+        // a context survives render_action
+        assert!(
+            render_action(
+                &InputMap::read(&set_context(VOLLEY, 0, "game").unwrap())
+                    .unwrap()
+                    .actions[0]
+            )
+            .contains("context: \"game\"")
+        );
     }
 
     #[test]

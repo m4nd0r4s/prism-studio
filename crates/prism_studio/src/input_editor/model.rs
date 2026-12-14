@@ -46,6 +46,8 @@ pub struct InputEditor {
     pub new_name: String,
     pub new_kind: Option<Kind>,
     pub rename_text: String,
+    /// The text of the context field.
+    pub context_text: String,
     pub key_text: String,
     pub listen: Option<Listen>,
     /// The frame Listen started on (a press of that frame is the click that started it).
@@ -119,6 +121,12 @@ pub enum InputCmd {
         action: String,
         on: bool,
     },
+    /// Puts an action in a context (empty: the default one).
+    SetContext {
+        action: String,
+        context: String,
+    },
+    SetContextFromField,
     Listen(Option<Listen>),
 }
 
@@ -282,6 +290,13 @@ impl Studio {
         match cmd {
             InputCmd::Select(a) => {
                 self.input.rename_text = a.clone().unwrap_or_default();
+                self.input.context_text = a
+                    .as_ref()
+                    .and_then(|n| {
+                        let m = self.input_map()?.ok()?;
+                        m.find(n).map(|i| m.actions[i].context.clone())
+                    })
+                    .unwrap_or_default();
                 self.input.sel = a;
                 self.input.listen = None;
                 self.input.confirm_delete = None;
@@ -309,6 +324,7 @@ impl Studio {
                             bindings: vec![],
                             deadzone: None,
                             invert: false,
+                            context: String::new(),
                         },
                     )
                 });
@@ -504,6 +520,24 @@ impl Studio {
                     }
                     Err(e) => fx.push(toast_err("Could not change the dead zone", e)),
                 }
+            }
+            InputCmd::SetContextFromField => {
+                if let Some(action) = self.input.sel.clone() {
+                    let context = self.input.context_text.trim().to_string();
+                    self.run_input(InputCmd::SetContext { action, context }, fx);
+                }
+            }
+            InputCmd::SetContext { action, context } => {
+                self.input.context_text = context.clone();
+                let what = if context.is_empty() {
+                    format!("Take {action} out of its context")
+                } else {
+                    format!("Put {action} in the {context} context")
+                };
+                self.edit_input(&what, fx, |t, m| {
+                    let i = m.find(&action).ok_or("no such action")?;
+                    im::set_context(t, i, &context)
+                });
             }
             InputCmd::SetInvert { action, on } => {
                 self.edit_input(&format!("Invert {action}"), fx, |t, m| {

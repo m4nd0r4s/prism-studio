@@ -796,6 +796,116 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
         );
         r.ok(marks(w).is_empty(), "and the marks leave the tab");
     });
+    // ---- contexts (I5 step 0): a conflict counts inside one context --------------------------------
+    p.act(
+        2,
+        "I5: contexts: Space is fire's and accept's, in two contexts",
+        |w, r| {
+            let m = map(w);
+            r.ok(
+                action(&m, "fire").context == "game" && action(&m, "accept").context == "menu",
+                "Volley's actions sit in a game and a menu context",
+            );
+            r.ok(
+                action(&m, "accept")
+                    .bindings
+                    .contains(&Binding::Key("Space".into()))
+                    && action(&m, "fire")
+                        .bindings
+                        .contains(&Binding::Key("Space".into()))
+                    && action(&m, "back")
+                        .bindings
+                        .contains(&Binding::Key("Escape".into())),
+                "Space is bound to fire and to accept, Escape to back",
+            );
+            r.ok(
+                im::conflicts(&m).is_empty() && marks(w).is_empty(),
+                "and none of it is a conflict",
+            );
+            r.ok(
+                im::contexts(&m) == ["game", "menu"],
+                format!(
+                    "the map's contexts are game and menu ({:?})",
+                    im::contexts(&m)
+                ),
+            );
+            cmd(w, InputCmd::Select(Some("accept".into())));
+        },
+    );
+    p.act(2, "I5: contexts: accept moves into game", |w, r| {
+        r.ok(
+            studio(w).input.context_text == "menu",
+            "the context field shows the action's context",
+        );
+        cmd(
+            w,
+            InputCmd::SetContext {
+                action: "accept".into(),
+                context: "game".into(),
+            },
+        );
+    });
+    p.act(6, "I5: contexts: now Space is a conflict, named", |w, r| {
+        let c = im::conflicts(&map(w));
+        r.ok(
+            c.iter().any(|c| {
+                c.label == "Space" && c.context == "game" && c.actions == ["fire", "accept"]
+            }),
+            format!("Space is found twice in the game context ({c:?})"),
+        );
+        let m = marks(w);
+        r.ok(
+            m.contains(&("fire".to_string(), None)) && m.contains(&("accept".to_string(), None)),
+            "both actions are marked",
+        );
+        r.ok(
+            !m.iter().any(|(a, _)| a == "back"),
+            "back is not (it stays in menu)",
+        );
+    });
+    p.act(
+        2,
+        "I5: contexts: the field sets a new context; undo",
+        |w, _| {
+            w.resource_mut::<Studio>().input.context_text = "ui".into();
+            cmd(w, InputCmd::SetContextFromField);
+        },
+    );
+    p.act(6, "I5: contexts: ui is its own", |w, r| {
+        let m = map(w);
+        r.ok(
+            action(&m, "accept").context == "ui",
+            "the field's text is the context",
+        );
+        r.ok(
+            im::conflicts(&m).is_empty() && marks(w).is_empty(),
+            "no conflict again",
+        );
+        r.ok(
+            doc_text(w, MAP).contains(r#"context: "ui""#),
+            "it is written in the file, in the action's line",
+        );
+        let rejected = im::set_context(&doc_text(w, MAP), 0, "not a name");
+        r.ok(rejected.is_err(), "a context name with spaces is refused");
+        cmd(
+            w,
+            InputCmd::SetContext {
+                action: "accept".into(),
+                context: "menu".into(),
+            },
+        );
+    });
+    p.act(6, "I5: contexts: back as it was", |w, r| {
+        let m = map(w);
+        r.ok(
+            action(&m, "accept").context == "menu" && im::conflicts(&m).is_empty(),
+            "accept is in menu again",
+        );
+        r.ok(
+            doc_text(w, MAP).matches("context:").count() == 8,
+            "every action still has one context line",
+        );
+    });
     p.shot(shots, "u3_bindings");
 
     // ---- dead zone and invert -----------------------------------------------------------------------

@@ -48,6 +48,7 @@ pub enum Field {
     Search,
     NewName,
     Rename,
+    Context,
     Key,
 }
 
@@ -111,6 +112,7 @@ fn on_field(ev: On<NotesChanged>, fields: Query<&Field>, mut studio: ResMut<Stud
         Field::Search => st.search = t,
         Field::NewName => st.new_name = t,
         Field::Rename => st.rename_text = t,
+        Field::Context => st.context_text = t,
         Field::Key => st.key_text = t,
     }
 }
@@ -328,9 +330,10 @@ fn actions_column(
     let q = studio.input.search.to_lowercase();
     for a in &map.actions {
         let hay = format!(
-            "{} {} {}",
+            "{} {} {} {}",
             a.name.to_lowercase(),
             a.kind.name().to_lowercase(),
+            a.context.to_lowercase(),
             a.bindings
                 .iter()
                 .map(|b| im::describe(b).to_lowercase())
@@ -398,6 +401,18 @@ fn actions_column(
             flex_grow: 1.0,
             ..default()
         });
+        if !a.context.is_empty() {
+            let t = ui::label(
+                c,
+                theme,
+                r,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                format!("[{}]", a.context),
+            );
+            c.entity(t)
+                .insert(ui::tid(format!("studio.input.action.{}.context", a.name)));
+        }
         if in_conflict {
             let w = ui::icon(c, theme, r, Icon::Warning, 12.0, token::STATUS_WARNING);
             c.entity(w).insert((
@@ -765,6 +780,58 @@ fn editor_column(
                 "a button takes single keys, mouse and gamepad buttons",
             );
         }
+    }
+    // context: conflicts count inside one
+    header(c, theme, col, "Context", "context");
+    let r = row(c, col, 4);
+    text_field(
+        c,
+        theme,
+        r,
+        "studio.input.context",
+        &studio.input.context_text,
+        Field::Context,
+    );
+    let b = ui::button(
+        c,
+        theme,
+        r,
+        "studio.input.context.go",
+        "Set",
+        None,
+        None,
+        ButtonKind::Secondary,
+        StudioCommand::Input(InputCmd::SetContextFromField),
+        true,
+    );
+    c.entity(b).insert(Tooltip::new(
+        "Put the action in this context (empty: the default one); two actions conflict only inside one context",
+    ));
+    let r = row(c, col, 4);
+    let mut all = im::contexts(map);
+    all.insert(0, String::new());
+    for ctx in all {
+        let label = if ctx.is_empty() {
+            "none".to_string()
+        } else {
+            ctx.clone()
+        };
+        let on = a.context == ctx;
+        chip_button(
+            c,
+            theme,
+            r,
+            format!(
+                "studio.input.context.{}",
+                if ctx.is_empty() { "none" } else { &ctx }
+            ),
+            &label,
+            InputCmd::SetContext {
+                action: a.name.clone(),
+                context: ctx,
+            },
+            on,
+        );
     }
     // dead zone and invert
     if im::has_analog(a.kind) {
