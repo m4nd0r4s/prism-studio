@@ -537,7 +537,6 @@ fn color_ron(c: [f32; 4]) -> String {
     )
 }
 
-/// A `Val` as RON text: a number is pixels, `"50%"`, `"auto"`, `"12px"`, `"10vw"`, `"10vh"`.
 // ---- grid tracks ----------------------------------------------------------------------------------
 
 /// How one end of a grid track is sized.
@@ -751,6 +750,7 @@ pub fn tracks_of_style(v: &Value) -> Option<Vec<Track>> {
     }
 }
 
+/// A `Val` as RON text: a number is pixels, `"50%"`, `"auto"`, `"12px"`, `"10vw"`, `"10vh"`.
 fn val_ron(v: &Value) -> Option<String> {
     match v {
         Value::Int(_) | Value::Float(_) => Some(format!("Px({:?})", v.as_f64()? as f32)),

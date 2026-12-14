@@ -1784,7 +1784,8 @@ pub fn distribute_moves(
         return Err("Distribute needs three or more widgets selected".into());
     }
     need_absolute(items)?;
-    let (pos, len): (fn(&Rect) -> f32, fn(&Rect) -> f32) = if horizontal {
+    type Axis = fn(&Rect) -> f32;
+    let (pos, len): (Axis, Axis) = if horizontal {
         (|r| r.x, |r| r.w)
     } else {
         (|r| r.y, |r| r.h)

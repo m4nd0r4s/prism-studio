@@ -314,6 +314,7 @@ pub fn stream_fps(
     hz.clamp(30, 120)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drive(
     studio: Res<Studio>,
     mut view: ResMut<GameView>,

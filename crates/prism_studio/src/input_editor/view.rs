@@ -1044,6 +1044,7 @@ pub(super) fn devices(
 
 /// Listen: the next key, chord (Shift, Ctrl or Alt held with a key), mouse button or gamepad button
 /// (or a pushed stick) is bound.
+#[allow(clippy::too_many_arguments)]
 fn listen(
     studio: Res<Studio>,
     keys: Option<Res<ButtonInput<KeyCode>>>,

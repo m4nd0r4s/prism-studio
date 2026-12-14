@@ -111,6 +111,7 @@ fn set(node: &mut Mut<Node>, f: impl FnOnce(&mut Node)) {
 }
 
 /// Lays the parts out for the tab's width (or the width the checks cap it to).
+#[allow(clippy::type_complexity)]
 pub fn responsive(
     studio: Res<Studio>,
     mut layout: ResMut<InputLayout>,

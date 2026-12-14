@@ -1584,14 +1584,16 @@ mod tests {
             )
             .is_err()
         );
-        let mut d = Devices::default();
-        d.keys = vec!["KeyW".into()];
+        let mut d = Devices {
+            keys: vec!["KeyW".into()],
+            ..Default::default()
+        };
         let taken = taken_keys(&m.actions, &d);
-        assert_eq!(evaluate_with(dash, &d, &taken).2, false, "W alone");
+        assert!(!evaluate_with(dash, &d, &taken).2, "W alone");
         assert_eq!(evaluate_with(&m.actions[0], &d, &taken).1, 1.0, "W walks");
         d.keys.push("ShiftRight".into());
         let taken = taken_keys(&m.actions, &d);
-        assert_eq!(evaluate_with(dash, &d, &taken).2, true, "Shift + W");
+        assert!(evaluate_with(dash, &d, &taken).2, "Shift + W");
         assert_eq!(
             evaluate_with(&m.actions[0], &d, &taken).1,
             0.0,
