@@ -651,6 +651,14 @@ impl Studio {
     }
 
     fn open_document(&mut self, rel: &str, line: Option<usize>, fx: &mut Vec<Effect>) {
+        // a kind an extension edits in its own panel ("open as"): `ext_ui` opens the panel
+        if self
+            .ext_open_as
+            .iter()
+            .any(|(pattern, _, _)| rel.ends_with(pattern.as_str()))
+        {
+            return;
+        }
         let Some(s) = &mut self.session else { return };
         match s.docs_mut().open(rel) {
             Ok(key) => {

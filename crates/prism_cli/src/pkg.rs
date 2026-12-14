@@ -32,6 +32,9 @@ pub enum PkgCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Print the editor extension API (`editor` and `ui`) as a `.goboi` interface: what the language
+    /// server reads for completion and hover in an editor tool's scripts.
+    Api,
     /// Check a package folder and write its `.prismpkg` archive.
     Pack {
         /// The package folder.
@@ -146,6 +149,10 @@ pub fn run(cmd: PkgCommand) -> ExitCode {
             name,
             json,
         } => (json, new(&dir, &id, name.as_deref(), &kinds, json)),
+        PkgCommand::Api => {
+            print!("{}", prism_studio_core::ext::api::goboi());
+            return ExitCode::SUCCESS;
+        }
         PkgCommand::Pack { dir, out, json } => (json, pack(&dir, out.as_deref(), json)),
         PkgCommand::Install {
             spec,

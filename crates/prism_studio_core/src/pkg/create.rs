@@ -74,6 +74,8 @@ pub fn new_package(
             "editor/main.gobo".into(),
             crate::ext::TEMPLATE_MAIN.replace("{id}", id),
         ));
+        // the API's types and docs, for the language server (completion and hover in `main.gobo`)
+        files.push(("editor/host.goboi".into(), crate::ext::api::goboi()));
     }
     files.push(("package.toml".into(), m.to_toml()));
     files.push((

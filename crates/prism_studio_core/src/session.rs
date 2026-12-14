@@ -96,6 +96,8 @@ pub struct Session {
     project: Project,
     docs: Documents,
     registry: Arc<KindRegistry>,
+    /// The kinds editor extensions added (`(id, pattern)`), on top of the built-in ones.
+    extra_kinds: Vec<(String, String)>,
     // The channels are `Send` but not `Sync`; the mutexes make the session shareable as a Bevy
     // resource. Only `poll` and the build calls (which take `&mut self`) use them.
     watcher: Mutex<Option<ProjectWatcher>>,
@@ -260,6 +262,7 @@ impl Session {
             project,
             docs,
             registry,
+            extra_kinds: Vec::new(),
             watcher: Mutex::new(Some(watcher)),
             build: Mutex::new(None),
             build_state: BuildState::default(),
@@ -368,6 +371,30 @@ impl Session {
     /// The pins against this Studio (a Bevy mismatch is a warning, not a refusal).
     pub fn compat(&self) -> Compat {
         self.project.compatibility()
+    }
+
+    /// Adds the asset kinds editor extensions registered (`(kind id, pattern)`: `("foo", ".foo.ron")`)
+    /// to the built-in ones, replacing what an earlier call added. Files are classified by the new
+    /// set from now on and the library reads the disk again. Returns whether anything changed.
+    pub fn set_extension_kinds(&mut self, kinds: &[(String, String)]) -> bool {
+        if self.extra_kinds == kinds {
+            return false;
+        }
+        self.extra_kinds = kinds.to_vec();
+        let mut reg = KindRegistry::builtin();
+        for (id, pattern) in kinds {
+            reg.register(crate::kind::KindSpec::new(
+                crate::kind::KindId::new(id.clone()),
+                &[pattern.as_str()],
+                crate::kind::Refs::Leaf,
+            ));
+        }
+        let reg = Arc::new(reg);
+        self.registry = reg.clone();
+        self.docs.set_registry(reg);
+        self.refresh_library();
+        self.assets_revision += 1;
+        true
     }
 
     /// The asset kinds.

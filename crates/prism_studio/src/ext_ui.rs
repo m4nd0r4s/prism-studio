@@ -168,6 +168,8 @@ pub struct ExtState {
     /// The generator form on screen.
     pub form: Option<GenDialog>,
     panels: HashMap<String, PanelSeen>,
+    /// The kinds the session was given (`(id, pattern)`).
+    kinds: Vec<(String, String)>,
     gen_seen: u64,
     /// An input widget caused the next rebuild.
     from_input: bool,
@@ -195,6 +197,7 @@ impl ExtState {
             gizmos: Vec::new(),
             form: None,
             panels: HashMap::new(),
+            kinds: Vec::new(),
             gen_seen: u64::MAX,
             from_input: false,
             problems: u64::MAX,
@@ -405,6 +408,33 @@ fn tick(
                 out.write(StudioCommand::Ext(ExtCmd::Redraw));
             }
         }
+    }
+    // 2b. the asset kinds the extensions registered
+    let kinds: Vec<(String, String)> = st
+        .host
+        .all_regs()
+        .flat_map(|(_, r)| r.kinds.iter().map(|k| (k.id.clone(), k.ext.clone())))
+        .collect();
+    if kinds != st.kinds {
+        st.kinds = kinds.clone();
+        if let Some(s) = studio.session.as_mut() {
+            s.set_extension_kinds(&kinds);
+            studio.revs.pages += 1;
+        }
+    }
+    let open_as: Vec<(String, String, String)> = st
+        .host
+        .all_regs()
+        .flat_map(|(e, r)| {
+            r.kinds.iter().filter_map(|k| {
+                k.open_as
+                    .as_ref()
+                    .map(|p| (k.ext.clone(), e.id.clone(), panel_id(&e.id, p)))
+            })
+        })
+        .collect();
+    if open_as != studio.ext_open_as {
+        studio.ext_open_as = open_as;
     }
     // 3. the menu (the native bar reads it from the Studio)
     let items = menu_items(&st);
@@ -780,6 +810,21 @@ fn apply(
                 continue;
             }
             StudioCommand::Ext(c) => c,
+            StudioCommand::OpenDocument { rel, .. } => {
+                // a file of a kind an extension edits in its panel: the panel opens on it
+                let hit = studio
+                    .ext_open_as
+                    .iter()
+                    .find(|(pattern, _, _)| rel.ends_with(pattern.as_str()))
+                    .cloned();
+                if let Some((_, ext, panel)) = hit {
+                    if let Some(e) = st.host.get_mut(&ext) {
+                        e.set_state("asset", Value::Str(rel));
+                    }
+                    out.write(StudioCommand::Dock(DockCmd::Open(panel)));
+                }
+                continue;
+            }
             _ => continue,
         };
         match c {
@@ -1789,4 +1834,59 @@ pub fn pointer_cmd(
         handle,
         mods,
     }))
+}
+
+// ---- asset kinds -------------------------------------------------------------------------------
+
+/// What the extensions show for the selected asset in Properties: the card of its kind (the
+/// thumbnail function) and its inspector, as widget trees, with the package that made them.
+pub fn asset_extras(
+    world: &mut World,
+    studio: &mut Studio,
+    path: &str,
+) -> Option<(String, Vec<Widget>)> {
+    let mut st = world.get_non_send_mut::<ExtState>()?;
+    let found = st.host.all_regs().find_map(|(e, r)| {
+        r.kinds
+            .iter()
+            .find(|k| path.ends_with(k.ext.as_str()))
+            .map(|k| (e.id.clone(), k.clone()))
+    })?;
+    let (ext, kind) = found;
+    let mut follow = Follow::default();
+    let mut trees = Vec::new();
+    for func in [kind.thumbnail.as_ref(), kind.inspector.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        let arg = [Value::Str(path.to_string())];
+        if let Some(t) = st
+            .invoke(studio, &ext, func, &arg, &kind.title, &mut follow)
+            .and_then(|r| r.tree)
+        {
+            trees.push(t);
+        }
+    }
+    drop(st);
+    for c in follow.cmds {
+        world.write_message(c);
+    }
+    (!trees.is_empty()).then_some((ext, trees))
+}
+
+/// Draws a widget tree an extension built into `parent`.
+pub fn render_tree(c: &mut Commands, theme: &PrismTheme, parent: Entity, w: &Widget, ext: &str) {
+    let root = c
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(Val::Px(12.0)),
+                row_gap: Val::Px(6.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
+    render(c, theme, root, w, ext, &mut Ids::default());
 }

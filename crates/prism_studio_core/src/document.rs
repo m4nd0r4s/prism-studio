@@ -886,6 +886,11 @@ impl std::fmt::Debug for Documents {
 }
 
 impl Documents {
+    /// Another set of asset kinds (an extension added some): files classify by it from now on.
+    pub fn set_registry(&mut self, registry: Arc<KindRegistry>) {
+        self.registry = registry;
+    }
+
     /// A manager for the project at `root`.
     pub fn new(root: impl Into<PathBuf>, registry: Arc<KindRegistry>) -> Self {
         let root: PathBuf = root.into();

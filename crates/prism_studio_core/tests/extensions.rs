@@ -680,3 +680,16 @@ fn the_dungeon_generator_is_deterministic_and_one_undo_step() {
     assert!(!root.join("assets/scenes/d8.scene.ron").exists());
     assert!(root.join("assets/scenes/d7b.scene.ron").exists());
 }
+
+#[test]
+fn the_api_has_an_interface_with_docs_for_the_language_server() {
+    let text = prism_studio_core::ext::api::goboi();
+    assert!(
+        text.contains("fn command("),
+        "{}",
+        &text[..text.len().min(400)]
+    );
+    assert!(text.contains("Registers a command"), "the docs are in it");
+    assert!(text.contains("struct Pointer"), "the types are in it");
+    assert!(text.contains("fn column("), "the ui module is in it");
+}

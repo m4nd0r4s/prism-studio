@@ -444,11 +444,21 @@ fn build_region(world: &mut World, holder: Entity, which: HRegion) {
             details_ui::view(world)
         };
         if asset_focus {
+            // a kind an editor extension added: its card and inspector under the summary (K2)
+            let extra = world.resource_scope(|world: &mut World, mut studio: Mut<Studio>| {
+                let path = studio.browser.selection.iter().next().cloned()?;
+                crate::ext_ui::asset_extras(world, &mut studio, &path)
+            });
             world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
                 ui::build(world, |c, theme| {
                     let scroll = ui::scroll_area(c, holder);
                     c.entity(scroll).insert(ui::tid("studio.details.scroll"));
                     crate::assets_ui::build_detail_body(c, theme, scroll, &studio, true);
+                    if let Some((ext, trees)) = &extra {
+                        for t in trees {
+                            crate::ext_ui::render_tree(c, theme, scroll, t, ext);
+                        }
+                    }
                 });
             });
             return;
