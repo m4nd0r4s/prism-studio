@@ -1292,17 +1292,27 @@ pub fn set_prop(
         .get(id)
         .map(|e| e.name.clone())
         .unwrap_or_default();
-    doc.group(&format!("Set {key} of {name}"), |d| {
-        for (comp, field, v) in &writes {
+    let label = format!("Set {key} of {name}");
+    let run = |d: &mut Document| {
+        let last = writes.len().saturating_sub(1);
+        for (n, (comp, field, v)) in writes.iter().enumerate() {
             let path: Vec<&str> = if field.is_empty() {
                 vec![]
             } else {
                 vec![field.as_str()]
             };
-            set_local(d, id, comp, &path, v, gesture)?;
+            // the gesture ends with its last write, not with the first
+            let g = gesture.map(|fin| fin && n == last);
+            set_local(d, id, comp, &path, v, g)?;
         }
         Ok::<(), SceneOpError>(())
-    })
+    };
+    // A drag is one step: its edits share a gesture key (a group would make each one a step).
+    if gesture.is_some() {
+        doc.gesture_scope(&format!("ui:{id}"), &label, run)
+    } else {
+        doc.group(&label, run)
+    }
 }
 
 /// Takes the widget's own value of a style prop away (the class's value shows again). `Ok(false)`: it
