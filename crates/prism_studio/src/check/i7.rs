@@ -49,7 +49,7 @@ fn bottom_body(w: &World) -> Option<Entity> {
     if !dock.layout.shows(Dock::Bottom) {
         return None;
     }
-    match dock.layout.node(&Dock::Bottom.path())? {
+    match dock.layout.node(Dock::Bottom.path())? {
         DockNode::Tabs { active, panels, .. } => dock.body(panels.get(*active)?),
         DockNode::Split { .. } => None,
     }

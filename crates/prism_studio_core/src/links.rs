@@ -210,25 +210,6 @@ pub fn code_mentions(project: &Project, asset: &str) -> Vec<CodeMention> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_behaviour_is_a_module_path() {
-        assert_eq!(
-            behaviour_file("scripts", "ship::Ship").as_deref(),
-            Some("scripts/ship.gobo")
-        );
-        assert_eq!(
-            behaviour_file("scripts", "ai::boss::Boss").as_deref(),
-            Some("scripts/ai/boss.gobo")
-        );
-        assert_eq!(behaviour_file("scripts", "Transform"), None);
-        assert_eq!(behaviour_file("scripts", "::X"), None);
-    }
-}
-
 /// What the reference index cannot see: files it could not read, and kinds it does not scan yet.
 /// While this is not empty, "nothing uses it" is not a promise.
 pub fn index_gaps(index: &crate::index::Index, registry: &KindRegistry) -> Vec<String> {
@@ -247,4 +228,23 @@ pub fn index_gaps(index: &crate::index::Index, registry: &KindRegistry) -> Vec<S
         ));
     }
     gaps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_behaviour_is_a_module_path() {
+        assert_eq!(
+            behaviour_file("scripts", "ship::Ship").as_deref(),
+            Some("scripts/ship.gobo")
+        );
+        assert_eq!(
+            behaviour_file("scripts", "ai::boss::Boss").as_deref(),
+            Some("scripts/ai/boss.gobo")
+        );
+        assert_eq!(behaviour_file("scripts", "Transform"), None);
+        assert_eq!(behaviour_file("scripts", "::X"), None);
+    }
 }

@@ -907,11 +907,14 @@ fn on_value(
 
 // ---- the pointer ---------------------------------------------------------------------------------
 
+/// The canvas and its world: a press or drag there is on the background.
+type CanvasQ<'w, 's> = Query<'w, 's, (), Or<(With<Canvas>, With<GraphWorld>)>>;
+
 /// A press on a box selects it; on the background it selects nothing.
 fn on_press(
     ev: On<PointerPress>,
     nodes: Query<&NodeEnt>,
-    canvases: Query<(), Or<(With<Canvas>, With<GraphWorld>)>>,
+    canvases: CanvasQ,
     keys: Res<ButtonInput<KeyCode>>,
     mut out: MessageWriter<StudioCommand>,
 ) {
@@ -945,7 +948,7 @@ fn on_drag(
     ev: On<PointerDrag>,
     nodes: Query<&NodeEnt>,
     pins: Query<&PinEnt>,
-    canvases: Query<(), Or<(With<Canvas>, With<GraphWorld>)>>,
+    canvases: CanvasQ,
     studio: Res<Studio>,
     scale: Res<UiScale>,
     mut gesture: ResMut<Gesture>,
