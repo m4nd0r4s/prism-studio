@@ -16,7 +16,9 @@ name = "prism-studio"
 path = "src/main.rs"
 
 [dependencies]
-bevy.workspace = true
+# bevy_gilrs: the Studio reads the machine's gamepads (the input editor's Listen and live preview, and the
+# embedded Play, which forwards them). Bevy's DefaultPlugins add the backend with the feature.
+bevy = { workspace = true, features = ["bevy_gilrs"] }
 bevy_prism.workspace = true
 prism_doc = { path = "../prism_doc" }
 prism_studio_core = { path = "../prism_studio_core" }

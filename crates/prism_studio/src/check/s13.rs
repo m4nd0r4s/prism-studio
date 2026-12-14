@@ -16,10 +16,14 @@
 //! blacken it).
 
 use bevy::input::ButtonState;
+use bevy::input::gamepad::{
+    GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent,
+    RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
+};
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::window::PrimaryWindow;
 use prism_studio_core::embed::EmbedStatus;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::volley::{copy_dir, find};
 use super::*;
@@ -138,6 +142,9 @@ fn any_text(w: &mut World, needle: &str) -> bool {
     q.iter(w).any(|t| t.0.contains(needle))
 }
 
+#[derive(Resource)]
+struct PadEntity(Entity);
+
 fn name_exists(w: &mut World, id: &str) -> bool {
     let mut q = w.query::<&Name>();
     q.iter(w).any(|n| n.as_str() == id)
@@ -186,6 +193,50 @@ fn game_pressed(w: &World) -> Option<Vec<String>> {
             .filter_map(|k| k.as_str().map(str::to_string))
             .collect(),
     )
+}
+
+/// The gamepads the *game* has (BRP `world.query` on `Gamepad`): one `Gamepad` component each, as
+/// the game's own gamepad systems made it from the events the Studio forwarded.
+fn game_pads(w: &World) -> Option<Vec<Value>> {
+    let client = studio(w).session()?.play().client()?;
+    let v = client
+        .call(
+            "world.query",
+            json!({"data": {"components": ["bevy_input::gamepad::Gamepad"]}}),
+            std::time::Duration::from_secs(3),
+        )
+        .ok()?;
+    Some(v.as_array()?.to_vec())
+}
+
+/// What the game's input map says now, from its `InputLive` resource (BRP): `(action, x, pressed)`.
+fn game_actions(w: &World) -> Option<Vec<(String, f64, bool)>> {
+    let client = studio(w).session()?.play().client()?;
+    let v = client
+        .call(
+            "world.get_resources",
+            json!({"resource": "bevy_gobo::input::InputLive"}),
+            std::time::Duration::from_secs(3),
+        )
+        .ok()?;
+    Some(
+        v.pointer("/value/actions")?
+            .as_array()?
+            .iter()
+            .filter_map(|a| {
+                Some((
+                    a.get("name")?.as_str()?.to_string(),
+                    a.get("x")?.as_f64()?,
+                    a.get("pressed")?.as_bool()?,
+                ))
+            })
+            .collect(),
+    )
+}
+
+fn action_of(acts: &Option<Vec<(String, f64, bool)>>, n: &str) -> Option<(String, f64, bool)> {
+    acts.as_ref()
+        .and_then(|a| a.iter().find(|(k, ..)| k == n).cloned())
 }
 
 fn percentile(v: &mut [f32], p: f32) -> f32 {
@@ -347,6 +398,85 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             format!("the release reached it too ({keys:?})"),
         );
     });
+    // I9: a gamepad of the Studio's machine reaches the game. The events are what the backend
+    // (gilrs) writes: a connection, a button, an axis; the Studio forwards them while captured.
+    p.act(2, "I9: a gamepad is plugged into the Studio", |w, _| {
+        let pad = w.spawn_empty().id();
+        w.insert_resource(PadEntity(pad));
+        let ev = GamepadConnectionEvent::new(
+            pad,
+            GamepadConnection::Connected {
+                name: "check pad".into(),
+                vendor_id: None,
+                product_id: None,
+            },
+        );
+        w.write_message(ev.clone());
+        w.write_message(RawGamepadEvent::Connection(ev));
+    });
+    p.act(25, "I9: the game has a gamepad", |w, r| {
+        let pads = game_pads(w);
+        r.ok(
+            pads.as_ref().is_some_and(|p| p.len() == 1),
+            format!("one gamepad reached the game ({pads:?})"),
+        );
+        let pad = w.resource::<PadEntity>().0;
+        w.write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+            pad,
+            GamepadButton::South,
+            1.0,
+        )));
+        w.write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+            pad,
+            GamepadAxis::LeftStickX,
+            0.75,
+        )));
+    });
+    p.act(
+        25,
+        "I9: South and the stick are down in the game",
+        |w, r| {
+            let acts = game_actions(w);
+            r.ok(
+                action_of(&acts, "fire").is_some_and(|f| f.2)
+                    && action_of(&acts, "move").is_some_and(|m| (m.1 - 0.75).abs() < 0.01),
+                format!("South fires and the stick moves in the game's own input map ({acts:?})"),
+            );
+            let pad = w.resource::<PadEntity>().0;
+            w.write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad,
+                GamepadButton::South,
+                0.0,
+            )));
+            w.write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+                pad,
+                GamepadAxis::LeftStickX,
+                0.0,
+            )));
+        },
+    );
+    p.act(25, "I9: and they let go", |w, r| {
+        let acts = game_actions(w);
+        r.ok(
+            action_of(&acts, "fire").is_some_and(|f| !f.2)
+                && action_of(&acts, "move").is_some_and(|m| m.1 == 0.0),
+            format!("the release reached the game too ({acts:?})"),
+        );
+        // a stick held when capture ends does not drive the game on: ReleaseAll lets it go
+        let pad = w.resource::<PadEntity>().0;
+        w.write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+            pad,
+            GamepadAxis::LeftStickX,
+            -0.9,
+        )));
+    });
+    p.act(25, "I9: a held stick", |w, r| {
+        let acts = game_actions(w);
+        r.ok(
+            action_of(&acts, "move").is_some_and(|m| m.1 < -0.8),
+            format!("the held stick drives the game ({acts:?})"),
+        );
+    });
     // the cursor: the game's own window has it where the Studio said (scaled to physical px)
     p.act(2, "the cursor moves in the picture", |w, _| {
         studio(w).session().unwrap().play().embed().send_input(
@@ -405,6 +535,12 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         r.ok(
             keys.as_ref().is_some_and(|k| k.is_empty()),
             format!("and the game holds no key any more ({keys:?})"),
+        );
+        let acts = game_actions(w);
+        r.ok(
+            action_of(&acts, "move").is_some_and(|m| m.1 == 0.0)
+                && game_pads(w).is_some_and(|p| p.is_empty()),
+            format!("nor a held stick, and the pad is unplugged ({acts:?})"),
         );
         key(w, KeyCode::Escape, false);
         w.write_message(StudioCommand::Game(GameCmd::SetPreset(

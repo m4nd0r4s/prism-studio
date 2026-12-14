@@ -18,12 +18,16 @@
 //! The game must have been started with `PRISM_EMBED=1` (the Studio does that): without it the
 //! game has its own window and `prism.frame.subscribe` is refused.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevy::input::ButtonState;
+use bevy::input::gamepad::{
+    GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent,
+    RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
+};
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input::mouse::{MouseButton, MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
@@ -66,6 +70,12 @@ pub(crate) struct Embed {
     held_keys: HashSet<KeyCode>,
     held_buttons: HashSet<String>,
     cursor: Option<Vec2>,
+    /// The game's gamepad entity for each of the Studio's pads (kept after a disconnect: the same
+    /// pad comes back as the same entity), the ones that are connected, and the buttons and axes
+    /// this stream moved off zero.
+    pads: HashMap<u32, Entity>,
+    pads_on: HashSet<u32>,
+    held_pad: HashSet<(u32, String, bool)>,
 }
 
 impl Default for Embed {
@@ -79,6 +89,9 @@ impl Default for Embed {
             held_keys: HashSet::new(),
             held_buttons: HashSet::new(),
             cursor: None,
+            pads: HashMap::new(),
+            pads_on: HashSet::new(),
+            held_pad: HashSet::new(),
         }
     }
 }
@@ -247,6 +260,14 @@ fn logical_key(named: &str, text: Option<&str>) -> Key {
     }
 }
 
+fn pad_button(name: &str) -> Option<GamepadButton> {
+    GamepadButton::from_reflect(&DynamicEnum::new(name, DynamicVariant::Unit))
+}
+
+fn pad_axis(name: &str) -> Option<GamepadAxis> {
+    GamepadAxis::from_reflect(&DynamicEnum::new(name, DynamicVariant::Unit))
+}
+
 fn mouse_button(name: &str) -> Option<MouseButton> {
     Some(match name {
         "Left" => MouseButton::Left,
@@ -385,11 +406,101 @@ pub(crate) fn apply_input(world: &mut World) {
                 }
                 write_message(world, CursorLeft { window });
             }
-            InputEvent::ReleaseAll => release_all(world, &mut embed, window),
+            InputEvent::ReleaseAll => {
+                release_all(world, &mut embed, window);
+                release_pads(world, &mut embed);
+            }
+            InputEvent::PadConnect { id, name } => {
+                let entity = *embed
+                    .pads
+                    .entry(id)
+                    .or_insert_with(|| world.spawn_empty().id());
+                if embed.pads_on.insert(id) {
+                    let ev = GamepadConnectionEvent::new(
+                        entity,
+                        GamepadConnection::Connected {
+                            name,
+                            vendor_id: None,
+                            product_id: None,
+                        },
+                    );
+                    write_message(world, ev.clone());
+                    write_message(world, RawGamepadEvent::Connection(ev));
+                }
+            }
+            InputEvent::PadDisconnect { id } => disconnect_pad(world, &mut embed, id),
+            InputEvent::PadButton { id, button, value } => {
+                let (Some(&entity), Some(b)) = (embed.pads.get(&id), pad_button(&button)) else {
+                    continue;
+                };
+                if value > 0.0 {
+                    embed.held_pad.insert((id, button, false));
+                } else {
+                    embed.held_pad.remove(&(id, button, false));
+                }
+                write_message(
+                    world,
+                    RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(entity, b, value)),
+                );
+            }
+            InputEvent::PadAxis { id, axis, value } => {
+                let (Some(&entity), Some(a)) = (embed.pads.get(&id), pad_axis(&axis)) else {
+                    continue;
+                };
+                if value != 0.0 {
+                    embed.held_pad.insert((id, axis, true));
+                } else {
+                    embed.held_pad.remove(&(id, axis, true));
+                }
+                write_message(
+                    world,
+                    RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(entity, a, value)),
+                );
+            }
         }
     }
     world.insert_resource(embed);
     APPLIED_SEQ.store(newest, Ordering::SeqCst);
+}
+
+/// Capture ended: the pads' buttons and axes go back to rest and the pads are unplugged (the next
+/// capture plugs them in again), so a stick held at that moment does not drive the game on.
+fn release_pads(world: &mut World, embed: &mut Embed) {
+    for (id, name, axis) in std::mem::take(&mut embed.held_pad) {
+        let Some(&entity) = embed.pads.get(&id) else {
+            continue;
+        };
+        if axis {
+            if let Some(a) = pad_axis(&name) {
+                write_message(
+                    world,
+                    RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(entity, a, 0.0)),
+                );
+            }
+        } else if let Some(b) = pad_button(&name) {
+            write_message(
+                world,
+                RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(entity, b, 0.0)),
+            );
+        }
+    }
+    for id in std::mem::take(&mut embed.pads_on) {
+        send_disconnect(world, embed, id);
+    }
+}
+
+fn disconnect_pad(world: &mut World, embed: &mut Embed, id: u32) {
+    if embed.pads_on.remove(&id) {
+        send_disconnect(world, embed, id);
+    }
+}
+
+fn send_disconnect(world: &mut World, embed: &Embed, id: u32) {
+    if let Some(&entity) = embed.pads.get(&id) {
+        let ev = GamepadConnectionEvent::new(entity, GamepadConnection::Disconnected);
+        write_message(world, ev.clone());
+        write_message(world, RawGamepadEvent::Connection(ev));
+    }
 }
 
 fn release_all(world: &mut World, embed: &mut Embed, window: Entity) {

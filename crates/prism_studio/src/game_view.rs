@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::input::ButtonState;
+use bevy::input::gamepad::{Gamepad, GamepadConnection, RawGamepadEvent};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
@@ -511,6 +512,43 @@ fn cursor_in_picture(
     Some(game / view.scale.max(0.25))
 }
 
+/// The number the game knows a Studio pad by.
+fn pad_id(e: Entity) -> u32 {
+    e.index_u32()
+}
+
+/// What a gamepad event of the Studio's own backend (gilrs, or a test) says to the game: the raw
+/// event, so the game applies its own dead zones and thresholds. `None` for a button or axis the
+/// game's names have no word for (`Other(3)`).
+pub fn pad_input(ev: &RawGamepadEvent) -> Option<InputEvent> {
+    Some(match ev {
+        RawGamepadEvent::Connection(c) => match &c.connection {
+            GamepadConnection::Connected { name, .. } => InputEvent::PadConnect {
+                id: pad_id(c.gamepad),
+                name: name.clone(),
+            },
+            GamepadConnection::Disconnected => InputEvent::PadDisconnect {
+                id: pad_id(c.gamepad),
+            },
+        },
+        RawGamepadEvent::Button(b) => InputEvent::PadButton {
+            id: pad_id(b.gamepad),
+            button: pad_name(&b.button)?,
+            value: b.value,
+        },
+        RawGamepadEvent::Axis(a) => InputEvent::PadAxis {
+            id: pad_id(a.gamepad),
+            axis: pad_name(&a.axis)?,
+            value: a.value,
+        },
+    })
+}
+
+fn pad_name(x: &impl std::fmt::Debug) -> Option<String> {
+    let n = format!("{x:?}");
+    (!n.starts_with("Other")).then_some(n)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn forward(
     studio: Res<Studio>,
@@ -520,6 +558,8 @@ fn forward(
     mut keys: MessageReader<KeyboardInput>,
     mut buttons: MessageReader<MouseButtonInput>,
     mut wheel: MessageReader<MouseWheel>,
+    mut pad_events: MessageReader<RawGamepadEvent>,
+    pads: Query<(Entity, Option<&Name>), With<Gamepad>>,
 ) {
     let captured = studio.view.game_capture && studio.view.game;
     let Some(s) = studio.session() else { return };
@@ -540,7 +580,20 @@ fn forward(
         keys.clear();
         buttons.clear();
         wheel.clear();
+        pad_events.clear();
+        // the pads that are plugged in now are the game's from here on
+        for (e, name) in &pads {
+            embed.send_input(InputEvent::PadConnect {
+                id: pad_id(e),
+                name: name.map(|n| n.to_string()).unwrap_or_default(),
+            });
+        }
         return;
+    }
+    for ev in pad_events.read() {
+        if let Some(ev) = pad_input(ev) {
+            embed.send_input(ev);
+        }
     }
     let Ok(window) = window.single() else { return };
     let pos = cursor_in_picture(window, &picture, &view);
@@ -651,6 +704,70 @@ mod tests {
         assert_eq!(
             stats_line(None, 30.0, 1.0, None, UVec2::new(800, 600)),
             "800\u{d7}600 \u{b7} view 30 fps \u{b7} 1 ms"
+        );
+    }
+
+    #[test]
+    fn a_backend_gamepad_event_becomes_the_link_s() {
+        use bevy::input::gamepad::{
+            GamepadAxis, GamepadButton, GamepadConnectionEvent, RawGamepadAxisChangedEvent,
+            RawGamepadButtonChangedEvent,
+        };
+        let e = Entity::from_raw_u32(9).unwrap();
+        let id = pad_id(e);
+        assert_eq!(
+            pad_input(&RawGamepadEvent::Connection(GamepadConnectionEvent::new(
+                e,
+                GamepadConnection::Connected {
+                    name: "pad".into(),
+                    vendor_id: None,
+                    product_id: None
+                }
+            ))),
+            Some(InputEvent::PadConnect {
+                id,
+                name: "pad".into()
+            })
+        );
+        assert_eq!(
+            pad_input(&RawGamepadEvent::Connection(GamepadConnectionEvent::new(
+                e,
+                GamepadConnection::Disconnected
+            ))),
+            Some(InputEvent::PadDisconnect { id })
+        );
+        assert_eq!(
+            pad_input(&RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                e,
+                GamepadButton::DPadUp,
+                1.0
+            ))),
+            Some(InputEvent::PadButton {
+                id,
+                button: "DPadUp".into(),
+                value: 1.0
+            })
+        );
+        assert_eq!(
+            pad_input(&RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+                e,
+                GamepadAxis::RightStickY,
+                -0.5
+            ))),
+            Some(InputEvent::PadAxis {
+                id,
+                axis: "RightStickY".into(),
+                value: -0.5
+            })
+        );
+        assert_eq!(
+            pad_input(&RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                e,
+                GamepadButton::Other(5),
+                1.0
+            ))),
+            None,
+            "a button the game has no name for is not sent"
         );
     }
 }

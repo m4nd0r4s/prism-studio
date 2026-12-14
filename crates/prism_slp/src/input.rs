@@ -1,5 +1,5 @@
-//! `prism.input` (S13): the events the Studio forwards to the game while the Game view has
-//! captured input. Names are Bevy's own (`KeyCode::KeyA` is `"KeyA"`, `MouseButton::Left` is
+//! `prism.input` (S13, gamepads I9): the events the Studio forwards to the game while the Game view has
+//! captured input (keyboard, mouse and the Studio machine's gamepads). Names are Bevy's own (`KeyCode::KeyA` is `"KeyA"`, `MouseButton::Left` is
 //! `"Left"`), so the game turns them back by reflection and this crate needs no Bevy. Positions
 //! are in the game window's **logical** pixels, top left origin.
 
@@ -18,15 +18,48 @@ pub enum InputEvent {
         repeat: bool,
     },
     /// A mouse button (`"Left"`, `"Right"`, `"Middle"`, `"Back"`, `"Forward"`, `"Other(7)"`).
-    Button { button: String, down: bool },
+    Button {
+        button: String,
+        down: bool,
+    },
     /// The cursor is at `(x, y)`; `dx`, `dy` is the movement since the last event.
-    Move { x: f32, y: f32, dx: f32, dy: f32 },
+    Move {
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    },
     /// The wheel; `lines` false is pixels.
-    Wheel { x: f32, y: f32, lines: bool },
+    Wheel {
+        x: f32,
+        y: f32,
+        lines: bool,
+    },
     /// The cursor left the view.
     Leave,
-    /// Capture ended: let go of everything this stream pressed.
+    /// Capture ended: let go of everything this stream pressed (the pads too).
     ReleaseAll,
+    /// A gamepad of the Studio's machine is there (`id` is the Studio's own number for it).
+    PadConnect {
+        id: u32,
+        name: String,
+    },
+    PadDisconnect {
+        id: u32,
+    },
+    /// A gamepad button (Bevy's names: `"South"`, `"DPadUp"`, `"LeftTrigger2"`) with its analog
+    /// value, 0 to 1 (the game's own settings decide when it counts as pressed).
+    PadButton {
+        id: u32,
+        button: String,
+        value: f32,
+    },
+    /// A gamepad axis (`"LeftStickX"`, `"RightZ"`), -1 to 1, raw: the game applies its own dead zones.
+    PadAxis {
+        id: u32,
+        axis: String,
+        value: f32,
+    },
 }
 
 impl InputEvent {
@@ -52,6 +85,14 @@ impl InputEvent {
             }
             InputEvent::Leave => json!({"t": "leave"}),
             InputEvent::ReleaseAll => json!({"t": "release"}),
+            InputEvent::PadConnect { id, name } => json!({"t": "padc", "id": id, "name": name}),
+            InputEvent::PadDisconnect { id } => json!({"t": "padd", "id": id}),
+            InputEvent::PadButton { id, button, value } => {
+                json!({"t": "padb", "id": id, "button": button, "value": value})
+            }
+            InputEvent::PadAxis { id, axis, value } => {
+                json!({"t": "pada", "id": id, "axis": axis, "value": value})
+            }
         }
     }
 
@@ -84,6 +125,23 @@ impl InputEvent {
             },
             "leave" => InputEvent::Leave,
             "release" => InputEvent::ReleaseAll,
+            "padc" => InputEvent::PadConnect {
+                id: v.get("id")?.as_u64()? as u32,
+                name: s("name").unwrap_or_default(),
+            },
+            "padd" => InputEvent::PadDisconnect {
+                id: v.get("id")?.as_u64()? as u32,
+            },
+            "padb" => InputEvent::PadButton {
+                id: v.get("id")?.as_u64()? as u32,
+                button: s("button")?,
+                value: f("value"),
+            },
+            "pada" => InputEvent::PadAxis {
+                id: v.get("id")?.as_u64()? as u32,
+                axis: s("axis")?,
+                value: f("value"),
+            },
             _ => return None,
         })
     }
@@ -136,6 +194,21 @@ mod tests {
             },
             InputEvent::Leave,
             InputEvent::ReleaseAll,
+            InputEvent::PadConnect {
+                id: 7,
+                name: "Pad".into(),
+            },
+            InputEvent::PadButton {
+                id: 7,
+                button: "South".into(),
+                value: 1.0,
+            },
+            InputEvent::PadAxis {
+                id: 7,
+                axis: "LeftStickX".into(),
+                value: -0.5,
+            },
+            InputEvent::PadDisconnect { id: 7 },
         ];
         let (seq, back) = batch_from_json(&batch_to_json(9, &events));
         assert_eq!((seq, back), (9, events));
