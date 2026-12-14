@@ -568,6 +568,22 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.until("Details shows the running entity", 20, |w| {
         crate::details_ui::view(w).is_some_and(|v| v.name == "Enemy 1.1" && !v.comps.is_empty())
     });
+    // (Properties shows the open script while one is the active document: show the entity)
+    p.act(2, "item 3: Properties shows the live entity", |w, _| {
+        w.write_message(StudioCommand::CloseDocument(None));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.properties".into(),
+        )));
+    });
+    // the panel rebuilds a frame after the view changes: wait for the pill and the origin
+    p.until(
+        "Details shows the LIVE pill and the entity's origin",
+        20,
+        |w| {
+            crate::play_ui::support::text_on_screen(w, "LIVE")
+                && crate::play_ui::support::text_on_screen(w, "enemy_0_0")
+        },
+    );
     p.act(10, "item 3: Details is live and editable", |w, r| {
         let v = crate::details_ui::view(w).unwrap();
         let shorts: Vec<&str> = v.comps.iter().map(|c| c.short.as_str()).collect();

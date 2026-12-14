@@ -140,6 +140,12 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             && console_has(w, |e| e.message.contains("low fuel"))
             && console_has(w, |e| e.message.contains("hello from stdout"))
     });
+    // the Console is a virtual list: its rows exist only while its tab is on screen and tall enough
+    p.act(2, "the Console tab is on screen", |w, _| {
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.console".into(),
+        )));
+    });
     p.until("the rows are on screen", 30, |w| {
         support::text_on_screen(w, "low fuel") && support::console_rows(w) >= 3
     });

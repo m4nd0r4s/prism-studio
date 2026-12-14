@@ -534,10 +534,10 @@ impl Prog {
     ) {
         let q = query.to_string();
         self.act(6, "open the palette", |w, _| {
-            chord(w, &[KeyCode::ControlLeft], KeyCode::KeyK, true)
+            chord(w, &[COMMAND], KeyCode::KeyK, true)
         });
         self.act(1, "release", |w, _| {
-            chord(w, &[KeyCode::ControlLeft], KeyCode::KeyK, false)
+            chord(w, &[COMMAND], KeyCode::KeyK, false)
         });
         let text = q.clone();
         self.act(3, "type the query", move |w, _| set_palette_text(w, &text));

@@ -534,11 +534,7 @@ fn entry_row(c: &mut Commands, theme: &PrismTheme, list: Entity, i: usize, e: &E
         [one] => name_of(one).to_string(),
         many => format!("{} and {} more", name_of(&many[0]), many.len() - 1),
     };
-    let sub = if e.kind == EntryKind::Discarded {
-        format!("{files} \u{b7} {}", e.summary())
-    } else {
-        format!("{files} \u{b7} {}", e.summary())
-    };
+    let sub = format!("{files} \u{b7} {}", e.summary());
     ui::label(c, theme, text, TextRole::Small, token::TEXT_TERTIARY, sub);
     ui::label(
         c,
