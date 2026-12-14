@@ -233,9 +233,43 @@ pub struct Group {
     /// What the History shows: `Move rock.mat.ron`.
     pub label: String,
     pub(crate) changes: Vec<Change>,
+    /// Its place on the project timeline and when it was done (set when it is recorded).
+    pub(crate) seq: u64,
+    pub(crate) at: u64,
 }
 
 impl Group {
+    pub(crate) fn new(label: String, changes: Vec<Change>) -> Self {
+        Self {
+            label,
+            changes,
+            seq: 0,
+            at: 0,
+        }
+    }
+
+    /// The project-relative files the group touches (writes, creates, renames), for the History.
+    pub fn files(&self, root: &Path) -> Vec<String> {
+        let rel = |p: &Path| {
+            p.strip_prefix(root)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        let mut out: Vec<String> = Vec::new();
+        for c in &self.changes {
+            let p = match c {
+                Change::Write { path, .. } => rel(path),
+                Change::Rename { to, .. } => rel(to),
+                _ => continue,
+            };
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
     fn inverted(&self) -> Vec<Change> {
         self.changes.iter().rev().map(Change::invert).collect()
     }
@@ -249,6 +283,21 @@ impl Group {
     }
 }
 
+/// What the project stack says about one of its groups, for the timeline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupInfo {
+    /// Its place on the timeline.
+    pub seq: u64,
+    /// When it was done (Unix ms).
+    pub at: u64,
+    /// The label.
+    pub label: String,
+    /// Applied (`false`: undone).
+    pub applied: bool,
+    /// The project-relative files it writes or creates.
+    pub files: Vec<String>,
+}
+
 /// The project stack: groups, with the ones past `applied` ready to redo.
 #[derive(Clone, Debug, Default)]
 pub struct ProjectUndo {
@@ -256,11 +305,26 @@ pub struct ProjectUndo {
     applied: usize,
     /// Grows with every change (a view redraws on it).
     pub generation: u64,
+    notes: Vec<crate::undo::Discarded>,
 }
 
 impl ProjectUndo {
-    fn record(&mut self, group: Group) {
+    fn record(&mut self, mut group: Group) {
+        let dropped = self.groups.len() - self.applied;
+        if dropped > 0 {
+            let (seq, at) = crate::undo::stamp();
+            self.notes.push(crate::undo::Discarded {
+                seq,
+                at,
+                steps: dropped,
+                reloaded: false,
+            });
+            if self.notes.len() > 20 {
+                self.notes.remove(0);
+            }
+        }
         self.groups.truncate(self.applied);
+        (group.seq, group.at) = crate::undo::stamp();
         self.groups.push(group);
         if self.groups.len() > UNDO_LIMIT {
             self.groups.remove(0);
@@ -287,6 +351,36 @@ impl ProjectUndo {
     /// The label of the group redo would apply.
     pub fn redo_label(&self) -> Option<&str> {
         self.groups.get(self.applied).map(|g| g.label.as_str())
+    }
+
+    /// The notes of groups thrown away by a new group after an undo.
+    pub fn discarded(&self) -> &[crate::undo::Discarded] {
+        &self.notes
+    }
+
+    /// The groups for the project timeline, oldest first.
+    pub fn infos(&self, root: &Path) -> Vec<GroupInfo> {
+        self.groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| GroupInfo {
+                seq: g.seq,
+                at: g.at,
+                label: g.label.clone(),
+                applied: i < self.applied,
+                files: g.files(root),
+            })
+            .collect()
+    }
+
+    /// The timeline position of the group an undo would take back.
+    pub fn undo_seq(&self) -> Option<u64> {
+        self.applied.checked_sub(1).map(|i| self.groups[i].seq)
+    }
+
+    /// The timeline position of the group a redo would apply.
+    pub fn redo_seq(&self) -> Option<u64> {
+        self.groups.get(self.applied).map(|g| g.seq)
     }
 
     /// The labels, oldest first, and how many are applied (what a History view shows).
@@ -600,10 +694,7 @@ impl Assets<'_> {
             return Err(OpError::Exists(path));
         }
         let changes = self.make_dirs(&root, &path);
-        let group = Group {
-            label: format!("New folder {name}"),
-            changes,
-        };
+        let group = Group::new(format!("New folder {name}"), changes);
         self.commit(group, None)
     }
 
@@ -789,10 +880,7 @@ impl Assets<'_> {
             hash: hash_bytes(text.as_bytes()),
         });
         changes.extend(self.catalog_change(&catalog));
-        let group = Group {
-            label: format!("New {what} {file}"),
-            changes,
-        };
+        let group = Group::new(format!("New {what} {file}"), changes);
         self.commit(group, None)
     }
 
@@ -1077,7 +1165,7 @@ impl Assets<'_> {
             rewrites,
             skipped,
             at_risk,
-            group: Group { label, changes },
+            group: Group::new(label, changes),
         })
     }
 
@@ -1217,7 +1305,7 @@ impl Assets<'_> {
             [one] => format!("Delete {}", name_of(&one.path)),
             many => format!("Delete {} items", many.len()),
         };
-        let mut applied = self.commit(Group { label, changes }, None)?;
+        let mut applied = self.commit(Group::new(label, changes), None)?;
         applied.moved = moved;
         Ok(applied)
     }
@@ -1299,7 +1387,7 @@ impl Assets<'_> {
         label: String,
         changes: Vec<Change>,
     ) -> Result<Applied, OpError> {
-        self.commit(Group { label, changes }, None)
+        self.commit(Group::new(label, changes), None)
     }
 }
 
@@ -1771,10 +1859,7 @@ mod tests {
         }
         let mut s = ProjectUndo::default();
         for i in 0..UNDO_LIMIT + 5 {
-            s.record(Group {
-                label: format!("g{i}"),
-                changes: Vec::new(),
-            });
+            s.record(Group::new(format!("g{i}"), Vec::new()));
         }
         assert_eq!(s.history().0.len(), UNDO_LIMIT);
         assert_eq!(s.undo_label(), Some("g104"));

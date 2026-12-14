@@ -29,6 +29,9 @@ use crate::thumbs::Thumbnailer;
 use crate::wake::Waker;
 use crate::watch::{ChangeKind, FileClass, ProjectWatcher, WatchBatch, WatchConfig};
 
+mod timeline;
+pub use timeline::{Entry, EntryKind, Stepped};
+
 /// What [`Session::poll`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEvent {
@@ -216,6 +219,7 @@ impl Session {
         // Best effort: a read-only checkout still opens.
         let _ = project.ensure_prism_dir();
         crate::ops::prune_trash(&project, 14);
+        docs.history().prune();
         let library = spawn_library(&project, &registry, wake.clone());
         let thumbs = Thumbnailer::new(project.thumbs_dir(), wake.clone());
         let play = Play::new(

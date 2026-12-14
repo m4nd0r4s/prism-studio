@@ -32,11 +32,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use prism_doc::{DocError, Edit, Path as DocPath, RonDoc};
 
+use crate::history::{HistoryStore, SnapKind, text_hash};
 use crate::kind::{KindId, KindRegistry};
-use crate::undo::{DocUndo, Gesture, HistoryView};
+use crate::undo::{Discarded, DocUndo, Gesture, HistoryView, StepInfo};
 use crate::util::{normalize, slash, write_atomic};
 use crate::watch::{ChangeKind, FileChange, WatchBatch};
 
@@ -204,6 +206,10 @@ pub struct Document {
     revision: u64,
     /// A shared gesture key while a batch runs ([`Document::gesture_scope`]).
     scope: Option<String>,
+    /// When the autosave timer of this document started or last fired (`None`: not dirty).
+    auto_at: Option<Instant>,
+    /// The revision the last autosave wrote.
+    auto_rev: u64,
 }
 
 fn is_ron(rel: &str) -> bool {
@@ -231,6 +237,8 @@ impl Document {
             read_only: None,
             revision: 0,
             scope: None,
+            auto_at: None,
+            auto_rev: 0,
         })
     }
 
@@ -808,6 +816,40 @@ pub struct Documents {
     next_link: u64,
     /// The document that kept the last undo or redo of a cross-document group from happening.
     blocked: Option<String>,
+    /// The undo stacks of documents that were closed clean: kept for the session ([`Retired`]).
+    retired: Vec<(String, Retired)>,
+    /// `.prism/history`: snapshots of every save, the autosaves, crash recovery.
+    history: HistoryStore,
+    autosave_every: Duration,
+}
+
+/// The most closed documents whose stacks are kept.
+const RETIRED_LIMIT: usize = 64;
+
+/// How often a dirty document is autosaved.
+pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(30);
+
+/// A closed document's undo stack, kept for the session. The text it was closed with says whether
+/// the stack still fits the file when it is opened again (`Documents::open`): if the file changed
+/// meanwhile the stack is dropped, because its steps are spans of the old text.
+#[derive(Clone, Debug)]
+struct Retired {
+    undo: DocUndo,
+    text: String,
+}
+
+/// The step an undo or a redo across the whole project would take: on the timeline, with the
+/// document it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Top {
+    /// Where the step is on the timeline (its own, not its group's).
+    pub seq: u64,
+    /// Where its cross-document group starts (the step's own if it is alone): what a *jump* compares.
+    pub group_seq: u64,
+    /// The document that holds it (open or closed).
+    pub rel: String,
+    /// Its cross-document group.
+    pub link: Option<u64>,
 }
 
 impl std::fmt::Debug for Documents {
@@ -823,14 +865,18 @@ impl std::fmt::Debug for Documents {
 impl Documents {
     /// A manager for the project at `root`.
     pub fn new(root: impl Into<PathBuf>, registry: Arc<KindRegistry>) -> Self {
+        let root: PathBuf = root.into();
         Self {
-            root: root.into(),
             registry,
             docs: Vec::new(),
             active: None,
             index: HashMap::new(),
             next_link: 1,
             blocked: None,
+            retired: Vec::new(),
+            history: HistoryStore::new(&root),
+            autosave_every: AUTOSAVE_EVERY,
+            root,
         }
     }
 
@@ -883,7 +929,14 @@ impl Documents {
             let text = String::from_utf8(bytes)
                 .map_err(|_| DocumentError::NotText { rel: rel.clone() })?;
             let kind = self.registry.kind_of(&rel);
-            self.docs.push(Document::new(rel.clone(), kind, text)?);
+            let mut doc = Document::new(rel.clone(), kind, text)?;
+            // A document closed clean and opened again with the file as it was: its stack is back.
+            if let Some(r) = self.take_retired(&rel)
+                && r.text == doc.text()
+            {
+                doc.undo = r.undo;
+            }
+            self.docs.push(doc);
             self.reindex();
         }
         self.active = Some(rel.clone());
@@ -981,10 +1034,43 @@ impl Documents {
     }
 
     fn step_active(&mut self, undo: bool) -> bool {
+        match self.active.clone() {
+            Some(active) => self.step_doc(&active, undo),
+            None => {
+                self.blocked = None;
+                false
+            }
+        }
+    }
+
+    /// Undoes (or redoes) the step on top of `rel`'s stack, and the rest of its cross-document
+    /// group. A document that is closed (its stack was kept) is opened again for it, here or as a
+    /// partner of the group. The active document does not change.
+    pub fn step_doc(&mut self, rel: &str, undo: bool) -> bool {
         self.blocked = None;
-        let Some(active) = self.active.clone() else {
+        let active = rel.to_string();
+        if !self.index.contains_key(&active) && !self.reopen(&active) {
             return false;
-        };
+        }
+        // The partners of the group that are closed come back first.
+        let link = self.get(&active).and_then(|d| {
+            if undo {
+                d.undo.undo_link()
+            } else {
+                d.undo.redo_link()
+            }
+        });
+        if let Some(link) = link {
+            let closed: Vec<String> = self
+                .retired
+                .iter()
+                .filter(|(_, r)| r.undo.has_link(link, undo))
+                .map(|(rel, _)| rel.clone())
+                .collect();
+            for rel in closed {
+                self.reopen(&rel);
+            }
+        }
         let Some(doc) = self.get(&active) else {
             return false;
         };
@@ -1119,15 +1205,24 @@ impl Documents {
                 source,
             })?;
         }
+        // The first save of a file keeps the text it replaces, so *before my edits* is in the history.
+        let replaced = doc.saved.clone();
         write_atomic(&abs, doc.text().as_bytes()).map_err(|source| DocumentError::Io {
             rel: rel.to_string(),
             source,
         })?;
-        doc.saved = doc.text().to_string();
+        let text = doc.text().to_string();
+        doc.saved = text.clone();
+        doc.auto_at = None;
         doc.orphaned = false;
         doc.external = None;
         doc.undo.end_gesture();
         doc.revision += 1;
+        if !self.history.has(rel) {
+            let _ = self.history.snapshot(rel, &replaced, SnapKind::Base);
+        }
+        let _ = self.history.snapshot(rel, &text, SnapKind::Save);
+        self.history.clear_recovery(rel);
         Ok(Saved::Written)
     }
 
@@ -1148,6 +1243,7 @@ impl Documents {
         let Some(&i) = self.index.get(rel) else {
             return Ok(Closed::NotOpen);
         };
+        // (a dirty document closed with `Discard` keeps its text in the history, below)
         if self.docs[i].needs_save() {
             match mode {
                 CloseMode::IfClean => return Ok(Closed::NeedsConfirmation),
@@ -1157,7 +1253,11 @@ impl Documents {
                 CloseMode::Discard => {}
             }
         }
-        self.docs.remove(i);
+        let doc = self.docs.remove(i);
+        self.history_on_close(&doc, mode);
+        if !doc.needs_save() && doc.undo.step_count() > 0 {
+            self.retire(doc);
+        }
         self.reindex();
         if self.active.as_deref() == Some(rel) {
             self.active = self
@@ -1252,6 +1352,22 @@ impl Documents {
                 rel.strip_prefix(&format!("{dir}/")).map(str::to_string)
             }
         };
+        // The stacks of closed documents follow the files too: a moved file keeps its steps under
+        // the new name, a rewritten or deleted one loses them (they are spans of the old text).
+        for (from, to) in renamed {
+            for (rel, _) in &mut self.retired {
+                if let Some(rest) = under(rel, from) {
+                    *rel = if rest.is_empty() {
+                        to.clone()
+                    } else {
+                        format!("{to}/{rest}")
+                    };
+                }
+            }
+        }
+        self.retired.retain(|(rel, _)| {
+            !rewritten.contains(rel) && !removed.iter().any(|g| under(rel, g).is_some())
+        });
         for (from, to) in renamed {
             let hits: Vec<(String, String)> = self
                 .docs
@@ -1337,6 +1453,251 @@ impl Documents {
             }
         }
         doc.revision += 1;
+        Ok(())
+    }
+}
+
+/// What a crash left behind for a document: its autosave, set against what the file holds now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recoverable {
+    /// The project-relative path.
+    pub rel: String,
+    /// When the autosave was written (Unix ms).
+    pub at: u64,
+    /// The unsaved text.
+    pub unsaved: String,
+    /// What the file holds now.
+    pub disk: String,
+    /// The file is not the one the autosave was made on (it changed in between).
+    pub disk_changed: bool,
+}
+
+// ---- the project timeline, the safety net ----
+impl Documents {
+    fn take_retired(&mut self, rel: &str) -> Option<Retired> {
+        let i = self.retired.iter().position(|(r, _)| r == rel)?;
+        Some(self.retired.remove(i).1)
+    }
+
+    /// Keeps the undo stack of a document that was closed clean, for the rest of the session.
+    fn retire(&mut self, doc: Document) {
+        self.retired.retain(|(r, _)| *r != doc.rel);
+        self.retired.push((
+            doc.rel.clone(),
+            Retired {
+                text: doc.text().to_string(),
+                undo: doc.undo,
+            },
+        ));
+        if self.retired.len() > RETIRED_LIMIT {
+            self.retired.remove(0);
+        }
+    }
+
+    /// Opens a closed document whose stack was kept, without making it the active one. `false` if
+    /// there is none, or the file changed since (then the stack is dropped and the file is open).
+    fn reopen(&mut self, rel: &str) -> bool {
+        if self.index.contains_key(rel) {
+            return true;
+        }
+        if !self.retired.iter().any(|(r, _)| r == rel) {
+            return false;
+        }
+        let active = self.active.clone();
+        let ok = self.open(rel).is_ok();
+        self.active = active;
+        ok && self.get(rel).is_some_and(|d| d.undo.step_count() > 0)
+    }
+
+    /// The keys of the closed documents whose undo stacks are kept.
+    pub fn retired(&self) -> Vec<&str> {
+        self.retired.iter().map(|(r, _)| r.as_str()).collect()
+    }
+
+    fn history_on_close(&self, doc: &Document, mode: CloseMode) {
+        if mode == CloseMode::Discard && doc.is_dirty() {
+            let _ = self
+                .history
+                .snapshot(&doc.rel, doc.text(), SnapKind::Discarded);
+        }
+        self.history.clear_recovery(&doc.rel);
+    }
+
+    /// Every undo stack of the project, open or kept: `(rel, stack)`.
+    fn stacks(&self) -> impl Iterator<Item = (&str, &DocUndo)> {
+        self.docs
+            .iter()
+            .map(|d| (d.rel.as_str(), &d.undo))
+            .chain(self.retired.iter().map(|(r, x)| (r.as_str(), &x.undo)))
+    }
+
+    fn group_seq(&self, link: Option<u64>, seq: u64) -> u64 {
+        let Some(link) = link else { return seq };
+        self.stacks()
+            .flat_map(|(_, u)| u.infos())
+            .filter(|i| i.link == Some(link))
+            .map(|i| i.seq)
+            .min()
+            .unwrap_or(seq)
+    }
+
+    /// The latest applied step of any document, open or closed: what an undo of the whole project
+    /// takes back first.
+    pub fn undo_top(&self) -> Option<Top> {
+        let (rel, seq, u) = self
+            .stacks()
+            .filter_map(|(r, u)| u.undo_seq().map(|s| (r, s, u)))
+            .max_by_key(|(_, s, _)| *s)?;
+        let link = u.undo_link();
+        Some(Top {
+            seq,
+            group_seq: self.group_seq(link, seq),
+            rel: rel.to_string(),
+            link,
+        })
+    }
+
+    /// The earliest step that was undone, of any document: what a redo of the whole project applies.
+    pub fn redo_top(&self) -> Option<Top> {
+        let (rel, seq, u) = self
+            .stacks()
+            .filter_map(|(r, u)| u.redo_seq().map(|s| (r, s, u)))
+            .min_by_key(|(_, s, _)| *s)?;
+        let link = u.redo_link();
+        Some(Top {
+            seq,
+            group_seq: self.group_seq(link, seq),
+            rel: rel.to_string(),
+            link,
+        })
+    }
+
+    /// Every step of every stack, open or closed, with its document.
+    pub fn step_infos(&self) -> Vec<(String, StepInfo)> {
+        self.stacks()
+            .flat_map(|(r, u)| u.infos().into_iter().map(move |i| (r.to_string(), i)))
+            .collect()
+    }
+
+    /// The notes of steps thrown away by a new edit, with their document.
+    pub fn discard_notes(&self) -> Vec<(String, Discarded)> {
+        self.stacks()
+            .flat_map(|(r, u)| u.discarded().iter().map(move |d| (r.to_string(), *d)))
+            .collect()
+    }
+
+    // ---- autosave and recovery ----
+
+    /// The history of this project (`.prism/history`).
+    pub fn history(&self) -> &HistoryStore {
+        &self.history
+    }
+
+    /// How long a dirty document waits between autosaves (tests and the check shorten it).
+    pub fn set_autosave_every(&mut self, every: Duration) {
+        self.autosave_every = every;
+    }
+
+    /// Writes the autosave of every document that has unsaved edits and has not had one for
+    /// [`AUTOSAVE_EVERY`] (the timer starts when the edits do). A document that is clean again
+    /// (undone back to what is saved) loses its autosave. Returns the keys written.
+    pub fn autosave(&mut self, now: Instant) -> Vec<String> {
+        let mut wrote = Vec::new();
+        let every = self.autosave_every;
+        let history = &self.history;
+        for d in &mut self.docs {
+            if !d.is_dirty() {
+                if d.auto_at.take().is_some() {
+                    history.clear_recovery(&d.rel);
+                }
+                continue;
+            }
+            match d.auto_at {
+                None => d.auto_at = Some(now),
+                Some(t) if now.saturating_duration_since(t) >= every => {
+                    if d.revision != d.auto_rev
+                        && history
+                            .write_recovery(&d.rel, d.content.text(), text_hash(&d.saved))
+                            .is_ok()
+                    {
+                        d.auto_rev = d.revision;
+                        wrote.push(d.rel.clone());
+                    }
+                    d.auto_at = Some(now);
+                }
+                Some(_) => {}
+            }
+        }
+        wrote
+    }
+
+    /// What an interrupted session left: the autosaves that differ from their files.
+    pub fn recoverable(&self) -> Vec<Recoverable> {
+        let mut out = Vec::new();
+        for r in self.history.recoveries() {
+            let Ok(disk) = fs::read_to_string(self.abs_of(&r.rel)) else {
+                continue;
+            };
+            if disk == r.text {
+                self.history.clear_recovery(&r.rel);
+                continue;
+            }
+            out.push(Recoverable {
+                disk_changed: text_hash(&disk) != r.base,
+                rel: r.rel,
+                at: r.at,
+                unsaved: r.text,
+                disk,
+            });
+        }
+        out
+    }
+
+    /// Puts an autosave back: opens the document and replaces its text by the autosave's, as one
+    /// undo step called *Restore unsaved changes* (so it can be undone, and is unsaved, as it was).
+    pub fn restore_recovery(&mut self, rel: &str) -> Result<()> {
+        let Some(r) = self.history.recoveries().into_iter().find(|r| r.rel == rel) else {
+            return Ok(());
+        };
+        self.open(rel)?;
+        self.require(rel)?
+            .replace_text(&r.text, "Restore unsaved changes")?;
+        self.history.clear_recovery(rel);
+        Ok(())
+    }
+
+    /// Throws an autosave away (keeping its text in the file's history).
+    pub fn discard_recovery(&mut self, rel: &str) {
+        if let Some(r) = self.history.recoveries().into_iter().find(|r| r.rel == rel) {
+            let _ = self.history.snapshot(rel, &r.text, SnapKind::Discarded);
+        }
+        self.history.clear_recovery(rel);
+    }
+
+    /// The project is closing or the app is quitting by the user's choice: nothing is left to
+    /// recover. Unsaved text goes to the history first. (A crash never gets here: that is the
+    /// point.)
+    pub fn clean_shutdown(&mut self) {
+        for d in &self.docs {
+            if d.is_dirty() {
+                let _ = self.history.snapshot(&d.rel, d.text(), SnapKind::Discarded);
+            }
+            self.history.clear_recovery(&d.rel);
+        }
+    }
+
+    /// Replaces a document's text by a snapshot's (an undoable edit: *Restore* of the History).
+    pub fn restore_snapshot(&mut self, rel: &str, id: &str) -> Result<()> {
+        let Some(text) = self.history.read(rel, id) else {
+            return Ok(());
+        };
+        if !self.index.contains_key(rel) {
+            self.open(rel)?;
+        }
+        let d = self.require(rel)?;
+        let before = d.text().to_string();
+        d.replace_text(&text, "Restore an earlier version")?;
+        let _ = self.history.snapshot(rel, &before, SnapKind::Replaced);
         Ok(())
     }
 }

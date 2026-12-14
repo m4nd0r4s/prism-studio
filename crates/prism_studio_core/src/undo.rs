@@ -10,10 +10,64 @@
 //! shape of the v0.8 one). What differs is the step: not a pair of closures but a list of text
 //! [`Edit`]s, because "undo is restoring the previous text span": it cannot drift from the file.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use prism_doc::Edit;
 
 /// Steps kept per document (as in v0.8).
 pub const UNDO_LIMIT: usize = 100;
+
+/// Redo-discard notes kept per stack.
+const NOTES_LIMIT: usize = 20;
+
+static SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// A stamp for a new step: the next number of the one timeline every stack of the process shares
+/// (so the steps of different documents, and the project stack's groups, can be put in order),
+/// and the wall clock in Unix milliseconds.
+pub fn stamp() -> (u64, u64) {
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    (SEQ.fetch_add(1, Ordering::Relaxed), at)
+}
+
+/// What a stack says about one of its steps, for the project timeline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepInfo {
+    /// Its place on the timeline.
+    pub seq: u64,
+    /// When it was made (Unix ms).
+    pub at: u64,
+    /// The label.
+    pub label: String,
+    /// The cross-document group it belongs to.
+    pub link: Option<u64>,
+    /// Applied (`false`: undone, can be redone).
+    pub applied: bool,
+    /// Bytes the step's edits insert.
+    pub added: usize,
+    /// Bytes they remove.
+    pub removed: usize,
+    /// How many edits.
+    pub edits: usize,
+}
+
+/// "These steps were thrown away": a new edit after an undo drops what could have been redone.
+/// The History keeps one branch and says so instead of hiding it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Discarded {
+    /// Where the note goes on the timeline.
+    pub seq: u64,
+    /// When (Unix ms).
+    pub at: u64,
+    /// How many steps (or groups) were dropped.
+    pub steps: usize,
+    /// They were not undone ones thrown away by a new edit: the text changed under the stack
+    /// (the file was changed outside, or a project operation rewrote it) and no step fits it any more.
+    pub reloaded: bool,
+}
 
 /// What a document's History tab shows: the labels, oldest first, and how many are applied.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,6 +95,8 @@ struct Step {
     /// The id of the cross-document group this step belongs to ([`Documents::linked_group`]): the
     /// steps of the other documents with the same id undo and redo together with it.
     link: Option<u64>,
+    seq: u64,
+    at: u64,
 }
 
 /// The undo stack of one document.
@@ -54,6 +110,7 @@ pub struct DocUndo {
     group: Option<Group>,
     /// Grows with every change (a view redraws on it).
     pub generation: u64,
+    notes: Vec<Discarded>,
 }
 
 #[derive(Clone, Debug)]
@@ -69,7 +126,7 @@ impl DocUndo {
     /// the step of the gesture (and merges into its last edit if it touches the same place).
     pub fn record(&mut self, label: impl Into<String>, edit: Edit, gesture: Option<Gesture>) {
         self.generation += 1;
-        if let Some(g) = &mut self.group {
+        if let Some(g) = &self.group {
             // A group is one step whatever happens inside it (a gesture inside it is not special).
             if g.started
                 && let Some(step) = self.steps.last_mut()
@@ -77,17 +134,23 @@ impl DocUndo {
                 step.edits.push(edit);
                 return;
             }
-            self.steps.truncate(self.applied);
+            let (label, link) = (g.label.clone(), g.link);
+            self.drop_redo();
+            let (seq, at) = stamp();
             self.steps.push(Step {
-                label: g.label.clone(),
+                label,
                 edits: vec![edit],
-                link: g.link,
+                link,
+                seq,
+                at,
             });
             if self.steps.len() > UNDO_LIMIT {
                 self.steps.remove(0);
             }
             self.applied = self.steps.len();
-            g.started = true;
+            if let Some(g) = &mut self.group {
+                g.started = true;
+            }
             self.gesture = None;
             return;
         }
@@ -102,17 +165,71 @@ impl DocUndo {
             self.gesture = (!g.is_final).then(|| g.key.to_string());
             return;
         }
-        self.steps.truncate(self.applied);
+        self.drop_redo();
+        let (seq, at) = stamp();
         self.steps.push(Step {
             label: label.into(),
             edits: vec![edit],
             link: None,
+            seq,
+            at,
         });
         if self.steps.len() > UNDO_LIMIT {
             self.steps.remove(0);
         }
         self.applied = self.steps.len();
         self.gesture = gesture.filter(|g| !g.is_final).map(|g| g.key.to_string());
+    }
+
+    /// A new edit after an undo: the steps that were undone go, and the stack notes how many.
+    fn drop_redo(&mut self) {
+        let n = self.steps.len() - self.applied;
+        if n > 0 {
+            let (seq, at) = stamp();
+            self.notes.push(Discarded {
+                seq,
+                at,
+                steps: n,
+                reloaded: false,
+            });
+            if self.notes.len() > NOTES_LIMIT {
+                self.notes.remove(0);
+            }
+        }
+        self.steps.truncate(self.applied);
+    }
+
+    /// The notes of steps thrown away by a new edit, oldest first.
+    pub fn discarded(&self) -> &[Discarded] {
+        &self.notes
+    }
+
+    /// The steps for the project timeline, oldest first.
+    pub fn infos(&self) -> Vec<StepInfo> {
+        self.steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| StepInfo {
+                seq: s.seq,
+                at: s.at,
+                label: s.label.clone(),
+                link: s.link,
+                applied: i < self.applied,
+                added: s.edits.iter().map(|e| e.new.len()).sum(),
+                removed: s.edits.iter().map(|e| e.old.len()).sum(),
+                edits: s.edits.len(),
+            })
+            .collect()
+    }
+
+    /// The timeline position of the step an undo would take back.
+    pub fn undo_seq(&self) -> Option<u64> {
+        self.applied.checked_sub(1).map(|i| self.steps[i].seq)
+    }
+
+    /// The timeline position of the step a redo would apply.
+    pub fn redo_seq(&self) -> Option<u64> {
+        self.steps.get(self.applied).map(|s| s.seq)
     }
 
     /// Whether there is a step to undo.
@@ -252,6 +369,18 @@ impl DocUndo {
 
     /// Forgets everything: the text was replaced from outside, so no step is valid any more.
     pub fn clear(&mut self) {
+        if !self.steps.is_empty() {
+            let (seq, at) = stamp();
+            self.notes.push(Discarded {
+                seq,
+                at,
+                steps: self.steps.len(),
+                reloaded: true,
+            });
+            if self.notes.len() > NOTES_LIMIT {
+                self.notes.remove(0);
+            }
+        }
         self.steps.clear();
         self.applied = 0;
         self.gesture = None;
