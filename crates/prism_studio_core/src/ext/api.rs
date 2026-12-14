@@ -810,6 +810,21 @@ impl EditorApi {
         at: Vec3,
     ) -> Result<String, String> {
         ctx.editing()?;
+        if let Some(id) = prefab
+            .strip_prefix(crate::project::PKG_SCHEME)
+            .and_then(|r| r.split('/').next())
+            && !ctx
+                .env()?
+                .session
+                .project()
+                .packages()
+                .iter()
+                .any(|m| m.id == id)
+        {
+            return Err(format!(
+                "`{prefab}` is in the package `{id}`, which is not installed in this project: install it from the Marketplace (or add it to [packages] in Prism.toml) and run the generator again"
+            ));
+        }
         if ctx
             .env()?
             .session
@@ -1087,6 +1102,40 @@ impl EditorApi {
             return Err(format!("`{path}` must end with `.scene.ron`"));
         }
         let b = ctx.builder(scene)?.clone();
+        // a prefab of a package that is not installed: say which package, and what to do
+        let mut missing: Vec<String> = Vec::new();
+        for e in &b.entities {
+            let Some(of) = e.instance.as_ref().map(|i| i.of.as_str()) else {
+                continue;
+            };
+            if let Some(id) = of
+                .strip_prefix(crate::project::PKG_SCHEME)
+                .and_then(|r| r.split('/').next())
+                && !missing.iter().any(|m| m == id)
+                && !ctx
+                    .env()?
+                    .session
+                    .project()
+                    .packages()
+                    .iter()
+                    .any(|m| m.id == id)
+            {
+                missing.push(id.to_string());
+            }
+        }
+        if !missing.is_empty() {
+            return Err(format!(
+                "the scene refers to prefabs of {} which {} not installed in this project: install {} from the Marketplace (or add {} to [packages] in Prism.toml) and run the generator again",
+                missing
+                    .iter()
+                    .map(|m| format!("`{m}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if missing.len() == 1 { "is" } else { "are" },
+                if missing.len() == 1 { "it" } else { "them" },
+                if missing.len() == 1 { "it" } else { "them" },
+            ));
+        }
         let mut text = format::template(prism_scene::Role::Level, &b.name);
         let list: String = b
             .entities

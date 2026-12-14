@@ -764,7 +764,7 @@ fn pointer_on(w: &World, target: Entity) -> bool {
 
 /// A real click on what `find` returns: the cursor moves onto it (and the check says whether the
 /// pointer is over it), the button goes down, and up.
-fn real_click(p: &mut Prog, what: &'static str, find: fn(&mut World) -> Option<Entity>) {
+pub(super) fn real_click(p: &mut Prog, what: &'static str, find: fn(&mut World) -> Option<Entity>) {
     p.act(
         4,
         &format!("I6: {what}: the pointer moves onto it"),

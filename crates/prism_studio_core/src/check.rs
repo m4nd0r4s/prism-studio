@@ -334,6 +334,24 @@ fn check_packages(project: &Project, report: &mut CheckReport) {
                 ),
             );
         }
+        // A package's shader cannot be a module of a material yet: Prism maps the shader's asset
+        // path to a WESL module path (`package::materials::rock`), which a `pkg://<id>/…` path
+        // is not, so the material's pipeline fails and nothing is drawn (Prism ask, K2 fix).
+        if let Some(assets) = &m.assets {
+            for file in package_materials_with_shader(assets) {
+                report.problems.push(
+                    Problem::new(
+                        Severity::Warning,
+                        "packages/shader",
+                        format!(
+                            "{} {}: {file} names a shader inside the package (`pkg://`), which Prism cannot load as a module yet: the material will not draw (a Prism ask)",
+                            m.id, m.version
+                        ),
+                    )
+                    .at(crate::pkg::lock::LOCK_FILE, None, None),
+                );
+            }
+        }
         if let (Some(want), false) = (&m.hash, m.linked)
             && let Ok(have) = Registry::hash_of(&m.dir)
             && have != *want
@@ -351,6 +369,38 @@ fn check_packages(project: &Project, report: &mut CheckReport) {
             );
         }
     }
+}
+
+/// The `.mat.ron` files under `dir` (relative paths) whose `shader:` is a `pkg://` path.
+fn package_materials_with_shader(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "ron")
+                && p.to_string_lossy().ends_with(".mat.ron")
+                && std::fs::read_to_string(&p).is_ok_and(|t| {
+                    t.lines()
+                        .any(|l| l.trim_start().starts_with("shader:") && l.contains("pkg://"))
+                })
+            {
+                out.push(
+                    p.strip_prefix(dir)
+                        .unwrap_or(&p)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 fn check_manifest(project: &Project, report: &mut CheckReport) {

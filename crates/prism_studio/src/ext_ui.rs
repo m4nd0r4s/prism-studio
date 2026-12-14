@@ -163,6 +163,8 @@ pub struct ExtState {
     polled: Instant,
     /// The tool in use: `(package, tool id)`.
     pub tool: Option<(String, String)>,
+    /// What ends the tool in use (see [`ToolGuard`]).
+    guard: ToolGuard,
     /// What the tool's `draw` drew last.
     pub gizmos: Vec<Gizmo>,
     /// The generator form on screen.
@@ -188,6 +190,18 @@ pub struct ExtState {
     pub ran: u64,
 }
 
+/// What ends an extension's viewport tool, whatever the extension does: the **panels** of its
+/// package closing (a tool lives with the panels it was started from), the person choosing one
+/// of the Studio's own tools, or **Esc** in the viewport. Ending it clears its gizmos and its
+/// preview layer.
+#[derive(Default)]
+struct ToolGuard {
+    /// A panel of the tool's package was open since the tool began.
+    panel_seen: bool,
+    /// The Studio's own tool when the extension's began.
+    studio_tool: Option<crate::viewport::gizmo::Tool>,
+}
+
 impl ExtState {
     pub fn new() -> ExtState {
         ExtState {
@@ -196,6 +210,7 @@ impl ExtState {
             key: None,
             polled: Instant::now(),
             tool: None,
+            guard: ToolGuard::default(),
             gizmos: Vec::new(),
             form: None,
             panels: HashMap::new(),
@@ -366,8 +381,32 @@ fn tick(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     focus: Option<Res<InputFocus>>,
     editables: Query<(), With<EditableText>>,
+    dock: Option<Res<DockState>>,
     mut out: MessageWriter<StudioCommand>,
 ) {
+    // 0. a tool ends with its panels, with the choice of another tool, and with Esc
+    if let Some((ext, _)) = st.tool.clone() {
+        let typing = focus
+            .as_ref()
+            .and_then(|f| f.get())
+            .is_some_and(|e| editables.get(e).is_ok());
+        let prefix = format!("{}{ext}.", PANEL_PREFIX);
+        let panels_open = dock
+            .as_ref()
+            .is_some_and(|d| d.layout.panels().iter().any(|p| p.starts_with(&prefix)));
+        if panels_open {
+            st.guard.panel_seen = true;
+        }
+        let studio_tool = studio.viewport.tool;
+        let started = *st.guard.studio_tool.get_or_insert(studio_tool);
+        let esc = !typing
+            && keys
+                .as_ref()
+                .is_some_and(|k| k.just_pressed(KeyCode::Escape));
+        if (st.guard.panel_seen && !panels_open) || studio_tool != started || esc {
+            out.write(StudioCommand::Ext(ExtCmd::SetTool(None)));
+        }
+    }
     // 1. the packages of the project
     let open = studio.is_open();
     let root = studio.session().map(|s| s.project().root().to_path_buf());
@@ -951,6 +990,7 @@ fn apply(
             }
             ExtCmd::SetTool(t) => {
                 st.tool = t;
+                st.guard = ToolGuard::default();
                 st.gizmos.clear();
                 redraw = true;
             }

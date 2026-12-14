@@ -438,6 +438,28 @@ fn seed(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Links the seed package `name` into the project at `root` (its folder, by path).
+fn link_seed(root: &Path, name: &str) {
+    let dir = fs::canonicalize(seed(name)).unwrap();
+    let man = Package::load(&dir).unwrap();
+    let mut toml = fs::read_to_string(root.join("Prism.toml")).unwrap();
+    if !toml.contains("[packages]") {
+        toml.push_str("\n[packages]\n");
+    }
+    toml.push_str(&format!(
+        "\"{name}\" = {{ path = \"{}\" }}\n",
+        dir.display()
+    ));
+    fs::write(root.join("Prism.toml"), toml).unwrap();
+    let mut lock = fs::read_to_string(root.join("prism.lock")).unwrap_or("version = 1\n".into());
+    lock.push_str(&format!(
+        "\n[[package]]\nid = \"{name}\"\nversion = \"{}\"\npath = \"{}\"\n",
+        man.manifest.version,
+        dir.display()
+    ));
+    fs::write(root.join("prism.lock"), lock).unwrap();
+}
+
 const LEVEL: &str = r#"(
     entities: [
         ( id: "formation", name: "Formation" ),
@@ -619,6 +641,7 @@ fn the_dungeon_generator_is_deterministic_and_one_undo_step() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("demo");
     project(&root);
+    link_seed(&root, "prism.prototype-materials");
     let mut s = open(&root);
     let dir = seed("prism.dungeon-gen");
     let mut h = ExtHost::new();
@@ -716,4 +739,36 @@ fn the_new_package_template_loads_and_its_command_and_panel_work() {
     let mut en = env(&mut s);
     h.call(&mut en, "t.ext", &regs.commands[0].handler, &[], "Hello")
         .unwrap();
+}
+
+#[test]
+fn a_generator_whose_package_is_missing_says_which_one() {
+    use gobo_host::Value;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("demo");
+    project(&root);
+    let mut s = open(&root);
+    let dir = seed("prism.dungeon-gen");
+    let mut h = ExtHost::new();
+    h.sync(&root, &[mount(&dir)], &Settings::default());
+    let mut en = Env {
+        session: &mut s,
+        selection: Vec::new(),
+        selection_changed: false,
+    };
+    let values = [("name".to_string(), Value::Str("scenes/d".into()))]
+        .into_iter()
+        .collect();
+    let err = h
+        .run_generator(&mut en, "prism.dungeon-gen", "dungeon", &values)
+        .expect_err("the prototype-materials prefabs are not installed");
+    let err = err.to_string();
+    assert!(
+        err.contains("prism.prototype-materials") && err.contains("not installed"),
+        "{err}"
+    );
+    assert!(
+        !root.join("assets/scenes/d.scene.ron").exists(),
+        "nothing was written"
+    );
 }
