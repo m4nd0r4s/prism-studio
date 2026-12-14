@@ -1288,7 +1288,7 @@ pub fn tick(mut studio: ResMut<Studio>, mut out: MessageWriter<StudioCommand>) {
         return;
     };
     p.age = p.age.saturating_add(1);
-    if p.age == 3 {
+    if p.age == 6 {
         out.write(StudioCommand::Market(MarketCmd::Run));
     }
 }

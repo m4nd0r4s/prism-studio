@@ -1,0 +1,15 @@
+// A button with a label. The text is `{label}`: bind it, or overwrite it on the instance.
+(
+    version: 1,
+    role: Prefab,
+    name: "Button",
+    entities: [
+        ( id: "button", name: "Button", components: {
+            "UiWidget": ( kind: Button, class: "button" ),
+        } ),
+        ( id: "label", name: "Label", parent: "button", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{label}" ),
+        } ),
+    ],
+)

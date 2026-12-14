@@ -1701,3 +1701,26 @@ instead of switching Prism's inspector page.
 
 - The macOS Dock icon of the concealed embedded game window is not addressed.
 - Burst particles and the camera shake maths stay in Rust (Volley README says why).
+
+## Packages and the Marketplace (K1)
+
+The design and what was built are in `docs/plugins-and-marketplace.md`. In the Studio:
+
+| Where | What |
+|---|---|
+| `crates/prism_studio_core/src/pkg/` | `package` (format, validation), `semver`, `resolve`, `zip` (`.prismpkg`, stored entries), `registry` (`~/.prism`, `index.json`, cache), `lock` (`prism.lock`, mounts), `install` (plans, script links), `create` |
+| `Project::asset_roots()` | package roots come after the project's: `AssetRoot.package`, read-only, asset paths `pkg://<id>/…`; Scan, Library, Index, Links and Repair go through `AssetRoot::{file, rel_of}` |
+| `Session::{pkg_plan, pkg_apply, make_local_copy}` | install/remove/update/link as one history step; the watcher and the library follow (`on_packages_changed`) |
+| `market_ui.rs` | the Marketplace panel; `MarketCmd` (audited: install, update and remove are `Not(ASKS)`, their `Run` is the project step) |
+| `assets_ui.rs` | the cube badge on package rows; the context menu of a package file has *Make local copy* and no rename or delete |
+| `crates/prism_pkg_source` | the `pkg` Bevy asset source (a game registers it; the Edit World does in `project_assets::register`, `hosted` points it at the open project) |
+
+Check: `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=k1` (76 checks: the panel, search and filters, details,
+install with its progress line, Assets and the badge, read-only, the reference pickers, a material using the
+package, the project checking clean, undo and redo, Make local copy, update and its undo, remove, the lockfile
+in another order, the invalid package and the code kind) and in the full run. The check owns its registry
+(`PRISM_HOME` = a temporary directory, seeded with `packages/`) and never reads `~/.prism`. The scenarios that copy
+Volley also copy `prism.lock`.
+
+Not built: a remote registry, signing, deflate zips, Windows symlinks, vendoring `pkg://` content in an export,
+code packages (K2, K3).

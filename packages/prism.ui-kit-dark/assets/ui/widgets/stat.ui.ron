@@ -1,0 +1,20 @@
+// A name and a number (score, lives, ammo): the two texts side by side.
+(
+    version: 1,
+    role: Prefab,
+    name: "Stat",
+    entities: [
+        ( id: "stat", name: "Stat", components: {
+            "UiWidget": ( kind: Panel ),
+            "Node": ( flex_direction: Row, column_gap: Px(12.0) ),
+        } ),
+        ( id: "name", name: "Name", parent: "stat", components: {
+            "UiWidget": ( kind: Text, class: "small" ),
+            "Text": ( "SCORE" ),
+        } ),
+        ( id: "value", name: "Value", parent: "stat", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{value}" ),
+        } ),
+    ],
+)

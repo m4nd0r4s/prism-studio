@@ -135,6 +135,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             copy_dir(&src.join("assets"), &dir.join("assets"));
             copy_dir(&src.join("scripts"), &dir.join("scripts"));
             let _ = fs::copy(src.join("Prism.toml"), dir.join("Prism.toml"));
+            let _ = fs::copy(src.join("prism.lock"), dir.join("prism.lock"));
             // a project is a Cargo package; the copy needs no code, only the manifest's name
             let _ = fs::write(
                 dir.join("Cargo.toml"),

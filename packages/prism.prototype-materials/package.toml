@@ -1,0 +1,17 @@
+[package]
+id = "prism.prototype-materials"
+version = "1.0.0"
+name = "Prototype materials"
+description = "A world-space grid in six colours for blocking out levels: checker, lines, lit. One shader, six material variants."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["prototype", "grid", "blockout", "materials"]
+kinds = ["material-pack"]
+thumbnail = "preview.png"
+gallery = ["gallery/variants.png"]
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+assets = "assets/"

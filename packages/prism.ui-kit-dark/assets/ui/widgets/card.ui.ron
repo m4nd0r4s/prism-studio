@@ -1,0 +1,19 @@
+// A framed block with a heading and a line of text.
+(
+    version: 1,
+    role: Prefab,
+    name: "Card",
+    entities: [
+        ( id: "card", name: "Card", components: {
+            "UiWidget": ( kind: Panel, class: "card" ),
+        } ),
+        ( id: "heading", name: "Heading", parent: "card", components: {
+            "UiWidget": ( kind: Text, class: "heading" ),
+            "Text": ( "Heading" ),
+        } ),
+        ( id: "text", name: "Text", parent: "card", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "A line of text." ),
+        } ),
+    ],
+)

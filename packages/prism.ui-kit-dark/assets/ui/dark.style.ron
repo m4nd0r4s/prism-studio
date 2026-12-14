@@ -1,0 +1,91 @@
+// A dark UI kit: colours and sizes as tokens, and classes the widgets name (`class: "button"`).
+// Change a token and everything that uses it follows; save the sheet while the game runs and the UI restyles.
+(
+    tokens: {
+        "bg": "#0e1222",
+        "panel": "#16224f",
+        "accent": "#b3f2ff",
+        "accent_2": "#ff99d9",
+        "white": "#ffffff",
+        "shade": "#000000a8",
+        "button": "#16224f",
+        "button_hover": "#243882",
+        "button_press": "#3b57c4",
+        "button_off": "#0d1330",
+        "text_size": 28.0,
+        "title_size": 54.0,
+        "heading_size": 40.0,
+        "small_size": 20.0,
+    },
+    classes: {
+        // a dark veil with a column in the middle: menus, pause, dialogs
+        "veil": (
+            background: "$shade",
+            direction: "column",
+            align: "center",
+            justify: "center",
+            gap: 24.0,
+            z: 50,
+        ),
+        // a framed block
+        "card": (
+            background: "$panel",
+            radius: 10.0,
+            padding: [18.0, 28.0],
+            direction: "column",
+            gap: 10.0,
+            align: "center",
+        ),
+        "title": (
+            color: "$white",
+            font_size: "$title_size",
+            text_align: "center",
+        ),
+        // a screen's name, smaller than the game's title
+        "heading": (
+            color: "$accent",
+            font_size: "$heading_size",
+            text_align: "center",
+        ),
+        "label": (
+            color: "$white",
+            font_size: "$text_size",
+        ),
+        "small": (
+            color: "$accent",
+            font_size: "$small_size",
+            text_align: "center",
+        ),
+        "button": (
+            background: "$button",
+            padding: [10.0, 36.0],
+            radius: 6.0,
+            hover: (background: "$button_hover"),
+            pressed: (background: "$button_press"),
+            disabled: (background: "$button_off"),
+            min_width: 240.0,
+            justify: "center",
+            align: "center",
+        ),
+        // a button with a longer label
+        "wide": (
+            extends: ["button"],
+            min_width: 460.0,
+        ),
+        // a number in the corner of the screen (score, lives): start is the left, end the right
+        "hud-start": (
+            color: "$accent",
+            font_size: "$text_size",
+            position: "absolute",
+            left: 28.0,
+            top: 20.0,
+        ),
+        "hud-end": (
+            color: "$accent_2",
+            font_size: "$text_size",
+            position: "absolute",
+            right: 28.0,
+            top: 20.0,
+        ),
+    },
+)

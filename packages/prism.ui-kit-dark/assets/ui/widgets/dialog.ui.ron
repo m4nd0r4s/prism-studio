@@ -1,0 +1,32 @@
+// A dialog on a dark veil: a title, a line, and two buttons (OK and Cancel).
+(
+    version: 1,
+    role: Prefab,
+    name: "Dialog",
+    entities: [
+        ( id: "veil", name: "Veil", components: {
+            "UiWidget": ( kind: Panel, class: "veil" ),
+        } ),
+        ( id: "card", name: "Card", parent: "veil", components: {
+            "UiWidget": ( kind: Panel, class: "card" ),
+        } ),
+        ( id: "title", name: "Title", parent: "card", components: {
+            "UiWidget": ( kind: Text, class: "heading" ),
+            "Text": ( "Are you sure?" ),
+        } ),
+        ( id: "ok", name: "OK", parent: "card", components: {
+            "UiWidget": ( kind: Button, class: "button", on_click: "ok" ),
+        } ),
+        ( id: "ok_label", name: "Label", parent: "ok", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "OK" ),
+        } ),
+        ( id: "cancel", name: "Cancel", parent: "card", components: {
+            "UiWidget": ( kind: Button, class: "button", on_click: "cancel" ),
+        } ),
+        ( id: "cancel_label", name: "Label", parent: "cancel", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "Cancel" ),
+        } ),
+    ],
+)

@@ -1,0 +1,14 @@
+// Painted surface (watercolour.wesl): the base of every wall, floor and prop of the game; the variants change the pigment.
+(
+    shader: "pkg://prism.watercolour/materials/watercolour.wesl",
+    name: "watercolour",
+    model: Lit,
+    params: (
+        color: Rgba(0.8, 0.72, 0.6, 1.0),
+        scale: 0.35,          // world-space frequency of the pigment wash
+        variation: 0.22,      // how much the wash changes the density
+        granulation: 0.18,    // fine pigment settling
+        edge: 0.45,           // how much darker the pigment pools at the border of a face
+        edge_width: 0.1,
+    ),
+)

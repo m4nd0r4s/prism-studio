@@ -90,6 +90,7 @@ mod i7;
 mod i8;
 mod input;
 mod instances;
+mod k1;
 mod perf;
 mod play;
 mod s11;
@@ -100,6 +101,20 @@ mod sh3;
 mod ui;
 mod viewport;
 mod volley;
+
+/// Publishes the seed packages (`packages/`) into the check's registry, so that a project that
+/// installs one (Volley uses `prism.prototype-materials`) resolves it without the real `~/.prism`.
+fn seed_registry(home: &Path) {
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+    let Ok(mut reg) = prism_studio_core::pkg::Registry::open(home) else {
+        return;
+    };
+    if let Ok(rd) = fs::read_dir(packages) {
+        for e in rd.flatten().filter(|e| e.path().is_dir()) {
+            let _ = reg.publish_local(&e.path());
+        }
+    }
+}
 
 /// The scripted check.
 pub struct Check {
@@ -171,11 +186,14 @@ impl Check {
             std::env::set_var("VOLLEY_NO_MENU", "1");
             // the autosave of a dirty document, about every 30 s, is shortened for the check (S10)
             std::env::set_var("PRISM_STUDIO_AUTOSAVE_MS", "500");
+            // the registry of packages (K1) is the check's own: `~/.prism` is never read or written
+            std::env::set_var("PRISM_HOME", tmp.join("prism-home"));
             std::env::set_var(
                 bevy_prism::inspector::theme::PREFS_ENV,
                 config.join("ui.ron"),
             );
         }
+        seed_registry(&tmp.join("prism-home"));
         if budget {
             write(viewport::BIG, &viewport::big_scene(2000));
         }
@@ -1899,6 +1917,14 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=k1: packages, the local registry and the Marketplace (K1), on the
+    // fixture project with a registry of its own.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k1") {
+        k1::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=i5: the previews and thumbnails of every kind on the fixture project.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i5") {
         i5::run(&mut p, &shots, &root);
@@ -2602,6 +2628,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     d1::run(&mut p, &root);
     i5::run(&mut p, &shots, &root);
     i6::run(&mut p, &shots, &root);
+    k1::run(&mut p, &shots, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
     h1::run(&mut p, &root);

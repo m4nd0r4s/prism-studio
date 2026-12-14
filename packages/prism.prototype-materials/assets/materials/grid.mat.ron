@@ -1,0 +1,14 @@
+// The prototype grid (proto_grid.wesl): the base the six colours inherit from.
+(
+    shader: "pkg://prism.prototype-materials/materials/proto_grid.wesl",
+    name: "proto_grid",
+    model: Lit,
+    params: (
+        color_a: Rgba(0.34, 0.36, 0.39, 1.0),
+        color_b: Rgba(0.27, 0.29, 0.32, 1.0),
+        line_color: Rgba(0.78, 0.8, 0.83, 1.0),
+        cell: 1.0,           // world units per cell
+        line_width: 0.04,    // in cells
+        checker: 1.0,        // 0 = one colour, 1 = full checker
+    ),
+)

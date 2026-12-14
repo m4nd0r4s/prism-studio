@@ -49,6 +49,10 @@ edit_world = "stock"             # "stock" (default) or "project"
 play       = "process"           # always a separate process
 extensions = ["extensions"]      # project-relative directories with Gobo extensions
 
+[packages]                       # K1: what the project installs (`prism pkg install`, or the Marketplace)
+"prism.prototype-materials" = "^1.0.0"      # a version requirement ...
+"my.tool" = { path = "../my-tool" }         # ... or a linked dev package read in place
+
 [targets.desktop]
 profile   = "release"
 platforms = ["macos-aarch64"]
@@ -68,6 +72,7 @@ tolerance = { max_pixels = 0.0005, max_level = 1 }
 | `assets.ignore` | `[]` | Invalid globs are an error in `prism check`. |
 | `scripts.root` | `"assets/scripts"` | Used to resolve `use a::b` module references. |
 | `studio.edit_world` | `"stock"` | `"project"` links the project crate (later). |
+| `packages` | none | Packages of the local registry (`~/.prism`, `$PRISM_HOME`). `prism.lock` next to `Prism.toml` pins the exact versions and content hashes and is committed; the files mount read-only at `pkg://<id>/…`. See `docs/plugins-and-marketplace.md`. |
 
 Errors point at the file and line: ``Prism.toml:5:14: unknown variant `banana`, expected `stock` or
 `project` ``. Unknown keys are tolerated (a newer Studio may add some) and reported as warnings, so
@@ -117,6 +122,7 @@ The file watcher ignores `cache`, `index` and `history` (the Studio writes them 
 ```
 prism new <dir> [--name NAME] [--prism-path DIR] [--json]
 prism check [path] [--json] [--fix] [--strict]
+prism pkg new|pack|install|remove|update|list|publish   (K1: docs/plugins-and-marketplace.md)
 ```
 
 Exit codes: **0** ok, **1** `prism check` found problems, **2** the command could not run (bad

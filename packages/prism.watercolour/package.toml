@@ -1,0 +1,16 @@
+[package]
+id = "prism.watercolour"
+version = "1.0.0"
+name = "Watercolour"
+description = "Halflight's painted look: a watercolour surface shader with three variants, and the painterly, edge and paper post-process shaders."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["watercolour", "painterly", "stylised", "post", "materials"]
+kinds = ["material-pack"]
+thumbnail = "preview.png"
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+assets = "assets/"

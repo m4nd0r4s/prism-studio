@@ -3034,7 +3034,7 @@ fn fill_content(
 /// file is read-only, *Make local copy* is how it is edited. Cells are reused between rows, so the
 /// badge is added and removed to match.
 #[derive(Component)]
-struct PackageBadge;
+pub(crate) struct PackageBadge;
 
 fn sync_package_badge(world: &mut World, theme: &PrismTheme, cell: Entity, path: &str) {
     let existing: Option<Entity> = world

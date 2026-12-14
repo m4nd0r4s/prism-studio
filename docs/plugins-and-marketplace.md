@@ -76,6 +76,61 @@ Physics is **not** a locked common interface. Each backend is its own package wi
    - out-of-process native extensions;
    - a remote marketplace with signing, publishers and ratings.
 
+## K1, as built (2026-12-14)
+
+Package foundation, content-only packages and the local marketplace. Code kinds (`editor-tool`,
+`runtime`) parse, and are refused everywhere with "not supported yet (K2/K3)".
+
+**Format.** A package is a folder or a `.prismpkg` with a `package.toml` (`id` as `publisher.name`,
+`version`, `kinds`, `requires`, `depends`, `provides`, `permissions`, `[contents]`). Parsing lists
+**every** problem at once and points at the line. One version per id (resolver in
+`prism_studio_core::pkg::resolve`, a small semver with `^ ~ >= < =` and comma lists; conflicts name
+both sides). Content hash = sha256 over the sorted files.
+
+**Registry.** `~/.prism` (`$PRISM_HOME`): `packages/<id>/<ver>/` (the cache, read-only files, hash
+verified on use) and `registry/index.json` (format 1: id → versions with the full metadata and an
+`archive` path relative to `registry/`; a server would put a URL there).
+
+**In a project.** `[packages]` in `Prism.toml` (`"id" = "^1.0.0"`, or `{ path = "../dir" }` for a
+linked dev package) and `prism.lock` (version, hash; sorted, one layout: the same packages are the
+same bytes). Installed assets mount as **read-only asset roots at `pkg://<id>/…`** (and
+`pkg://<id>/scripts/…`); they show in Assets as `pkg://<id>` top-level folders with a cube badge,
+the I6 reference pickers list them, a material or scene may reference them, and **Make local copy**
+(Assets context menu) copies files into the project (references between the copied files follow) as
+one undoable step. A linked package is read in place and **hot-reloads** (the watcher sees its
+files). Install, remove, update and link are *plans* (`pkg::install::plan`) applied as **one step
+of the project history**: the History panel shows it, Cmd+Z takes it back.
+
+**CLI.** `prism pkg new | pack | install [id[@req]] [--path DIR|FILE] [--link] [--dry-run] | remove |
+update [id] | list [--available --search --kind --tag] | publish --local`. `install` with no
+argument restores everything `prism.lock` pins. `prism check` reports `packages/*` problems
+(lock missing or stale, not installed on this machine, hash mismatch, orphans, code kinds).
+
+**Marketplace panel** (`studio.marketplace`, *Window ▸ Marketplace*, dockable): Browse (search, a
+chip per kind and tag, cards with thumbnails), Installed (update badge, *Update all*, Remove), the
+details page (thumbnail and gallery, versions, changelog of the shown version, dependencies,
+provided interfaces, permissions) and Install / Update / Switch / Remove. The panel shows the line
+`Installing …` for a few frames before it works (a local registry is instant; a remote one will not
+be).
+
+**Seeds** (`packages/`, published by `scripts/seed-packages.sh`): `prism.prototype-materials` (a
+world-space grid shader and six variants), `prism.ui-kit-dark` (Volley's theme made general: a
+style sheet and four widget prefabs), `prism.watercolour` (Halflight's surface and its three
+variants; the three post shaders ship as source: a post pass is registered in Rust, a runtime
+package, K3). Volley installs `prism.prototype-materials` and uses it in `demo/packages.scene.ron`.
+
+**Deviations from the plan.**
+- `.prismpkg` is a zip with **stored** entries only (no deflate: no new dependency, and the same
+  folder packs to the same bytes). The reader says "repack with `prism pkg pack`" for deflate.
+- Gobo finds modules by path under **one** script root, and cannot be changed, so a script
+  library's `scripts/` is exposed by a generated, git-ignored **symlink**
+  `<scripts root>/pkg/<id with . and - as _>` and a project writes `use pkg::t_lib::util`. Unix
+  only for now.
+- `pkg://` is a Bevy asset source: a **game must register it** before `DefaultPlugins`
+  (`prism_pkg_source::register_project(&mut app, project_dir)`; the Studio's Edit World does). A
+  shipped game has no `~/.prism`: the export has to copy the packages (a follow-up).
+- `requires.gobo` is not checked; `requires.studio` and `requires.prism` are.
+
 ## Plugin ideas
 - **Procedural:** dungeon (BSP), WFC tilemaps, noise terrain, scatter painter, array/formation tool, splines.
 - **Gameplay:**

@@ -1,0 +1,2 @@
+// Green prototype grid.
+( parent: "pkg://prism.prototype-materials/materials/grid.mat.ron", params: ( color_a: Rgba(0.38, 0.67, 0.38, 1.0), color_b: Rgba(0.31, 0.59, 0.31, 1.0), line_color: Rgba(0.82, 0.96, 0.82, 1.0) ) )
