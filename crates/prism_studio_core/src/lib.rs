@@ -66,6 +66,7 @@ pub mod links;
 pub mod manifest;
 pub mod matfields;
 pub mod ops;
+pub mod pkg;
 pub mod play;
 pub mod previews;
 pub mod project;

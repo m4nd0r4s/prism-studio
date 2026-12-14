@@ -36,6 +36,9 @@ pub struct Manifest {
     pub targets: BTreeMap<String, Target>,
     #[serde(default)]
     pub checks: ChecksSection,
+    /// The packages the project asks for (K1): id to version requirement, or a linked folder.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub packages: BTreeMap<String, crate::pkg::PackageDep>,
 }
 
 impl Manifest {
@@ -320,6 +323,33 @@ impl ManifestDoc {
         }
     }
 
+    /// Set `[packages]."<id>"` to a version requirement (`^1`) or a linked folder.
+    pub fn set_package(&mut self, id: &str, dep: &crate::pkg::PackageDep) -> Result<()> {
+        let value: Value = match dep {
+            crate::pkg::PackageDep::Req(r) => r.as_str().into(),
+            crate::pkg::PackageDep::Link { path } => {
+                let mut t = toml_edit::InlineTable::new();
+                t.insert("path", path.as_str().into());
+                Value::InlineTable(t)
+            }
+        };
+        self.set(&["packages", id], value)
+    }
+
+    /// Remove `[packages]."<id>"`, and the table when it was the last one.
+    pub fn remove_package(&mut self, id: &str) -> Result<bool> {
+        let existed = self.remove(&["packages", id])?;
+        let empty = self
+            .doc
+            .get("packages")
+            .and_then(Item::as_table_like)
+            .is_some_and(|t| t.is_empty());
+        if empty {
+            self.remove(&["packages"])?;
+        }
+        Ok(existed)
+    }
+
     /// Set the manifest `format`, as the Upgrade assistant does.
     pub fn set_format(&mut self, format: u32) -> Result<()> {
         self.set(&["format"], i64::from(format))
@@ -403,6 +433,7 @@ static SCHEMA: Known = Known::Table(&[
         ]),
     ),
     ("targets", Known::Named(&TARGET)),
+    ("packages", Known::Named(&Known::Leaf)),
     (
         "checks",
         Known::Table(&[
