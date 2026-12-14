@@ -221,11 +221,11 @@ impl Session {
 
     /// The next undo (`undo`) or redo of the whole project: the newest applied, or the oldest
     /// undone, of the documents and the project stack together.
-    fn pick(&self, undo: bool) -> Option<Pick> {
+    fn pick(&self, undo: bool, recent: bool) -> Option<Pick> {
         let d = if undo {
             self.docs.undo_top()
         } else {
-            self.docs.redo_top()
+            self.docs.redo_top(recent)
         };
         let p = if undo {
             self.project_undo.undo_seq()
@@ -237,7 +237,13 @@ impl Session {
             (Some(d), None) => Some(Pick::Docs(d)),
             (None, Some(seq)) => Some(Pick::Project { seq }),
             (Some(d), Some(p)) => {
-                let docs_first = if undo { d.seq > p } else { d.seq < p };
+                let docs_first = if undo {
+                    d.seq > p
+                } else if recent {
+                    d.undone_at > self.project_undo.redo_undone_at()
+                } else {
+                    d.seq < p
+                };
                 Some(if docs_first {
                     Pick::Docs(d)
                 } else {
@@ -250,12 +256,12 @@ impl Session {
     /// Takes back the newest applied thing of the project, in any document or on the project stack
     /// (*Edit ▸ Undo (project)*). A closed document's step opens the document.
     pub fn undo_project(&mut self) -> Stepped {
-        self.step_project(true)
+        self.step_project(true, true)
     }
 
     /// Applies the oldest thing that was undone (*Edit ▸ Redo (project)*).
     pub fn redo_project(&mut self) -> Stepped {
-        self.step_project(false)
+        self.step_project(false, true)
     }
 
     /// The label of what [`Session::undo_project`] would take back.
@@ -269,7 +275,7 @@ impl Session {
     }
 
     fn pick_label(&self, undo: bool) -> Option<String> {
-        match self.pick(undo)? {
+        match self.pick(undo, true)? {
             Pick::Project { seq } => self
                 .project_undo
                 .infos(self.project.root())
@@ -285,10 +291,10 @@ impl Session {
         }
     }
 
-    fn step_project(&mut self, undo: bool) -> Stepped {
+    fn step_project(&mut self, undo: bool, recent: bool) -> Stepped {
         // A few tries: a closed document whose file changed loses its stack and the next one is tried.
         for _ in 0..8 {
-            match self.pick(undo) {
+            match self.pick(undo, recent) {
                 None => return Stepped::Nothing,
                 Some(Pick::Project { .. }) => {
                     let r = if undo {
@@ -328,12 +334,15 @@ impl Session {
         let mut last = Stepped::Nothing;
         // every pass moves one entry across the cut, so the entry count bounds the loop
         for _ in 0..2000 {
-            let undo = self.pick(true).is_some_and(|p| p.group_seq() > seq);
-            let redo = !undo && self.pick(false).is_some_and(|p| p.group_seq() <= seq);
+            let undo = self.pick(true, false).is_some_and(|p| p.group_seq() > seq);
+            let redo = !undo
+                && self
+                    .pick(false, false)
+                    .is_some_and(|p| p.group_seq() <= seq);
             if !undo && !redo {
                 break;
             }
-            let s = self.step_project(undo);
+            let s = self.step_project(undo, false);
             if !s.done() {
                 return (n, s);
             }

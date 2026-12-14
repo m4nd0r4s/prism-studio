@@ -78,6 +78,7 @@ mod d1;
 mod data;
 mod dock;
 mod h1;
+mod history;
 mod hosted;
 mod i1;
 mod i2;
@@ -168,6 +169,8 @@ impl Check {
             std::env::set_var("CARGO_TARGET_DIR", tmp.join("target"));
             // the Volley this check plays starts at its main menu; the scenarios go straight to the round
             std::env::set_var("VOLLEY_NO_MENU", "1");
+            // the autosave of a dirty document, about every 30 s, is shortened for the check (S10)
+            std::env::set_var("PRISM_STUDIO_AUTOSAVE_MS", "500");
             std::env::set_var(
                 bevy_prism::inspector::theme::PREFS_ENV,
                 config.join("ui.ron"),
@@ -1884,6 +1887,14 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             &shots,
             std::env::var_os("PRISM_STUDIO_ARRAY_OUT").map(PathBuf::from),
         );
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=history: S10, the project timeline, History, autosave and recovery,
+    // file history and the undo audit, on the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("history") {
+        history::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

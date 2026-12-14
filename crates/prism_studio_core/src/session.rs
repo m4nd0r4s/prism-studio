@@ -298,9 +298,27 @@ impl Session {
         if self.main_scene() == asset {
             return Ok(false);
         }
+        let manifest = self.project.manifest_path();
+        let before = fs::read(&manifest).ok();
         let doc = self.project.manifest_doc_mut();
         doc.set_startup_scene(asset).map_err(|e| e.to_string())?;
         let wrote = self.project.save_manifest().map_err(|e| e.to_string())?;
+        if wrote {
+            // a change of the project's own file is a step of the project stack like any other
+            let after = fs::read(&manifest).ok();
+            self.project_undo.record(crate::ops::Group::new(
+                match asset {
+                    Some(_) => "Set the main scene",
+                    None => "Clear the main scene",
+                }
+                .to_string(),
+                vec![crate::ops::Change::Write {
+                    path: manifest,
+                    before,
+                    after,
+                }],
+            ));
+        }
         self.assets_revision += 1;
         Ok(wrote)
     }
@@ -887,6 +905,8 @@ impl Session {
         };
         let applied = f(&mut assets, &dirty)?;
         drop(cell);
+        // an undo or a redo may have written Prism.toml back (the main scene): read it again
+        let _ = self.project.reload_manifest();
         let t = &applied.touched;
         self.docs.follow(&t.renamed, &t.rewritten, &t.removed);
         *self.files.lock().unwrap_or_else(|e| e.into_inner()) = None;

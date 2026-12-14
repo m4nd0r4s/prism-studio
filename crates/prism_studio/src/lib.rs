@@ -21,6 +21,7 @@
 pub mod add_dialog;
 pub mod array_tool;
 pub mod assets_ui;
+pub mod audit;
 pub mod browser;
 pub mod budget;
 pub mod build_ui;

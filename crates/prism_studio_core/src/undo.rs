@@ -97,6 +97,9 @@ struct Step {
     link: Option<u64>,
     seq: u64,
     at: u64,
+    /// When it was last taken back (the timeline's clock): *Redo (project)* applies the step
+    /// that was undone most recently.
+    undone_at: u64,
 }
 
 /// The undo stack of one document.
@@ -143,6 +146,7 @@ impl DocUndo {
                 link,
                 seq,
                 at,
+                undone_at: 0,
             });
             if self.steps.len() > UNDO_LIMIT {
                 self.steps.remove(0);
@@ -173,6 +177,7 @@ impl DocUndo {
             link: None,
             seq,
             at,
+            undone_at: 0,
         });
         if self.steps.len() > UNDO_LIMIT {
             self.steps.remove(0);
@@ -227,6 +232,11 @@ impl DocUndo {
         self.applied.checked_sub(1).map(|i| self.steps[i].seq)
     }
 
+    /// When the step a redo would apply was undone (the timeline's clock).
+    pub fn redo_undone_at(&self) -> u64 {
+        self.steps.get(self.applied).map_or(0, |s| s.undone_at)
+    }
+
     /// The timeline position of the step a redo would apply.
     pub fn redo_seq(&self) -> Option<u64> {
         self.steps.get(self.applied).map(|s| s.seq)
@@ -259,6 +269,7 @@ impl DocUndo {
     pub fn step_back(&mut self) -> Option<(String, Vec<Edit>)> {
         let i = self.applied.checked_sub(1)?;
         self.applied = i;
+        self.steps[i].undone_at = stamp().0;
         self.gesture = None;
         self.generation += 1;
         let step = &self.steps[i];

@@ -236,6 +236,8 @@ pub struct Group {
     /// Its place on the project timeline and when it was done (set when it is recorded).
     pub(crate) seq: u64,
     pub(crate) at: u64,
+    /// When it was last taken back (the timeline's clock).
+    pub(crate) undone_at: u64,
 }
 
 impl Group {
@@ -245,6 +247,7 @@ impl Group {
             changes,
             seq: 0,
             at: 0,
+            undone_at: 0,
         }
     }
 
@@ -309,7 +312,7 @@ pub struct ProjectUndo {
 }
 
 impl ProjectUndo {
-    fn record(&mut self, mut group: Group) {
+    pub(crate) fn record(&mut self, mut group: Group) {
         let dropped = self.groups.len() - self.applied;
         if dropped > 0 {
             let (seq, at) = crate::undo::stamp();
@@ -376,6 +379,11 @@ impl ProjectUndo {
     /// The timeline position of the group an undo would take back.
     pub fn undo_seq(&self) -> Option<u64> {
         self.applied.checked_sub(1).map(|i| self.groups[i].seq)
+    }
+
+    /// When the group a redo would apply was undone (the timeline's clock).
+    pub fn redo_undone_at(&self) -> u64 {
+        self.groups.get(self.applied).map_or(0, |g| g.undone_at)
     }
 
     /// The timeline position of the group a redo would apply.
@@ -1322,6 +1330,7 @@ impl Assets<'_> {
         match run(&inverted) {
             Ok(()) => {
                 self.undo.applied = i;
+                self.undo.groups[i].undone_at = crate::undo::stamp().0;
                 self.undo.generation += 1;
                 self.after_replay(&group.label, &inverted)
             }

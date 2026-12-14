@@ -864,6 +864,8 @@ pub struct Top {
     pub seq: u64,
     /// Where its cross-document group starts (the step's own if it is alone): what a *jump* compares.
     pub group_seq: u64,
+    /// When its stack last took a step back: *Redo (project)* picks the latest.
+    pub undone_at: u64,
     /// The document that holds it (open or closed).
     pub rel: String,
     /// Its cross-document group.
@@ -1578,21 +1580,29 @@ impl Documents {
         Some(Top {
             seq,
             group_seq: self.group_seq(link, seq),
+            undone_at: u.redo_undone_at(),
             rel: rel.to_string(),
             link,
         })
     }
 
-    /// The earliest step that was undone, of any document: what a redo of the whole project applies.
-    pub fn redo_top(&self) -> Option<Top> {
-        let (rel, seq, u) = self
+    /// The step a redo of the whole project applies: the next one of the document whose step was
+    /// undone most recently (`recent`, *Redo (project)* undoes what the last undo did), or the
+    /// earliest step that was undone, of any document (a jump forward walks oldest first).
+    pub fn redo_top(&self, recent: bool) -> Option<Top> {
+        let steps = self
             .stacks()
-            .filter_map(|(r, u)| u.redo_seq().map(|s| (r, s, u)))
-            .min_by_key(|(_, s, _)| *s)?;
+            .filter_map(|(r, u)| u.redo_seq().map(|s| (r, s, u)));
+        let (rel, seq, u) = if recent {
+            steps.max_by_key(|(_, _, u)| u.redo_undone_at())?
+        } else {
+            steps.min_by_key(|(_, s, _)| *s)?
+        };
         let link = u.redo_link();
         Some(Top {
             seq,
             group_seq: self.group_seq(link, seq),
+            undone_at: u.redo_undone_at(),
             rel: rel.to_string(),
             link,
         })
