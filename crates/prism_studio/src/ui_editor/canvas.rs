@@ -367,7 +367,7 @@ fn spawn_backdrop(world: &mut World, stage: Entity, backdrop: Backdrop, size: (u
 }
 
 /// The root's own `Node` over the full-screen one (the runtime does the same).
-fn full_screen(e: &mut SceneEntity) {
+pub(crate) fn full_screen(e: &mut SceneEntity) {
     let base = [
         ("position_type", Value::Ident("Absolute".into())),
         (

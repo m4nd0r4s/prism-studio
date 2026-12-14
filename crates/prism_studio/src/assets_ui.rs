@@ -56,8 +56,9 @@ use bevy_prism::inspector::widgets::kit::{
 };
 use prism_studio_core::import::{ImportEdit, Sampler};
 use prism_studio_core::kind::{KindId, kinds};
+use prism_studio_core::previews::{Card, How, Plan};
 use prism_studio_core::session::LibraryStatus;
-use prism_studio_core::thumbs;
+use prism_studio_core::thumbs::{self, MISS, Make, Preview};
 
 use crate::browser::{
     AssetCmd, BRevs, Browser, Confirm, Mode, NameAction, Row, kind_icon, kind_label, kind_name,
@@ -67,11 +68,14 @@ use crate::commands::StudioCommand;
 use crate::model::{Prompt, Studio};
 use crate::ownership::EditorAssets;
 use crate::pages;
+use crate::previews::{GpuJob, Previews};
 use crate::ui;
 
-/// Grid cell, px.
-const CELL_W: f32 = 104.0;
-const CELL_H: f32 = 116.0;
+/// The grid's cell and thumbnail sizes for a thumbnail width: `(cell w, cell h, tile w, tile h)`.
+fn dims(thumb: f32) -> (f32, f32, f32, f32) {
+    let tile_h = (thumb * 0.78).round();
+    (thumb + 12.0, tile_h + 44.0, thumb, tile_h)
+}
 const GAP: f32 = 6.0;
 const PAD: f32 = 8.0;
 /// List row height, px.
@@ -129,6 +133,8 @@ struct Geom {
     mode: Mode,
     cols: usize,
     stride_h: f32,
+    /// The thumbnail width of the grid (the slider), px.
+    thumb: f32,
     cell_w: f32,
     view_w: f32,
     view_h: f32,
@@ -149,11 +155,19 @@ pub struct Cell {
 #[derive(Clone, Copy)]
 struct Parts {
     image: Entity,
+    /// The card of a data asset, script or input map (title and lines), hidden unless the
+    /// thumbnail is one.
+    card: Entity,
+    card_title: Entity,
+    card_lines: [Entity; CARD_LINES],
     icon: Entity,
     name: Entity,
     sub: Entity,
     chevron: Option<Entity>,
 }
+
+/// Lines a card shows at most.
+const CARD_LINES: usize = 6;
 
 /// The chevron of a tree row.
 #[derive(Component)]
@@ -194,6 +208,12 @@ pub struct ThumbCache {
     order: VecDeque<String>,
     /// Grows when a thumbnail arrives: the visible cells fill again.
     pub rev: u64,
+    /// How each asset is previewed, by path, and the library revision it was worked out at.
+    plans: HashMap<String, (u64, Plan)>,
+    /// Thumbnails the cache was asked for that the Studio draws when it has none: by key.
+    gpu: HashMap<String, GpuJob>,
+    /// Keys kept alive whatever the grid shows (the check asks for files that are off screen).
+    pub pinned: HashSet<String>,
 }
 
 /// What a thumbnail is.
@@ -203,19 +223,43 @@ pub enum Slot {
     Pending,
     /// A Bevy image.
     Ready(Handle<Image>),
+    /// A card: an icon and a few lines.
+    Card(Card),
     /// It cannot be made: why.
     Failed(String),
 }
 
 impl ThumbCache {
+    /// Forgets every slot and plan, as a new session would (the check asks the cache again).
+    pub fn clear_slots(&mut self) {
+        self.slots.clear();
+        self.order.clear();
+        self.plans.clear();
+        self.rev += 1;
+    }
+
     /// The state of the thumbnail of a content hash.
     pub fn get(&self, hash: &str) -> Option<&Slot> {
         self.slots.get(hash)
     }
 
-    /// Notes that the thumbnail of `hash` was asked for (a reference field's picture).
-    pub(crate) fn mark_pending(&mut self, hash: &str) {
-        self.slots.insert(hash.to_string(), Slot::Pending);
+    /// How `path` is previewed and under which key (worked out again when the library changed).
+    pub fn plan(&mut self, studio: &Studio, path: &str) -> Option<Plan> {
+        let s = studio.session()?;
+        let rev = s.assets_revision();
+        if let Some((r, p)) = self.plans.get(path)
+            && *r == rev
+        {
+            return Some(p.clone());
+        }
+        let p = s.preview_plan(path)?;
+        self.plans.insert(path.to_string(), (rev, p.clone()));
+        Some(p)
+    }
+
+    /// The key a path was last planned under.
+    pub fn key_of(&self, path: &str) -> Option<&str> {
+        self.plans.get(path).map(|(_, p)| p.key.as_str())
     }
 }
 
@@ -235,7 +279,10 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_kind_chip)
         .add_observer(on_name_text)
         .add_observer(on_srgb)
-        .add_observer(on_sampler);
+        .add_observer(on_sampler)
+        .add_observer(on_large_drag)
+        .add_observer(on_large_scroll)
+        .add_observer(on_thumb_slider);
 }
 
 // ---- the page -----------------------------------------------------------------------------------
@@ -601,6 +648,44 @@ fn build_modes(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &St
         );
         c.entity(b).insert(Tooltip::new(tip));
     }
+    // the size of the thumbnails
+    let slider = bevy_prism::inspector::widgets::controls::slider(
+        c,
+        parent,
+        crate::browser::THUMB_MIN,
+        crate::browser::THUMB_MAX,
+        studio.browser.thumb_size(),
+    )
+    .id();
+    c.entity(slider).insert((
+        ThumbSlider,
+        Node {
+            width: Val::Px(84.0),
+            ..default()
+        },
+        Tooltip::new("Thumbnail size"),
+        ui::tid("studio.assets.thumb_size"),
+    ));
+}
+
+/// The size slider of the toolbar.
+#[derive(Component)]
+struct ThumbSlider;
+
+fn on_thumb_slider(
+    ev: On<ValueChange<f32>>,
+    sliders: Query<(), With<ThumbSlider>>,
+    mut out: MessageWriter<StudioCommand>,
+    mut commands: Commands,
+) {
+    if sliders.get(ev.source).is_err() {
+        return;
+    }
+    // the slider is controlled: it shows what it is given
+    commands
+        .entity(ev.source)
+        .insert(bevy::ui_widgets::SliderValue(ev.value));
+    out.write(StudioCommand::Assets(AssetCmd::SetThumb(ev.value)));
 }
 
 fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
@@ -962,10 +1047,7 @@ pub fn build_detail_body(
         Some(f) => kind_icon(&f.kind),
         None => Icon::Folder,
     };
-    let thumb = file.as_ref().and_then(|f| {
-        (f.kind == kinds::TEXTURE && thumbs::supported(&path))
-            .then(|| (f.hash.clone(), path.clone()))
-    });
+    let thumb = file.as_ref().map(|_| path.clone());
     let tile = c
         .spawn((
             Node {
@@ -1097,6 +1179,10 @@ pub fn build_detail_body(
                     "Show in Finder"
                 }));
         }
+    }
+    // the large preview (I5): materials and prefabs turn with the mouse
+    if in_details && file.is_some() {
+        build_large(c, theme, scroll, &path);
     }
     // what the kind has to say (D1)
     if in_details && let Some(f) = &file {
@@ -1409,7 +1495,7 @@ fn format_size(n: u64) -> String {
 
 /// The thumbnail tile of the details: filled by [`sync`] once the thumbnail exists.
 #[derive(Component)]
-struct DetailThumb(Option<(String, String)>);
+struct DetailThumb(Option<String>);
 
 fn name_of(p: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
@@ -1487,6 +1573,7 @@ fn sync_inner(world: &mut World) {
     }
     virtual_lists(world);
     detail_thumbs(world);
+    large_sync(world);
 }
 
 fn despawn_children(world: &mut World, e: Entity) {
@@ -1515,7 +1602,9 @@ pub fn page_exists(world: &mut World) -> bool {
 
 // ---- thumbnails ---------------------------------------------------------------------------------
 
-/// Turns the thumbnails the workers finished into Bevy images (the editor's) and tells the cells.
+/// Turns the thumbnails the workers and the renderer finished into Bevy images (the editor's) and
+/// tells the cells. A worker that found nothing in the cache for a picture the Studio draws hands
+/// it to the renderer.
 fn poll_thumbs(world: &mut World) {
     let done = {
         let Some(mut studio) = world.get_resource_mut::<Studio>() else {
@@ -1526,15 +1615,46 @@ fn poll_thumbs(world: &mut World) {
         };
         s.thumbs().poll()
     };
-    if done.is_empty() {
+    let drawn = std::mem::take(&mut world.resource_mut::<Previews>().done);
+    if done.is_empty() && drawn.is_empty() {
         return;
+    }
+    // (key, what it ended as)
+    enum Ended {
+        Image(thumbs::Thumb, bool),
+        Card(Card),
+        Failed(String),
+        Miss,
+    }
+    let mut ended: Vec<(String, Ended)> = Vec::new();
+    for d in done {
+        ended.push((
+            d.hash,
+            match d.result {
+                Ok(Preview::Image(t)) => Ended::Image(t, false),
+                Ok(Preview::Card(c)) => Ended::Card(c),
+                Err(why) if why == MISS => Ended::Miss,
+                Err(why) => Ended::Failed(why),
+            },
+        ));
+    }
+    for (key, r) in drawn {
+        ended.push((
+            key,
+            match r {
+                Ok(t) => Ended::Image(t, true),
+                Err(why) => Ended::Failed(why),
+            },
+        ));
     }
     world.resource_scope(|world: &mut World, mut cache: Mut<ThumbCache>| {
         world.resource_scope(|world: &mut World, mut editor: Mut<EditorAssets>| {
-            world.resource_scope(|_world: &mut World, mut images: Mut<Assets<Image>>| {
-                for d in done {
-                    let slot = match d.result {
-                        Ok(t) => {
+            world.resource_scope(|world: &mut World, mut images: Mut<Assets<Image>>| {
+                let mut stores: Vec<(String, thumbs::Thumb)> = Vec::new();
+                let mut renders: Vec<GpuJob> = Vec::new();
+                for (key, e) in ended {
+                    let slot = match e {
+                        Ended::Image(t, new) => {
                             let image = Image::new(
                                 Extent3d {
                                     width: t.width,
@@ -1546,19 +1666,51 @@ fn poll_thumbs(world: &mut World) {
                                 TextureFormat::Rgba8UnormSrgb,
                                 RenderAssetUsages::RENDER_WORLD,
                             );
+                            if new {
+                                stores.push((key.clone(), t));
+                            }
                             Slot::Ready(editor.add(&mut images, image))
                         }
-                        Err(why) => Slot::Failed(why),
+                        Ended::Card(c) => Slot::Card(c),
+                        Ended::Failed(why) => Slot::Failed(why),
+                        Ended::Miss => match cache.gpu.remove(&key) {
+                            // not cached: the Studio draws it; the cell keeps its placeholder
+                            Some(job) => {
+                                renders.push(job);
+                                continue;
+                            }
+                            None => Slot::Failed("not cached".into()),
+                        },
                     };
-                    cache.order.push_back(d.hash.clone());
-                    cache.slots.insert(d.hash, slot);
+                    cache.order.push_back(key.clone());
+                    cache.slots.insert(key, slot);
                 }
                 while cache.order.len() > THUMB_CAP {
                     if let Some(old) = cache.order.pop_front() {
                         cache.slots.remove(&old);
+                        // asked for again when it comes back into view
+                        if let Some(mut studio) = world.get_resource_mut::<Studio>()
+                            && let Some(s) = studio.bypass_change_detection().session.as_mut()
+                        {
+                            s.thumbs().forget(&old);
+                        }
                     }
                 }
                 cache.rev += 1;
+                if !renders.is_empty() {
+                    let mut p = world.resource_mut::<Previews>();
+                    for j in renders {
+                        p.request(j);
+                    }
+                }
+                if !stores.is_empty()
+                    && let Some(mut studio) = world.get_resource_mut::<Studio>()
+                    && let Some(s) = studio.bypass_change_detection().session.as_mut()
+                {
+                    for (key, t) in stores {
+                        s.thumbs().store(&key, t);
+                    }
+                }
             });
         });
     });
@@ -1566,13 +1718,23 @@ fn poll_thumbs(world: &mut World) {
 
 /// The thumbnail in the details tile.
 fn detail_thumbs(world: &mut World) {
-    let tiles: Vec<(Entity, String, String)> = world
+    let tiles: Vec<(Entity, String)> = world
         .query_filtered::<(Entity, &DetailThumb), Without<DetailThumbDone>>()
         .iter(world)
-        .filter_map(|(e, t)| t.0.clone().map(|(h, p)| (e, h, p)))
+        .filter_map(|(e, t)| t.0.clone().map(|p| (e, p)))
         .collect();
-    for (tile, hash, path) in tiles {
-        let slot = world.resource::<ThumbCache>().get(&hash).cloned();
+    if tiles.is_empty() {
+        return;
+    }
+    for (tile, path) in tiles {
+        let plan = world.resource_scope(|world: &mut World, mut cache: Mut<ThumbCache>| {
+            cache.plan(world.resource::<Studio>(), &path)
+        });
+        let Some(plan) = plan.filter(|p| !matches!(p.how, How::Icon(_))) else {
+            world.entity_mut(tile).insert(DetailThumbDone);
+            continue;
+        };
+        let slot = world.resource::<ThumbCache>().get(&plan.key).cloned();
         match slot {
             Some(Slot::Ready(handle)) => {
                 let size = world
@@ -1599,15 +1761,15 @@ fn detail_thumbs(world: &mut World) {
                 ));
                 world.entity_mut(tile).insert(DetailThumbDone);
             }
-            Some(_) => {
+            Some(Slot::Card(_)) | Some(Slot::Failed(_)) => {
                 world.entity_mut(tile).insert(DetailThumbDone);
             }
+            Some(Slot::Pending) => {}
             None => {
-                request_thumb(world, &hash, &path);
-                world
-                    .resource_mut::<ThumbCache>()
-                    .slots
-                    .insert(hash, Slot::Pending);
+                world.resource_scope(|world: &mut World, mut studio: Mut<Studio>| {
+                    let mut cache = world.resource_mut::<ThumbCache>();
+                    request_plan(studio.bypass_change_detection(), &mut cache, &plan);
+                });
             }
         }
     }
@@ -1616,16 +1778,213 @@ fn detail_thumbs(world: &mut World) {
 #[derive(Component)]
 struct DetailThumbDone;
 
-pub(crate) fn request_thumb(world: &mut World, hash: &str, path: &str) {
-    let Some(mut studio) = world.get_resource_mut::<Studio>() else {
+// ---- the large preview ------------------------------------------------------------------------
+
+/// The large preview of the details: what it shows is decided by [`large_sync`].
+#[derive(Component)]
+pub struct LargePreview(pub String);
+
+/// The picture of the large preview: the drag and the wheel turn it.
+#[derive(Component)]
+pub struct LargeImage;
+
+/// The text of the large preview: a card, or why there is no picture.
+#[derive(Component)]
+pub struct LargeNote;
+
+/// The side of the large preview's box, px.
+const LARGE_BOX: f32 = 240.0;
+
+fn build_large(c: &mut Commands, theme: &PrismTheme, parent: Entity, path: &str) {
+    let boxed = c
+        .spawn((
+            Node {
+                width: Val::Px(LARGE_BOX),
+                height: Val::Px(LARGE_BOX),
+                flex_shrink: 0.0,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                flex_direction: FlexDirection::Column,
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(theme.color(token::SURFACE_HIGH)),
+            LargePreview(path.to_string()),
+            ui::tid("studio.assets.large"),
+            ChildOf(parent),
+        ))
+        .id();
+    c.spawn((
+        Node {
+            width: Val::Px(LARGE_BOX),
+            height: Val::Px(LARGE_BOX),
+            display: Display::None,
+            ..default()
+        },
+        ImageNode::default(),
+        LargeImage,
+        EntityCursor::System(SystemCursorIcon::Grab),
+        ui::tid("studio.assets.large.image"),
+        ChildOf(boxed),
+    ));
+    c.spawn((
+        Text::new(String::new()),
+        theme.text(TextRole::Small),
+        TextColor(theme.color(token::TEXT_SECONDARY)),
+        TextLayout {
+            justify: Justify::Center,
+            ..default()
+        },
+        Node {
+            max_width: Val::Px(LARGE_BOX - 16.0),
+            ..default()
+        },
+        LargeNote,
+        inert(),
+        ui::tid("studio.assets.large.note"),
+        ChildOf(boxed),
+    ));
+}
+
+fn on_large_drag(ev: On<PointerDrag>, q: Query<&LargeImage>, mut p: ResMut<Previews>) {
+    if q.get(ev.entity).is_ok() {
+        p.orbit(ev.delta);
+    }
+}
+
+fn on_large_scroll(
+    ev: On<bevy::picking::events::PointerScroll>,
+    q: Query<&LargeImage>,
+    mut p: ResMut<Previews>,
+) {
+    if q.get(ev.entity).is_ok() {
+        let amount = match ev.unit {
+            bevy::input::mouse::MouseScrollUnit::Line => ev.y,
+            bevy::input::mouse::MouseScrollUnit::Pixel => ev.y / 40.0,
+        };
+        p.zoom(amount);
+    }
+}
+
+/// Keeps the large preview in line with the selection: asks the renderer for what the details
+/// show, puts the picture or the reason in the box.
+fn large_sync(world: &mut World) {
+    let boxes: Vec<(Entity, String)> = world
+        .query::<(Entity, &LargePreview)>()
+        .iter(world)
+        .map(|(e, l)| (e, l.0.clone()))
+        .collect();
+    let Some((boxed, path)) = boxes.into_iter().next() else {
+        if world.resource::<Previews>().large.want.is_some() {
+            world.resource_mut::<Previews>().show_large(None);
+        }
         return;
     };
-    let studio = studio.bypass_change_detection();
-    let Some(s) = studio.session.as_mut() else {
+    let plan = world.resource_scope(|world: &mut World, mut cache: Mut<ThumbCache>| {
+        cache.plan(world.resource::<Studio>(), &path)
+    });
+    let kids: Vec<Entity> = world
+        .get::<Children>(boxed)
+        .map(|c| c.iter().collect())
+        .unwrap_or_default();
+    let image = kids
+        .iter()
+        .copied()
+        .find(|k| world.get::<LargeImage>(*k).is_some());
+    let note = kids
+        .iter()
+        .copied()
+        .find(|k| world.get::<LargeNote>(*k).is_some());
+    let (Some(image), Some(note), Some(plan)) = (image, note, plan) else {
         return;
     };
-    if let Some(abs) = s.asset_abs(path) {
-        s.thumbs().request(hash, abs);
+    // what to show: (picture, text)
+    let mut picture: Option<Handle<Image>> = None;
+    let mut text = String::new();
+    match &plan.how {
+        How::Icon(why) => {
+            text = if why.is_empty() {
+                "No preview for this kind".into()
+            } else {
+                why.clone()
+            }
+        }
+        how if how.is_gpu() => {
+            let job = GpuJob {
+                key: format!("large:{}", plan.key),
+                how: how.clone(),
+                render: plan.render.clone(),
+            };
+            let (live, failed, handle) = {
+                let p = world.resource::<Previews>();
+                let same = p.large.want.as_ref() == Some(&job);
+                (
+                    same && p.large.live,
+                    if same { p.large.failed.clone() } else { None },
+                    p.large.image.clone(),
+                )
+            };
+            if world.resource::<Previews>().large.want.as_ref() != Some(&job) {
+                world.resource_mut::<Previews>().show_large(Some(job));
+            }
+            if live {
+                picture = handle;
+            } else {
+                text = failed.unwrap_or_else(|| "Preparing the preview\u{2026}".into());
+            }
+        }
+        _ => {
+            // a texture, a waveform, a card: the thumbnail, bigger
+            world.resource_mut::<Previews>().show_large(None);
+            match world.resource::<ThumbCache>().get(&plan.key).cloned() {
+                Some(Slot::Ready(h)) => picture = Some(h),
+                Some(Slot::Card(c)) => {
+                    text = std::iter::once(c.title.clone())
+                        .chain(c.lines.iter().cloned())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
+                Some(Slot::Failed(why)) => text = why,
+                _ => text = "Preparing the preview\u{2026}".into(),
+            }
+        }
+    }
+    let gpu = plan.how.is_gpu();
+    match picture {
+        Some(h) => {
+            let size = world
+                .resource::<Assets<Image>>()
+                .get(&h)
+                .map_or(UVec2::splat(1), |i| i.size());
+            let (w, hh) = if gpu {
+                (LARGE_BOX, LARGE_BOX)
+            } else {
+                fit(size, LARGE_BOX - 8.0, LARGE_BOX - 8.0)
+            };
+            if let Some(mut n) = world.get_mut::<Node>(image) {
+                n.display = Display::Flex;
+                n.width = Val::Px(w);
+                n.height = Val::Px(hh);
+            }
+            if let Some(mut im) = world.get_mut::<ImageNode>(image)
+                && im.image != h
+            {
+                im.image = h;
+            }
+            if let Some(mut n) = world.get_mut::<Node>(note) {
+                n.display = Display::None;
+            }
+        }
+        None => {
+            if let Some(mut n) = world.get_mut::<Node>(image) {
+                n.display = Display::None;
+            }
+            if let Some(mut n) = world.get_mut::<Node>(note) {
+                n.display = Display::Flex;
+            }
+            set_text(world, note, &text);
+        }
     }
 }
 
@@ -1652,6 +2011,7 @@ fn virtual_lists(world: &mut World) {
             let studio = studio.bypass_change_detection();
             let cache = cache.bypass_change_detection();
             let mut visible: HashSet<String> = crate::refs::wanted(world);
+            visible.extend(cache.pinned.iter().cloned());
             for e in lists {
                 update_list(world, &theme, studio, cache, e, &mut visible);
             }
@@ -1659,6 +2019,7 @@ fn virtual_lists(world: &mut World) {
             if let Some(s) = studio.session.as_mut() {
                 s.thumbs().want(&visible);
             }
+            world.resource_mut::<Previews>().want(&visible);
             cache
                 .slots
                 .retain(|h, s| !matches!(s, Slot::Pending) || visible.contains(h));
@@ -1693,11 +2054,13 @@ fn update_list(
         ListKind::Tree => (b.tree.len(), Mode::List, false),
     };
     let bar = 8.0;
+    let thumb = b.thumb_size();
+    let (grid_w, grid_h, _, _) = dims(thumb);
     let (cols, stride_h, cell_w, pad) = match (kind, mode) {
         (ListKind::Content, Mode::Grid) => (
-            (((vw - 2.0 * PAD - bar + GAP) / (CELL_W + GAP)).floor() as usize).max(1),
-            CELL_H + GAP,
-            CELL_W,
+            (((vw - 2.0 * PAD - bar + GAP) / (grid_w + GAP)).floor() as usize).max(1),
+            grid_h + GAP,
+            grid_w,
             PAD,
         ),
         (ListKind::Content, Mode::List) => (1, LIST_H, (vw - 2.0 * PAD - bar).max(40.0), PAD),
@@ -1711,6 +2074,7 @@ fn update_list(
         mode,
         cols,
         stride_h,
+        thumb,
         cell_w,
         view_w: vw.round(),
         view_h: vh.round(),
@@ -1750,14 +2114,15 @@ fn update_list(
         // texture cells still waiting keep their place in `visible`
         for i in first..(first + pool.len()).min(total) {
             if let (ListKind::Content, Some(r)) = (kind, studio.browser.rows.get(i))
-                && !r.hash.is_empty()
+                && let Some(k) = cache.key_of(&r.path)
+                && !k.is_empty()
             {
-                visible.insert(r.hash.clone());
+                visible.insert(k.to_string());
             }
         }
         return;
     }
-    let mut requests: Vec<(String, String)> = Vec::new();
+    let mut requests: Vec<Plan> = Vec::new();
     for slot in 0..pool.len() {
         // the item this cell shows: the one in the window whose index is `slot` modulo the pool
         let base = first - first % pool.len().max(1);
@@ -1778,7 +2143,7 @@ fn update_list(
         let (col, row) = (i % cols, i / cols);
         let (left, top) = match kind {
             ListKind::Content if mode == Mode::Grid => (
-                pad + col as f32 * (CELL_W + GAP),
+                pad + col as f32 * (grid_w + GAP),
                 pad + row as f32 * stride_h,
             ),
             _ => (
@@ -1801,6 +2166,11 @@ fn update_list(
                     .session()
                     .and_then(|s| s.main_scene())
                     .map(str::to_string);
+                let plan = if r.is_dir {
+                    None
+                } else {
+                    cache.plan(studio, &r.path)
+                };
                 fill_content(
                     world,
                     theme,
@@ -1812,10 +2182,14 @@ fn update_list(
                     mode,
                     flat,
                     main.as_deref() == Some(r.path.as_str()) && !r.is_dir,
+                    plan.as_ref(),
+                    thumb,
                     &mut requests,
                 );
-                if !r.hash.is_empty() {
-                    visible.insert(r.hash.clone());
+                if let Some(p) = &plan
+                    && !p.key.is_empty()
+                {
+                    visible.insert(p.key.clone());
                 }
             }
             ListKind::Tree => {
@@ -1827,17 +2201,44 @@ fn update_list(
             }
         }
     }
-    for (hash, path) in requests {
-        if let Some(s) = studio.session.as_mut()
-            && let Some(abs) = s.asset_abs(&path)
-        {
-            s.thumbs().request(&hash, abs);
-        }
-        cache.slots.insert(hash, Slot::Pending);
+    for plan in requests {
+        request_plan(studio, cache, &plan);
     }
     if let Some(mut l) = world.get_mut::<VList>(e) {
         l.filled = Some(key);
     }
+}
+
+/// Asks for the preview a plan describes: a worker makes a card, a waveform or a texture's image,
+/// and looks in the cache for a picture the Studio draws (the renderer is asked when it is not
+/// there).
+pub(crate) fn request_plan(studio: &mut Studio, cache: &mut ThumbCache, plan: &Plan) {
+    let Some(s) = studio.session.as_mut() else {
+        return;
+    };
+    let Some(abs) = s.asset_abs(&plan.render) else {
+        return;
+    };
+    let make = match plan.how {
+        How::Image => Make::Image,
+        How::Data => Make::Data,
+        How::Script => Make::Script,
+        How::Input => Make::Input,
+        How::Wave => Make::Wave,
+        _ => Make::Cached,
+    };
+    if plan.how.is_gpu() {
+        cache.gpu.insert(
+            plan.key.clone(),
+            GpuJob {
+                key: plan.key.clone(),
+                how: plan.how.clone(),
+                render: plan.render.clone(),
+            },
+        );
+    }
+    s.thumbs().request_make(&plan.key, abs, make);
+    cache.slots.insert(plan.key.clone(), Slot::Pending);
 }
 
 // ---- cells --------------------------------------------------------------------------------------
@@ -1866,7 +2267,7 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> 
         position_type: PositionType::Absolute,
         width: Val::Px(g.cell_w),
         height: Val::Px(match (kind, g.mode) {
-            (ListKind::Content, Mode::Grid) => CELL_H,
+            (ListKind::Content, Mode::Grid) => dims(g.thumb).1,
             (ListKind::Content, Mode::List) => LIST_H - 2.0,
             (ListKind::Tree, _) => TREE_H,
         }),
@@ -1900,7 +2301,8 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> 
         .id();
     // the picture: an image over an icon, in a box
     let (box_w, box_h) = if grid {
-        (CELL_W - 12.0, 72.0)
+        let d = dims(g.thumb);
+        (d.2, d.3)
     } else if kind == ListKind::Tree {
         (16.0, 16.0)
     } else {
@@ -1956,6 +2358,45 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> 
             ChildOf(tile),
         ))
         .id();
+    // the card: a title and a few lines, drawn as text over the tile
+    let card = world
+        .spawn((
+            Node {
+                width: Val::Px(box_w),
+                height: Val::Px(box_h),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                padding: UiRect::axes(Val::Px(5.0), Val::Px(3.0)),
+                overflow: Overflow::clip(),
+                display: Display::None,
+                ..default()
+            },
+            inert(),
+            ChildOf(tile),
+        ))
+        .id();
+    let card_title = world
+        .spawn((
+            text_bundle(theme, TextRole::SmallStrong, token::TEXT_PRIMARY, ""),
+            Node {
+                min_width: Val::Px(0.0),
+                ..default()
+            },
+            ChildOf(card),
+        ))
+        .id();
+    let card_lines: [Entity; CARD_LINES] = std::array::from_fn(|_| {
+        world
+            .spawn((
+                text_bundle(theme, TextRole::Caption, token::TEXT_SECONDARY, ""),
+                Node {
+                    min_width: Val::Px(0.0),
+                    ..default()
+                },
+                ChildOf(card),
+            ))
+            .id()
+    });
     let mut chevron = None;
     if kind == ListKind::Tree {
         // the chevron goes before the folder icon, and is the one part that takes a click
@@ -2050,6 +2491,9 @@ fn spawn_cell(world: &mut World, theme: &PrismTheme, list: Entity, g: &Geom) -> 
         selected: false,
         parts: Parts {
             image,
+            card,
+            card_title,
+            card_lines,
             icon,
             name,
             sub,
@@ -2103,7 +2547,9 @@ fn fill_content(
     mode: Mode,
     flat: bool,
     is_main: bool,
-    requests: &mut Vec<(String, String)>,
+    plan: Option<&Plan>,
+    thumb: f32,
+    requests: &mut Vec<Plan>,
 ) {
     let parts = {
         let mut c = world.get_mut::<Cell>(cell).expect("a cell");
@@ -2145,60 +2591,113 @@ fn fill_content(
         sub
     };
     set_text(world, parts.sub, &sub);
-    // the picture: a thumbnail when a texture has one, else the kind's icon
+    // the picture: the preview of the asset when it has one (an image or a card), else the
+    // kind's icon (which is also the placeholder while the preview is made)
     let mut shown = None;
+    let mut card = None;
     let mut failure = None;
-    if r.kind.as_ref() == Some(&kinds::TEXTURE) && thumbs::supported(&r.path) {
-        match cache.get(&r.hash) {
-            Some(Slot::Ready(h)) => shown = Some(h.clone()),
-            Some(Slot::Failed(why)) => failure = Some(why.clone()),
-            Some(Slot::Pending) => {}
-            None => requests.push((r.hash.clone(), r.path.clone())),
+    if let Some(plan) = plan {
+        match &plan.how {
+            How::Icon(why) if !why.is_empty() => failure = Some(why.clone()),
+            How::Icon(_) => {}
+            _ => match cache.get(&plan.key) {
+                Some(Slot::Ready(h)) => shown = Some(h.clone()),
+                Some(Slot::Card(c)) => card = Some(c.clone()),
+                Some(Slot::Failed(why)) => failure = Some(why.clone()),
+                Some(Slot::Pending) => {}
+                None => requests.push(plan.clone()),
+            },
         }
-    } else if r.kind.as_ref() == Some(&kinds::TEXTURE) {
-        failure = Some(thumbs::unsupported_reason(&r.path));
     }
     let (tile_w, tile_h) = match mode {
-        Mode::Grid => (CELL_W - 12.0, 72.0),
+        Mode::Grid => {
+            let d = dims(thumb);
+            (d.2, d.3)
+        }
         Mode::List => (28.0, 28.0),
     };
-    match shown {
-        Some(handle) => {
-            let size = world
-                .resource::<Assets<Image>>()
-                .get(&handle)
-                .map_or(UVec2::splat(1), |i| i.size());
-            let (w, h) = fit(size, tile_w - 4.0, tile_h - 4.0);
-            if let Some(mut n) = world.get_mut::<Node>(parts.image) {
-                n.display = Display::Flex;
-                n.width = Val::Px(w);
-                n.height = Val::Px(h);
-            }
-            if let Some(mut im) = world.get_mut::<ImageNode>(parts.image)
-                && im.image != handle
-            {
-                im.image = handle;
-            }
-            if let Some(mut n) = world.get_mut::<Node>(parts.icon) {
-                n.display = Display::None;
+    let show = |world: &mut World, e: Entity, on: bool| {
+        if let Some(mut n) = world.get_mut::<Node>(e) {
+            let d = if on { Display::Flex } else { Display::None };
+            if n.display != d {
+                n.display = d;
             }
         }
-        None => {
-            if let Some(mut n) = world.get_mut::<Node>(parts.image) {
-                n.display = Display::None;
+    };
+    if let Some(c) = &card {
+        // a card: the icon of the kind is its first line, the title and lines follow
+        show(world, parts.image, false);
+        show(world, parts.icon, false);
+        show(world, parts.card, true);
+        if let Some(mut n) = world.get_mut::<Node>(parts.card) {
+            n.width = Val::Px(tile_w);
+            n.height = Val::Px(tile_h);
+            // a list row is too small for text: the card shows its title only
+            n.padding = if mode == Mode::List {
+                UiRect::all(Val::Px(0.0))
+            } else {
+                UiRect::axes(Val::Px(5.0), Val::Px(3.0))
+            };
+            n.align_items = if c.mono {
+                AlignItems::FlexStart
+            } else {
+                AlignItems::Center
+            };
+        }
+        set_text(world, parts.card_title, &c.title);
+        show(world, parts.card_title, mode == Mode::Grid && !c.mono);
+        let room = if mode == Mode::List {
+            0
+        } else {
+            (((tile_h - 8.0) / 13.0).floor() as usize)
+                .saturating_sub(usize::from(!c.mono))
+                .clamp(1, CARD_LINES)
+        };
+        for (k, line) in parts.card_lines.iter().enumerate() {
+            let text = c.lines.get(k).map(String::as_str).unwrap_or("");
+            set_text(world, *line, text);
+            show(world, *line, k < room && !text.is_empty());
+            let role = if c.mono {
+                TextRole::MonoSmall
+            } else {
+                TextRole::Caption
+            };
+            world.entity_mut(*line).insert(theme.text(role));
+        }
+    } else {
+        show(world, parts.card, false);
+        match shown {
+            Some(handle) => {
+                let size = world
+                    .resource::<Assets<Image>>()
+                    .get(&handle)
+                    .map_or(UVec2::splat(1), |i| i.size());
+                let (w, h) = fit(size, tile_w - 4.0, tile_h - 4.0);
+                if let Some(mut n) = world.get_mut::<Node>(parts.image) {
+                    n.display = Display::Flex;
+                    n.width = Val::Px(w);
+                    n.height = Val::Px(h);
+                }
+                if let Some(mut im) = world.get_mut::<ImageNode>(parts.image)
+                    && im.image != handle
+                {
+                    im.image = handle;
+                }
+                show(world, parts.icon, false);
             }
-            if let Some(mut n) = world.get_mut::<Node>(parts.icon) {
-                n.display = Display::Flex;
+            None => {
+                show(world, parts.image, false);
+                show(world, parts.icon, true);
+                set_glyph(
+                    world,
+                    parts.icon,
+                    if r.is_dir {
+                        Icon::Folder
+                    } else {
+                        r.kind.as_ref().map_or(Icon::File, kind_icon)
+                    },
+                );
             }
-            set_glyph(
-                world,
-                parts.icon,
-                if r.is_dir {
-                    Icon::Folder
-                } else {
-                    r.kind.as_ref().map_or(Icon::File, kind_icon)
-                },
-            );
         }
     }
     // folders take drops

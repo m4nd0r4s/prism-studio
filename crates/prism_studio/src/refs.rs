@@ -38,6 +38,7 @@ use crate::drag::DragPayload;
 use crate::model::Studio;
 use crate::scene_model::SceneCmd;
 use crate::ui;
+use prism_studio_core::previews::{How, Plan};
 
 /// What a reference field points at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,8 +98,7 @@ pub struct RefHot(pub bool);
 /// The picture slot of a texture: filled once its thumbnail exists.
 #[derive(Component, Clone, Debug)]
 pub struct RefThumb {
-    hash: String,
-    path: String,
+    plan: Plan,
 }
 
 #[derive(Component)]
@@ -210,8 +210,8 @@ pub struct Shown {
     pub missing: bool,
     /// Nothing is set.
     pub empty: bool,
-    /// A texture's `(hash, path)`: its thumbnail.
-    pub thumb: Option<(String, String)>,
+    /// How the asset is previewed: its thumbnail (any kind that has one).
+    pub thumb: Option<Plan>,
     /// The tooltip.
     pub tip: String,
 }
@@ -258,9 +258,11 @@ pub fn describe(studio: &Studio, kind: &RefKind, target: &str) -> Shown {
                 })
                 .flatten();
             match found {
-                Some((k, hash)) => {
-                    let texture =
-                        k.as_str() == "Texture" && prism_studio_core::thumbs::supported(file);
+                Some((k, _hash)) => {
+                    let plan = studio
+                        .session()
+                        .and_then(|s| s.preview_plan(file))
+                        .filter(|p| !matches!(p.how, How::Icon(_)));
                     Shown {
                         name: name_of(target).to_string(),
                         ty: if asset.is_empty() || kind_fits(asset, k.as_str()) {
@@ -272,7 +274,7 @@ pub fn describe(studio: &Studio, kind: &RefKind, target: &str) -> Shown {
                         icon: kind_icon(&k),
                         missing: false,
                         empty: false,
-                        thumb: texture.then(|| (hash, file.to_string())),
+                        thumb: plan,
                         tip: format!("{target}\nClick to show it in Assets, double click to open"),
                     }
                 }
@@ -593,11 +595,8 @@ fn fill_body(
     } else {
         token::TEXT_SECONDARY
     };
-    if let Some((hash, path)) = &shown.thumb {
-        c.entity(tile).insert(RefThumb {
-            hash: hash.clone(),
-            path: path.clone(),
-        });
+    if let Some(plan) = &shown.thumb {
+        c.entity(tile).insert(RefThumb { plan: plan.clone() });
     }
     let i = ui::icon(c, theme, tile, shown.icon, 12.0, tint);
     c.entity(i).insert(Pickable::IGNORE);
@@ -826,33 +825,53 @@ pub fn on_drop(
 
 // ---- thumbnails -------------------------------------------------------------------------------
 
-/// The hashes of the pictures the fields wait for (Assets drops queued work for what it does not
-/// show).
+/// The keys of the pictures the fields and the open picker wait for (Assets drops queued work for
+/// what it does not show).
 pub fn wanted(world: &mut World) -> HashSet<String> {
-    world
+    let mut keys: HashSet<String> = world
         .query_filtered::<&RefThumb, Without<RefThumbDone>>()
         .iter(world)
-        .map(|t| t.hash.clone())
-        .collect()
+        .map(|t| t.plan.key.clone())
+        .collect();
+    keys.extend(world.resource::<PickerWanted>().0.iter().cloned());
+    keys
+}
+
+/// What a picture slot shows once its thumbnail exists, `side` px square at most.
+fn picture(world: &World, slot: &Slot, side: f32) -> Option<(Handle<Image>, f32, f32)> {
+    let Slot::Ready(handle) = slot else {
+        return None;
+    };
+    let size = world
+        .resource::<Assets<Image>>()
+        .get(handle)
+        .map_or(UVec2::splat(1), |i| i.size());
+    let (sw, sh) = (size.x.max(1) as f32, size.y.max(1) as f32);
+    let k = (side / sw).min(side / sh);
+    Some((handle.clone(), (sw * k).max(1.0), (sh * k).max(1.0)))
+}
+
+/// Asks for a plan's thumbnail.
+fn ask(world: &mut World, plan: &Plan) {
+    world.resource_scope(|world: &mut World, mut studio: Mut<Studio>| {
+        let mut cache = world.resource_mut::<ThumbCache>();
+        crate::assets_ui::request_plan(studio.bypass_change_detection(), &mut cache, plan);
+    });
 }
 
 /// Fills the picture slots whose thumbnail exists, and asks for the others.
 pub fn sync(world: &mut World) {
-    let tiles: Vec<(Entity, String, String)> = world
+    let tiles: Vec<(Entity, Plan)> = world
         .query_filtered::<(Entity, &RefThumb), Without<RefThumbDone>>()
         .iter(world)
-        .map(|(e, t)| (e, t.hash.clone(), t.path.clone()))
+        .map(|(e, t)| (e, t.plan.clone()))
         .collect();
-    for (tile, hash, path) in tiles {
-        let slot = world.resource::<ThumbCache>().get(&hash).cloned();
+    for (tile, plan) in tiles {
+        let slot = world.resource::<ThumbCache>().get(&plan.key).cloned();
         match slot {
             Some(Slot::Ready(handle)) => {
-                let size = world
-                    .resource::<Assets<Image>>()
-                    .get(&handle)
-                    .map_or(UVec2::splat(1), |i| i.size());
-                let (sw, sh) = (size.x.max(1) as f32, size.y.max(1) as f32);
-                let k = (18.0 / sw).min(18.0 / sh);
+                let (handle, w, h) =
+                    picture(world, &Slot::Ready(handle), 18.0).expect("a ready slot");
                 let kids: Vec<Entity> = world
                     .get::<Children>(tile)
                     .map(|c| c.iter().collect())
@@ -862,8 +881,8 @@ pub fn sync(world: &mut World) {
                 }
                 world.spawn((
                     Node {
-                        width: Val::Px((sw * k).max(1.0)),
-                        height: Val::Px((sh * k).max(1.0)),
+                        width: Val::Px(w),
+                        height: Val::Px(h),
                         ..default()
                     },
                     ImageNode::new(handle),
@@ -872,21 +891,111 @@ pub fn sync(world: &mut World) {
                 ));
                 world.entity_mut(tile).insert(RefThumbDone);
             }
-            Some(Slot::Failed(_)) => {
+            // a card has no picture for a field this small: the kind's icon stays
+            Some(Slot::Card(_)) | Some(Slot::Failed(_)) => {
                 world.entity_mut(tile).insert(RefThumbDone);
             }
             Some(Slot::Pending) => {}
-            None => {
-                crate::assets_ui::request_thumb(world, &hash, &path);
-                world.resource_mut::<ThumbCache>().mark_pending(&hash);
+            None => ask(world, &plan),
+        }
+    }
+    picker_thumbs(world);
+}
+
+/// The keys the open picker waits for.
+#[derive(Resource, Default)]
+pub struct PickerWanted(pub HashSet<String>);
+
+/// The rows of the picker the thumbnails have been put on.
+#[derive(Component)]
+struct PickerThumbDone;
+
+/// Most rows of an open picker that get a thumbnail (the rows are real entities: a project with
+/// thousands of assets filters the list with the search field instead).
+const PICKER_ROWS: usize = 80;
+
+/// The picker is the kit's menu (Prism's, not changed here): once it is open each of its rows
+/// that names an asset gets the asset's thumbnail in place of its icon.
+fn picker_thumbs(world: &mut World) {
+    use bevy_prism::inspector::widgets::kit::MenuItem;
+    use bevy_prism::inspector::widgets::kit::menu::{MenuRoot, MenuRow};
+    let menus: Vec<(Entity, std::sync::Arc<Vec<MenuItem>>)> = world
+        .query::<(Entity, &MenuRoot)>()
+        .iter(world)
+        .filter(|(_, m)| world.get::<RefPick>(m.target).is_some())
+        .map(|(e, m)| (e, m.items.clone()))
+        .collect();
+    let mut wanted = HashSet::new();
+    for (root, items) in menus {
+        let rows: Vec<Entity> = world
+            .get::<Children>(root)
+            .map(|c| {
+                c.iter()
+                    .filter(|k| world.get::<MenuRow>(*k).is_some())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let entries: Vec<&bevy_prism::inspector::widgets::kit::MenuEntry> = items
+            .iter()
+            .filter_map(|i| match i {
+                MenuItem::Entry(e) => Some(e),
+                MenuItem::Separator => None,
+            })
+            .collect();
+        for (row, entry) in rows.into_iter().zip(entries).take(PICKER_ROWS) {
+            if entry.id.is_empty() || world.get::<PickerThumbDone>(row).is_some() {
+                continue;
+            }
+            let plan = world.resource_scope(|world: &mut World, mut cache: Mut<ThumbCache>| {
+                cache.plan(world.resource::<Studio>(), &entry.id)
+            });
+            let Some(plan) = plan.filter(|p| !matches!(p.how, How::Icon(_))) else {
+                world.entity_mut(row).insert(PickerThumbDone);
+                continue;
+            };
+            wanted.insert(plan.key.clone());
+            let slot = world.resource::<ThumbCache>().get(&plan.key).cloned();
+            match slot {
+                Some(slot @ Slot::Ready(_)) => {
+                    let (handle, w, h) = picture(world, &slot, 20.0).expect("a ready slot");
+                    // the icon column becomes the picture
+                    let first = world.get::<Children>(row).and_then(|c| c.first().copied());
+                    if let Some(icon) = first
+                        && let Some(mut n) = world.get_mut::<Node>(icon)
+                    {
+                        n.display = Display::None;
+                    }
+                    let img = world
+                        .spawn((
+                            Node {
+                                width: Val::Px(w),
+                                height: Val::Px(h),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            ImageNode::new(handle),
+                            Pickable::IGNORE,
+                            ui::tid("studio.ref.picker.thumb"),
+                        ))
+                        .id();
+                    world.entity_mut(row).insert_children(0, &[img]);
+                    world.entity_mut(row).insert(PickerThumbDone);
+                }
+                Some(Slot::Card(_)) | Some(Slot::Failed(_)) => {
+                    world.entity_mut(row).insert(PickerThumbDone);
+                }
+                Some(Slot::Pending) => {}
+                None => ask(world, &plan),
             }
         }
     }
+    world.resource_mut::<PickerWanted>().0 = wanted;
 }
 
 /// Registers the observers and the system.
 pub fn plugin(app: &mut App) {
-    app.add_observer(on_click)
+    app.init_resource::<PickerWanted>()
+        .add_observer(on_click)
         .add_observer(on_clear)
         .add_observer(on_drag_enter)
         .add_observer(on_drag_leave)

@@ -49,6 +49,8 @@ pub enum AssetCmd {
     ClearKinds,
     /// Grid or list.
     SetMode(Mode),
+    /// The size of the thumbnails of the grid, px (the slider of the toolbar).
+    SetThumb(f32),
     /// Go to a folder (`""` is the root).
     GoTo(String),
     /// Open or close a folder of the tree.
@@ -287,6 +289,8 @@ pub struct Browser {
     pub dir: String,
     /// Grid or list.
     pub mode: Mode,
+    /// The width of a thumbnail in the grid, px; 0 is the default ([`Browser::thumb_size`]).
+    pub thumb: f32,
     /// The selected rows' paths, in the order they were selected.
     pub selection: Vec<String>,
     /// Where a shift-click starts.
@@ -320,6 +324,23 @@ pub struct Browser {
     built_lib: u64,
     inputs: u64,
     built_inputs: u64,
+}
+
+/// The thumbnail sizes the toolbar's slider allows, px.
+pub const THUMB_MIN: f32 = 48.0;
+pub const THUMB_MAX: f32 = 176.0;
+/// The default width of a thumbnail, px.
+pub const THUMB_DEFAULT: f32 = 92.0;
+
+impl Browser {
+    /// The width of a thumbnail in the grid, px.
+    pub fn thumb_size(&self) -> f32 {
+        if self.thumb < THUMB_MIN {
+            THUMB_DEFAULT
+        } else {
+            self.thumb.min(THUMB_MAX)
+        }
+    }
 }
 
 /// What a kind is called on a chip and in the list.
@@ -744,6 +765,13 @@ impl Studio {
                 if self.browser.mode != m {
                     self.browser.mode = m;
                     self.browser.revs.modes += 1;
+                    self.browser.revs.lists += 1;
+                }
+            }
+            A::SetThumb(px) => {
+                let px = px.clamp(THUMB_MIN, THUMB_MAX).round();
+                if (self.browser.thumb_size() - px).abs() > 0.5 {
+                    self.browser.thumb = px;
                     self.browser.revs.lists += 1;
                 }
             }
