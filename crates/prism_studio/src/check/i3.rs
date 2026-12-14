@@ -62,7 +62,7 @@ pub(super) fn mouse_to(w: &mut World, position: Vec2) {
     w.write_message(event);
 }
 
-fn mouse(w: &mut World, state: ButtonState) {
+pub(super) fn mouse(w: &mut World, state: ButtonState) {
     let window = window(w);
     let event = MouseButtonInput {
         button: MouseButton::Left,
@@ -74,7 +74,7 @@ fn mouse(w: &mut World, state: ButtonState) {
 }
 
 /// What the pointer is over, topmost first, for a failure's message.
-fn hover(w: &World) -> String {
+pub(super) fn hover(w: &World) -> String {
     use bevy::picking::hover::HoverMap;
     let Some(map) = w.get_resource::<HoverMap>() else {
         return "no HoverMap".into();

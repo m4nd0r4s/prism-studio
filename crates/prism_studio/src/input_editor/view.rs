@@ -19,6 +19,8 @@ use bevy::input::ButtonInput;
 use bevy::input::gamepad::{Gamepad, GamepadAxis};
 use bevy::input::keyboard::KeyCode;
 use bevy::input::mouse::MouseButton;
+use bevy::picking::events::{PointerDrag, PointerDragDrop, PointerDragEnd, PointerDragEnter};
+use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui_widgets::ValueChange;
 use bevy_prism::inspector::fonts::Icon;
@@ -50,6 +52,10 @@ pub enum Field {
     Rename,
     Context,
     Key,
+    /// The "new context" field of the tree.
+    CtxNew,
+    /// A context's header while it is renamed.
+    CtxRename,
 }
 
 /// The warning of a conflict: on an action's row (`binding: None`) or on a binding's.
@@ -100,6 +106,10 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_field)
         .add_observer(on_deadzone)
         .add_observer(on_invert)
+        .add_observer(on_row_drag)
+        .add_observer(on_row_drag_end)
+        .add_observer(on_ctx_enter)
+        .add_observer(on_ctx_drop)
         .add_systems(Update, (filter_rows, listen, update_live).chain());
 }
 
@@ -114,6 +124,8 @@ fn on_field(ev: On<NotesChanged>, fields: Query<&Field>, mut studio: ResMut<Stud
         Field::Rename => st.rename_text = t,
         Field::Context => st.context_text = t,
         Field::Key => st.key_text = t,
+        Field::CtxNew => st.ctx_new = t,
+        Field::CtxRename => st.ctx_rename_text = t,
     }
 }
 
@@ -337,126 +349,45 @@ fn actions_column(
         Field::Search,
     );
     let q = studio.input.search.to_lowercase();
-    for a in &map.actions {
-        let hay = format!(
-            "{} {} {} {}",
-            a.name.to_lowercase(),
-            a.kind.name().to_lowercase(),
-            a.context.to_lowercase(),
-            a.bindings
-                .iter()
-                .map(|b| im::describe(b).to_lowercase())
-                .collect::<Vec<_>>()
-                .join(" ")
-        );
-        let in_conflict = !im::conflicts_of(conflicts, &a.name).is_empty();
-        let selected = sel == Some(a.name.as_str());
-        let r = ui::clickable_row(
-            c,
-            theme,
-            col,
-            Node {
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(6.0),
-                min_height: Val::Px(28.0),
-                padding: UiRect::axes(Val::Px(6.0), Val::Px(0.0)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                display: if q.is_empty() || hay.contains(&q) {
-                    Display::Flex
-                } else {
-                    Display::None
+    for (ctx, idxs) in im::groups(map, &studio.input.extra_contexts) {
+        let any = q.is_empty() || idxs.iter().any(|&i| hay_of(&map.actions[i]).contains(&q));
+        let group = c
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(2.0),
+                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                    display: if any { Display::Flex } else { Display::None },
+                    ..default()
                 },
-                ..default()
-            },
-            StudioCommand::Input(InputCmd::Select(Some(a.name.clone()))),
-        );
-        c.entity(r).insert((
-            ActionRow {
-                name: a.name.clone(),
-                hay: hay.clone(),
-            },
-            ui::tid(format!("studio.input.action.{}", a.name)),
-        ));
-        if selected {
-            c.entity(r)
-                .insert(BackgroundColor(theme.color(token::SURFACE_HIGH)));
+                BackgroundColor(Color::NONE),
+                CtxGroup { ctx: ctx.clone() },
+                ui::tid(format!("studio.input.ctx.{}", ctx_key(&ctx))),
+                ChildOf(col),
+            ))
+            .id();
+        ctx_header(c, theme, group, studio, &ctx, idxs.len());
+        if studio.input.collapsed.contains(&ctx) {
+            continue;
         }
-        let k = ui::label(
-            c,
-            theme,
-            r,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            a.kind.name(),
-        );
-        c.entity(k).insert(Node {
-            width: Val::Px(46.0),
-            flex_shrink: 0.0,
-            ..default()
-        });
-        let n = ui::label(
-            c,
-            theme,
-            r,
-            TextRole::Body,
-            if in_conflict {
-                token::STATUS_WARNING
-            } else {
-                token::TEXT_PRIMARY
-            },
-            a.name.clone(),
-        );
-        c.entity(n).insert(Node {
-            flex_grow: 1.0,
-            ..default()
-        });
-        if !a.context.is_empty() {
-            let t = ui::label(
+        if idxs.is_empty() {
+            let l = ui::label(
                 c,
                 theme,
-                r,
+                group,
                 TextRole::Caption,
                 token::TEXT_TERTIARY,
-                format!("[{}]", a.context),
+                "No actions: drag one here",
             );
-            c.entity(t)
-                .insert(ui::tid(format!("studio.input.action.{}.context", a.name)));
+            c.entity(l).insert(Node {
+                margin: UiRect::left(Val::Px(22.0)),
+                ..default()
+            });
         }
-        if in_conflict {
-            let w = ui::icon(c, theme, r, Icon::Warning, 12.0, token::STATUS_WARNING);
-            c.entity(w).insert((
-                ConflictMark {
-                    action: a.name.clone(),
-                    binding: None,
-                },
-                ui::tid(format!("studio.input.action.{}.conflict", a.name)),
-            ));
+        for &i in &idxs {
+            let a = &map.actions[i];
+            action_row(c, theme, group, studio, a, conflicts, sel, &q, &ctx);
         }
-        let force = studio.input.confirm_delete.as_deref() == Some(a.name.as_str());
-        let d = ui::button(
-            c,
-            theme,
-            r,
-            format!("studio.input.action.{}.delete", a.name),
-            "",
-            Some(Icon::Trash),
-            None,
-            if force {
-                ButtonKind::Secondary
-            } else {
-                ButtonKind::Ghost
-            },
-            StudioCommand::Input(InputCmd::Delete {
-                name: a.name.clone(),
-                force,
-            }),
-            true,
-        );
-        c.entity(d).insert(Tooltip::new(if force {
-            format!("Delete {} anyway (scripts still use it)", a.name)
-        } else {
-            format!("Delete the action {}", a.name)
-        }));
     }
     // new action
     header(c, theme, col, "New action", "new");
@@ -496,6 +427,325 @@ fn actions_column(
     );
     c.entity(b)
         .insert(Tooltip::new("Add an action with this name and kind"));
+    // new context
+    header(c, theme, col, "New context", "newctx");
+    let r3 = row(c, col, 4);
+    text_field(
+        c,
+        theme,
+        r3,
+        "studio.input.newctx.name",
+        &studio.input.ctx_new,
+        Field::CtxNew,
+    );
+    let b = ui::button(
+        c,
+        theme,
+        r3,
+        "studio.input.newctx.add",
+        "Add",
+        Some(Icon::Plus),
+        None,
+        ButtonKind::Primary,
+        StudioCommand::Input(InputCmd::AddContextFromField),
+        true,
+    );
+    c.entity(b).insert(Tooltip::new(
+        "Add a context; it holds actions once you drag some into it",
+    ));
+}
+
+/// A group of the action tree: the context's header and its rows.
+#[derive(Component, Clone, Debug)]
+pub struct CtxGroup {
+    pub ctx: String,
+}
+
+/// The header of a context: a click opens or closes it, and an action dropped on it joins it.
+#[derive(Component, Clone, Debug)]
+pub struct CtxHeader {
+    pub ctx: String,
+}
+
+/// Which context a row of the tree is in (a drop on a row is a drop on its context).
+#[derive(Component, Clone, Debug)]
+pub struct RowCtx(pub String);
+
+/// The id part of a context: the default one has a name no context can have.
+pub fn ctx_key(ctx: &str) -> String {
+    if ctx.is_empty() {
+        "(none)".into()
+    } else {
+        ctx.to_string()
+    }
+}
+
+fn ctx_header(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    group: Entity,
+    studio: &Studio,
+    ctx: &str,
+    count: usize,
+) {
+    let closed = studio.input.collapsed.contains(ctx);
+    let key = ctx_key(ctx);
+    let h = ui::clickable_row(
+        c,
+        theme,
+        group,
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
+            min_height: Val::Px(26.0),
+            padding: UiRect::axes(Val::Px(4.0), Val::Px(0.0)),
+            border_radius: BorderRadius::all(Val::Px(4.0)),
+            ..default()
+        },
+        StudioCommand::Input(InputCmd::ToggleContext(ctx.to_string())),
+    );
+    c.entity(h).insert((
+        CtxHeader {
+            ctx: ctx.to_string(),
+        },
+        ui::tid(format!("studio.input.ctx.{key}.header")),
+    ));
+    ui::icon(
+        c,
+        theme,
+        h,
+        if closed {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        },
+        12.0,
+        token::TEXT_SECONDARY,
+    );
+    if studio.input.ctx_rename.as_deref() == Some(ctx) && !ctx.is_empty() {
+        text_field(
+            c,
+            theme,
+            h,
+            &format!("studio.input.ctx.{key}.rename.field"),
+            &studio.input.ctx_rename_text,
+            Field::CtxRename,
+        );
+        ui::button(
+            c,
+            theme,
+            h,
+            format!("studio.input.ctx.{key}.rename.apply"),
+            "Rename",
+            None,
+            None,
+            ButtonKind::Primary,
+            StudioCommand::Input(InputCmd::RenameContextFromField),
+            true,
+        );
+        ui::button(
+            c,
+            theme,
+            h,
+            format!("studio.input.ctx.{key}.rename.cancel"),
+            "",
+            Some(Icon::Close),
+            None,
+            ButtonKind::Ghost,
+            StudioCommand::Input(InputCmd::RenameContextStart(None)),
+            true,
+        );
+        return;
+    }
+    let name = if ctx.is_empty() { "(none)" } else { ctx };
+    let l = ui::label(
+        c,
+        theme,
+        h,
+        TextRole::SmallStrong,
+        token::TEXT_PRIMARY,
+        name,
+    );
+    c.entity(l).insert(Node {
+        flex_grow: 1.0,
+        ..default()
+    });
+    let n = ui::label(
+        c,
+        theme,
+        h,
+        TextRole::Caption,
+        token::TEXT_TERTIARY,
+        count.to_string(),
+    );
+    c.entity(n)
+        .insert(ui::tid(format!("studio.input.ctx.{key}.count")));
+    if !ctx.is_empty() {
+        let b = ui::button(
+            c,
+            theme,
+            h,
+            format!("studio.input.ctx.{key}.rename"),
+            "",
+            Some(Icon::Edit),
+            None,
+            ButtonKind::Ghost,
+            StudioCommand::Input(InputCmd::RenameContextStart(Some(ctx.to_string()))),
+            true,
+        );
+        c.entity(b)
+            .insert(Tooltip::new(format!("Rename the {ctx} context")));
+    }
+}
+
+/// What the search looks at: the name, the kind, the context and the bindings, lowercase.
+fn hay_of(a: &im::Action) -> String {
+    format!(
+        "{} {} {} {}",
+        a.name.to_lowercase(),
+        a.kind.name().to_lowercase(),
+        a.context.to_lowercase(),
+        a.bindings
+            .iter()
+            .map(|b| im::describe(b).to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" ")
+    )
+}
+
+/// One action of the tree: its kind, its name, how many bindings it has, a conflict mark, delete.
+/// Dragging it onto another context's header or rows moves it there.
+#[allow(clippy::too_many_arguments)]
+fn action_row(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    group: Entity,
+    studio: &Studio,
+    a: &im::Action,
+    conflicts: &[im::Conflict],
+    sel: Option<&str>,
+    q: &str,
+    ctx: &str,
+) {
+    let hay = hay_of(a);
+    let in_conflict = !im::conflicts_of(conflicts, &a.name).is_empty();
+    let selected = sel == Some(a.name.as_str());
+    let r = ui::clickable_row(
+        c,
+        theme,
+        group,
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
+            min_height: Val::Px(28.0),
+            padding: UiRect::new(Val::Px(22.0), Val::Px(6.0), Val::Px(0.0), Val::Px(0.0)),
+            border_radius: BorderRadius::all(Val::Px(4.0)),
+            display: if q.is_empty() || hay.contains(q) {
+                Display::Flex
+            } else {
+                Display::None
+            },
+            ..default()
+        },
+        StudioCommand::Input(InputCmd::Select(Some(a.name.clone()))),
+    );
+    c.entity(r).insert((
+        ActionRow {
+            name: a.name.clone(),
+            hay,
+        },
+        RowCtx(ctx.to_string()),
+        ui::tid(format!("studio.input.action.{}", a.name)),
+    ));
+    if selected {
+        c.entity(r)
+            .insert(BackgroundColor(theme.color(token::SURFACE_HIGH)));
+    }
+    let k = ui::label(
+        c,
+        theme,
+        r,
+        TextRole::Caption,
+        token::TEXT_TERTIARY,
+        a.kind.name(),
+    );
+    c.entity(k).insert((
+        Node {
+            width: Val::Px(40.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        ui::tid(format!("studio.input.action.{}.kind", a.name)),
+    ));
+    let n = ui::label(
+        c,
+        theme,
+        r,
+        TextRole::Body,
+        if in_conflict {
+            token::STATUS_WARNING
+        } else {
+            token::TEXT_PRIMARY
+        },
+        a.name.clone(),
+    );
+    c.entity(n).insert(Node {
+        flex_grow: 1.0,
+        min_width: Val::Px(0.0),
+        ..default()
+    });
+    let count = a.bindings.len();
+    let b = ui::label(
+        c,
+        theme,
+        r,
+        TextRole::Caption,
+        token::TEXT_TERTIARY,
+        format!("\u{d7}{count}"),
+    );
+    c.entity(b).insert((
+        Tooltip::new(match count {
+            0 => "No bindings".to_string(),
+            1 => "1 binding".to_string(),
+            n => format!("{n} bindings"),
+        }),
+        ui::tid(format!("studio.input.action.{}.bindings", a.name)),
+    ));
+    if in_conflict {
+        let w = ui::icon(c, theme, r, Icon::Warning, 12.0, token::STATUS_WARNING);
+        c.entity(w).insert((
+            ConflictMark {
+                action: a.name.clone(),
+                binding: None,
+            },
+            ui::tid(format!("studio.input.action.{}.conflict", a.name)),
+        ));
+    }
+    let force = studio.input.confirm_delete.as_deref() == Some(a.name.as_str());
+    let d = ui::button(
+        c,
+        theme,
+        r,
+        format!("studio.input.action.{}.delete", a.name),
+        "",
+        Some(Icon::Trash),
+        None,
+        if force {
+            ButtonKind::Secondary
+        } else {
+            ButtonKind::Ghost
+        },
+        StudioCommand::Input(InputCmd::Delete {
+            name: a.name.clone(),
+            force,
+        }),
+        true,
+    );
+    c.entity(d).insert(Tooltip::new(if force {
+        format!("Delete {} anyway (scripts still use it)", a.name)
+    } else {
+        format!("Delete the action {}", a.name)
+    }));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1231,7 +1481,8 @@ fn showing(studio: &Studio) -> bool {
 /// its focus).
 fn filter_rows(
     studio: Res<Studio>,
-    mut rows: Query<(&ActionRow, &mut Node)>,
+    mut rows: Query<(&ActionRow, &RowCtx, &mut Node), Without<CtxGroup>>,
+    mut groups: Query<(&CtxGroup, &mut Node), Without<ActionRow>>,
     mut last: Local<String>,
 ) {
     if *last == studio.input.search {
@@ -1239,8 +1490,21 @@ fn filter_rows(
     }
     last.clone_from(&studio.input.search);
     let q = studio.input.search.to_lowercase();
-    for (r, mut n) in &mut rows {
-        let d = if q.is_empty() || r.hay.contains(&q) {
+    let mut found: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (r, ctx, mut n) in &mut rows {
+        let show = q.is_empty() || r.hay.contains(&q);
+        if show {
+            found.insert(ctx.0.clone());
+        }
+        let d = if show { Display::Flex } else { Display::None };
+        if n.display != d {
+            n.display = d;
+        }
+    }
+    // a group with no row the search finds is hidden with its header (collapsed groups have no
+    // rows: they go by the file, so the build decides those)
+    for (g, mut n) in &mut groups {
+        let d = if q.is_empty() || found.contains(&g.ctx) {
             Display::Flex
         } else {
             Display::None
@@ -1248,6 +1512,88 @@ fn filter_rows(
         if n.display != d {
             n.display = d;
         }
+    }
+}
+
+/// A row pressed and moved far enough is being dragged: the drop on a context moves it there.
+fn on_row_drag(
+    ev: On<PointerDrag>,
+    rows: Query<&ActionRow>,
+    mut studio: ResMut<Studio>,
+    scale: Res<UiScale>,
+) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(r) = rows.get(ev.event_target()) else {
+        return;
+    };
+    let st = &mut studio.bypass_change_detection().input;
+    st.drag_dist = ev.distance.length() / scale.0.max(0.01);
+    if st.drag.is_none() && crate::drag::is_drag(ev.distance / scale.0.max(0.01)) {
+        st.drag = Some(r.name.clone());
+    }
+}
+
+fn on_row_drag_end(
+    ev: On<PointerDragEnd>,
+    rows: Query<&ActionRow>,
+    mut studio: ResMut<Studio>,
+    mut groups: Query<&mut BackgroundColor, With<CtxGroup>>,
+) {
+    if rows.contains(ev.event_target()) {
+        studio.bypass_change_detection().input.drag = None;
+        for mut bg in &mut groups {
+            bg.0 = Color::NONE;
+        }
+    }
+}
+
+/// A context that takes the drag lights up.
+fn on_ctx_enter(
+    ev: On<PointerDragEnter>,
+    groups: Query<&CtxGroup>,
+    mut colors: Query<&mut BackgroundColor, With<CtxGroup>>,
+    studio: Res<Studio>,
+    theme: Res<PrismTheme>,
+) {
+    let Ok(g) = groups.get(ev.event_target()) else {
+        return;
+    };
+    for mut bg in &mut colors {
+        bg.0 = Color::NONE;
+    }
+    if studio.input.drag.is_some()
+        && studio.input_context_of(studio.input.drag.as_deref().unwrap_or(""))
+            != Some(g.ctx.clone())
+        && let Ok(mut bg) = colors.get_mut(ev.event_target())
+    {
+        bg.0 = theme.color_a(token::ACCENT_TOOLS, 0.18);
+    }
+}
+
+fn on_ctx_drop(
+    mut ev: On<PointerDragDrop>,
+    groups: Query<&CtxGroup>,
+    mut studio: ResMut<Studio>,
+    mut out: MessageWriter<StudioCommand>,
+    mut colors: Query<&mut BackgroundColor, With<CtxGroup>>,
+) {
+    let Ok(g) = groups.get(ev.event_target()) else {
+        return;
+    };
+    ev.propagate(false);
+    for mut bg in &mut colors {
+        bg.0 = Color::NONE;
+    }
+    let Some(action) = studio.bypass_change_detection().input.drag.take() else {
+        return;
+    };
+    if studio.input_context_of(&action).as_deref() != Some(g.ctx.as_str()) {
+        out.write(StudioCommand::Input(InputCmd::SetContext {
+            action,
+            context: g.ctx.clone(),
+        }));
     }
 }
 

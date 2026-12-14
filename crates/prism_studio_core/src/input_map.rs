@@ -936,6 +936,61 @@ pub fn set_context(text: &str, i: usize, context: &str) -> Result<String, String
     set_optional(text, i, "context", (!c.is_empty()).then(|| q(c)))
 }
 
+/// Renames a context: every action in `from` goes to `to` (one text, so one undo step). `to` may
+/// not be a context the map already uses (that would merge two, and their keys may conflict).
+pub fn rename_context(text: &str, map: &InputMap, from: &str, to: &str) -> Result<String, String> {
+    let (from, to) = (from.trim(), to.trim());
+    if to.is_empty() {
+        return Err("a context needs a name".into());
+    }
+    if from == to {
+        return Ok(text.to_string());
+    }
+    if map.actions.iter().any(|a| a.context == to) {
+        return Err(format!("`{to}` is already a context of this map"));
+    }
+    let mut out = text.to_string();
+    for (i, a) in map.actions.iter().enumerate() {
+        if a.context == from {
+            out = set_context(&out, i, to)?;
+        }
+    }
+    Ok(out)
+}
+
+/// The action list as a tree: the contexts in the order they first appear in the file (then the
+/// `extra` ones nobody uses yet, as they were added), each with the indices of its actions, and the
+/// default context (`""`, shown as "(none)") last. The default group is there when it has actions
+/// or when any named context exists (it is where an action is dragged to leave one).
+pub fn groups(map: &InputMap, extra: &[String]) -> Vec<(String, Vec<usize>)> {
+    let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, a) in map.actions.iter().enumerate() {
+        if a.context.is_empty() {
+            continue;
+        }
+        match out.iter_mut().find(|(c, _)| *c == a.context) {
+            Some((_, v)) => v.push(i),
+            None => out.push((a.context.clone(), vec![i])),
+        }
+    }
+    for e in extra {
+        if !e.is_empty() && !out.iter().any(|(c, _)| c == e) {
+            out.push((e.clone(), vec![]));
+        }
+    }
+    let none: Vec<usize> = map
+        .actions
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.context.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    if !none.is_empty() || !out.is_empty() {
+        out.push((String::new(), none));
+    }
+    out
+}
+
 /// The contexts the map uses, sorted, without the default one.
 pub fn contexts(map: &InputMap) -> Vec<String> {
     let mut v: Vec<String> = map
@@ -1314,6 +1369,37 @@ mod tests {
             )
             .contains("context: \"game\"")
         );
+    }
+
+    #[test]
+    fn contexts_group_rename_and_default_last() {
+        let t = set_context(&set_context(VOLLEY, 0, "game").unwrap(), 1, "menu").unwrap();
+        let t = set_context(&t, 2, "game").unwrap();
+        let m = InputMap::read(&t).unwrap();
+        let g = groups(&m, &["empty".to_string()]);
+        let names: Vec<&str> = g.iter().map(|(c, _)| c.as_str()).collect();
+        assert_eq!(
+            names,
+            ["game", "menu", "empty", ""],
+            "first appearance, extras, default last"
+        );
+        assert_eq!(g[0].1, vec![0, 2]);
+        assert!(g[2].1.is_empty());
+        // the default group exists as a drop target as soon as a context does
+        let none = InputMap::read(VOLLEY).unwrap();
+        assert_eq!(groups(&none, &[]).len(), 1);
+        // rename moves every action of it, in one text
+        let r = rename_context(&t, &m, "game", "play").unwrap();
+        let m2 = InputMap::read(&r).unwrap();
+        assert_eq!(m2.actions[0].context, "play");
+        assert_eq!(m2.actions[2].context, "play");
+        assert_eq!(m2.actions[1].context, "menu");
+        assert!(
+            rename_context(&t, &m, "game", "menu").is_err(),
+            "no merging"
+        );
+        assert!(rename_context(&t, &m, "game", "a b").is_err());
+        assert!(rename_context(&t, &m, "game", "").is_err());
     }
 
     #[test]

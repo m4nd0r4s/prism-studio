@@ -48,6 +48,19 @@ pub struct InputEditor {
     pub rename_text: String,
     /// The text of the context field.
     pub context_text: String,
+    /// The contexts the author closed in the tree (`""` is the default one, "(none)").
+    pub collapsed: std::collections::BTreeSet<String>,
+    /// Contexts added in the tree that no action is in yet (the file only knows a context by its
+    /// actions, so an empty one lives until the tab goes away).
+    pub extra_contexts: Vec<String>,
+    /// The text of the "new context" field.
+    pub ctx_new: String,
+    /// The context whose header is a text field now, and what it says.
+    pub ctx_rename: Option<String>,
+    pub ctx_rename_text: String,
+    /// The action being dragged to another context, and how far the pointer went.
+    pub drag: Option<String>,
+    pub drag_dist: f32,
     pub key_text: String,
     pub listen: Option<Listen>,
     /// The frame Listen started on (a press of that frame is the click that started it).
@@ -127,6 +140,18 @@ pub enum InputCmd {
         context: String,
     },
     SetContextFromField,
+    /// Closes or opens a context in the tree.
+    ToggleContext(String),
+    /// Adds the context the "new context" field says (empty until an action is in it).
+    AddContextFromField,
+    AddContext(String),
+    /// Turns a context's header into a text field (`None`: back).
+    RenameContextStart(Option<String>),
+    RenameContextFromField,
+    RenameContext {
+        from: String,
+        to: String,
+    },
     Listen(Option<Listen>),
 }
 
@@ -161,6 +186,12 @@ impl Studio {
     pub fn input_doc(&self) -> Option<String> {
         let d = self.session.as_ref()?.docs().active_doc()?;
         (d.kind() == Some(&kinds::INPUT_MAP)).then(|| d.rel().to_string())
+    }
+
+    /// The context an action of the active input map is in (`""` is none).
+    pub fn input_context_of(&self, action: &str) -> Option<String> {
+        let m = self.input_map()?.ok()?;
+        m.find(action).map(|i| m.actions[i].context.clone())
     }
 
     /// The map of the active input document, as the document says it now.
@@ -538,6 +569,103 @@ impl Studio {
                     let i = m.find(&action).ok_or("no such action")?;
                     im::set_context(t, i, &context)
                 });
+            }
+            InputCmd::ToggleContext(c) => {
+                if !self.input.collapsed.remove(&c) {
+                    self.input.collapsed.insert(c);
+                }
+                self.input.rev += 1;
+                self.revs.doc += 1;
+            }
+            InputCmd::AddContextFromField => {
+                let name = self.input.ctx_new.trim().to_string();
+                self.run_input(InputCmd::AddContext(name), fx);
+            }
+            InputCmd::AddContext(name) => {
+                let name = name.trim().to_string();
+                let used = self.input_map().and_then(Result::ok).is_some_and(|m| {
+                    im::groups(&m, &self.input.extra_contexts)
+                        .iter()
+                        .any(|(c, _)| *c == name)
+                });
+                let bad = name.is_empty()
+                    || name
+                        .chars()
+                        .any(|ch| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'));
+                if bad {
+                    fx.push(toast_err(
+                        "Not a context name",
+                        "Use letters, digits, `_` and `-`.",
+                    ));
+                } else if used {
+                    fx.push(toast_err(
+                        "Could not add the context",
+                        format!("`{name}` is already a context of this map"),
+                    ));
+                } else {
+                    self.input.extra_contexts.push(name);
+                    self.input.ctx_new.clear();
+                    self.input.rev += 1;
+                    self.revs.doc += 1;
+                }
+            }
+            InputCmd::RenameContextStart(c) => {
+                self.input.ctx_rename_text = c.clone().unwrap_or_default();
+                self.input.ctx_rename = c;
+                self.input.rev += 1;
+                self.revs.doc += 1;
+            }
+            InputCmd::RenameContextFromField => {
+                if let Some(from) = self.input.ctx_rename.clone() {
+                    let to = self.input.ctx_rename_text.trim().to_string();
+                    self.run_input(InputCmd::RenameContext { from, to }, fx);
+                }
+            }
+            InputCmd::RenameContext { from, to } => {
+                let to = to.trim().to_string();
+                // a context nobody is in yet is only a name in the tab
+                let in_file = self
+                    .input_map()
+                    .and_then(Result::ok)
+                    .is_some_and(|m| m.actions.iter().any(|a| a.context == from));
+                let ok = if in_file {
+                    let (f, t) = (from.clone(), to.clone());
+                    self.edit_input(
+                        &format!("Rename the {from} context to {to}"),
+                        fx,
+                        |text, m| im::rename_context(text, m, &f, &t),
+                    )
+                } else if to.is_empty()
+                    || self.input.extra_contexts.contains(&to)
+                    || self
+                        .input_map()
+                        .and_then(Result::ok)
+                        .is_some_and(|m| m.actions.iter().any(|a| a.context == to))
+                {
+                    fx.push(toast_err(
+                        "Could not rename the context",
+                        format!("`{to}` is empty or already a context"),
+                    ));
+                    false
+                } else {
+                    for c in &mut self.input.extra_contexts {
+                        if *c == from {
+                            c.clone_from(&to);
+                        }
+                    }
+                    true
+                };
+                if ok {
+                    if self.input.collapsed.remove(&from) {
+                        self.input.collapsed.insert(to.clone());
+                    }
+                    if self.input.context_text == from {
+                        self.input.context_text = to;
+                    }
+                    self.input.ctx_rename = None;
+                    self.input.rev += 1;
+                    self.revs.doc += 1;
+                }
             }
             InputCmd::SetInvert { action, on } => {
                 self.edit_input(&format!("Invert {action}"), fx, |t, m| {

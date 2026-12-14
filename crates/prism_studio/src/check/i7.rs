@@ -11,6 +11,9 @@ use prism_studio_core::dock::{Dock, Node as DockNode};
 use super::*;
 use crate::Region;
 use crate::dock::{DockCmd, DockState};
+use crate::input_editor::model::InputCmd;
+use crate::input_editor::view::{ActionRow, CtxGroup, CtxHeader};
+use prism_studio_core::input_map::InputMap;
 
 /// The editors the layout check opens: the file, and what it is.
 const EDITORS: &[(&str, &str)] = &[
@@ -308,7 +311,442 @@ pub fn layout(p: &mut Prog) {
     p.act(2, "I7: restore the window", |w, _| small_window(w, None));
 }
 
+// ---- item 2: the input editor's tree -----------------------------------------------------------
+
+const MAP: &str = "assets/input/volley.input.ron";
+
+fn cmd(w: &mut World, c: InputCmd) {
+    w.write_message(StudioCommand::Input(c));
+}
+
+fn map(w: &World) -> InputMap {
+    InputMap::read(&doc_text(w, MAP)).expect("the map reads")
+}
+
+/// The groups of the tree, in order, with the names of their rows.
+fn tree_groups(w: &mut World) -> Vec<(String, Vec<String>)> {
+    let mut groups: Vec<(Entity, String)> = {
+        let mut q = w.query::<(Entity, &CtxGroup)>();
+        q.iter(w).map(|(e, g)| (e, g.ctx.clone())).collect()
+    };
+    // in tree order: the column's children
+    groups.sort_by_key(|(e, _)| {
+        let p = w.get::<ChildOf>(*e).map(ChildOf::parent);
+        p.and_then(|p| w.get::<Children>(p))
+            .and_then(|c| c.iter().position(|x| x == *e))
+            .unwrap_or(usize::MAX)
+    });
+    groups
+        .into_iter()
+        .map(|(g, ctx)| {
+            let names: Vec<String> = w
+                .get::<Children>(g)
+                .map(|c| {
+                    c.iter()
+                        .filter_map(|k| w.get::<ActionRow>(k).map(|r| r.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (ctx, names)
+        })
+        .collect()
+}
+
+/// The texts of an action's row, in order: the kind, the name, the binding count.
+fn row_texts(w: &mut World, row: &str) -> Vec<String> {
+    let Some(e) = row_of(w, row) else {
+        return vec![];
+    };
+    w.get::<Children>(e)
+        .map(|c| {
+            c.iter()
+                .filter_map(|k| w.get::<Text>(k).map(|t| t.0.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn header_of(w: &mut World, ctx: &str) -> Option<Entity> {
+    let mut q = w.query::<(Entity, &CtxHeader)>();
+    q.iter(w).find(|(_, h)| h.ctx == ctx).map(|(e, _)| e)
+}
+
+fn row_of(w: &mut World, name: &str) -> Option<Entity> {
+    let mut q = w.query::<(Entity, &ActionRow)>();
+    q.iter(w).find(|(_, r)| r.name == name).map(|(e, _)| e)
+}
+
+fn pointer_over(w: &mut World, e: Entity) {
+    if let Some(at) = super::i3::center_of(w, e) {
+        super::i3::mouse_to(w, at);
+    }
+}
+
+fn context_of(w: &World, action: &str) -> String {
+    let m = map(w);
+    m.actions[m.find(action).expect("the action")]
+        .context
+        .clone()
+}
+
+fn hits_first(w: &World) -> Vec<String> {
+    use bevy::picking::hover::HoverMap;
+    let hits: Vec<Entity> = w
+        .resource::<HoverMap>()
+        .values()
+        .flat_map(|h| h.keys().copied())
+        .collect();
+    hits.into_iter()
+        .map(|e| {
+            format!(
+                "{e:?} name {:?} rect {:?} text {:?} z {:?}",
+                w.get::<Name>(e).map(ToString::to_string),
+                rect(w, e),
+                w.get::<Text>(e).map(|t| t.0.clone()),
+                w.get::<GlobalZIndex>(e).map(|z| z.0)
+            )
+        })
+        .collect()
+}
+
+/// A real drag of a row onto a context's header: press, move, move, release.
+fn drag_row(p: &mut Prog, what: &'static str, action: &'static str, ctx: &'static str) {
+    p.act(
+        3,
+        &format!("I7: {what}: the pointer on {action}"),
+        move |w, _| {
+            if let Some(e) = row_of(w, action) {
+                pointer_over(w, e);
+            }
+        },
+    );
+    p.act(2, &format!("I7: {what}: press"), |w, _| {
+        super::i3::mouse(w, ButtonState::Pressed);
+    });
+    p.act(2, &format!("I7: {what}: move"), move |w, _| {
+        if let Some(e) = row_of(w, action)
+            && let Some(at) = super::i3::center_of(w, e)
+        {
+            super::i3::mouse_to(w, at + Vec2::new(0.0, 14.0));
+        }
+    });
+    p.act(2, &format!("I7: {what}: over {ctx:?}"), move |w, _| {
+        if let Some(e) = header_of(w, ctx) {
+            pointer_over(w, e);
+        }
+    });
+    p.act(3, &format!("I7: {what}: release"), move |w, _| {
+        if std::env::var_os("PRISM_STUDIO_I7_DUMP").is_some() {
+            let hdr = header_of(w, ctx).map(|e| rect(w, e));
+            {
+                use bevy::picking::hover::HoverMap;
+                let hits: Vec<Entity> = w
+                    .resource::<HoverMap>()
+                    .values()
+                    .flat_map(|h| h.keys().copied())
+                    .collect();
+                for mut e in hits {
+                    let mut chain = vec![];
+                    loop {
+                        chain.push(format!(
+                            "{e:?}{}{}{}",
+                            if w.get::<CtxGroup>(e).is_some() {
+                                " GROUP"
+                            } else {
+                                ""
+                            },
+                            if w.get::<CtxHeader>(e).is_some() {
+                                " HEADER"
+                            } else {
+                                ""
+                            },
+                            if w.get::<ActionRow>(e).is_some() {
+                                " ROW"
+                            } else {
+                                ""
+                            },
+                        ));
+                        match w.get::<ChildOf>(e) {
+                            Some(p) if chain.len() < 8 => e = p.parent(),
+                            _ => break,
+                        }
+                    }
+                    eprintln!("I7   chain {}", chain.join(" < "));
+                    let h = hits_first(w);
+                    eprintln!("I7   hovered {h:?}");
+                }
+            }
+            eprintln!(
+                "I7 drag {what}: over {} drag {:?} header {hdr:?}",
+                super::i3::hover(w),
+                w.resource::<Studio>().input.drag,
+            );
+        }
+        super::i3::mouse(w, ButtonState::Released);
+    });
+}
+
+/// Item 2: the action list is a tree of contexts.
+pub fn tree(p: &mut Prog) {
+    p.act(
+        2,
+        "I7: the input map, with room: the side docks closed",
+        |w, _| {
+            w.write_message(StudioCommand::Dock(DockCmd::Reset));
+            for d in [Dock::Left, Dock::Right] {
+                if w.resource::<DockState>().layout.shows(d) {
+                    w.write_message(StudioCommand::Dock(DockCmd::Toggle(d)));
+                }
+            }
+            w.write_message(StudioCommand::OpenDocument {
+                rel: MAP.into(),
+                line: None,
+            });
+        },
+    );
+    p.until("I7: the input editor shows the tree", 60, |w| {
+        studio(w).input_doc().as_deref() == Some(MAP) && !tree_groups(w).is_empty()
+    });
+    p.act(8, "I7: the tree is grouped by context", |w, r| {
+        let g = tree_groups(w);
+        let names: Vec<&str> = g.iter().map(|(c, _)| c.as_str()).collect();
+        r.ok(
+            names == ["game", "menu", ""],
+            format!("the groups are game, menu and (none) ({names:?})"),
+        );
+        r.ok(
+            g.len() == 3
+                && g[0].1 == ["move", "fire", "restart", "pause"]
+                && g[1].1 == ["accept", "back", "ui_up", "ui_down"]
+                && g[2].1.is_empty(),
+            format!("each group has its actions ({g:?})"),
+        );
+        let m = map(w);
+        for a in &m.actions {
+            let t = row_texts(w, &a.name);
+            r.ok(
+                t.len() == 3
+                    && t[0] == a.kind.name()
+                    && t[1] == a.name
+                    && t[2] == format!("\u{d7}{}", a.bindings.len()),
+                format!(
+                    "{}: its row shows the kind, the name and {} bindings ({t:?})",
+                    a.name,
+                    a.bindings.len()
+                ),
+            );
+        }
+        r.ok(
+            header_of(w, "").is_some(),
+            "the default context is there as (none)",
+        );
+    });
+    // ---- collapse ----------------------------------------------------------------------------
+    p.act(2, "I7: close the menu context", |w, _| {
+        cmd(w, InputCmd::ToggleContext("menu".into()));
+    });
+    p.act(6, "I7: the menu rows are gone, game's stay", |w, r| {
+        let g = tree_groups(w);
+        r.ok(
+            g.iter()
+                .find(|(c, _)| c == "menu")
+                .is_some_and(|(_, n)| n.is_empty())
+                && g.iter()
+                    .find(|(c, _)| c == "game")
+                    .is_some_and(|(_, n)| n.len() == 4),
+            format!("a closed context shows no rows ({g:?})"),
+        );
+        r.ok(header_of(w, "menu").is_some(), "its header stays");
+        cmd(w, InputCmd::ToggleContext("menu".into()));
+    });
+    p.act(6, "I7: open again", |w, r| {
+        let g = tree_groups(w);
+        r.ok(
+            g.iter()
+                .find(|(c, _)| c == "menu")
+                .is_some_and(|(_, n)| n.len() == 4),
+            "the context opens again",
+        );
+    });
+    // ---- drag between contexts ---------------------------------------------------------------
+    drag_row(p, "drag fire to menu", "fire", "menu");
+    p.act(8, "I7: fire is in the menu context", |w, r| {
+        r.ok(
+            context_of(w, "fire") == "menu",
+            "dragging an action onto a context puts it there (the file says so)",
+        );
+        let g = tree_groups(w);
+        r.ok(
+            g.iter()
+                .find(|(c, _)| c == "menu")
+                .is_some_and(|(_, n)| n.contains(&"fire".to_string())),
+            format!("and the tree shows it under menu ({g:?})"),
+        );
+    });
+    drag_row(p, "drag fire out", "fire", "");
+    p.act(8, "I7: fire is in (none)", |w, r| {
+        r.ok(
+            context_of(w, "fire").is_empty(),
+            "dragging onto (none) takes it out of its context",
+        );
+        let g = tree_groups(w);
+        r.ok(
+            g.iter()
+                .find(|(c, _)| c.is_empty())
+                .is_some_and(|(_, n)| n == &["fire".to_string()]),
+            format!("under (none) ({g:?})"),
+        );
+        w.write_message(StudioCommand::Undo);
+    });
+    p.act(
+        8,
+        "I7: undo puts fire back in menu, undo again in game",
+        |w, r| {
+            r.ok(context_of(w, "fire") == "menu", "one undo per drag");
+            w.write_message(StudioCommand::Undo);
+        },
+    );
+    p.act(8, "I7: back as it was", |w, r| {
+        r.ok(context_of(w, "fire") == "game", "fire is in game again");
+    });
+    // a click on a row is not a drag
+    p.act(2, "I7: a click is not a drag", |w, _| {
+        if let Some(e) = row_of(w, "back") {
+            pointer_over(w, e);
+        }
+    });
+    p.act(2, "I7: press", |w, _| {
+        super::i3::mouse(w, ButtonState::Pressed)
+    });
+    p.act(2, "I7: release", |w, _| {
+        super::i3::mouse(w, ButtonState::Released)
+    });
+    p.act(8, "I7: the row is selected, nothing moved", |w, r| {
+        r.ok(
+            studio(w).input.sel.as_deref() == Some("back") && context_of(w, "back") == "menu",
+            "a click selects and does not move",
+        );
+    });
+    // ---- add and rename a context ------------------------------------------------------------
+    p.act(2, "I7: add a context", |w, _| {
+        w.resource_mut::<Studio>().input.ctx_new = "cutscene".into();
+        cmd(w, InputCmd::AddContextFromField);
+    });
+    p.act(8, "I7: the new context is a group of its own", |w, r| {
+        let g = tree_groups(w);
+        r.ok(
+            g.iter().any(|(c, n)| c == "cutscene" && n.is_empty()),
+            format!("an empty context shows ({g:?})"),
+        );
+        r.ok(
+            g.last().is_some_and(|(c, _)| c.is_empty()),
+            "and (none) stays last",
+        );
+        r.ok(
+            !doc_text(w, MAP).contains("cutscene"),
+            "an empty context is not in the file",
+        );
+    });
+    drag_row(p, "drag pause to cutscene", "pause", "cutscene");
+    p.act(8, "I7: pause is in the new context", |w, r| {
+        r.ok(
+            context_of(w, "pause") == "cutscene",
+            "an action dragged into the new context is in the file",
+        );
+    });
+    p.act(2, "I7: rename the cutscene context", |w, _| {
+        cmd(w, InputCmd::RenameContextStart(Some("cutscene".into())));
+    });
+    p.act(6, "I7: the header is a field", |w, r| {
+        r.ok(
+            studio(w).input.ctx_rename.as_deref() == Some("cutscene"),
+            "the rename field is open",
+        );
+        w.resource_mut::<Studio>().input.ctx_rename_text = "story".into();
+        cmd(w, InputCmd::RenameContextFromField);
+    });
+    p.act(8, "I7: renamed", |w, r| {
+        r.ok(
+            context_of(w, "pause") == "story",
+            "renaming moves every action of the context",
+        );
+        r.ok(
+            tree_groups(w)
+                .iter()
+                .any(|(c, n)| c == "story" && n == &["pause".to_string()]),
+            "the tree shows it under the new name",
+        );
+        cmd(
+            w,
+            InputCmd::RenameContext {
+                from: "menu".into(),
+                to: "ui".into(),
+            },
+        );
+    });
+    p.act(8, "I7: rename the menu context: all four", |w, r| {
+        let ui = map(w).actions.iter().filter(|a| a.context == "ui").count();
+        r.ok(ui == 4, format!("the four menu actions are in ui ({ui})"));
+        w.write_message(StudioCommand::Undo);
+    });
+    p.act(8, "I7: one undo takes the whole rename back", |w, r| {
+        let m = map(w);
+        r.ok(
+            m.actions.iter().filter(|a| a.context == "menu").count() == 4
+                && m.actions.iter().all(|a| a.context != "ui"),
+            "a rename is one undo step",
+        );
+        // a name that is taken is refused
+        cmd(
+            w,
+            InputCmd::RenameContext {
+                from: "menu".into(),
+                to: "game".into(),
+            },
+        );
+    });
+    p.act(8, "I7: no merging", |w, r| {
+        r.ok(
+            map(w)
+                .actions
+                .iter()
+                .filter(|a| a.context == "menu")
+                .count()
+                == 4,
+            "renaming onto another context is refused",
+        );
+        // pause goes back to game
+        cmd(
+            w,
+            InputCmd::SetContext {
+                action: "pause".into(),
+                context: "game".into(),
+            },
+        );
+    });
+    p.act(8, "I7: the search hides a group with no match", |w, _| {
+        w.resource_mut::<Studio>().input.search = "accept".into();
+    });
+    p.act(6, "I7: only menu is left", |w, r| {
+        let mut q = w.query::<(&CtxGroup, &Node)>();
+        let shown: Vec<String> = q
+            .iter(w)
+            .filter(|(_, n)| n.display != Display::None)
+            .map(|(g, _)| g.ctx.clone())
+            .collect();
+        r.ok(shown == ["menu"], format!("one group matches ({shown:?})"));
+        w.resource_mut::<Studio>().input.search = String::new();
+    });
+    p.act(4, "I7: the map is as it was", |w, r| {
+        r.ok(
+            context_of(w, "pause") == "game" && context_of(w, "fire") == "game",
+            "the map's contexts are Volley's again",
+        );
+    });
+}
+
 /// The scenario `PRISM_STUDIO_CHECK_ONLY=i7` runs on a copy of Volley.
 pub fn on_volley(p: &mut Prog, _shots: &Option<PathBuf>) {
+    tree(p);
     layout(p);
 }
