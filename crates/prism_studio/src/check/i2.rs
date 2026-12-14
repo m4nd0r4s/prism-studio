@@ -20,7 +20,7 @@ pub fn tools(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 live.len() >= 9,
                 format!("the shell registers Prism's pages ({})", live.len()),
             );
-            let menus = crate::menu::tree(&[]);
+            let menus = crate::menu::tree(&[], &[]);
             let entries = crate::menu::entries(&menus);
             for t in &live {
                 let in_menu = entries.iter().any(|e| {
@@ -47,7 +47,7 @@ pub fn tools(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         2,
         "I2: the two launch modes are in the menu, the palette and the bar",
         |w, r| {
-            let menus = crate::menu::tree(&[]);
+            let menus = crate::menu::tree(&[], &[]);
             let entries = crate::menu::entries(&menus);
             let find = |c: StudioCommand| entries.iter().find(|e| e.cmd == c);
             let play = find(StudioCommand::TogglePlay);

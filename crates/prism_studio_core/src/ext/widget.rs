@@ -76,16 +76,34 @@ impl Widget {
         h.finish()
     }
 
+    /// Like [`fingerprint`](Self::fingerprint) but blind to the value a slider, a switch or a text
+    /// field shows: those keep their own value while the user edits them, so a change of nothing
+    /// but that value must not rebuild the panel under their hand.
+    pub fn structure_fingerprint(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut h = DefaultHasher::new();
+        self.hash_with(&mut h, false);
+        h.finish()
+    }
+
     fn hash_into(&self, h: &mut impl std::hash::Hasher) {
+        self.hash_with(h, true);
+    }
+
+    fn hash_with(&self, h: &mut impl std::hash::Hasher, values: bool) {
         use std::hash::Hash;
         self.kind.hash(h);
         self.text.hash(h);
+        let input = matches!(self.kind, Kind::Slider | Kind::Toggle | Kind::TextInput);
         for (k, v) in &self.props {
+            if !values && input && matches!(k.as_str(), "value" | "on") {
+                continue;
+            }
             k.hash(h);
             v.hash(h);
         }
         for k in &self.kids {
-            k.hash_into(h);
+            k.hash_with(h, values);
         }
     }
 }

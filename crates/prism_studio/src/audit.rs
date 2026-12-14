@@ -83,6 +83,7 @@ pub fn classify(c: &StudioCommand) -> Undo {
         C::Debug(c) => debug_table(c),
         C::Live(c) => live_table(c),
         C::Market(c) => market_table(c),
+        C::Ext(c) => ext_table(c),
         C::History(c) => match c {
             crate::history_ui::HistoryCmd::Recover(r) => recover_table(r),
             c => history_table(c),
@@ -166,6 +167,7 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::Live(..) => Undo::Delegates,
     StudioCommand::History(..) => Undo::Delegates,
     StudioCommand::Market(..) => Undo::Delegates,
+    StudioCommand::Ext(..) => Undo::Delegates,
 });
 
 table!(scene_table, SCENE, crate::scene_model::SceneCmd, {
@@ -508,3 +510,20 @@ pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("RecoverCmd", RECOVER),
     ("MarketCmd", MARKET),
 ];
+
+/// An extension edits through the document manager inside one call: one group of the documents it
+/// touched (`Linked`), or of the project when it makes files (the generator, `create_asset`).
+pub const EXT_EDIT: &str = "runs an extension's function; every edit it makes goes through the document manager as one group";
+
+table!(ext_table, EXT, crate::ext_ui::ExtCmd, {
+    crate::ext_ui::ExtCmd::Run { .. } => Undo::Linked,
+    crate::ext_ui::ExtCmd::Event { .. } => Undo::Linked,
+    crate::ext_ui::ExtCmd::Generate { .. } => Undo::Not(ASKS),
+    crate::ext_ui::ExtCmd::Gen(..) => Undo::Project,
+    crate::ext_ui::ExtCmd::SetTool(..) => Undo::Not(VIEW),
+    crate::ext_ui::ExtCmd::Pointer { .. } => Undo::Linked,
+    crate::ext_ui::ExtCmd::Redraw => Undo::Not(VIEW),
+    crate::ext_ui::ExtCmd::Hook { .. } => Undo::Linked,
+    crate::ext_ui::ExtCmd::Enable { .. } => Undo::Not("a per-machine project setting (.prism/extensions.toml), not a file of the project"),
+    crate::ext_ui::ExtCmd::Approve { .. } => Undo::Not("a per-machine project setting (.prism/extensions.toml), not a file of the project"),
+});

@@ -311,6 +311,9 @@ pub fn panel_info(id: &str) -> (String, Icon) {
         "studio.debugger" => s("Debugger", Icon::Bug),
         "studio.repl" => s("REPL", Icon::Terminal),
         "studio.tests" => s("Tests", Icon::Check),
+        _ if id.starts_with(crate::ext_ui::PANEL_PREFIX) => {
+            (crate::ext_ui::panel_title(id), Icon::Cube)
+        }
         _ if is_tool(id) => {
             let page = &id[prism_studio_core::dock::TOOL_PREFIX.len()..];
             (page.to_string(), tool_icon(page))
@@ -891,6 +894,8 @@ fn build_visible(world: &mut World) {
         world.resource_mut::<DockState>().built.insert(id.clone());
         if let Some(p) = page_of(&id) {
             pages::build_body(world, e, p);
+        } else if id.starts_with(crate::ext_ui::PANEL_PREFIX) {
+            crate::ext_ui::mark_body(world, e, &id);
         } else {
             stub(world, e, &id);
         }

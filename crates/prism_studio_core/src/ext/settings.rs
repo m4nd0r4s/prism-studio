@@ -72,8 +72,8 @@ pub fn save(root: &Path, s: &Settings) -> std::io::Result<()> {
     if let Some(dir) = p.parent() {
         fs::create_dir_all(dir)?;
     }
-    let text = toml_edit::ser::to_string_pretty(&raw)
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let text =
+        toml_edit::ser::to_string_pretty(&raw).map_err(|e| std::io::Error::other(e.to_string()))?;
     fs::write(p, text)
 }
 

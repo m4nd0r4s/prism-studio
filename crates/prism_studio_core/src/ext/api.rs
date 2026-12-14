@@ -1396,3 +1396,27 @@ pub fn goboi() -> String {
 pub fn tree_of(ctx: &ExtCtx, v: &Value) -> Option<widget::Widget> {
     ctx.arena.tree(v.field("h")?.as_i64()?)
 }
+
+/// The `Pointer` value a tool's `pointer` function gets.
+#[allow(clippy::too_many_arguments)]
+pub fn pointer_value(
+    kind: &str,
+    button: i64,
+    at: [f32; 3],
+    hit: bool,
+    handle: &str,
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+) -> Value {
+    strukt(vec![
+        ("kind", Value::Str(kind.to_string())),
+        ("button", Value::Int(button)),
+        ("at", val3(at)),
+        ("hit", Value::Bool(hit)),
+        ("handle", Value::Str(handle.to_string())),
+        ("shift", Value::Bool(shift)),
+        ("ctrl", Value::Bool(ctrl)),
+        ("alt", Value::Bool(alt)),
+    ])
+}

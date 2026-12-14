@@ -149,6 +149,8 @@ pub enum StudioCommand {
     History(crate::history_ui::HistoryCmd),
     /// The Marketplace panel: browse, install, update, remove packages (K1).
     Market(crate::market_ui::MarketCmd),
+    /// Something of the editor extensions: their commands, panels, tool, form (K2).
+    Ext(crate::ext_ui::ExtCmd),
 }
 
 /// What a command needs from outside the model.
@@ -382,6 +384,8 @@ impl Studio {
             C::Live(l) => self.run_live(l, fx),
             C::History(h) => self.run_history(h, fx),
             C::Market(m) => self.run_market(m, fx),
+            // run by `ext_ui::apply`, which holds the extension host
+            C::Ext(_) => {}
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {
                     self.after = Some(After::Quit);

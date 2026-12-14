@@ -37,6 +37,7 @@ pub mod details_ui;
 pub mod dialogs;
 pub mod dock;
 pub mod drag;
+pub mod ext_ui;
 pub mod game_ui;
 pub mod game_view;
 pub mod graph_tab;
@@ -150,6 +151,7 @@ impl Plugin for StudioPlugin {
             .add_observer(workspace::on_toggle)
             .add_observer(workspace::on_text)
             .add_plugins(code::plugin)
+            .add_plugins(ext_ui::plugin)
             .add_systems(
                 Startup,
                 (setup, dock::setup, open_given(self.0.project.clone())).chain(),

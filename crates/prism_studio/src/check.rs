@@ -1293,7 +1293,7 @@ fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 "and writes project.startup_scene into Prism.toml",
             );
             r.ok(
-                crate::menu::tree(&[])
+                crate::menu::tree(&[], &[])
                     .iter()
                     .filter(|m| m.title == "Scene")
                     .flat_map(|m| m.items.iter())

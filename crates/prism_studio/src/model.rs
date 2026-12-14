@@ -197,6 +197,8 @@ pub struct Studio {
     pub ui: crate::ui_editor::model::UiEditor,
     /// The array tool (I9).
     pub array: crate::array_tool::ArrayTool,
+    /// What the editor extensions put in the menu bar (K2); `ext_ui::tick` keeps it.
+    pub ext_menu: Vec<crate::ext_ui::MenuItem>,
     /// The input editor (U3).
     pub input: crate::input_editor::model::InputEditor,
     /// The graph editor (I7).
@@ -264,6 +266,7 @@ impl Studio {
             ui: Default::default(),
             input: Default::default(),
             array: Default::default(),
+            ext_menu: Vec::new(),
             scripts: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),

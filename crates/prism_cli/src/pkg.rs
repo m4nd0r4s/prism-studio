@@ -423,12 +423,7 @@ fn approve(root: &Path, plan: &PkgPlan, allow: &[String]) -> Result<(), Failure>
 }
 
 /// Plans, prints and (unless `--dry-run`) applies one operation.
-fn change(
-    op: &Op,
-    dry_run: bool,
-    project: Option<&Path>,
-    json: bool,
-) -> Result<PkgPlan, Failure> {
+fn change(op: &Op, dry_run: bool, project: Option<&Path>, json: bool) -> Result<PkgPlan, Failure> {
     let proj = open_project(project)?;
     let reg = Registry::open_default().map_err(lift)?;
     let plan = install::plan(&proj, &reg, op).map_err(lift)?;

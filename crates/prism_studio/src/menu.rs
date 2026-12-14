@@ -66,8 +66,68 @@ fn sub(title: &str, items: Vec<Node>) -> Node {
     }
 }
 
-/// The whole bar. `recents` fills *Open Recent*.
-pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
+/// The Tools menu: what the editor extensions put there (`menu: "Tools/Array…"`; a deeper path is a
+/// submenu). Empty when no extension asks for a place.
+fn tools_items(ext: &[crate::ext_ui::MenuItem]) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::new();
+    for m in ext {
+        // `Tools/<title>` or `Tools/<group>/<title>`
+        let rest: Vec<&String> = m.path.iter().skip(1).collect();
+        let cmd = StudioCommand::Ext(crate::ext_ui::ExtCmd::Run {
+            ext: m.ext.clone(),
+            func: m.func.clone(),
+            title: m.title.clone(),
+        });
+        let leaf = |title: &str| {
+            Node::Item(Entry {
+                id: m.id.clone(),
+                title: title.to_string(),
+                key: None,
+                cmd: cmd.clone(),
+            })
+        };
+        match rest.as_slice() {
+            [] => out.push(leaf(&m.title)),
+            [t] => out.push(leaf(t)),
+            [group, .., t] => {
+                let existing = out.iter_mut().find_map(|n| match n {
+                    Node::Sub { title, items } if title == *group => Some(items),
+                    _ => None,
+                });
+                match existing {
+                    Some(items) => items.push(leaf(t)),
+                    None => out.push(Node::Sub {
+                        title: (*group).clone(),
+                        items: vec![leaf(t)],
+                    }),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The whole bar. `recents` fills *Open Recent*, `ext` the Tools menu.
+pub fn tree(recents: &[(String, PathBuf)], ext: &[crate::ext_ui::MenuItem]) -> Vec<Menu> {
+    let mut menus = base_tree(recents);
+    let tools = tools_items(ext);
+    if !tools.is_empty() {
+        let at = menus
+            .iter()
+            .position(|m| m.title == "Window")
+            .unwrap_or(menus.len());
+        menus.insert(
+            at,
+            Menu {
+                title: "Tools",
+                items: tools,
+            },
+        );
+    }
+    menus
+}
+
+fn base_tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
     use Node::Separator as Sep;
     use StudioCommand as C;
     let panel = |id: &str, title: &str, panel: &str| {
@@ -483,6 +543,7 @@ mod native {
         _menu: NativeMenu,
         items: HashMap<String, (MenuItem, StudioCommand, String, bool)>,
         recents: Vec<(String, PathBuf)>,
+        ext: Vec<crate::ext_ui::MenuItem>,
     }
 
     /// The bar, once built (it is not `Send`: a non-send resource).
@@ -522,7 +583,7 @@ mod native {
     }
 
     fn make(studio: &Studio) -> Bar {
-        let menus = tree(&recents(studio));
+        let menus = tree(&recents(studio), &studio.ext_menu);
         let menu = NativeMenu::new();
         // The application menu (macOS puts the app's name there).
         let app = Submenu::new("Prism Studio", true);
@@ -571,6 +632,7 @@ mod native {
             _menu: menu,
             items,
             recents: recents(studio),
+            ext: studio.ext_menu.clone(),
         }
     }
 
@@ -630,11 +692,11 @@ mod native {
             }
         }
         let studio = world.resource::<Studio>();
-        if recents(studio) != b.recents {
+        if recents(studio) != b.recents || studio.ext_menu != b.ext {
             slot.bar = Some(make(studio));
             return;
         }
-        let menus = tree(&b.recents);
+        let menus = tree(&b.recents, &b.ext);
         for e in entries(&menus) {
             if let Some((mi, cmd, shown, on)) = b.items.get_mut(&e.id) {
                 let want = enabled(cmd, studio);
@@ -666,7 +728,7 @@ mod native {
 
         #[test]
         fn every_key_of_the_tree_parses() {
-            let menus = tree(&[]);
+            let menus = tree(&[], &[]);
             for e in entries(&menus) {
                 if let Some(k) = e.key {
                     assert!(accel(k).is_some(), "{} has the key {k:?}", e.id);
@@ -682,7 +744,7 @@ mod tests {
 
     #[test]
     fn ids_are_unique_and_keys_are_not_shared() {
-        let menus = tree(&[("volley".into(), "/x/volley".into())]);
+        let menus = tree(&[("volley".into(), "/x/volley".into())], &[]);
         let all = entries(&menus);
         let mut ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
         ids.sort();
@@ -700,7 +762,7 @@ mod tests {
     #[test]
     fn the_keys_of_the_key_map_are_all_in_the_menu() {
         // a key the menu does not know would still work, but be invisible: say where it is
-        let menus = tree(&[]);
+        let menus = tree(&[], &[]);
         let have: Vec<&StudioCommand> = entries(&menus).into_iter().map(|e| &e.cmd).collect();
         for (_, cmd) in crate::commands::keymap() {
             assert!(

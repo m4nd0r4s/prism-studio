@@ -29,6 +29,7 @@
 
 mod array_preview;
 pub mod camera;
+mod ext_draw;
 pub mod gizmo;
 pub mod model;
 pub mod pick;
@@ -245,6 +246,8 @@ pub struct Rt {
     pending_frame_all: bool,
     /// Something wants the loop to keep running.
     redraw: bool,
+    /// A pointer drag of an extension's tool is going on.
+    ext_drag: bool,
     /// Frames the viewport state was kept (for the budget).
     pub frames: u64,
 }
@@ -304,6 +307,7 @@ pub fn plugin(app: &mut App) {
             pick::sync_outline,
             draw,
             array_preview::draw,
+            ext_draw::draw,
             keep_running,
         )
             .chain()
@@ -434,6 +438,7 @@ fn setup(
         was_unlit: false,
         pending_frame_all: false,
         redraw: false,
+        ext_drag: false,
         frames: 0,
     });
 }
@@ -777,7 +782,70 @@ fn input(world: &mut World) {
     }
 }
 
+/// The point of the ground plane (`y = 0`) under a pixel.
+pub(crate) fn ground_hit(view: &View, pos: Vec2) -> Option<Vec3> {
+    gizmo::ray_plane(view.ray(pos), Vec3::ZERO, Vec3::Y)
+}
+
+/// A pointer event of the tool an extension made: it takes the primary button, the viewport keeps
+/// the camera keys (Alt, the other buttons). `true`: the event is the tool's.
+fn ext_tool(world: &mut World, rt: &mut Rt, m: &ViewportInput) -> bool {
+    if !crate::ext_ui::tool_active(world) {
+        rt.ext_drag = false;
+        return false;
+    }
+    let send = |world: &mut World, rt: &Rt, kind: &str, pos: Vec2, button: i64, mods: Mods| {
+        let cmd = crate::ext_ui::pointer_cmd(
+            world,
+            &rt.view(),
+            kind,
+            pos,
+            button,
+            [mods.shift, mods.ctrl, mods.alt],
+        );
+        if let Some(c) = cmd {
+            world.write_message(c);
+        }
+    };
+    match *m {
+        ViewportInput::Press {
+            pos,
+            button: PointerButton::Primary,
+            mods,
+        } if !mods.alt => {
+            rt.ext_drag = true;
+            rt.mouse = Some(pos);
+            send(world, rt, "press", pos, 0, mods);
+            rt.redraw = true;
+            true
+        }
+        ViewportInput::Drag { pos, mods, .. } if rt.ext_drag => {
+            rt.mouse = Some(pos);
+            send(world, rt, "drag", pos, 0, mods);
+            rt.redraw = true;
+            true
+        }
+        ViewportInput::Release { pos } if rt.ext_drag => {
+            rt.ext_drag = false;
+            send(world, rt, "release", pos, 0, Mods::default());
+            rt.redraw = true;
+            true
+        }
+        ViewportInput::Hover { pos } => {
+            rt.hover = true;
+            rt.mouse = Some(pos);
+            send(world, rt, "move", pos, 0, Mods::default());
+            rt.redraw = true;
+            true
+        }
+        _ => false,
+    }
+}
+
 fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
+    if ext_tool(world, rt, &m) {
+        return;
+    }
     match m {
         ViewportInput::Hover { pos } => {
             rt.hover = true;

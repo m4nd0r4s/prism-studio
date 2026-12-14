@@ -579,7 +579,7 @@ pub struct SceneState {
     /// The entity being dragged.
     pub drag: Option<String>,
     /// The last click, for a range.
-    anchor: Option<String>,
+    pub(crate) anchor: Option<String>,
     /// Counters: the rows and the header, and the details.
     pub revs: SceneRevs,
     /// The document revision a control of Details produced: not a reason to build Details again
