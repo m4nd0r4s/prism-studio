@@ -54,7 +54,7 @@ pub enum Kind {
     UiKit,
     /// Gobo modules a project `use`s.
     ScriptLibrary,
-    /// Gobo tools and panels that run in the Studio (K2).
+    /// Gobo tools, panels and generators that run in the Studio (K2): `[contents] editor`.
     EditorTool,
     /// Rust and Gobo that run in the game (K3).
     Runtime,
@@ -70,9 +70,9 @@ impl Kind {
         Kind::Runtime,
     ];
 
-    /// A kind whose code runs (K2/K3): not installable yet.
+    /// A kind that is not installable yet (K3).
     pub fn is_code(self) -> bool {
-        matches!(self, Kind::EditorTool | Kind::Runtime)
+        matches!(self, Kind::Runtime)
     }
 
     /// The name in `package.toml`.
@@ -111,7 +111,6 @@ impl Kind {
     /// Why a code kind cannot be installed yet.
     pub fn unsupported(self) -> Option<&'static str> {
         match self {
-            Kind::EditorTool => Some("editor extensions arrive with the K2 session"),
             Kind::Runtime => Some("runtime packages arrive with the K3 session"),
             _ => None,
         }
@@ -183,6 +182,9 @@ pub struct Contents {
     /// A Rust crate (K3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust: Option<String>,
+    /// Gobo modules that run in the Studio (K2): `main.gobo` is the entry, with `fn activate()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor: Option<String>,
 }
 
 /// The `[package]` table, validated.
@@ -406,6 +408,7 @@ impl PackageManifest {
             ("contents.assets", &c.assets),
             ("contents.scripts", &c.scripts),
             ("contents.rust", &c.rust),
+            ("contents.editor", &c.editor),
         ] {
             if let Some(p) = v
                 && let Err(e) = check_rel(what, p)
@@ -424,6 +427,7 @@ impl PackageManifest {
                     Some("assets")
                 }
                 Kind::ScriptLibrary if c.scripts.is_none() => Some("scripts"),
+                Kind::EditorTool if c.editor.is_none() => Some("editor"),
                 Kind::Runtime if c.rust.is_none() => Some("rust"),
                 _ => None,
             };
@@ -555,6 +559,7 @@ impl PackageManifest {
             ("assets", &self.contents.assets),
             ("scripts", &self.contents.scripts),
             ("rust", &self.contents.rust),
+            ("editor", &self.contents.editor),
         ] {
             if let Some(v) = v {
                 s += &format!("{k} = {}\n", q(v));
@@ -682,6 +687,7 @@ impl Package {
             ("assets", &m.contents.assets),
             ("scripts", &m.contents.scripts),
             ("rust", &m.contents.rust),
+            ("editor", &m.contents.editor),
         ] {
             if let Some(d) = v
                 && !has_dir(d)
@@ -714,6 +720,15 @@ impl Package {
         self.manifest
             .contents
             .assets
+            .as_ref()
+            .map(|a| self.dir.join(a.trim_end_matches('/')))
+    }
+
+    /// The folder of the editor extension's Gobo modules (`[contents] editor`), if it has any.
+    pub fn editor_dir(&self) -> Option<PathBuf> {
+        self.manifest
+            .contents
+            .editor
             .as_ref()
             .map(|a| self.dir.join(a.trim_end_matches('/')))
     }
@@ -824,14 +839,18 @@ depends = { "x" = "^1", "prism.ok" = "nope" }
     }
 
     #[test]
-    fn code_kinds_parse_but_are_not_supported_yet() {
-        let m = parse("[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"editor-tool\"]\n")
-            .unwrap();
+    fn runtime_kinds_parse_but_are_not_supported_yet() {
+        let m = parse(
+            "[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"editor-tool\"]\n[contents]\neditor = \"editor/\"\n",
+        )
+        .unwrap();
         assert!(m.runs_code());
-        let e = m.check_supported().unwrap_err().to_string();
+        assert!(m.check_supported().is_ok(), "K2: editor tools install");
         assert!(
-            e.contains("not supported yet") && e.contains("editor-tool") && e.contains("K2"),
-            "{e}"
+            parse("[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"editor-tool\"]\n")
+                .unwrap_err()
+                .to_string()
+                .contains("needs `[contents] editor")
         );
         let m = parse(
             "[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"runtime\"]\n[contents]\nrust = \"crate/\"\n",

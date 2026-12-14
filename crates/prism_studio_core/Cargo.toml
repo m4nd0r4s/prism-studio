@@ -19,6 +19,8 @@ gobo-syntax.workspace = true
 gobo-core.workspace = true
 gobo-lsp.workspace = true
 gobo-dap.workspace = true
+# K2: the VM that runs editor extensions (one per extension, in this process, budgeted).
+gobo-host = { path = "/Users/diogoleite/dev/.personal/gobo/crates/gobo-host" }
 serde.workspace = true
 serde_json.workspace = true
 ron.workspace = true

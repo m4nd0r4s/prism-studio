@@ -917,6 +917,52 @@ impl Assets<'_> {
         self.commit(group, None)
     }
 
+    /// Creates new files (`(asset path, text)`, relative to the primary asset root) as **one undoable
+    /// step** called `label`, tracked in the catalog (an editor extension's generator, K2). Nothing
+    /// is overwritten: a path that exists is an error.
+    pub fn create_files(
+        &mut self,
+        label: &str,
+        files: &[(String, String)],
+    ) -> Result<Applied, OpError> {
+        let root = self.primary()?;
+        let mut changes: Vec<Change> = Vec::new();
+        let mut made: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        let mut catalog = self.lib.catalog.clone();
+        for (path, text) in files {
+            writable(path)?;
+            check_name(name_of(path)).map_err(|reason| OpError::BadName {
+                name: path.clone(),
+                reason,
+            })?;
+            if self.lib.get(path).is_some() || root.join(path).exists() {
+                return Err(OpError::Exists(path.clone()));
+            }
+            for c in self.make_dirs(&root, parent_of(path)) {
+                if let Change::MakeDir(d) = &c
+                    && !made.insert(d.clone())
+                {
+                    continue;
+                }
+                changes.push(c);
+            }
+            if let Some(spec) = self.registry.classify(path) {
+                catalog.insert_new(CatalogEntry {
+                    path: path.clone(),
+                    kind: spec.id.clone(),
+                    hash: hash_bytes(text.as_bytes()),
+                });
+            }
+            changes.push(Change::Write {
+                path: root.join(path),
+                before: None,
+                after: Some(text.clone().into_bytes()),
+            });
+        }
+        changes.extend(self.catalog_change(&catalog));
+        self.commit(Group::new(label.to_string(), changes), None)
+    }
+
     /// **Make local copy**: copies files or folders of installed packages (`paths`, asset paths
     /// under `pkg://`) into the folder `dest` of the project's primary asset root, so they can be
     /// edited. Each item keeps its name (a folder keeps its structure; a whole package, `pkg://<id>`,

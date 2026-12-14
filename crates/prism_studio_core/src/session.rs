@@ -1089,6 +1089,16 @@ impl Session {
         self.asset_op(|a, _| a.create_scene(parent, name))
     }
 
+    /// Creates new files (asset paths, with their text) as one step of the project history
+    /// (an editor extension's command, K2). See [`Assets::create_files`].
+    pub fn create_files(
+        &mut self,
+        label: &str,
+        files: &[(String, String)],
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_files(label, files))
+    }
+
     /// A new empty input map in `parent` (U3).
     pub fn create_input_map(
         &mut self,

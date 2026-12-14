@@ -21,7 +21,7 @@ pub fn new_package(
     } else {
         kinds.to_vec()
     };
-    if let Some(k) = kinds.iter().find(|k| !k.is_content()) {
+    if let Some(k) = kinds.iter().find(|k| k.unsupported().is_some()) {
         return Err(PkgError::Unsupported {
             package: id.to_string(),
             what: format!("kind `{}`", k.id()),
@@ -48,7 +48,10 @@ pub fn new_package(
         contents: Default::default(),
     };
     let mut files: Vec<(String, String)> = Vec::new();
-    if kinds.iter().any(|k| *k != Kind::ScriptLibrary) {
+    if kinds
+        .iter()
+        .any(|k| !matches!(k, Kind::ScriptLibrary | Kind::EditorTool))
+    {
         m.contents.assets = Some("assets/".into());
         files.push((
             "assets/README.md".into(),
@@ -63,6 +66,13 @@ pub fn new_package(
                 "// Gobo module of {id}. A project writes `use pkg::{}::lib;`.\n",
                 super::install::script_module(id)
             ),
+        ));
+    }
+    if kinds.contains(&Kind::EditorTool) {
+        m.contents.editor = Some("editor/".into());
+        files.push((
+            "editor/main.gobo".into(),
+            crate::ext::TEMPLATE_MAIN.replace("{id}", id),
         ));
     }
     files.push(("package.toml".into(), m.to_toml()));
@@ -122,10 +132,15 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("already exists"), "{e}");
-        let e = new_package(&t.path().join("q"), "me.tool", None, &[Kind::EditorTool])
+        let e = new_package(&t.path().join("q"), "me.rt", None, &[Kind::Runtime])
             .unwrap_err()
             .to_string();
         assert!(e.contains("not supported yet"), "{e}");
+        let files =
+            new_package(&t.path().join("tool"), "me.tool", None, &[Kind::EditorTool]).unwrap();
+        assert!(files.contains(&"editor/main.gobo".to_string()), "{files:?}");
+        assert!(!files.iter().any(|f| f.starts_with("assets")), "{files:?}");
+        Package::load(&t.path().join("tool")).unwrap();
         assert!(new_package(&t.path().join("r"), "nodot", None, &[]).is_err());
     }
 }

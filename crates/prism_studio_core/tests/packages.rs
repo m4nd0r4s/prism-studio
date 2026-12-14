@@ -429,12 +429,12 @@ fn a_bad_package_and_a_code_kind_are_refused_with_the_reason() {
     fs::write(tool.join("scripts/t.gobo"), "//").unwrap();
     fs::write(
         tool.join("package.toml"),
-        "[package]\nid = \"t.tool\"\nversion = \"0.1.0\"\nkinds = [\"editor-tool\"]\n[contents]\nscripts = \"scripts/\"\n",
+        "[package]\nid = \"t.tool\"\nversion = \"0.1.0\"\nkinds = [\"runtime\"]\n[contents]\nscripts = \"scripts/\"\nrust = \"scripts/\"\n",
     )
     .unwrap();
     let err = reg.publish_local(&tool).unwrap_err().to_string();
     assert!(
-        err.contains("not supported yet") && err.contains("editor-tool"),
+        err.contains("not supported yet") && err.contains("runtime"),
         "{err}"
     );
     let s = e.open();

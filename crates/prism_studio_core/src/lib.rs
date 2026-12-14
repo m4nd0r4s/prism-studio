@@ -36,6 +36,9 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+// the `#[gobo_host::module]` macro names the crate `gobo` (extension API, K2)
+extern crate gobo_host as gobo;
+
 pub mod ansi;
 pub mod array;
 pub mod bench;
@@ -53,6 +56,7 @@ pub mod document;
 pub mod editor;
 pub mod embed;
 pub mod error;
+pub mod ext;
 pub mod graph_edit;
 pub mod highlight;
 pub mod history;

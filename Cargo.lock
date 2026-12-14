@@ -851,6 +851,7 @@ dependencies = [
  "indexmap",
  "log",
  "nonmax",
+ "rand",
  "serde",
  "slotmap",
  "smallvec",
@@ -3188,6 +3189,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "gobo-host"
+version = "0.0.0"
+dependencies = [
+ "gobo-core",
+ "gobo-host-macros",
+ "gobo-syntax",
+]
+
+[[package]]
+name = "gobo-host-macros"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "gobo-lsp"
 version = "0.0.0"
 dependencies = [
@@ -5181,6 +5200,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism_profiler"
+version = "0.0.0"
+dependencies = [
+ "bevy",
+ "prism_slp",
+]
+
+[[package]]
 name = "prism_scene"
 version = "0.0.0"
 dependencies = [
@@ -5230,6 +5257,7 @@ dependencies = [
  "prism_doc",
  "prism_inspector",
  "prism_pkg_source",
+ "prism_profiler",
  "prism_scene",
  "prism_slp",
  "prism_studio_core",
@@ -5248,13 +5276,16 @@ dependencies = [
  "globset",
  "gobo-core",
  "gobo-dap",
+ "gobo-host",
  "gobo-lsp",
  "gobo-syntax",
  "image",
  "libc",
+ "naga",
  "notify",
  "notify-debouncer-full",
  "prism_doc",
+ "prism_nodes",
  "prism_scene",
  "prism_slp",
  "regex",
@@ -5265,6 +5296,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit",
+ "wesl",
+ "wgsl-parse",
 ]
 
 [[package]]
@@ -5273,6 +5306,7 @@ version = "0.0.0"
 dependencies = [
  "bevy",
  "objc2-foundation 0.3.2",
+ "prism_profiler",
  "prism_slp",
  "serde_json",
 ]

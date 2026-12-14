@@ -606,7 +606,7 @@ pub(crate) mod tests {
         fs::write(dir.join("scripts/t.gobo"), "x").unwrap();
         fs::write(
             dir.join("package.toml"),
-            "[package]\nid = \"t.tool\"\nversion = \"0.1.0\"\nkinds = [\"editor-tool\"]\n[contents]\nscripts = \"scripts/\"\n",
+            "[package]\nid = \"t.tool\"\nversion = \"0.1.0\"\nkinds = [\"runtime\"]\n[contents]\nscripts = \"scripts/\"\nrust = \"scripts/\"\n",
         )
         .unwrap();
         let e = reg.publish_local(&dir).unwrap_err().to_string();
