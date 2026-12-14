@@ -478,8 +478,9 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
         });
     });
     p.until("I6: the arena is the scene", 60, |w| {
+        // (the arena's tree is five rows while the formation's forty enemies are folded)
         studio(w).scene.current.as_deref() == Some("assets/levels/arena.scene.ron")
-            && studio(w).scene.rows.len() > 5
+            && studio(w).scene.rows.len() >= 5
     });
     p.act(2, "I6: select the formation", |w, _| select(w, "formation"));
     p.until(

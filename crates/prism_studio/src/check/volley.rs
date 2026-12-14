@@ -452,12 +452,23 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
 
     // ---- G3+U1: the UI kinds ------------------------------------------------------------------
     p.act(2, "open the HUD document", |w, _| open(w, HUD));
-    p.until("the HUD document is the active one, as text", 100, |w| {
-        studio(w)
-            .session()
-            .and_then(|s| s.docs().active())
-            .is_some_and(|a| a == HUD)
-            && studio(w).view.mode == crate::model::ViewMode::Text
+    // U2: a UI document opens in the visual editor; the Text toggle is the text view
+    p.until(
+        "the HUD document is the active one, in the UI editor",
+        100,
+        |w| {
+            studio(w)
+                .session()
+                .and_then(|s| s.docs().active())
+                .is_some_and(|a| a == HUD)
+                && studio(w).view.mode == crate::model::ViewMode::Ui
+        },
+    );
+    p.act(2, "switch to the text view", |w, _| {
+        w.write_message(StudioCommand::SetViewMode(crate::model::ViewMode::Text));
+    });
+    p.until("the HUD document is shown as text", 40, |w| {
+        studio(w).view.mode == crate::model::ViewMode::Text
     });
     p.act(6, "a UI document is an asset of its own kind", |w, r| {
         use prism_studio_core::kind::kinds;

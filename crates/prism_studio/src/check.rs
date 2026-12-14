@@ -1920,6 +1920,19 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=volleydocs: the Volley project's scenario without its Play steps (those
+    // need a screen that is not locked).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("volleydocs") {
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        volley::run(&mut p, &shots, &tmp);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=volley: the Volley project's scenario alone (it opens its own project).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("volley") {
         p.act(0, "close the fixture project", |w, _| {

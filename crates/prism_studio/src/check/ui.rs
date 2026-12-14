@@ -1440,11 +1440,6 @@ fn open_ui(p: &mut Prog, rel: &'static str, widget: &'static str) {
     });
 }
 
-/// Saves and compares the file with `Orig`: `(added, dropped)`.
-fn saved_diff(w: &World, rel: &str) -> (Vec<String>, Vec<String>) {
-    line_diff(&w.resource::<Orig>().0, &on_disk(w, rel))
-}
-
 pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
     // ---- the round trip: open, do nothing, save; an edit and its undo, save -----------------------
     for (rel, widget) in [(V_HUD, "score"), (V_MENU, "play"), (V_PAUSE, "resume")] {
