@@ -885,6 +885,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             ..default()
         },
         BorderColor::all(theme.color(token::BORDER_SUBTLE)),
+        bevy::ui_widgets::ScrollArea,
         Diagnostics {
             rel: rel.to_string(),
         },

@@ -444,9 +444,12 @@ pub fn setup(
             Name::new("studio docs"),
         ))
         .id();
-    for (e, r) in &regions {
-        if matches!(r, Region::Bar | Region::Doc) {
-            commands.entity(e).insert(ChildOf(docs_body));
+    // The bar above the document, always: the query's order is the archetypes', not the spawn's.
+    for want in [Region::Bar, Region::Doc] {
+        for (e, r) in &regions {
+            if *r == want {
+                commands.entity(e).insert(ChildOf(docs_body));
+            }
         }
     }
     let mut bodies = HashMap::new();

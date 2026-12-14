@@ -142,14 +142,20 @@ fn column(c: &mut Commands, parent: Entity, width: Option<f32>, id: &str) -> Ent
         Node {
             width: width.map_or(Val::Auto, Val::Px),
             flex_grow: if width.is_some() { 0.0 } else { 1.0 },
-            flex_shrink: 0.0,
-            min_width: Val::Px(0.0),
+            flex_shrink: 1.0,
+            flex_basis: if width.is_some() {
+                Val::Auto
+            } else {
+                Val::Px(0.0)
+            },
+            min_width: Val::Px(if width.is_some() { 180.0 } else { 240.0 }),
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(Val::Px(10.0)),
             row_gap: Val::Px(3.0),
             overflow: Overflow::scroll_y(),
             ..default()
         },
+        bevy::ui_widgets::ScrollArea,
         ui::tid(id.to_string()),
         ChildOf(parent),
     ))

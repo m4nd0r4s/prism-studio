@@ -288,6 +288,10 @@ pub(crate) fn setup(mut commands: Commands) {
             Node {
                 flex_direction: FlexDirection::Column,
                 flex_shrink: 0.0,
+                // the tabs and the toolbar never take the document's room, however narrow the
+                // area is (they wrap): past half of it they scroll (I7)
+                max_height: Val::Percent(50.0),
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
         ),
@@ -295,6 +299,8 @@ pub(crate) fn setup(mut commands: Commands) {
             Region::Doc,
             Node {
                 flex_grow: 1.0,
+                // never the editor's own height: a tall form scrolls inside the area that is left
+                flex_basis: Val::Px(0.0),
                 min_height: Val::Px(0.0),
                 flex_direction: FlexDirection::Column,
                 ..default()
@@ -319,6 +325,9 @@ pub(crate) fn setup(mut commands: Commands) {
             ChildOf(root),
             Name::new(format!("studio {region:?}")),
         ));
+        if region == Region::Bar {
+            e.insert(bevy::ui_widgets::ScrollArea);
+        }
         if region == Region::Prompt {
             // Full size, but never in the way: only the scrim of a prompt takes the pointer.
             e.insert(Pickable::IGNORE);

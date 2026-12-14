@@ -334,6 +334,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, _studio: &Stu
             ..default()
         },
         BackgroundColor(theme.color(token::SURFACE_BASE)),
+        bevy::ui_widgets::ScrollArea,
         UiRegion::Palette,
         UiBuilt::default(),
         ui::tid("studio.ui.palette"),
@@ -483,6 +484,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, _studio: &Stu
             ..default()
         },
         BackgroundColor(theme.color(token::SURFACE_BASE)),
+        bevy::ui_widgets::ScrollArea,
         UiRegion::Panel,
         UiBuilt::default(),
         ui::tid("studio.ui.panel"),
