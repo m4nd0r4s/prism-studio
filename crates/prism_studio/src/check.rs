@@ -1151,6 +1151,14 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
 }
 
+/// Focus mode on, whatever it was: the viewport and the editors get the whole window (a tiled or
+/// small check window leaves the default layout's document column too narrow for a panel).
+fn focus_on(w: &mut World) {
+    if !w.resource::<crate::dock::DockState>().layout.focus {
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::FocusMode));
+    }
+}
+
 fn scmd(w: &mut World, c: crate::scene_model::SceneCmd) {
     w.write_message(StudioCommand::Scene(c));
 }

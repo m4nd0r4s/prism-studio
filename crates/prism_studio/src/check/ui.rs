@@ -203,6 +203,12 @@ fn button_of(w: &mut World, want: &StudioCommand) -> Option<Entity> {
 
 pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     let dir = root.to_path_buf();
+    // The editor's palette, canvas and toolbar need a document column wider than the default layout
+    // gives it when the window is tiled to half a screen: the document takes the window.
+    p.act(2, "U2: focus the document", |w, _| focus_on(w));
+    p.until("U2: the layout is focused", 10, |w| {
+        w.resource::<crate::dock::DockState>().layout.focus
+    });
     p.act(
         2,
         "U2: write the UI document and its style sheet",
@@ -1387,7 +1393,11 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         studio(w).view.mode == crate::model::ViewMode::Ui
     });
     i9_ui_editor(p);
-    p.act(2, "U2: end", |_, _| {});
+    // the editor's last edits are saved, so closing the project does not ask what to do with them
+    p.act(2, "U2: save the document", |w, _| {
+        w.write_message(StudioCommand::SaveAll);
+    });
+    p.act(6, "U2: end", |_, _| {});
 }
 
 /// The ids of the selection.

@@ -194,9 +194,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
     });
     // the viewport takes the whole window: a panel of 286 px needs a stage wider than the default
     // layout gives it in the small check window
-    p.act(2, "I9/6: focus the viewport", |w, _| {
-        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::FocusMode));
-    });
+    p.act(2, "I9/6: focus the viewport", |w, _| focus_on(w));
     p.act(4, "I9/6: the original level, and no selection", |w, r| {
         let s = raw(w);
         let e = enemies(&s);
