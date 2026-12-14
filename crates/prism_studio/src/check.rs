@@ -91,6 +91,7 @@ mod i8;
 mod input;
 mod instances;
 mod k1;
+mod k2;
 mod perf;
 mod play;
 mod s11;
@@ -1925,6 +1926,14 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=k2: editor extensions (K2), on the fixture project with a registry of
+    // its own.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k2") {
+        k2::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=i5: the previews and thumbnails of every kind on the fixture project.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i5") {
         i5::run(&mut p, &shots, &root);
@@ -2629,6 +2638,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     i5::run(&mut p, &shots, &root);
     i6::run(&mut p, &shots, &root);
     k1::run(&mut p, &shots, &root);
+    k2::run(&mut p, &shots, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
     h1::run(&mut p, &root);

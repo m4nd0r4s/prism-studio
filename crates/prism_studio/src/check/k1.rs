@@ -36,7 +36,7 @@ const KIT: &str = "t.kit";
 const LIB: &str = "t.lib";
 
 /// A package folder in `dir` with these files (`package.toml` included).
-fn make(dir: &Path, toml: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(super) fn make(dir: &Path, toml: &str, files: &[(&str, &str)]) -> PathBuf {
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir).expect("a package folder");
     fs::write(dir.join("package.toml"), toml).expect("package.toml");
@@ -48,14 +48,14 @@ fn make(dir: &Path, toml: &str, files: &[(&str, &str)]) -> PathBuf {
     dir.to_path_buf()
 }
 
-fn toml(id: &str, version: &str, kind: &str, extra: &str) -> String {
+pub(super) fn toml(id: &str, version: &str, kind: &str, extra: &str) -> String {
     format!(
         "[package]\nid = \"{id}\"\nversion = \"{version}\"\nname = \"Package {id}\"\ndescription = \"The {id} package of the check.\"\nkinds = [\"{kind}\"]\ntags = [\"check\", \"{kind}\"]\n{extra}\n[contents]\nassets = \"assets/\"\n"
     )
 }
 
 /// Publishes the folder into the registry of `PRISM_HOME`.
-fn publish(dir: &Path) -> Result<(), String> {
+pub(super) fn publish(dir: &Path) -> Result<(), String> {
     let home = home_dir().ok_or("no PRISM_HOME")?;
     let mut reg = Registry::open(&home).map_err(|e| e.to_string())?;
     reg.publish_local(dir)
@@ -81,7 +81,7 @@ fn publish_mats(tmp: &Path, version: &str) {
     publish(&dir).expect("publish t.mats");
 }
 
-fn m(w: &mut World, c: MarketCmd) {
+pub(super) fn m(w: &mut World, c: MarketCmd) {
     w.write_message(StudioCommand::Market(c));
 }
 
@@ -122,7 +122,7 @@ fn last_label(w: &World, needle: &str) -> bool {
     labels(w).last().is_some_and(|l| l.contains(needle))
 }
 
-fn installed(w: &World) -> Vec<String> {
+pub(super) fn installed(w: &World) -> Vec<String> {
     session(w)
         .project()
         .packages()
@@ -162,7 +162,7 @@ fn redo(w: &mut World) {
 }
 
 /// Waits until no package change is pending.
-fn idle(p: &mut Prog, what: &str) {
+pub(super) fn idle(p: &mut Prog, what: &str) {
     p.until(what, 20, |w| studio(w).market.pending.is_none());
     p.act(6, "settled", |_, _| {});
 }

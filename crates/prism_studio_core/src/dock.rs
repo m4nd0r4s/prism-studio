@@ -49,9 +49,10 @@ pub fn is_tool(id: &str) -> bool {
     id.starts_with(TOOL_PREFIX)
 }
 
-/// Whether a panel joins and leaves its dock on demand (Prism's tools, the Document panel).
+/// Whether a panel joins and leaves its dock on demand (Prism's tools, the Document panel, and the
+/// panels of editor extensions, `ext.<package>.<panel>`).
 pub fn is_dynamic(id: &str) -> bool {
-    is_tool(id) || id == DOCUMENT || id == HISTORY || id == MARKETPLACE
+    is_tool(id) || id == DOCUMENT || id == HISTORY || id == MARKETPLACE || id.starts_with("ext.")
 }
 
 /// Prism's tools that are logs or timelines open in the bottom dock, the others in the right one.

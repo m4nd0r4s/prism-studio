@@ -175,6 +175,8 @@ pub struct ExtState {
     from_input: bool,
     problems: u64,
     dirty_prev: HashSet<String>,
+    /// The dirty set one tick before `dirty_prev`: a save is applied before the tick that sees the command, so the documents that were dirty are in this one.
+    dirty_prev2: HashSet<String>,
     save_seen: u8,
     playing_prev: bool,
     tool_inputs: u64,
@@ -202,6 +204,7 @@ impl ExtState {
             from_input: false,
             problems: u64::MAX,
             dirty_prev: HashSet::new(),
+            dirty_prev2: HashSet::new(),
             save_seen: 0,
             playing_prev: false,
             tool_inputs: 0,
@@ -261,7 +264,7 @@ pub fn plugin(app: &mut App) {
 
 /// The palette's entries for the running extensions: their commands, "Generate…", the panels
 /// and the tools.
-fn commands_of(world: &World) -> Vec<Command> {
+pub(crate) fn commands_of(world: &World) -> Vec<Command> {
     let Some(st) = world.get_non_send::<ExtState>() else {
         return Vec::new();
     };
@@ -517,11 +520,13 @@ fn tick(
             .map(|s| s.docs().iter().map(|d| d.rel().to_string()).collect())
             .unwrap_or_default();
         let mut saved: Vec<&String> = st
-            .dirty_prev
+            .dirty_prev2
             .iter()
+            .chain(st.dirty_prev.iter())
             .filter(|r| !dirty.contains(*r) && still_open.contains(*r))
             .collect();
         saved.sort();
+        saved.dedup();
         for r in saved {
             out.write(StudioCommand::Ext(ExtCmd::Hook {
                 kind: HookKind::Save,
@@ -529,7 +534,7 @@ fn tick(
             }));
         }
     }
-    st.dirty_prev = dirty;
+    st.dirty_prev2 = std::mem::replace(&mut st.dirty_prev, dirty);
     // 7. the tool follows the selection and its own state
     if let Some((e, _)) = &st.tool {
         let mut h = DefaultHasher::new();
@@ -794,7 +799,6 @@ fn apply(
     mut reader: MessageReader<StudioCommand>,
     mut studio: ResMut<Studio>,
     mut st: NonSendMut<ExtState>,
-    mut out: MessageWriter<StudioCommand>,
     mut commands: Commands,
 ) {
     let batch: Vec<StudioCommand> = reader.read().cloned().collect();
@@ -821,7 +825,7 @@ fn apply(
                     if let Some(e) = st.host.get_mut(&ext) {
                         e.set_state("asset", Value::Str(rel));
                     }
-                    out.write(StudioCommand::Dock(DockCmd::Open(panel)));
+                    commands.write_message(StudioCommand::Dock(DockCmd::Open(panel)));
                 }
                 continue;
             }
@@ -845,7 +849,7 @@ fn apply(
                         "cancel" => GenEvent::Cancel,
                         name => GenEvent::Set(name.to_string(), arg),
                     };
-                    out.write(StudioCommand::Ext(ExtCmd::Gen(ev)));
+                    commands.write_message(StudioCommand::Ext(ExtCmd::Gen(ev)));
                     continue;
                 }
                 st.from_input = input;
@@ -1023,7 +1027,7 @@ fn apply(
         st.redraw(&mut studio, &mut follow);
     }
     for c in follow.cmds {
-        out.write(c);
+        commands.write_message(c);
     }
     crate::run_effects(follow.fx, &mut commands);
 }
