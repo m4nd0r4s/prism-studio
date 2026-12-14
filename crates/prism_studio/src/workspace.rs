@@ -974,14 +974,15 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
             )
         }
         Prompt::KeepLive => {
-            let n = studio.live_edits();
+            let n = studio.live_total();
             (
                 format!("Keep {n} live edit{}?", if n == 1 { "" } else { "s" }),
-                "The game changed these while it ran. Kept edits are written into the scene \
-                 that is open; the rest are lost when the game stops."
+                "The game changed these while it ran. Tick the ones to keep: they are written into \
+                 the scene that is open as one undo step. The rest are lost when the game stops \
+                 (a UI document goes back to what it was)."
                     .into(),
                 vec![
-                    ("Keep", Answer::Save, ButtonKind::Primary),
+                    ("Keep selected", Answer::Save, ButtonKind::Primary),
                     ("Discard all", Answer::Discard, ButtonKind::Secondary),
                     ("Cancel", Answer::Cancel, ButtonKind::Ghost),
                 ],
@@ -1069,33 +1070,75 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
     if matches!(p, Prompt::KeepLive)
         && let Some(sess) = studio.session()
     {
-        // one row per edit: the entity, the field, start to now; the ones that cannot be kept
-        // (spawned by code, or not in the open scene) are dimmed and say so
+        // one ticked row per change: the entity, the field, start to now (the ones that cannot be
+        // kept, spawned by code or not in the open scene, say so); then the documents the live
+        // preview saved. A click ticks or unticks the row.
         let list = ui::vbox(c, card, 2.0);
-        for (i, e) in sess.play().live_changes().iter().take(12).enumerate() {
-            let keep = studio.keepable(e);
-            let row = ui::label(
+        let skip = &studio.play_view.keep_skip;
+        let mark = |i: usize| {
+            if skip.contains(&i) {
+                "\u{2610}"
+            } else {
+                "\u{2611}"
+            }
+        };
+        let edits = sess.play().live_changes();
+        let mut rows: Vec<(String, bool)> = edits
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let keep = studio.keepable(e);
+                (
+                    format!(
+                        "{} {} \u{b7} {}{}  {} \u{2192} {}{}",
+                        mark(i),
+                        e.entity_name.clone().unwrap_or_else(|| "Entity".into()),
+                        e.component,
+                        e.field,
+                        e.start,
+                        e.current,
+                        if keep { "" } else { "   cannot be kept" }
+                    ),
+                    keep,
+                )
+            })
+            .collect();
+        for (j, (rel, start)) in studio.live_docs().iter().enumerate() {
+            let now = sess.docs().get(rel).map(|d| d.text()).unwrap_or_default();
+            rows.push((
+                format!(
+                    "{} {rel} \u{b7} saved while playing  {}",
+                    mark(edits.len() + j),
+                    prism_studio_core::diff::diff(start, now).summary()
+                ),
+                true,
+            ));
+        }
+        for (i, (text, keep)) in rows.into_iter().take(14).enumerate() {
+            let row = ui::clickable_row(
                 c,
                 theme,
                 list,
+                Node {
+                    padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                    ..default()
+                },
+                StudioCommand::Live(crate::play_ui::LiveCmd::ToggleKeep(i)),
+            );
+            c.entity(row)
+                .insert(ui::tid(format!("studio.prompt.edit.{i}")));
+            ui::label(
+                c,
+                theme,
+                row,
                 TextRole::MonoSmall,
                 if keep {
                     token::TEXT_PRIMARY
                 } else {
                     token::TEXT_TERTIARY
                 },
-                format!(
-                    "{} \u{b7} {}{}  {} \u{2192} {}{}",
-                    e.entity_name.clone().unwrap_or_else(|| "Entity".into()),
-                    e.component,
-                    e.field,
-                    e.start,
-                    e.current,
-                    if keep { "" } else { "   cannot be kept" }
-                ),
+                text,
             );
-            c.entity(row)
-                .insert(ui::tid(format!("studio.prompt.edit.{i}")));
         }
     }
     let row = ui::hbox(c, card, 8.0);

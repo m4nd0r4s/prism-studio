@@ -378,6 +378,9 @@ pub struct UiEditor {
     pub pretend_linked: bool,
     /// How many times an edit was written through to a running game.
     pub live_saves: usize,
+    /// The documents the live preview saved during this run, each with the text it had before the
+    /// first such save: the UI part of the play change set (S10).
+    pub live_start: Vec<(String, String)>,
     /// Fit the canvas to the surface on the next frame that knows its size.
     pub fit_pending: bool,
     /// The surface's size in pixels (set by the sync system).
@@ -453,6 +456,7 @@ impl Default for UiEditor {
             live: true,
             pretend_linked: false,
             live_saves: 0,
+            live_start: Vec::new(),
             fit_pending: true,
             surface: [0.0, 0.0],
             hover: None,
@@ -1112,11 +1116,18 @@ impl Studio {
     /// Live preview: while a game runs the edit is written to the file, which the game reloads
     /// (a UI document or a style sheet is hot-reloaded on the Gobo side).
     pub(crate) fn write_through(&mut self, rel: &str, fx: &mut Vec<Effect>) {
-        if self.ui.live
-            && (self.linked() || self.ui.pretend_linked)
-            && self.save_one(rel, fx, false)
-        {
-            self.ui.live_saves += 1;
+        if self.ui.live && (self.linked() || self.ui.pretend_linked) {
+            // the change set remembers what the file was before the game's first write
+            if !self.ui.live_start.iter().any(|(r, _)| r == rel)
+                && let Some(d) = self.session.as_ref().and_then(|s| s.docs().get(rel))
+            {
+                self.ui
+                    .live_start
+                    .push((rel.to_string(), d.saved_text().to_string()));
+            }
+            if self.save_one(rel, fx, false) {
+                self.ui.live_saves += 1;
+            }
         }
     }
 

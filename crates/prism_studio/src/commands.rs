@@ -313,9 +313,10 @@ impl Studio {
             C::RunStandalone => self.play(PlayMode::Standalone, fx),
             C::PlayOptimized => self.play_optimized(fx),
             C::Stop => {
-                if self.live_edits() > 0 {
+                if self.live_total() > 0 {
                     // the change set is not lost silently: keep it or discard it first
                     self.play_view.then_restart = false;
+                    self.play_view.keep_skip.clear();
                     self.ask(Prompt::KeepLive);
                     return;
                 }
@@ -325,8 +326,9 @@ impl Studio {
                 }
             }
             C::Restart => {
-                if self.live_edits() > 0 {
+                if self.live_total() > 0 {
                     self.play_view.then_restart = true;
+                    self.play_view.keep_skip.clear();
                     self.ask(Prompt::KeepLive);
                     return;
                 }
@@ -804,6 +806,7 @@ impl Studio {
 
     fn play_with(&mut self, mode: PlayMode, optimized: bool, fx: &mut Vec<Effect>) {
         self.save_before_play(fx);
+        self.ui.live_start.clear();
         let Some(s) = &mut self.session else { return };
         let started = if optimized {
             s.start_play_optimized()
@@ -871,10 +874,12 @@ impl Studio {
                 // Keep writes what can be kept into the scene; Discard just ends the game's copy
                 // (until S10 keeps a change set on disk, nothing survives the game silently:
                 // the toast says what happened)
-                let n = self.live_edits();
+                let n = self.live_total();
                 if a == Answer::Save {
-                    self.keep_live(fx);
+                    let skip = std::mem::take(&mut self.play_view.keep_skip);
+                    self.keep_live_except(&skip, fx);
                 } else {
+                    self.revert_live_docs(&std::collections::HashSet::new(), true, fx);
                     if let Some(s) = &mut self.session {
                         s.play_mut().forget_live();
                     }

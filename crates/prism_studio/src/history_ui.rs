@@ -330,6 +330,7 @@ fn signature(st: &Studio) -> u64 {
     if let Some(s) = st.session() {
         mix(s.undo_signature());
         mix(s.play().live_changes().len() as u64);
+        mix(st.live_docs().len() as u64);
         if let Some(f) = st.hist_file() {
             mix(s.docs().get(&f).map_or(1, |d| d.revision().wrapping_add(2)));
             mix(s.docs().history().list(&f).len() as u64);
@@ -724,6 +725,8 @@ pub fn diff_block(
 fn live_tab(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
     let Some(s) = studio.session() else { return };
     let items = s.play().live_changes();
+    let docs = studio.live_docs();
+    let any = !items.is_empty() || !docs.is_empty();
     let bar = ui::hbox(c, parent, 6.0);
     ui::button(
         c,
@@ -735,7 +738,7 @@ fn live_tab(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studi
         None,
         ButtonKind::Secondary,
         StudioCommand::Live(crate::play_ui::LiveCmd::KeepAll),
-        !items.is_empty(),
+        any,
     );
     ui::button(
         c,
@@ -747,10 +750,10 @@ fn live_tab(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studi
         None,
         ButtonKind::Ghost,
         StudioCommand::Live(crate::play_ui::LiveCmd::DiscardAll),
-        !items.is_empty(),
+        any,
     );
     let list = ui::scroll_area(c, parent);
-    if items.is_empty() {
+    if !any {
         ui::label(
             c,
             theme,
@@ -783,6 +786,22 @@ fn live_tab(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studi
         );
         c.entity(l)
             .insert(ui::tid(format!("studio.history.live.{i}")));
+    }
+    for (j, (rel, start)) in docs.iter().enumerate() {
+        let now = s.docs().get(rel).map(|d| d.text()).unwrap_or_default();
+        let l = ui::label(
+            c,
+            theme,
+            list,
+            TextRole::MonoSmall,
+            token::TEXT_PRIMARY,
+            format!(
+                "{rel} \u{b7} saved while playing  {}",
+                diff::diff(start, now).summary()
+            ),
+        );
+        c.entity(l)
+            .insert(ui::tid(format!("studio.history.live.{}", items.len() + j)));
     }
 }
 

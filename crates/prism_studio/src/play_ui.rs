@@ -90,6 +90,8 @@ pub enum LiveCmd {
     KeepAll,
     /// Write every start value back.
     DiscardAll,
+    /// A row of the Stop sheet: keep it or not.
+    ToggleKeep(usize),
 }
 
 /// The document form of a live edit, for Keep: `((entity, component path, field), path, value)`.
@@ -151,6 +153,9 @@ pub struct PlayView {
     mapped_from: Option<Option<String>>,
     /// The document form of each live edit, for Keep: `((entity, component path, field), path, value)`.
     pub(crate) leaves: Vec<Leaf>,
+    /// The rows of the Stop sheet the user switched off (an index into the change set: the
+    /// component edits first, then the documents the live preview saved).
+    pub(crate) keep_skip: HashSet<usize>,
     /// Restart (not Stop) was asked, and the sheet is open.
     pub(crate) then_restart: bool,
     /// When the project bar last got a profiler update.
@@ -182,6 +187,7 @@ impl Default for PlayView {
             seen_live: 0,
             mapped_from: None,
             leaves: Vec::new(),
+            keep_skip: HashSet::new(),
             then_restart: false,
             last_bar: None,
             crash_told: false,
@@ -252,6 +258,50 @@ impl Studio {
     /// entity of the scene that is open, and the component is in the file.
     pub fn keepable(&self, e: &prism_studio_core::play::LiveEdit) -> bool {
         self.keep_target(e).is_some()
+    }
+
+    /// The documents the live preview saved during this run whose text is not what it was before:
+    /// `(file, its text before the game's first write)`.
+    pub fn live_docs(&self) -> Vec<(String, String)> {
+        let Some(s) = &self.session else {
+            return Vec::new();
+        };
+        self.ui
+            .live_start
+            .iter()
+            .filter(|(rel, start)| s.docs().get(rel).is_some_and(|d| d.text() != start))
+            .cloned()
+            .collect()
+    }
+
+    /// Everything the Stop sheet lists: the component edits and those documents.
+    pub fn live_total(&self) -> usize {
+        self.live_edits() + self.live_docs().len()
+    }
+
+    /// Puts the documents of the change set back to their text before the game wrote them: all
+    /// (`all`) or the ones whose row is in `skip`. The set is forgotten after.
+    pub(crate) fn revert_live_docs(
+        &mut self,
+        skip: &HashSet<usize>,
+        all: bool,
+        fx: &mut Vec<crate::commands::Effect>,
+    ) {
+        let base = self.live_edits();
+        for (j, (rel, start)) in self.live_docs().into_iter().enumerate() {
+            if !(all || skip.contains(&(base + j))) {
+                continue;
+            }
+            let Some(s) = &mut self.session else { return };
+            if let Some(d) = s.docs_mut().get_mut(&rel)
+                && d.replace_text(&start, "Discard live UI edits").is_ok()
+            {
+                self.revs.doc += 1;
+                self.revs.bar += 1;
+                self.save_one(&rel, fx, false);
+            }
+        }
+        self.ui.live_start.clear();
     }
 
     /// `(entity id, the component's key in the file)` of a keepable edit.
@@ -386,7 +436,14 @@ impl Studio {
                 self.revs.bar += 1;
                 self.scene.revs.details += 1;
             }
+            LiveCmd::ToggleKeep(i) => {
+                if !self.play_view.keep_skip.remove(&i) {
+                    self.play_view.keep_skip.insert(i);
+                }
+                self.revs.prompts += 1;
+            }
             LiveCmd::DiscardAll => {
+                self.revert_live_docs(&HashSet::new(), true, fx);
                 let n = self
                     .session
                     .as_ref()
@@ -410,13 +467,43 @@ impl Studio {
     /// Writes every keepable live edit into its scene (one `SetField` each, through the same
     /// command a control of the document uses), then forgets the change set. The game goes on.
     pub fn keep_live(&mut self, fx: &mut Vec<crate::commands::Effect>) -> usize {
+        self.keep_live_except(&HashSet::new(), fx)
+    }
+
+    /// [`Studio::keep_live`] for the rows of the sheet that are not in `skip` (an index into the
+    /// change set): the kept component edits are **one undo step** of the scene ("Keep live
+    /// edits"), and the documents the live preview saved that are in `skip` go back to what they
+    /// were before the game wrote them (an undoable edit, saved).
+    pub fn keep_live_except(
+        &mut self,
+        skip: &HashSet<usize>,
+        fx: &mut Vec<crate::commands::Effect>,
+    ) -> usize {
         use crate::commands::StudioCommand as Cmd;
         use crate::scene_model::SceneCmd;
         let Some(s) = &self.session else { return 0 };
         let edits: Vec<_> = s.play().live_changes().to_vec();
         let mut kept = 0;
         let mut lost = 0;
-        for e in &edits {
+        let mut dropped = 0;
+        let scene_rel = self.scene.current.clone();
+        let batch = |st: &mut Studio, open: bool| {
+            if let (Some(rel), Some(s)) = (&scene_rel, &mut st.session)
+                && let Some(d) = s.docs_mut().get_mut(rel)
+            {
+                if open {
+                    d.begin_batch("Keep live edits");
+                } else {
+                    d.end_batch();
+                }
+            }
+        };
+        batch(self, true);
+        for (i, e) in edits.iter().enumerate() {
+            if skip.contains(&i) {
+                dropped += 1;
+                continue;
+            }
             let leaf = self
                 .play_view
                 .leaves
@@ -440,10 +527,14 @@ impl Studio {
                 _ => lost += 1,
             }
         }
+        batch(self, false);
+        self.revert_live_docs(skip, false, fx);
         if let Some(s) = &mut self.session {
             s.play_mut().forget_live();
         }
         self.play_view.leaves.clear();
+        self.play_view.keep_skip.clear();
+        lost += dropped;
         if kept + lost > 0 {
             fx.push(crate::commands::Effect::Toast(ShowToast::info(
                 if kept > 0 {

@@ -134,6 +134,8 @@ pub enum AssetCmd {
     },
     /// Show the file in Finder (or the file manager).
     ShowInFinder(String),
+    /// Show the file's saved versions in the History panel (S10).
+    ShowHistory(String),
 }
 
 /// What the name prompt is for.
@@ -1081,6 +1083,9 @@ impl Studio {
                         e.to_string(),
                     )),
                 }
+            }
+            A::ShowHistory(path) => {
+                self.run_history(crate::history_ui::HistoryCmd::ShowFile(path), fx);
             }
             A::ShowInFinder(path) => {
                 if let Some(abs) = self.session().and_then(|s| s.asset_abs(&path)) {

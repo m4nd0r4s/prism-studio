@@ -1183,6 +1183,13 @@ pub fn build_detail_body(
             true,
         ),
         (
+            "studio.assets.detail.history",
+            "",
+            Icon::History,
+            AssetCmd::ShowHistory(path.clone()),
+            !is_dir,
+        ),
+        (
             "studio.assets.detail.finder",
             "",
             Icon::ExternalLink,
@@ -1206,6 +1213,8 @@ pub fn build_detail_body(
             c.entity(btn)
                 .insert(Tooltip::new(if id.ends_with("delete") {
                     "Delete"
+                } else if id.ends_with("history") {
+                    "Show history"
                 } else {
                     "Show in Finder"
                 }));
@@ -3078,6 +3087,9 @@ fn menu_rest() -> Vec<MenuItem> {
             .shortcut("\u{232b}")
             .into(),
         MenuItem::Separator,
+        MenuEntry::new("history", "Show history")
+            .icon(Icon::History)
+            .into(),
         MenuEntry::new("finder", "Show in Finder")
             .icon(Icon::ExternalLink)
             .into(),
@@ -3246,6 +3258,7 @@ fn on_cell_menu(
         "new_child" => AssetCmd::NewDataChild(path),
         "rename" => AssetCmd::Rename,
         "delete" => AssetCmd::Delete,
+        "history" => AssetCmd::ShowHistory(path),
         "finder" => AssetCmd::ShowInFinder(path),
         _ => return,
     };
