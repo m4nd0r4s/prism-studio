@@ -15,6 +15,7 @@ use prism_studio_core::scene::Place;
 use crate::commands::StudioCommand;
 use crate::model::Studio;
 use crate::scene_model::{SceneCmd, pretty_name};
+use crate::ui_editor::model::{DropAt, PaletteItem, UiCmd};
 
 /// How far, in logical pixels, a pressed pointer has to move before the press is a drag.
 ///
@@ -37,6 +38,8 @@ pub enum DragPayload {
     /// Assets of the project: `(path, kind)`, the kind as the library says (`Scene`, `Model`,
     /// `Material`, `Texture`, `Audio`, `Script`, …).
     Assets(Vec<(String, String)>),
+    /// A widget of the UI editor's palette (U2).
+    Widget(PaletteItem),
 }
 
 impl DragPayload {
@@ -47,6 +50,7 @@ impl DragPayload {
             DragPayload::Entities(v) => v.first().cloned().unwrap_or_default(),
             DragPayload::Assets(v) if v.len() > 1 => format!("{} items", v.len()),
             DragPayload::Assets(v) => v.first().map(|a| a.0.clone()).unwrap_or_default(),
+            DragPayload::Widget(i) => i.label(),
         }
     }
 }
@@ -72,11 +76,16 @@ pub struct Context<'a> {
     pub focus: [f32; 3],
     /// The behaviours a script asset declares (their stable names: `ship::Ship`).
     pub scripts: &'a dyn Fn(&str) -> Vec<String>,
+    /// The document is a UI document: a widget or a UI asset is added as a widget.
+    pub ui: bool,
 }
 
 impl Studio {
     /// What is being dragged now, if anything.
     pub fn payload(&self) -> Option<DragPayload> {
+        if let Some(item) = &self.ui.palette_drag {
+            return Some(DragPayload::Widget(item.clone()));
+        }
         if let Some(id) = &self.scene.drag {
             let ids = if self.scene.is_selected(id) {
                 self.scene.selection.clone()
@@ -128,6 +137,7 @@ impl Studio {
             components: &comps,
             focus: self.viewport.focus.to_array(),
             scripts: &scripts,
+            ui: self.ui_doc().is_some(),
         };
         Some(plan(&payload, target, &ctx))
     }
@@ -195,6 +205,22 @@ pub fn plan(
                 "Entities are moved with the gizmo; drop them on the Hierarchy to reparent".into(),
             ),
         },
+        DragPayload::Widget(item) => {
+            let parent = match target {
+                Target::Row(p) => Some(p.clone()),
+                Target::Root => None,
+                Target::Viewport(_) => {
+                    return Err("Drop a widget on the UI canvas or on a Hierarchy row".into());
+                }
+            };
+            Ok(vec![StudioCommand::Ui(UiCmd::Add {
+                item: item.clone(),
+                at: DropAt {
+                    parent,
+                    before: None,
+                },
+            })])
+        }
         DragPayload::Assets(assets) => {
             let mut out = Vec::new();
             let mut why = None;
@@ -238,6 +264,19 @@ fn asset_on(
         Target::Viewport(p) => (None, point(*p)),
     };
     let name = pretty_name(path);
+    // in a UI document a UI prefab is a widget of the tree
+    if ctx.ui && kind == "Ui" {
+        return Ok(vec![StudioCommand::Ui(UiCmd::Add {
+            item: PaletteItem::Prefab(path.to_string()),
+            at: DropAt {
+                parent: match target {
+                    Target::Row(id) => Some(id.clone()),
+                    _ => None,
+                },
+                before: None,
+            },
+        })]);
+    }
     match kind {
         // a prefab, a variant or a scene: an instance
         "Scene" => Ok(vec![scene(SceneCmd::Instantiate {
@@ -384,6 +423,7 @@ mod tests {
             components: &comps,
             focus: [0.0; 3],
             scripts: &|_| vec!["ship::Ship".to_string()],
+            ui: false,
         };
         let row = |s: &str| Target::Row(s.into());
         // a prefab becomes an instance under the row, at a point in the viewport

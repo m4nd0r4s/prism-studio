@@ -47,6 +47,22 @@ const HUD_TEXT: &str = r##"// The HUD of the check.
 )
 "##;
 
+const BADGE: &str = "assets/ui/badge.ui.ron";
+
+const BADGE_TEXT: &str = r##"// A reusable badge.
+(
+    version: 1,
+    role: Prefab,
+    name: "Badge",
+    entities: [
+        ( id: "badge", name: "Badge", components: {
+            "UiWidget": ( kind: Panel, class: "card" ),
+            "Node": ( width: Px(64.0), height: Px(24.0) ),
+        } ),
+    ],
+)
+"##;
+
 const SHEET_TEXT: &str = r##"// The look of the check.
 (
     tokens: {
@@ -194,6 +210,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             let _ = fs::create_dir_all(dir.join("assets/ui"));
             let _ = fs::write(dir.join(HUD), HUD_TEXT);
             let _ = fs::write(dir.join(SHEET), SHEET_TEXT);
+            let _ = fs::write(dir.join(BADGE), BADGE_TEXT);
             w.write_message(StudioCommand::OpenDocument {
                 rel: HUD.into(),
                 line: None,
@@ -667,6 +684,114 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
     p.act(8, "U2: undone", |w, r| {
         r.ok(text(w) == HUD_TEXT, "undo puts the sibling back");
+    });
+
+    // ---- the Hierarchy takes palette widgets and UI prefabs --------------------------------------------
+    p.act(
+        4,
+        "U2: drop a Toggle on the Hierarchy row of the box",
+        |w, r| {
+            w.insert_resource(Mark(steps(w)));
+            w.resource_mut::<Studio>().ui.palette_drag =
+                Some(PaletteItem::Widget(prism_scene::ui::WidgetKind::Toggle));
+            let plan = studio(w).drop_plan(&crate::drag::Target::Row("box".into()));
+            w.resource_mut::<Studio>().ui.palette_drag = None;
+            match plan {
+                Some(Ok(cmds)) => {
+                    r.ok(cmds.len() == 1, "a palette drag on a row is one command");
+                    for c in cmds {
+                        w.write_message(c);
+                    }
+                }
+                other => r.ok(false, format!("the plan: {other:?}")),
+            }
+        },
+    );
+    p.act(8, "U2: a child of the box", |w, r| {
+        let scene = studio(w).scene.scene.clone().unwrap();
+        let t = scene.entities.iter().find(|e| e.id.starts_with("toggle"));
+        r.ok(
+            t.is_some_and(|e| e.parent.as_deref() == Some("box")),
+            "the Hierarchy drop made the toggle a child of the row's widget",
+        );
+        r.ok(steps(w) == w.resource::<Mark>().0 + 1, "in one undo step");
+        undo(w);
+    });
+    p.act(
+        4,
+        "U2: drop a Slider on the row of a Text: it goes after it",
+        |w, _| {
+            w.resource_mut::<Studio>().ui.palette_drag =
+                Some(PaletteItem::Widget(prism_scene::ui::WidgetKind::Slider));
+            let plan = studio(w).drop_plan(&crate::drag::Target::Row("score".into()));
+            w.resource_mut::<Studio>().ui.palette_drag = None;
+            if let Some(Ok(cmds)) = plan {
+                for c in cmds {
+                    w.write_message(c);
+                }
+            }
+        },
+    );
+    p.act(8, "U2: beside the Text", |w, r| {
+        let scene = studio(w).scene.scene.clone().unwrap();
+        let order: Vec<&str> = scene
+            .entities
+            .iter()
+            .filter(|e| e.parent.as_deref() == Some("hud"))
+            .map(|e| e.id.as_str())
+            .collect();
+        r.ok(
+            order.len() == 4 && order[0] == "score" && order[1].starts_with("slider"),
+            format!("a text takes no children: the slider goes after it ({order:?})"),
+        );
+        undo(w);
+    });
+    p.act(4, "U2: the palette lists the UI prefab", |w, r| {
+        r.ok(
+            studio(w)
+                .ui
+                .prefabs
+                .iter()
+                .any(|(p, _)| p.ends_with("badge.ui.ron")),
+            format!(
+                "the palette lists the project's UI prefabs ({:?})",
+                studio(w).ui.prefabs
+            ),
+        );
+        w.resource_mut::<Studio>().browser.drag = Some(vec![
+            studio(w)
+                .ui
+                .prefabs
+                .iter()
+                .find(|(p, _)| p.ends_with("badge.ui.ron"))
+                .map(|(p, _)| p.clone())
+                .unwrap_or_default(),
+        ]);
+        let plan = studio(w).drop_plan(&crate::drag::Target::Row("box".into()));
+        w.resource_mut::<Studio>().browser.drag = None;
+        match plan {
+            Some(Ok(cmds)) => {
+                for c in cmds {
+                    w.write_message(c);
+                }
+            }
+            other => r.ok(false, format!("the asset's plan: {other:?}")),
+        }
+    });
+    p.act(10, "U2: the prefab is an instance in the box", |w, r| {
+        let t = text(w);
+        r.ok(
+            t.contains("badge") && t.contains("of:"),
+            "a UI asset dropped on a row is an instance of the prefab",
+        );
+        r.ok(
+            ed(w).problems.is_empty(),
+            format!("and the canvas draws it ({:?})", ed(w).problems),
+        );
+        undo(w);
+    });
+    p.act(6, "U2: undone", |w, r| {
+        r.ok(text(w) == HUD_TEXT, "the drops undo cleanly");
     });
 
     // ---- layout controls ------------------------------------------------------------------------------

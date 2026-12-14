@@ -760,17 +760,43 @@ impl Studio {
         let raw: Scene = self.scene.source.clone().unwrap_or_default();
         // "the root" of a UI document is its root widget: a second root would be another screen
         let root = ui::root_of(&raw).map(|r| r.id.clone());
+        // a widget that takes no children (a Text, a Slider): what is dropped on it goes after it
+        let beside = |at: &mut DropAt| {
+            let Some(p) = at.parent.clone() else { return };
+            let Some(e) = raw.get(&p) else { return };
+            if ui_edit::can_hold(e) || e.instance.is_some() {
+                return;
+            }
+            let Some(up) = e.parent.clone() else { return };
+            let sibs: Vec<&str> = raw
+                .entities
+                .iter()
+                .filter(|x| x.parent.as_deref() == Some(up.as_str()))
+                .map(|x| x.id.as_str())
+                .collect();
+            let next = sibs
+                .iter()
+                .position(|i| *i == p)
+                .and_then(|k| sibs.get(k + 1))
+                .map(|s| s.to_string());
+            *at = DropAt {
+                parent: Some(up),
+                before: next,
+            };
+        };
         let cmd = match cmd {
             UiCmd::Add { item, mut at } => {
                 if at.parent.is_none() {
                     at.parent = root.clone();
                 }
+                beside(&mut at);
                 UiCmd::Add { item, at }
             }
             UiCmd::Move { id, mut at } => {
                 if at.parent.is_none() {
                     at.parent = root.clone();
                 }
+                beside(&mut at);
                 UiCmd::Move { id, at }
             }
             other => other,

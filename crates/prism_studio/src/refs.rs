@@ -180,6 +180,7 @@ pub fn accepts(payload: &DragPayload, kind: &RefKind) -> Result<String, String> 
         (DragPayload::Assets(_), RefKind::Entity) => {
             Err("an Entity field takes an entity of the scene, not an asset".into())
         }
+        (DragPayload::Widget(_), _) => Err("a field does not take a widget".into()),
     }
 }
 
