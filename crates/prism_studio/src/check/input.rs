@@ -20,6 +20,8 @@ use prism_studio_core::input_map::{self as im, Binding, InputMap, Kind};
 use prism_studio_core::kind::kinds;
 
 const MAP: &str = "assets/input/volley.input.ron";
+/// How many actions Volley's map has (the game's and the menus').
+const ACTIONS: usize = 8;
 const NEW_MAP: &str = "assets/input/pilot.input.ron";
 
 #[derive(Resource)]
@@ -264,7 +266,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
     p.until("U3: the editor shows Volley's map", 60, |w| {
         studio(w).input_doc().as_deref() == Some(MAP)
             && studio(w).view.mode == crate::model::ViewMode::Input
-            && rows(w).len() == 4
+            && rows(w).len() == ACTIONS
     });
     p.act(
         6,
@@ -272,7 +274,10 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
         |w, r| {
             let names: Vec<String> = rows(w).into_iter().map(|(n, _)| n).collect();
             r.ok(
-                names == ["move", "fire", "restart", "pause"],
+                names
+                    == [
+                        "move", "fire", "restart", "pause", "accept", "back", "ui_up", "ui_down",
+                    ],
                 format!("the action list is the file's ({names:?})"),
             );
             r.ok(
@@ -312,7 +317,10 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
         w.resource_mut::<Studio>().input.search = String::new();
     });
     p.act(4, "U3: search cleared", |w, r| {
-        r.ok(shown(w).len() == 4, "an empty search shows every action");
+        r.ok(
+            shown(w).len() == ACTIONS,
+            "an empty search shows every action",
+        );
     });
 
     // ---- add, rename, delete an action -----------------------------------------------------------
@@ -328,11 +336,11 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
     p.act(4, "U3: dash is there", |w, r| {
         let m = map(w);
         r.ok(
-            m.actions.len() == 5 && action(&m, "dash").kind == Kind::Vec2,
+            m.actions.len() == ACTIONS + 1 && action(&m, "dash").kind == Kind::Vec2,
             "Add makes a Vec2 action",
         );
         r.ok(
-            studio(w).input.sel.as_deref() == Some("dash") && rows(w).len() == 5,
+            studio(w).input.sel.as_deref() == Some("dash") && rows(w).len() == ACTIONS + 1,
             "it is selected and listed",
         );
         let (added, dropped) = line_diff(&w.resource::<Orig>().0, &doc_text(w, MAP));
@@ -358,7 +366,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
     });
     p.act(4, "U3: bad names change nothing", |w, r| {
         r.ok(
-            map(w).actions.len() == 5,
+            map(w).actions.len() == ACTIONS + 1,
             "a duplicate and a name with a space are refused",
         );
         cmd(
@@ -397,7 +405,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
     });
     p.act(4, "U3: deleted; back to the original by undo", |w, r| {
         r.ok(
-            map(w).actions.len() == 4,
+            map(w).actions.len() == ACTIONS,
             "an action no script uses is deleted at once",
         );
         // every step so far is one undo step: undo them all
@@ -416,7 +424,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
     });
     p.act(6, "U3: redone", |w, r| {
         r.ok(
-            map(w).actions.len() == 4 && map(w).find("dodge").is_none(),
+            map(w).actions.len() == ACTIONS && map(w).find("dodge").is_none(),
             "redo walks forward again (add, kind, rename, delete)",
         );
         for _ in 0..8 {
