@@ -42,3 +42,15 @@ Goal: Volley at its full scope, written entirely in Gobo and the Studio. Rust ke
 
 ## 5. Session order (one agent at a time)
 I3 (running) -> I4 code editor -> I6 reference fields -> G1 (gobo-3gk, input, state) -> G2 (scene, asset, audio, camera, save) -> G3+U1 (ui module plus `.ui.ron` runtime and controller) -> U2 visual UI editor -> U3 input-action editor -> V3 Volley at full scope (menu, difficulty, several levels, HUD built in the UI editor, input via actions, logic in Gobo) -> I5 asset previews.
+
+## 6. As built: G3+U1 (2026-12-14)
+
+The Gobo side (the `ui` module, the runtime, the controllers, the typed ids, bindings, styles) is described in `gobo/docs/guide/ui.md`; this is what the Studio and `prism_scene` have of it.
+
+- **`.ui.ron`** is a `.scene.ron` of Bevy UI nodes: the same format, resolver, prefabs and overrides (`prism_scene`), plus the components `UiWidget { kind, class, .. }` (and `UiSlider`, `UiToggle`, `UiProgress`, `UiTextInput`, `UiList`, `UiStates`), registered by `prism_scene::ui_components::register`. A document has one root, whose components may include a controller behaviour (`"hud::Hud": ()`); a `{field}` in a `Text` is a binding to the controller's field. The builder (`prism_scene::ui::Builder`) writes the same documents the Gobo functions `ui::column(..)` etc. do, so `ui::spawn(path)` and `ui::spawn(node)` make the same entities.
+- **`.style.ron`** holds `tokens: { "name": value }` and `classes: { "name": ( props.. ) }` (a class may `extends` others and have `hover:`/`pressed:`/`disabled:` parts); a prop value `"$name"` reads a token and a widget names its classes with `class:`. A change of a class or a token restyles every widget that uses it (hot reload, Gobo side).
+- **Kinds.** The Studio's kind registry has `Ui` (`.ui.ron`, references read like a scene's) and `Style` (`.style.ron`). They have names (UI document, Style sheet), an icon and a filter group in the Assets page, and open **as text, coloured as RON** (the visual editor is U2). `prism check` checks them like any scene.
+- **Edit World.** A scene's UI roots (a `Node` directly under the scene root) are hidden when the scene is spawned in the Edit World, so a game's UI never draws over the Studio window; they stay in the Hierarchy and Properties. (U2 renders a document in its own tab and camera target.)
+- **Play.** A UI document the game spawns lists in the live Hierarchy like any scene: the holder is named by the document (`ui/hud.ui.ron`), each widget by its name, with its id as the origin tag (`score · ui/hud.ui`); Details shows `UiWidget`, `Node`, `Text` and the rest by their values, live.
+- **Checks.** `PRISM_STUDIO_CHECK_ONLY=volley`: the kinds, the text view, the hidden roots (`check/volley.rs`) and the Play tree of the HUD (`check/i1.rs`). The check sets `VOLLEY_NO_MENU=1`, so the Volley it plays starts at the round, not at its menu.
+- **Not yet** (U2): the visual editor, canvas and palette, the state preview and sample data, the tab's own render target; id and method-name validation of a `.ui.ron` by the LSP (the runtime logs a warning for a missing controller method).
