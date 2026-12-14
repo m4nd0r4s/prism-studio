@@ -138,6 +138,8 @@ pub fn open_volley(p: &mut Prog, tmp: &Path) {
                 let _ = fs::copy(&from, &to);
             }
         }
+        // (not the user's open documents and collapsed groups: the steps below count rows)
+        let _ = fs::remove_file(dir.join(".prism/session.ron"));
         w.write_message(StudioCommand::OpenProject(dir.clone()));
     });
     p.until("I3: Volley is open", 60, |w| {

@@ -616,6 +616,14 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             "a live edit of Transform is listed as a change",
         );
     });
+    // (Properties shows the open script while one is the active document, and is a dock panel: close
+    // the script and show Properties, so it describes the running Ship)
+    p.act(2, "item 5: Properties shows the live selection", |w, _| {
+        w.write_message(StudioCommand::CloseDocument(None));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.properties".into(),
+        )));
+    });
     p.act(4, "item 5: select the running Ship", |w, _| {
         let id = studio(w)
             .session()
@@ -635,6 +643,9 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 .iter()
                 .any(|c| c.short == "Ship" && c.script.is_some())
         })
+    });
+    p.until("the script chip is on screen", 30, |w| {
+        crate::play_ui::support::text_on_screen(w, "ship.gobo:")
     });
     p.act(10, "item 5: the live behaviour names its script", |w, r| {
         let v = crate::details_ui::view(w).unwrap();

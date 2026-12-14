@@ -427,8 +427,14 @@ use prism_studio_core::debug::State as DbgState;
 use prism_studio_core::embed::EmbedStatus;
 
 const SHIP: &str = "scripts/ship.gobo";
-/// The first statement of `Ship::update` (runs every frame).
-const SHIP_LINE: u32 = 24;
+
+/// The first statement of `Ship::update` (runs every frame), found in the script so edits above it do not move the check.
+fn ship_line() -> u32 {
+    find()
+        .and_then(|d| fs::read_to_string(d.join(SHIP)).ok())
+        .and_then(|s| s.lines().position(|l| l.contains("res<ArenaLimits>()")))
+        .map_or(40, |i| i as u32 + 1)
+}
 
 fn exe() -> Option<PathBuf> {
     let p = std::env::var_os("PRISM_STUDIO_VOLLEY_EXE")
@@ -521,7 +527,7 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 .resource_mut::<Studio>()
                 .debug
                 .dbg
-                .toggle_breakpoint(&real, SHIP_LINE);
+                .toggle_breakpoint(&real, ship_line());
             r.ok(on, "a breakpoint on ship.gobo");
         });
     }
@@ -558,9 +564,10 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         r.ok(
             s.debug
                 .stopped_at()
-                .is_some_and(|(p, l)| p.ends_with(SHIP) && l == SHIP_LINE),
+                .is_some_and(|(p, l)| p.ends_with(SHIP) && l == ship_line()),
             format!(
-                "the game stopped at ship.gobo:{SHIP_LINE} ({:?}, reason {})",
+                "the game stopped at ship.gobo:{} ({:?}, reason {})",
+                ship_line(),
                 s.debug.stopped_at(),
                 s.debug
                     .dbg
