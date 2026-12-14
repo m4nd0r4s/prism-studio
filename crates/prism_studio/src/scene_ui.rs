@@ -1659,6 +1659,9 @@ fn menu_for(
             .icon(Icon::Copy)
             .shortcut("\u{2318}D")
             .into(),
+        MenuEntry::new("array", "Array\u{2026}")
+            .icon(Icon::Grid)
+            .into(),
         MenuEntry::new(
             "delete",
             if inside {
@@ -1899,6 +1902,16 @@ fn on_menu_chosen(
     let command = match ev.id.as_ref() {
         "rename" => SceneCmd::BeginRename(id),
         "duplicate" => SceneCmd::Duplicate,
+        "array" => {
+            // the tool works on the primary selection: the row the menu is on
+            out.write(cmd(SceneCmd::Select {
+                id,
+                extend: false,
+                range: false,
+            }));
+            out.write(StudioCommand::Array(crate::array_tool::ArrayCmd::Open));
+            return;
+        }
         "delete" => SceneCmd::Delete,
         "unpack" => SceneCmd::Unpack(id),
         "revert_all" => SceneCmd::Revert {
@@ -2346,4 +2359,18 @@ pub fn rename_field(world: &mut World) -> Option<(Entity, bool)> {
         .iter(world)
         .find(|(_, r)| !r.done && wanted.as_deref().is_none_or(|w| w == r.id))
         .map(|(e, _)| (e, focus == Some(e)))
+}
+
+#[cfg(test)]
+mod array_menu_tests {
+    use super::*;
+
+    #[test]
+    fn the_row_menu_has_the_array_tool() {
+        let items = menu_for(None, false, false, None);
+        assert!(
+            format!("{items:?}").contains("\"array\""),
+            "the Hierarchy's row menu offers Array…"
+        );
+    }
 }

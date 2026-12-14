@@ -73,6 +73,7 @@ const BROKEN: &str =
     "fn main() {\n    let answer: i32 = \"forty-two\";\n    println!(\"{answer}\");\n}\n";
 const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{answer}\");\n}\n";
 
+mod array;
 mod d1;
 mod data;
 mod dock;
@@ -1856,6 +1857,24 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             &mut p,
             &shots,
             std::env::var_os("PRISM_STUDIO_INPUT_OUT").map(PathBuf::from),
+        );
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=array: the array tool (I9/6) on a copy of Volley: the panel, the shapes,
+    // and Pincer rebuilt from four seeds. `PRISM_STUDIO_ARRAY_OUT=<file>` writes the rebuilt scene.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("array") {
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i3::open_volley(&mut p, &tmp);
+        array::on_volley(
+            &mut p,
+            &shots,
+            std::env::var_os("PRISM_STUDIO_ARRAY_OUT").map(PathBuf::from),
         );
         p.act(8, "done", |_, _| {});
         return p.0;

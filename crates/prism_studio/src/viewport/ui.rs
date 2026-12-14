@@ -401,6 +401,26 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         );
     }
     divider(c, theme, bar);
+    let arr = ui::button(
+        c,
+        theme,
+        bar,
+        "studio.viewport.array",
+        "Array",
+        Some(Icon::Grid),
+        None,
+        if studio.array.open {
+            ButtonKind::Secondary
+        } else {
+            ButtonKind::Ghost
+        },
+        StudioCommand::Array(crate::array_tool::ArrayCmd::Open),
+        true,
+    );
+    c.entity(arr).insert(Tooltip::new(
+        "Copies of the selection in a grid, round a circle or along a path",
+    ));
+    divider(c, theme, bar);
     for (label, space, tip) in [
         ("World", Space::World, "Gizmo along the world axes"),
         (

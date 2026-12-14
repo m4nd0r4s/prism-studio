@@ -301,6 +301,18 @@ pub fn delete(doc: &mut Document, ids: &[String]) -> Result<usize> {
 /// same parent. Returns the id of the copy. The copy is written fresh, so a comment in the
 /// original's text is not copied.
 pub fn duplicate(doc: &mut Document, id: &str) -> Result<String> {
+    duplicate_as(doc, id, None, None)
+}
+
+/// [`duplicate`] with a name for the copy (`None`: the name and " copy") and the id it should get
+/// (`None`: made from the name; a taken one gets a number), so an array can number the ids as it
+/// numbers the names.
+pub fn duplicate_as(
+    doc: &mut Document,
+    id: &str,
+    name: Option<&str>,
+    new_id: Option<&str>,
+) -> Result<String> {
     let scene = read(doc)?;
     let source = entity_of(&scene, id)?;
     let sub = scene.subtree(id);
@@ -310,11 +322,14 @@ pub fn duplicate(doc: &mut Document, id: &str) -> Result<String> {
     for &i in &sub {
         let e = &scene.entities[i];
         let name = if i == sub[0] {
-            format!("{} copy", e.name)
+            name.map_or_else(|| format!("{} copy", e.name), String::from)
         } else {
             e.name.clone()
         };
-        let new_id = taken.unique_id(&name);
+        let new_id = taken.unique_id(match (i == sub[0], new_id) {
+            (true, Some(hint)) => hint,
+            _ => &name,
+        });
         taken.entities.push(SceneEntity {
             id: new_id.clone(),
             ..e.clone()

@@ -70,6 +70,13 @@ pub enum SceneCmd {
     Delete,
     /// Duplicate the selection.
     Duplicate,
+    /// Make an array of the entity `id`: copies laid out by `spec`, one undo step (I9).
+    ArrayApply {
+        /// The entity (or prefab instance) to copy.
+        id: String,
+        /// The layout.
+        spec: prism_studio_core::array::ArraySpec,
+    },
     /// Hide or show an entity.
     SetHidden {
         /// The entity.
@@ -249,6 +256,7 @@ impl SceneCmd {
                 | SceneCmd::Reparent { .. }
                 | SceneCmd::Delete
                 | SceneCmd::Duplicate
+                | SceneCmd::ArrayApply { .. }
                 | SceneCmd::Instantiate { .. }
                 | SceneCmd::CreateFrom { .. }
                 | SceneCmd::Unpack(_)
@@ -1168,6 +1176,15 @@ impl Studio {
                 }
                 select_after = Some(made);
                 last
+            }
+            C::ArrayApply { id, spec } => {
+                if !in_doc(&id) {
+                    Err(inside_why("Making an array of"))
+                } else {
+                    prism_studio_core::array::make(doc, &id, &spec).map(|ids| {
+                        select_after = Some(ids);
+                    })
+                }
             }
             C::SetHidden { id, hidden } => {
                 structural = false;

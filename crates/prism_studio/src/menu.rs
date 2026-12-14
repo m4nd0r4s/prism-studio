@@ -158,6 +158,12 @@ pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                     None,
                     C::Scene(SceneCmd::Duplicate),
                 ),
+                item(
+                    "edit.array",
+                    "Array\u{2026}",
+                    None,
+                    C::Array(crate::array_tool::ArrayCmd::Open),
+                ),
                 item("edit.delete", "Delete", None, C::Scene(SceneCmd::Delete)),
                 item(
                     "edit.deselect",

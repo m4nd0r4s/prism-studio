@@ -27,6 +27,7 @@
 //! the pointer plumbing turns UI pointer events into [`ViewportInput`] messages the scripted check
 //! writes too.
 
+mod array_preview;
 pub mod camera;
 pub mod gizmo;
 pub mod model;
@@ -302,6 +303,7 @@ pub fn plugin(app: &mut App) {
             apply_cameras,
             pick::sync_outline,
             draw,
+            array_preview::draw,
             keep_running,
         )
             .chain()
@@ -827,6 +829,14 @@ fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
             rt.mouse = Some(pos);
             match button {
                 PointerButton::Primary if mods.alt => rt.nav = Some(Nav::Orbit),
+                PointerButton::Primary if world.resource::<Studio>().array.picking => {
+                    // the array tool is taking path points: a click adds one
+                    if let Some(p) = array_preview::click_offset(world, rt, pos) {
+                        world.write_message(StudioCommand::Array(
+                            crate::array_tool::ArrayCmd::AddPoint(p),
+                        ));
+                    }
+                }
                 PointerButton::Primary => {
                     let tool = world.resource::<Studio>().viewport.tool;
                     let started = gizmo_setup(world, rt).and_then(|(frame, targets)| {

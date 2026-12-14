@@ -193,6 +193,8 @@ pub struct Studio {
     pub data: crate::data_model::DataState,
     /// The visual UI editor (U2).
     pub ui: crate::ui_editor::model::UiEditor,
+    /// The array tool (I9).
+    pub array: crate::array_tool::ArrayTool,
     /// The input editor (U3).
     pub input: crate::input_editor::model::InputEditor,
     /// The graph editor (I7).
@@ -255,6 +257,7 @@ impl Studio {
             data: Default::default(),
             ui: Default::default(),
             input: Default::default(),
+            array: Default::default(),
             scripts: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),
