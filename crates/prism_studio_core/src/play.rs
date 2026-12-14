@@ -272,6 +272,8 @@ enum Msg {
     EntityGone(u64),
     /// A live edit did not reach the game.
     EditFailed(String),
+    /// The game's action values, or `None` when it has no input map.
+    InputLive(Option<(Vec<LiveAction>, u64)>),
     /// The game answered `prism.play.control`: is it paused now.
     Paused(bool),
     LinkLost(String),
@@ -440,6 +442,38 @@ struct Want {
     edits: Arc<Mutex<Vec<Mutation>>>,
     /// `prism.play.control` actions waiting for the link thread (`pause`, `resume`, `step`).
     control: Arc<Mutex<Vec<&'static str>>>,
+    /// The input editor is on screen: read the game's action values (`bevy_gobo::InputLive`).
+    input: Arc<AtomicBool>,
+}
+
+/// One action's live value in the game (U3): what `bevy_gobo::InputLive` mirrors.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct LiveAction {
+    pub name: String,
+    pub kind: String,
+    pub x: f32,
+    pub y: f32,
+    pub pressed: bool,
+}
+
+/// `InputLive` as BRP's `world.get_resources` answers it: the actions and how many times the game
+/// hot-reloaded the map.
+pub fn parse_input_live(v: &serde_json::Value) -> Option<(Vec<LiveAction>, u64)> {
+    let v = v.get("value").unwrap_or(v);
+    let acts = v.get("actions")?.as_array()?;
+    let out = acts
+        .iter()
+        .filter_map(|a| {
+            Some(LiveAction {
+                name: a.get("name")?.as_str()?.to_string(),
+                kind: a.get("kind")?.as_str()?.to_string(),
+                x: a.get("x")?.as_f64()? as f32,
+                y: a.get("y")?.as_f64()? as f32,
+                pressed: a.get("pressed")?.as_bool()?,
+            })
+        })
+        .collect();
+    Some((out, v.get("reloads").and_then(|r| r.as_u64()).unwrap_or(0)))
 }
 
 const NONE: u64 = u64::MAX;
@@ -458,6 +492,9 @@ pub struct Play {
     history: VecDeque<f32>,
     snapshot: Option<WorldSnapshot>,
     entity: Option<EntityValues>,
+    /// The game's action values (U3), and how many times the game reloaded its map.
+    input_live: Option<(Vec<LiveAction>, u64)>,
+    input_revision: u64,
     /// The change set: live edits since Play (volatile until S10).
     changes: Vec<LiveEdit>,
     want: Want,
@@ -501,6 +538,8 @@ impl Play {
             history: VecDeque::new(),
             snapshot: None,
             entity: None,
+            input_live: None,
+            input_revision: 0,
             changes: Vec::new(),
             want: Want {
                 live: Arc::new(AtomicBool::new(false)),
@@ -511,6 +550,7 @@ impl Play {
                 frame_x10: Arc::new(AtomicU32::new(0)),
                 edits: Arc::default(),
                 control: Arc::default(),
+                input: Arc::new(AtomicBool::new(false)),
             },
             timings: Timings::default(),
             link_up_ms: 0,
@@ -620,6 +660,22 @@ impl Play {
     /// The selected entity's live values.
     pub fn entity(&self) -> Option<&EntityValues> {
         self.entity.as_ref()
+    }
+
+    /// The game's action values while the input editor asks for them; `None` before the first
+    /// answer or when the game has no input map. The number counts the game's map reloads.
+    pub fn input_live(&self) -> Option<&(Vec<LiveAction>, u64)> {
+        self.input_live.as_ref()
+    }
+
+    /// Bumped by every answer (a stream the editor watches).
+    pub fn input_revision(&self) -> u64 {
+        self.input_revision
+    }
+
+    /// The input editor is on screen: ask the link for the action values.
+    pub fn set_input_wanted(&self, on: bool) {
+        self.want.input.store(on, Ordering::Relaxed);
     }
 
     pub fn timings(&self) -> &Timings {
@@ -1015,6 +1071,7 @@ impl Play {
             .clear();
         self.snapshot = None;
         self.entity = None;
+        self.input_live = None;
         self.changes.clear();
         self.pending.clear();
         self.recent.clear();
@@ -1358,6 +1415,10 @@ impl Play {
                     ch.live = true;
                 }
             }
+            Msg::InputLive(v) => {
+                self.input_live = v;
+                self.input_revision += 1;
+            }
             Msg::EditFailed(why) => {
                 self.note(Level::Error, format!("A live edit failed: {why}"), None);
                 ch.console = true;
@@ -1494,6 +1555,7 @@ impl Play {
         // are lost with the stream; the raw lines were all read before this message
         self.snapshot = None;
         self.entity = None;
+        self.input_live = None;
         self.pending.clear();
         let by_user = self.stop_requested;
         let clean = code == Some(0);
@@ -1674,6 +1736,7 @@ fn link_thread(
     let long_ago = Instant::now() - Duration::from_secs(60);
     let (mut snap_at, mut ent_at) = (long_ago, long_ago);
     let mut was_live = false;
+    let mut input_at = long_ago;
     let mut cursor: Option<u64> = None;
     let mut mirror = WorldSnapshot::default();
     let mut held = WatchedEntity::default();
@@ -1745,6 +1808,19 @@ fn link_thread(
                 {
                     send(Msg::Snapshot(s), false);
                 }
+            }
+        }
+        // the input editor's live values: twenty times a second while it is on screen
+        if want.input.load(Ordering::Relaxed) && input_at.elapsed() >= Duration::from_millis(50) {
+            input_at = Instant::now();
+            match client.call(
+                "world.get_resources",
+                json!({"resource": "bevy_gobo::input::InputLive"}),
+                Duration::from_secs(2),
+            ) {
+                Ok(v) => send(Msg::InputLive(parse_input_live(&v)), false),
+                Err(ClientError::Rpc { .. }) => send(Msg::InputLive(None), false),
+                Err(_) => {}
             }
         }
         let selected = want.selected.load(Ordering::Relaxed);

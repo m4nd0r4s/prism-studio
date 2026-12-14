@@ -54,6 +54,7 @@ pub mod error;
 pub mod highlight;
 pub mod import;
 pub mod index;
+pub mod input_map;
 pub mod instance;
 pub mod kind;
 pub mod library;
