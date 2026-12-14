@@ -53,9 +53,16 @@ Small, original 3D action-puzzle, built entirely with Studio, Gobo and plugins. 
 | Heat meter, prompts | UI editor | HUD `.ui.ron` with bindings |
 | Audio | `audio::` | hum per beam colour, a chord when a receptor wakes |
 
-## H0 technical spike (next)
-1. Beam solver in Gobo, bouncing off mirrors and splitting at a prism. Use Bevy mesh raycast if Rapier isn't ready; record which raycast API shape felt right.
-2. Beam rendering: an emissive ribbon plus impact VFX.
-3. Watercolour post stack prototype in Prism: Kuwahara, edges and paper. Measure the cost at 1080p.
-4. Lit-zone query prototype.
-5. Output: the list of API decisions for K4 (Rapier), the Prism asks (post stack as asset, ribbon VFX, lit query), and a go/no-go on watercolour.
+## H0 technical spike — DONE (2026-12-14, bead nq1.149)
+Full report: `~/dev/.personal/halflight/docs/h0-report.md` (repo `~/dev/.personal/halflight`, commits `ba0ca5c`, `5eb8cfa`; screenshots in `docs/img/`).
+
+**Verdict: all four risks are answered, and the watercolour look is a GO** (technically; the look still needs an art pass, slice H1.1).
+
+1. **Beam solver in Gobo** — works. Mirrors, a prism split (R/G/B at ±24°), receptors that need a colour, absorbers and a bounce cap. Solve is 0.06–0.10 ms per frame (cap 8 and cap 40 stress rooms); one `MeshRayCast` cast costs about 6 µs. Bevy `MeshRayCast` is enough for the slice (needs the `mesh_picking` feature; backfaces culled).
+2. **Beam visuals** — an additive HDR ribbon rebuilt every frame plus a Prism particle module for impacts. R+G blends to yellow by additive blending. Missing in Prism: see asks nq1.150–.158.
+3. **Watercolour** — painterly (Kuwahara) + edges + paper post stack, with a luminance bypass so beams and crystals stay luminous through bloom. GPU cost of the whole stack at 1080p is about 1.6–2.0 ms (derived from 4K and 8K differentials, because 1080p is CPU-bound); Kuwahara dominates. Fallback (post off + bloom) is one env switch. No separate low-poly material set was built.
+4. **Lit-zone query** — `rig::lit(p)` in Gobo (torch falloff + beam reach term) is enough; the shade steers away from light at 0.016 ms per shade per frame.
+
+**K4 (Rapier) API decisions:** `rapier::raycast` / `raycast_all` return `Hit?` / `[Hit]` (entity, point, normal facing the ray, dist, front, tag), with `Filter{groups, exclude, sensors}`, a `solid` flag and a limit; `shapecast` and `overlap`; sensors with `@on(enter_sensor/exit_sensor)` and `sensed()`; a named layers asset that generates a `Layer` enum; `move_and_slide` returning `Move{moved, grounded, hit}`. Baseline to beat: 6 µs per cast. Also appended to nq1.145.
+
+**Beads:** Prism asks nq1.150–.158, Studio gaps nq1.159–.161, Gobo gaps gobo-cm1, gobo-rsf, gobo-dli, gobo-2wm, gobo-470, vertical-slice list nq1.24.1–.7 (H1.1–H1.7).
