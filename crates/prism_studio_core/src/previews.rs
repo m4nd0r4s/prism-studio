@@ -105,7 +105,19 @@ pub fn plan(lib: &Library, path: &str) -> Option<Plan> {
                 How::Icon(thumbs::unsupported_reason(path))
             }
         }
-        k if *k == kinds::MATERIAL => How::Material,
+        k if *k == kinds::MATERIAL => {
+            // only a dynamic material (it names a shader) can be drawn without its Rust type
+            let dynamic = lib
+                .index()
+                .transitive_dependencies(path)
+                .iter()
+                .any(|d| lib.get(d).is_some_and(|f| f.kind == kinds::SHADER));
+            if dynamic {
+                How::Material
+            } else {
+                How::Icon("a typed material: drawn by its game, not here".into())
+            }
+        }
         k if *k == kinds::SCENE => How::Scene,
         k if *k == kinds::MODEL => How::Model,
         k if *k == kinds::UI => How::Ui,
@@ -546,6 +558,7 @@ mod tests {
             let mut v: Vec<(&'static str, String)> = vec![
                 ("prefabs/p.scene.ron", prefab("materials/m.mat.ron")),
                 ("materials/m.mat.ron", mat.to_string()),
+                ("materials/s.wesl", "// a shader".to_string()),
                 ("textures/t.png", String::from_utf8_lossy(tex).to_string()),
             ];
             v.sort();
@@ -556,7 +569,7 @@ mod tests {
             let refs: Vec<(&str, &str)> = f.iter().map(|(a, b)| (*a, b.as_str())).collect();
             lib_of(&refs)
         };
-        let mat = "( parent: \"materials/base.mat.ron\", params: ( map: \"textures/t.png\" ) )";
+        let mat = "( shader: \"materials/s.wesl\", params: ( map: \"textures/t.png\" ) )";
         let (_g, _p, a) = build(mat, b"one");
         let pa = plan(&a, "prefabs/p.scene.ron").unwrap();
         assert_eq!(pa.how, How::Scene);
@@ -577,5 +590,11 @@ mod tests {
         // a texture's key depends on its own content only; a kind with nothing to draw has none
         assert_eq!(plan(&c, "textures/t.png").unwrap().how, How::Image);
         assert_eq!(plan(&a, "nothing").map(|p| p.key), None);
+        // a material of a Rust type (no shader) is not drawn here
+        let (_g5, _p5, d) = build("( type: \"rock\", params: () )", b"one");
+        assert!(matches!(
+            plan(&d, "materials/m.mat.ron").unwrap().how,
+            How::Icon(_)
+        ));
     }
 }
