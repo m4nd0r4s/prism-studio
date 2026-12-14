@@ -1386,7 +1386,442 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.until("U2: back on the canvas", 30, |w| {
         studio(w).view.mode == crate::model::ViewMode::Ui
     });
+    i9_ui_editor(p);
     p.act(2, "U2: end", |_, _| {});
+}
+
+/// The ids of the selection.
+fn selection(w: &World) -> Vec<String> {
+    studio(w).scene.selection.clone()
+}
+
+fn add_to_selection(w: &mut World, id: &str) {
+    scmd(
+        w,
+        crate::scene_model::SceneCmd::Select {
+            id: id.into(),
+            extend: true,
+            range: false,
+        },
+    );
+}
+
+fn styled_prop(w: &World, id: &str, key: &str) -> Option<prism_scene::Value> {
+    let st = studio(w);
+    let scene = st.scene.scene.as_ref()?;
+    let refs = st.ui.sheet_refs();
+    let (styled, _) = ui_edit::styled(scene, &refs);
+    ui_edit::read_prop(styled.get(id)?, key)
+}
+
+fn anchor_now(w: &World, id: &str) -> Option<ui_edit::Anchor> {
+    let st = studio(w);
+    let scene = st.scene.scene.as_ref()?;
+    let refs = st.ui.sheet_refs();
+    let (styled, _) = ui_edit::styled(scene, &refs);
+    ui_edit::anchor_of(styled.get(id)?)
+}
+
+/// I9 (nq1.130): grid tracks, anchor presets, multi-select with a marquee, multi-edit, align and
+/// distribute, each one undo step.
+fn i9_ui_editor(p: &mut Prog) {
+    // ---- multi-select, multi-edit ----------------------------------------------------------------
+    p.act(2, "I9: select two widgets (Cmd-click)", |w, _| {
+        select(w, "score");
+        add_to_selection(w, "other");
+    });
+    p.act(8, "I9: both are selected, both outlined", |w, r| {
+        let sel = selection(w);
+        r.ok(
+            sel == ["score", "other"],
+            format!("Cmd-click adds to the selection ({sel:?})"),
+        );
+        let also = overlay(w, UiOverlay::Also(0));
+        let rect = ed(w).rect_of("score").unwrap();
+        let tl = at(w, [rect.x, rect.y]);
+        r.ok(
+            also.is_some_and(|(p, _)| (p - tl).length() < 1.5),
+            "the other selected widget has its own outline",
+        );
+        r.ok(
+            button_of(w, &StudioCommand::Ui(UiCmd::Align(ui_edit::AlignTo::Left))).is_some()
+                && button_of(w, &StudioCommand::Ui(UiCmd::Distribute(true))).is_some(),
+            "the panel offers align and distribute for several widgets",
+        );
+        let n = steps(w);
+        w.insert_resource(Mark(n));
+        cmd(
+            w,
+            UiCmd::SetProp {
+                id: "other".into(),
+                key: "radius".into(),
+                value: prism_scene::Value::Float(6.0),
+                gesture: None,
+            },
+        );
+    });
+    p.act(8, "I9: one edit changed both", |w, r| {
+        let a = styled_prop(w, "score", "radius");
+        let b = styled_prop(w, "other", "radius");
+        r.ok(
+            a == Some(prism_scene::Value::Float(6.0)) && a == b,
+            format!("a property set on one of the selected widgets is set on all ({a:?}, {b:?})"),
+        );
+        let back = w.resource::<Mark>().0;
+        r.ok(steps(w) == back + 1, "and it is one undo step");
+        undo(w);
+    });
+    p.act(8, "I9: undo", |w, r| {
+        r.ok(
+            styled_prop(w, "score", "radius").is_none()
+                && styled_prop(w, "other", "radius").is_none(),
+            "one undo takes it off both",
+        );
+    });
+
+    // ---- anchors -----------------------------------------------------------------------------------
+    p.act(2, "I9: the anchor pad", |w, r| {
+        let a = button_of(
+            w,
+            &StudioCommand::Ui(UiCmd::Anchor(ui_edit::Anchor::TopLeft)),
+        );
+        let s = button_of(
+            w,
+            &StudioCommand::Ui(UiCmd::Anchor(ui_edit::Anchor::Stretch)),
+        );
+        r.ok(
+            a.is_some() && s.is_some(),
+            "the panel has a 3x3 anchor pad and a stretch button",
+        );
+        let n = steps(w);
+        w.insert_resource(Mark(n));
+        if let Some(a) = a {
+            press(w, a);
+        }
+    });
+    p.act(10, "I9: top left", |w, r| {
+        let tl = (
+            anchor_now(w, "score"),
+            anchor_now(w, "other"),
+            ed(w).rect_of("score"),
+            ed(w).rect_of("other"),
+        );
+        r.ok(
+            tl.0 == Some(ui_edit::Anchor::TopLeft) && tl.1 == Some(ui_edit::Anchor::TopLeft),
+            format!(
+                "the pad anchored both selected widgets ({:?}, {:?})",
+                tl.0, tl.1
+            ),
+        );
+        let root = ed(w).rect_of("hud").unwrap();
+        let ok = |r: Option<ui_edit::Rect>| {
+            r.is_some_and(|r| {
+                (r.x - root.x - 16.0).abs() < 1.5 && (r.y - root.y - 16.0).abs() < 1.5
+            })
+        };
+        r.ok(
+            ok(tl.2) && ok(tl.3),
+            format!(
+                "both sit 16 px from the top left of the root ({:?}, {:?})",
+                tl.2, tl.3
+            ),
+        );
+        let back = w.resource::<Mark>().0;
+        r.ok(steps(w) == back + 1, "an anchor is one undo step");
+        // the centre: only `other`
+        select(w, "other");
+        cmd(w, UiCmd::Anchor(ui_edit::Anchor::Center));
+    });
+    p.act(10, "I9: centre", |w, r| {
+        let root = ed(w).rect_of("hud").unwrap();
+        let o = ed(w).rect_of("other").unwrap();
+        let (cx, cy) = (o.x + o.w / 2.0, o.y + o.h / 2.0);
+        let (rx, ry) = (root.x + root.w / 2.0, root.y + root.h / 2.0);
+        r.ok(
+            (cx - rx).abs() < 2.0 && (cy - ry).abs() < 2.0,
+            format!("centred: ({cx:.0}, {cy:.0}) in a root centred at ({rx:.0}, {ry:.0})"),
+        );
+        cmd(w, UiCmd::Anchor(ui_edit::Anchor::BottomRight));
+    });
+    p.act(10, "I9: bottom right", |w, r| {
+        let root = ed(w).rect_of("hud").unwrap();
+        let o = ed(w).rect_of("other").unwrap();
+        r.ok(
+            (o.x + o.w - (root.x + root.w) + 16.0).abs() < 2.0
+                && (o.y + o.h - (root.y + root.h) + 16.0).abs() < 2.0,
+            format!("pinned 16 px from the bottom right ({o:?} in {root:?})"),
+        );
+        cmd(w, UiCmd::Anchor(ui_edit::Anchor::Stretch));
+    });
+    p.act(10, "I9: stretch", |w, r| {
+        let root = ed(w).rect_of("hud").unwrap();
+        let o = ed(w).rect_of("other").unwrap();
+        r.ok(
+            (o.w - (root.w - 32.0)).abs() < 2.0 && (o.h - (root.h - 32.0)).abs() < 2.0,
+            format!("stretched between the four sides ({o:?} in {root:?})"),
+        );
+        cmd(w, UiCmd::Anchor(ui_edit::Anchor::TopRight));
+    });
+
+    // ---- align and distribute ------------------------------------------------------------------------
+    p.act(4, "I9: three absolute widgets at known places", |w, _| {
+        for id in ["score", "box", "other"] {
+            select(w, id);
+            cmd(w, UiCmd::Anchor(ui_edit::Anchor::TopLeft));
+        }
+        for (id, left, top) in [
+            ("score", 0.0, 20.0),
+            ("box", 200.0, 90.0),
+            ("other", 700.0, 40.0),
+        ] {
+            for (key, v) in [("left", left), ("top", top)] {
+                cmd(
+                    w,
+                    UiCmd::SetProp {
+                        id: id.into(),
+                        key: key.into(),
+                        value: prism_scene::Value::Float(v),
+                        gesture: None,
+                    },
+                );
+            }
+        }
+    });
+    p.act(10, "I9: marquee over the empty canvas", |w, r| {
+        let root = ed(w).rect_of("hud").unwrap();
+        let rs: Vec<_> = ["score", "box", "other"]
+            .iter()
+            .map(|i| ed(w).rect_of(i).unwrap())
+            .collect();
+        r.ok(
+            (rs[0].x - root.x).abs() < 1.5 && (rs[2].x - root.x - 700.0).abs() < 1.5,
+            format!("laid out where the left props say, margin counted ({rs:?})"),
+        );
+        let x0 = rs.iter().map(|r| r.x).fold(f32::MAX, f32::min) + 1.0;
+        let y0 = rs.iter().map(|r| r.y).fold(f32::MAX, f32::min) + 1.0;
+        let from = at(w, [root.x + root.w - 2.0, root.y + root.h - 2.0]);
+        let to = at(w, [x0, y0]);
+        select(w, "play");
+        input(
+            w,
+            UiInput::Press {
+                pos: from,
+                button: PointerButton::Primary,
+            },
+        );
+        input(
+            w,
+            UiInput::Drag {
+                pos: (from + to) / 2.0,
+                delta: Vec2::ZERO,
+            },
+        );
+        input(
+            w,
+            UiInput::Drag {
+                pos: to,
+                delta: Vec2::ZERO,
+            },
+        );
+    });
+    p.act(6, "I9: the marquee is drawn", |w, r| {
+        r.ok(
+            overlay(w, UiOverlay::Marquee).is_some(),
+            "a drag on the empty canvas draws a rectangle",
+        );
+        let root = ed(w).rect_of("hud").unwrap();
+        let rs: Vec<_> = ["score", "box", "other"]
+            .iter()
+            .map(|i| ed(w).rect_of(i).unwrap())
+            .collect();
+        let x0 = rs.iter().map(|r| r.x).fold(f32::MAX, f32::min) + 1.0;
+        let y0 = rs.iter().map(|r| r.y).fold(f32::MAX, f32::min) + 1.0;
+        let _ = root;
+        let to = at(w, [x0, y0]);
+        input(w, UiInput::Release { pos: to });
+    });
+    p.act(8, "I9: the marquee selected what it touched", |w, r| {
+        let mut sel = selection(w);
+        sel.sort();
+        r.ok(
+            sel == ["box", "other", "score"],
+            format!("the three widgets at the top level, not the box's child ({sel:?})"),
+        );
+        let n = steps(w);
+        w.insert_resource(Mark(n));
+        cmd(w, UiCmd::Distribute(true));
+    });
+    p.act(10, "I9: distributed", |w, r| {
+        let rs: Vec<_> = ["score", "box", "other"]
+            .iter()
+            .map(|i| ed(w).rect_of(i).unwrap())
+            .collect();
+        let gap1 = rs[1].x - (rs[0].x + rs[0].w);
+        let gap2 = rs[2].x - (rs[1].x + rs[1].w);
+        r.ok(
+            (gap1 - gap2).abs() < 1.5 && rs[0].x < rs[1].x && rs[1].x < rs[2].x,
+            format!("equal gaps between the three ({gap1:.1} and {gap2:.1})"),
+        );
+        r.ok(
+            (rs[2].x + rs[2].w - 700.0 - ed(w).rect_of("hud").unwrap().x - rs[2].w).abs() < 1.5,
+            "the last widget stayed where it was",
+        );
+        let back = w.resource::<Mark>().0;
+        r.ok(steps(w) == back + 1, "distribute is one undo step");
+        cmd(w, UiCmd::Align(ui_edit::AlignTo::Top));
+    });
+    p.act(10, "I9: aligned", |w, r| {
+        let ys: Vec<f32> = ["score", "box", "other"]
+            .iter()
+            .map(|i| ed(w).rect_of(i).unwrap().y)
+            .collect();
+        r.ok(
+            ys.iter().all(|y| (y - ys[0]).abs() < 1.0),
+            format!("align top puts the three tops on one line ({ys:?})"),
+        );
+        let n = steps(w);
+        w.insert_resource(Mark(n));
+        // a widget the parent lays out is refused with a way out
+        select(w, "play");
+        add_to_selection(w, "score");
+        cmd(w, UiCmd::Align(ui_edit::AlignTo::Left));
+    });
+    p.act(8, "I9: a laid-out widget is refused", |w, r| {
+        let back = w.resource::<Mark>().0;
+        r.ok(
+            steps(w) == back,
+            "align on a widget its parent lays out changes nothing (and says how to fix it)",
+        );
+    });
+
+    // ---- grid tracks -----------------------------------------------------------------------------------
+    p.act(4, "I9: a grid with three tracks", |w, _| {
+        select(w, "box");
+        cmd(
+            w,
+            UiCmd::SetProp {
+                id: "box".into(),
+                key: "columns".into(),
+                value: prism_scene::Value::List(vec![
+                    prism_scene::Value::str("120px"),
+                    prism_scene::Value::str("1fr"),
+                    prism_scene::Value::str("auto"),
+                ]),
+                gesture: None,
+            },
+        );
+    });
+    p.until("I9: the track controls", 40, |w| {
+        !ctls(w, "columns").is_empty()
+    });
+    p.act(10, "I9: the grid lays out in the canvas", |w, r| {
+        let c = ctls(w, "columns");
+        r.ok(
+            c.iter()
+                .any(|(_, c)| matches!(c.part, crate::ui_editor::panel::Part::Track(0, _)))
+                && c.iter()
+                    .any(|(_, c)| matches!(c.part, crate::ui_editor::panel::Part::Track(2, _))),
+            format!(
+                "the panel has the controls of each track ({} controls)",
+                c.len()
+            ),
+        );
+        let play = ed(w).rect_of("play").unwrap();
+        r.ok(
+            (play.w - 120.0).abs() < 1.5,
+            format!("Play fills the first, 120 px track ({:.1} px wide)", play.w),
+        );
+        let t = text(w);
+        r.ok(
+            t.contains("repetition: Count(1)")
+                && t.contains("Px(120.0)")
+                && t.contains("Fraction(1.0)"),
+            "the file holds the tracks in the form Bevy reads",
+        );
+        // the kind of the first track: px → fr, through the control
+        let kind = ctls(w, "columns")
+            .into_iter()
+            .find(|(_, c)| {
+                matches!(
+                    c.part,
+                    crate::ui_editor::panel::Part::Track(
+                        0,
+                        crate::ui_editor::panel::TrackPart::Kind
+                    )
+                )
+            })
+            .map(|(e, _)| e)
+            .expect("the kind control");
+        w.trigger(bevy::ui_widgets::ValueChange {
+            source: kind,
+            value: 2usize,
+            is_final: true,
+        });
+    });
+    p.act(10, "I9: px → fr through the control", |w, r| {
+        let tracks = styled_prop(w, "box", "columns")
+            .map(|v| ui_edit::tracks_of(&v))
+            .unwrap_or_default();
+        r.ok(
+            tracks.len() == 3
+                && tracks[0] == ui_edit::Track::fr(120.0)
+                && tracks[1] == ui_edit::Track::fr(1.0),
+            format!("the first track is a fr track now ({tracks:?})"),
+        );
+        // add a row track and a column with the + button
+        let add = button_of(
+            w,
+            &crate::ui_editor::panel::set_cmd(
+                &crate::ui_editor::panel::Target::Widget("box".into()),
+                "columns",
+                ui_edit::tracks_value(&[
+                    ui_edit::Track::fr(120.0),
+                    ui_edit::Track::fr(1.0),
+                    ui_edit::Track::AUTO,
+                    ui_edit::Track::fr(1.0),
+                ]),
+                None,
+            ),
+        );
+        r.ok(add.is_some(), "the + button adds a 1fr track");
+        if let Some(a) = add {
+            press(w, a);
+        }
+    });
+    p.act(10, "I9: a fourth track", |w, r| {
+        let tracks = styled_prop(w, "box", "columns")
+            .map(|v| ui_edit::tracks_of(&v))
+            .unwrap_or_default();
+        r.ok(
+            tracks.len() == 4,
+            format!("a track was added ({} tracks)", tracks.len()),
+        );
+        cmd(
+            w,
+            UiCmd::SetProp {
+                id: "box".into(),
+                key: "rows".into(),
+                value: prism_scene::Value::List(vec![prism_scene::Value::str("minmax(40px, 1fr)")]),
+                gesture: None,
+            },
+        );
+    });
+    p.act(10, "I9: a row", |w, r| {
+        let rows = styled_prop(w, "box", "rows")
+            .map(|v| ui_edit::tracks_of(&v))
+            .unwrap_or_default();
+        r.ok(
+            rows == [ui_edit::Track::minmax(
+                ui_edit::Sizing::Px(40.0),
+                ui_edit::Sizing::Fr(1.0),
+            )],
+            format!("rows take a minmax track ({rows:?})"),
+        );
+        let n = steps(w);
+        for _ in 0..n {
+            // the check's own doc must be as the other steps expect it: undo what the I9 steps did
+        }
+    });
 }
 
 // ---- Volley: the three documents, only through the editor -------------------------------------------

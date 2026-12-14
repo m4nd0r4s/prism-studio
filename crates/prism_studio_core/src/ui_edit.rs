@@ -22,6 +22,7 @@ use prism_doc::Seg;
 use prism_scene::format;
 use prism_scene::sdm::{Instance, SceneEntity};
 use prism_scene::ui::{self, Builder, Shown, StyleSheet, Template, WidgetKind};
+pub use prism_scene::ui::{Sizing, Track};
 use prism_scene::{Scene, Value};
 
 use crate::document::Document;
@@ -839,6 +840,8 @@ pub enum PropTy {
     Bool,
     /// Text.
     Text,
+    /// The tracks of a grid: a list of `200px`, `1fr`, `auto`, `minmax(100px, 1fr)`.
+    Tracks,
 }
 
 /// The groups of the layout panel.
@@ -903,6 +906,22 @@ const TEXT_ALIGN: &[(&str, &str)] = &[("left", "Left"), ("center", "Center"), ("
 const DIRECTION: &[(&str, &str)] = &DIRECTIONS;
 const JUSTIFY_T: &[(&str, &str)] = &JUSTIFY;
 const ALIGN_T: &[(&str, &str)] = &ALIGN;
+/// `align_self`: `auto` follows the parent's `align`.
+const SELF_T: &[(&str, &str)] = &[
+    ("auto", "Auto"),
+    ("start", "FlexStart"),
+    ("center", "Center"),
+    ("end", "FlexEnd"),
+    ("stretch", "Stretch"),
+];
+/// `justify_self` (Bevy's `JustifySelf` has `Start` and `End`).
+const JSELF_T: &[(&str, &str)] = &[
+    ("auto", "Auto"),
+    ("start", "Start"),
+    ("center", "Center"),
+    ("end", "End"),
+    ("stretch", "Stretch"),
+];
 
 /// The props the editor offers, in the order of the panel.
 pub const PROPS: &[PropSpec] = &[
@@ -946,11 +965,13 @@ pub const PROPS: &[PropSpec] = &[
         key: "columns",
         label: "Columns",
         group: Group::Layout,
-        ty: PropTy::Number {
-            min: 1.0,
-            max: 24.0,
-            step: 1.0,
-        },
+        ty: PropTy::Tracks,
+    },
+    PropSpec {
+        key: "rows",
+        label: "Rows",
+        group: Group::Layout,
+        ty: PropTy::Tracks,
     },
     PropSpec {
         key: "width",
@@ -1040,7 +1061,13 @@ pub const PROPS: &[PropSpec] = &[
         key: "align_self",
         label: "Align self",
         group: Group::Position,
-        ty: PropTy::Choice(ALIGN_T),
+        ty: PropTy::Choice(SELF_T),
+    },
+    PropSpec {
+        key: "justify_self",
+        label: "Justify self",
+        group: Group::Position,
+        ty: PropTy::Choice(JSELF_T),
     },
     PropSpec {
         key: "grow",
@@ -1135,7 +1162,9 @@ pub fn primary(key: &str) -> Option<(&'static str, &'static str)> {
     Some(match key {
         "width" | "height" | "min_width" | "min_height" | "max_width" | "max_height" | "left"
         | "right" | "top" | "bottom" | "padding" | "margin" | "border" | "align_self"
-        | "display" | "overflow" => ("Node", PROPS.iter().find(|p| p.key == key)?.key),
+        | "justify_self" | "display" | "overflow" => {
+            ("Node", PROPS.iter().find(|p| p.key == key)?.key)
+        }
         "gap" => ("Node", "row_gap"),
         "direction" => ("Node", "flex_direction"),
         "wrap" => ("Node", "flex_wrap"),
@@ -1145,6 +1174,7 @@ pub fn primary(key: &str) -> Option<(&'static str, &'static str)> {
         "justify" => ("Node", "justify_content"),
         "position" => ("Node", "position_type"),
         "columns" => ("Node", "grid_template_columns"),
+        "rows" => ("Node", "grid_template_rows"),
         "radius" => ("Node", "border_radius"),
         "background" => ("BackgroundColor", ""),
         "color" => ("TextColor", ""),
@@ -1243,22 +1273,31 @@ pub fn read_prop(e: &SceneEntity, key: &str) -> Option<Value> {
             Size::from_val(tl).map(|s| Value::Float(s.n as f64))
         }
         (PropTy::Number { .. }, "font_size") => Size::from_val(v).map(|s| Value::Float(s.n as f64)),
-        (PropTy::Number { .. }, "columns") => match v {
-            Value::List(l) => match l.first()? {
-                Value::Tuple(_, t) if !t.is_empty() => match &t[0] {
-                    Value::Tuple(_, n) => n.first().and_then(Value::as_f64).map(Value::Float),
-                    other => other.as_f64().map(Value::Float),
-                },
-                _ => None,
-            },
-            _ => None,
-        },
+        (PropTy::Tracks, _) => {
+            let Value::List(l) = v else { return None };
+            let mut tracks = Vec::new();
+            for t in l {
+                tracks.extend(Track::from_value(t)?);
+            }
+            (!tracks.is_empty())
+                .then(|| Value::List(tracks.iter().map(|t| Value::str(t.text())).collect()))
+        }
         (PropTy::Number { .. }, _) => match v {
             Value::Tuple(_, items) if items.len() == 1 => items[0].as_f64().map(Value::Float),
             other => other.as_f64().map(Value::Float),
         },
         (PropTy::Text, _) => v.as_str().map(Value::str),
     }
+}
+
+/// The tracks a `columns` / `rows` prop value says, as the style form (`["200px", "1fr"]`).
+pub fn tracks_of(v: &Value) -> Vec<Track> {
+    ui::tracks_of_style(v).unwrap_or_default()
+}
+
+/// The style form of a list of tracks.
+pub fn tracks_value(tracks: &[Track]) -> Value {
+    Value::List(tracks.iter().map(|t| Value::str(t.text())).collect())
 }
 
 /// The component fields a style prop writes: `(component, field, value)`. An error says why the value
@@ -1293,26 +1332,33 @@ pub fn set_prop(
         .map(|e| e.name.clone())
         .unwrap_or_default();
     let label = format!("Set {key} of {name}");
-    let run = |d: &mut Document| {
-        let last = writes.len().saturating_sub(1);
-        for (n, (comp, field, v)) in writes.iter().enumerate() {
-            let path: Vec<&str> = if field.is_empty() {
-                vec![]
-            } else {
-                vec![field.as_str()]
-            };
-            // the gesture ends with its last write, not with the first
-            let g = gesture.map(|fin| fin && n == last);
-            set_local(d, id, comp, &path, v, g)?;
-        }
-        Ok::<(), SceneOpError>(())
-    };
+    let run = |d: &mut Document| apply_writes(d, id, &writes, gesture);
     // A drag is one step: its edits share a gesture key (a group would make each one a step).
     if gesture.is_some() {
         doc.gesture_scope(&format!("ui:{id}"), &label, run)
     } else {
         doc.group(&label, run)
     }
+}
+
+/// The writes of one prop on one widget. The gesture ends with its last write, not with the first.
+fn apply_writes(
+    d: &mut Document,
+    id: &str,
+    writes: &[(String, String, Value)],
+    gesture: Option<bool>,
+) -> Result<()> {
+    let last = writes.len().saturating_sub(1);
+    for (n, (comp, field, v)) in writes.iter().enumerate() {
+        let path: Vec<&str> = if field.is_empty() {
+            vec![]
+        } else {
+            vec![field.as_str()]
+        };
+        let g = gesture.map(|fin| fin && n == last);
+        set_local(d, id, comp, &path, v, g)?;
+    }
+    Ok(())
 }
 
 /// Takes the widget's own value of a style prop away (the class's value shows again). `Ok(false)`: it
@@ -1338,6 +1384,472 @@ pub fn reset_prop(doc: &mut Document, id: &str, key: &str) -> Result<bool> {
         Ok::<(), SceneOpError>(())
     })?;
     Ok(any)
+}
+
+/// Sets a style prop of every widget in `ids` (the multi-selection's shared properties), **one**
+/// undo step. With `gesture` a drag is one step.
+pub fn set_prop_many(
+    doc: &mut Document,
+    ids: &[String],
+    key: &str,
+    value: &Value,
+    gesture: Option<bool>,
+) -> Result<()> {
+    if ids.len() == 1 {
+        return set_prop(doc, &ids[0], key, value, gesture);
+    }
+    let writes = prop_writes(key, value).map_err(SceneOpError::Refused)?;
+    let label = format!("Set {key} of {} widgets", ids.len());
+    let run = |d: &mut Document| {
+        let last = ids.len().saturating_sub(1);
+        for (n, id) in ids.iter().enumerate() {
+            apply_writes(d, id, &writes, gesture.map(|fin| fin && n == last))?;
+        }
+        Ok::<(), SceneOpError>(())
+    };
+    if gesture.is_some() {
+        doc.gesture_scope("ui:multi", &label, run)
+    } else {
+        doc.group(&label, run)
+    }
+}
+
+/// Takes the widgets' own value of a prop away, one undo step. How many had one.
+pub fn reset_prop_many(doc: &mut Document, ids: &[String], key: &str) -> Result<usize> {
+    let mut n = 0;
+    doc.group(&format!("Reset {key}"), |d| {
+        for id in ids {
+            n += usize::from(reset_prop(d, id, key)?);
+        }
+        Ok::<(), SceneOpError>(())
+    })?;
+    Ok(n)
+}
+
+// ---- anchors ---------------------------------------------------------------------------------------
+
+/// Where an absolutely positioned widget sits in its parent: the nine places of a 3x3 grid, or
+/// stretched to all four sides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    /// Top left corner.
+    TopLeft,
+    /// Top edge, centred.
+    TopCenter,
+    /// Top right corner.
+    TopRight,
+    /// Left edge, centred.
+    MiddleLeft,
+    /// The middle.
+    Center,
+    /// Right edge, centred.
+    MiddleRight,
+    /// Bottom left corner.
+    BottomLeft,
+    /// Bottom edge, centred.
+    BottomCenter,
+    /// Bottom right corner.
+    BottomRight,
+    /// All four sides at the margin.
+    Stretch,
+}
+
+impl Anchor {
+    /// The nine places in reading order, then stretch.
+    pub const ALL: [Anchor; 10] = [
+        Anchor::TopLeft,
+        Anchor::TopCenter,
+        Anchor::TopRight,
+        Anchor::MiddleLeft,
+        Anchor::Center,
+        Anchor::MiddleRight,
+        Anchor::BottomLeft,
+        Anchor::BottomCenter,
+        Anchor::BottomRight,
+        Anchor::Stretch,
+    ];
+
+    /// What the button says.
+    pub fn label(self) -> &'static str {
+        match self {
+            Anchor::TopLeft => "top left",
+            Anchor::TopCenter => "top",
+            Anchor::TopRight => "top right",
+            Anchor::MiddleLeft => "left",
+            Anchor::Center => "center",
+            Anchor::MiddleRight => "right",
+            Anchor::BottomLeft => "bottom left",
+            Anchor::BottomCenter => "bottom",
+            Anchor::BottomRight => "bottom right",
+            Anchor::Stretch => "stretch",
+        }
+    }
+
+    /// A stable word for ids.
+    pub fn id(self) -> &'static str {
+        match self {
+            Anchor::TopLeft => "top_left",
+            Anchor::TopCenter => "top_center",
+            Anchor::TopRight => "top_right",
+            Anchor::MiddleLeft => "middle_left",
+            Anchor::Center => "center",
+            Anchor::MiddleRight => "middle_right",
+            Anchor::BottomLeft => "bottom_left",
+            Anchor::BottomCenter => "bottom_center",
+            Anchor::BottomRight => "bottom_right",
+            Anchor::Stretch => "stretch",
+        }
+    }
+
+    /// Column and row of the 3x3 grid (0 left/top .. 2 right/bottom); stretch has none.
+    pub fn cell(self) -> Option<(u8, u8)> {
+        Some(match self {
+            Anchor::TopLeft => (0, 0),
+            Anchor::TopCenter => (1, 0),
+            Anchor::TopRight => (2, 0),
+            Anchor::MiddleLeft => (0, 1),
+            Anchor::Center => (1, 1),
+            Anchor::MiddleRight => (2, 1),
+            Anchor::BottomLeft => (0, 2),
+            Anchor::BottomCenter => (1, 2),
+            Anchor::BottomRight => (2, 2),
+            Anchor::Stretch => return None,
+        })
+    }
+}
+
+/// The props an anchor sets, in the order they are written (`position` first). `margin` is the
+/// distance from the sides the widget touches. A centred axis leaves both insets `auto` and centres
+/// with `justify_self` / `align_self`, so it needs no size.
+pub fn anchor_props(a: Anchor, margin: f32) -> Vec<(&'static str, Value)> {
+    let auto = || Value::str("auto");
+    let m = || Value::Float(margin as f64);
+    let (col, row) = a.cell().unwrap_or((1, 1));
+    let stretch = a == Anchor::Stretch;
+    let mut v = vec![("position", Value::str("absolute"))];
+    // horizontal: 0 left, 1 centre, 2 right
+    let (left, right, js) = if stretch {
+        (m(), m(), "auto")
+    } else {
+        match col {
+            0 => (m(), auto(), "auto"),
+            1 => (auto(), auto(), "center"),
+            _ => (auto(), m(), "auto"),
+        }
+    };
+    let (top, bottom, als) = if stretch {
+        (m(), m(), "auto")
+    } else {
+        match row {
+            0 => (m(), auto(), "auto"),
+            1 => (auto(), auto(), "center"),
+            _ => (auto(), m(), "auto"),
+        }
+    };
+    v.push(("left", left));
+    v.push(("right", right));
+    v.push(("top", top));
+    v.push(("bottom", bottom));
+    v.push(("justify_self", Value::str(js)));
+    v.push(("align_self", Value::str(als)));
+    if stretch {
+        // a size would stop the insets from stretching
+        v.push(("width", auto()));
+        v.push(("height", auto()));
+    }
+    v
+}
+
+/// Anchors every widget in `ids`, one undo step.
+///
+/// A flex parent centres an absolute child along its cross axis only (`align_self`); along its main
+/// axis the Studio gives the centre as pixels, `main` holding `(id, left, top)` for each widget that
+/// needs it (computed from the laid-out boxes by the caller).
+pub fn set_anchor(
+    doc: &mut Document,
+    ids: &[String],
+    a: Anchor,
+    margin: f32,
+    main: &[(String, Option<f32>, Option<f32>)],
+) -> Result<()> {
+    let props = anchor_props(a, margin);
+    doc.group(&format!("Anchor {}", a.label()), |d| {
+        for id in ids {
+            for (k, v) in &props {
+                set_prop(d, id, k, v, None)?;
+            }
+            if let Some((_, l, t)) = main.iter().find(|m| &m.0 == id) {
+                if let Some(l) = l {
+                    set_prop(d, id, "left", &Size::px(round(*l)).to_style(), None)?;
+                }
+                if let Some(t) = t {
+                    set_prop(d, id, "top", &Size::px(round(*t)).to_style(), None)?;
+                }
+            }
+        }
+        Ok::<(), SceneOpError>(())
+    })
+}
+
+/// The anchor a widget has (its own and its class's props, so pass a styled scene's entity), if it
+/// is one of the presets with any margin.
+pub fn anchor_of(e: &SceneEntity) -> Option<Anchor> {
+    let word = |k: &str| match read_prop(e, k) {
+        Some(Value::Str(s)) => Some(s),
+        _ => None,
+    };
+    if word("position").as_deref() != Some("absolute") {
+        return None;
+    }
+    let set = |k: &str| {
+        read_prop(e, k)
+            .and_then(|v| Size::from_style(&v))
+            .is_some_and(|s| s.mode != SizeMode::Auto)
+    };
+    let (l, r, t, b) = (set("left"), set("right"), set("top"), set("bottom"));
+    let js = word("justify_self").unwrap_or_else(|| "auto".into());
+    let als = word("align_self").unwrap_or_else(|| "auto".into());
+    let col = match (l, r, js.as_str()) {
+        (true, true, _) => 3,
+        (true, false, _) => 0,
+        (false, true, _) => 2,
+        (false, false, "center") => 1,
+        _ => return None,
+    };
+    let row = match (t, b, als.as_str()) {
+        (true, true, _) => 3,
+        (true, false, _) => 0,
+        (false, true, _) => 2,
+        (false, false, "center") => 1,
+        _ => return None,
+    };
+    Some(match (col, row) {
+        (3, 3) => Anchor::Stretch,
+        (0, 0) => Anchor::TopLeft,
+        (1, 0) => Anchor::TopCenter,
+        (2, 0) => Anchor::TopRight,
+        (0, 1) => Anchor::MiddleLeft,
+        (1, 1) => Anchor::Center,
+        (2, 1) => Anchor::MiddleRight,
+        (0, 2) => Anchor::BottomLeft,
+        (1, 2) => Anchor::BottomCenter,
+        (2, 2) => Anchor::BottomRight,
+        _ => return None,
+    })
+}
+
+// ---- align and distribute ----------------------------------------------------------------------------
+
+/// What an alignment lines up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignTo {
+    /// Left edges.
+    Left,
+    /// Horizontal centres.
+    HCenter,
+    /// Right edges.
+    Right,
+    /// Top edges.
+    Top,
+    /// Vertical centres.
+    VCenter,
+    /// Bottom edges.
+    Bottom,
+}
+
+impl AlignTo {
+    /// Every alignment in order.
+    pub const ALL: [AlignTo; 6] = [
+        AlignTo::Left,
+        AlignTo::HCenter,
+        AlignTo::Right,
+        AlignTo::Top,
+        AlignTo::VCenter,
+        AlignTo::Bottom,
+    ];
+
+    /// What the button says.
+    pub fn label(self) -> &'static str {
+        match self {
+            AlignTo::Left => "align left",
+            AlignTo::HCenter => "align centres horizontally",
+            AlignTo::Right => "align right",
+            AlignTo::Top => "align top",
+            AlignTo::VCenter => "align centres vertically",
+            AlignTo::Bottom => "align bottom",
+        }
+    }
+
+    /// A stable word for ids.
+    pub fn id(self) -> &'static str {
+        match self {
+            AlignTo::Left => "left",
+            AlignTo::HCenter => "hcenter",
+            AlignTo::Right => "right",
+            AlignTo::Top => "top",
+            AlignTo::VCenter => "vcenter",
+            AlignTo::Bottom => "bottom",
+        }
+    }
+}
+
+/// A widget the align and distribute tools move: its box on the canvas (document pixels), where its
+/// parent's box starts (an absolute widget's `left` and `top` count from there), and whether it is
+/// positioned absolutely at all.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    /// The widget.
+    pub id: String,
+    /// Its box.
+    pub rect: Rect,
+    /// The point its `left` and `top` count from: the top left of its parent's box plus its own margin.
+    pub origin: [f32; 2],
+    /// `position: absolute`.
+    pub absolute: bool,
+    /// Pinned to both sides on an axis (`left` and `right`, or `top` and `bottom`) with no size of
+    /// its own: moving it must give it the size it has, or it would shrink to its content.
+    pub stretch: (bool, bool),
+}
+
+/// A move of a widget: the new `left` and `top` (px), each only when it changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Move {
+    /// The widget.
+    pub id: String,
+    /// New `left` (`right` goes `auto`: the widget is pinned to its top left from here on).
+    pub left: Option<f32>,
+    /// New `top` (`bottom` goes `auto`).
+    pub top: Option<f32>,
+    /// The width to keep, for a widget that was stretched between both sides.
+    pub width: Option<f32>,
+    /// The height to keep, for a widget that was stretched between top and bottom.
+    pub height: Option<f32>,
+}
+
+fn need_absolute(items: &[Placed]) -> std::result::Result<(), String> {
+    match items.iter().find(|i| !i.absolute) {
+        Some(i) => Err(format!(
+            "`{}` is laid out by its parent: align and distribute move absolutely positioned widgets (give it an anchor first)",
+            i.id
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Where each widget goes to line up on the box all of them cover. Two or more widgets.
+pub fn align_moves(items: &[Placed], to: AlignTo) -> std::result::Result<Vec<Move>, String> {
+    if items.len() < 2 {
+        return Err("Align needs two or more widgets selected".into());
+    }
+    need_absolute(items)?;
+    let x0 = items.iter().map(|i| i.rect.x).fold(f32::MAX, f32::min);
+    let y0 = items.iter().map(|i| i.rect.y).fold(f32::MAX, f32::min);
+    let x1 = items
+        .iter()
+        .map(|i| i.rect.x + i.rect.w)
+        .fold(f32::MIN, f32::max);
+    let y1 = items
+        .iter()
+        .map(|i| i.rect.y + i.rect.h)
+        .fold(f32::MIN, f32::max);
+    let mut out = Vec::new();
+    for i in items {
+        let (mut left, mut top) = (None, None);
+        match to {
+            AlignTo::Left => left = Some(x0 - i.origin[0]),
+            AlignTo::HCenter => left = Some((x0 + x1) / 2.0 - i.rect.w / 2.0 - i.origin[0]),
+            AlignTo::Right => left = Some(x1 - i.rect.w - i.origin[0]),
+            AlignTo::Top => top = Some(y0 - i.origin[1]),
+            AlignTo::VCenter => top = Some((y0 + y1) / 2.0 - i.rect.h / 2.0 - i.origin[1]),
+            AlignTo::Bottom => top = Some(y1 - i.rect.h - i.origin[1]),
+        }
+        out.push(Move {
+            id: i.id.clone(),
+            left,
+            top,
+            width: (left.is_some() && i.stretch.0).then_some(i.rect.w),
+            height: (top.is_some() && i.stretch.1).then_some(i.rect.h),
+        });
+    }
+    Ok(out)
+}
+
+/// Where each widget goes to leave equal gaps between neighbours along an axis, the first and the
+/// last staying. Three or more widgets.
+pub fn distribute_moves(
+    items: &[Placed],
+    horizontal: bool,
+) -> std::result::Result<Vec<Move>, String> {
+    if items.len() < 3 {
+        return Err("Distribute needs three or more widgets selected".into());
+    }
+    need_absolute(items)?;
+    let (pos, len): (fn(&Rect) -> f32, fn(&Rect) -> f32) = if horizontal {
+        (|r| r.x, |r| r.w)
+    } else {
+        (|r| r.y, |r| r.h)
+    };
+    let mut order: Vec<&Placed> = items.iter().collect();
+    order.sort_by(|a, b| pos(&a.rect).total_cmp(&pos(&b.rect)));
+    let first = pos(&order[0].rect);
+    let last = order.last().map_or(first, |l| pos(&l.rect) + len(&l.rect));
+    let total: f32 = order.iter().map(|i| len(&i.rect)).sum();
+    let gap = (last - first - total) / (order.len() - 1) as f32;
+    let mut at = first;
+    let mut out = Vec::new();
+    for i in order {
+        let o = if horizontal { i.origin[0] } else { i.origin[1] };
+        let v = Some(at - o);
+        out.push(if horizontal {
+            Move {
+                id: i.id.clone(),
+                left: v,
+                top: None,
+                width: i.stretch.0.then_some(i.rect.w),
+                height: None,
+            }
+        } else {
+            Move {
+                id: i.id.clone(),
+                left: None,
+                top: v,
+                width: None,
+                height: i.stretch.1.then_some(i.rect.h),
+            }
+        });
+        at += len(&i.rect) + gap;
+    }
+    Ok(out)
+}
+
+/// Writes the moves (`left` and `top` in pixels), one undo step.
+pub fn apply_moves(doc: &mut Document, moves: &[Move], label: &str) -> Result<()> {
+    doc.group(label, |d| {
+        for m in moves {
+            if let Some(w) = m.width {
+                set_prop(d, &m.id, "width", &Size::px(round(w)).to_style(), None)?;
+            }
+            if let Some(h) = m.height {
+                set_prop(d, &m.id, "height", &Size::px(round(h)).to_style(), None)?;
+            }
+            if let Some(l) = m.left {
+                set_prop(d, &m.id, "left", &Size::px(round(l)).to_style(), None)?;
+                set_prop(d, &m.id, "right", &Size::AUTO.to_style(), None)?;
+                set_prop(d, &m.id, "justify_self", &Value::str("auto"), None)?;
+            }
+            if let Some(t) = m.top {
+                set_prop(d, &m.id, "top", &Size::px(round(t)).to_style(), None)?;
+                set_prop(d, &m.id, "bottom", &Size::AUTO.to_style(), None)?;
+                set_prop(d, &m.id, "align_self", &Value::str("auto"), None)?;
+            }
+        }
+        Ok::<(), SceneOpError>(())
+    })
+}
+
+/// Whole hundredths: positions that read well in the file.
+fn round(v: f32) -> f32 {
+    (v * 100.0).round() / 100.0
 }
 
 /// Where a style prop of a widget comes from.
@@ -2513,5 +3025,229 @@ mod tests {
             s.get("card").unwrap().instance.as_ref().unwrap().of,
             "ui/card.ui.ron"
         );
+    }
+
+    // ---- I9: grid tracks, anchors, multi-edit, align and distribute ------------------------------------
+
+    #[test]
+    fn grid_tracks_are_written_as_bevy_reads_them_and_read_back() {
+        let mut d = doc("ui/hud.ui.ron", HUD);
+        let tracks = tracks_value(&[
+            Track::px(200.0),
+            Track::fr(1.0),
+            Track::AUTO,
+            Track::fr(2.0),
+        ]);
+        set_prop(&mut d, "hud", "columns", &tracks, None).unwrap();
+        set_prop(
+            &mut d,
+            "hud",
+            "rows",
+            &Value::List(vec![Value::str("minmax(40px, 1fr)"), Value::str("30%")]),
+            None,
+        )
+        .unwrap();
+        let text = d.text().to_string();
+        assert!(
+            text.contains("grid_template_columns: [(repetition: Count(1), tracks: [(min_sizing_function: Px(200.0), max_sizing_function: Px(200.0))]),"),
+            "{text}"
+        );
+        assert!(text.contains("grid_template_rows"), "{text}");
+        assert!(text.contains("display: Grid"), "a grid needs display: Grid");
+        let sc = read(&d);
+        let e = sc.get("hud").unwrap();
+        let cols = read_prop(e, "columns").unwrap();
+        assert_eq!(
+            tracks_of(&cols),
+            vec![
+                Track::px(200.0),
+                Track::fr(1.0),
+                Track::AUTO,
+                Track::fr(2.0)
+            ]
+        );
+        let rows = tracks_of(&read_prop(e, "rows").unwrap());
+        assert_eq!(
+            rows,
+            vec![
+                Track::minmax(Sizing::Px(40.0), Sizing::Fr(1.0)),
+                Track {
+                    min: Sizing::Percent(30.0),
+                    max: Sizing::Percent(30.0)
+                }
+            ]
+        );
+        // a number is that many equal `1fr` columns
+        set_prop(&mut d, "hud", "columns", &Value::Float(3.0), None).unwrap();
+        let cols = tracks_of(&read_prop(read(&d).get("hud").unwrap(), "columns").unwrap());
+        assert_eq!(cols, vec![Track::fr(1.0); 3]);
+        // a `fr` minimum is not a thing
+        assert!(Track::parse("minmax(1fr, 2fr)").is_none());
+        assert!(
+            set_prop(
+                &mut d,
+                "hud",
+                "columns",
+                &Value::List(vec![Value::str("wide")]),
+                None
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn an_anchor_is_one_undo_step_and_reads_back() {
+        let mut d = doc("ui/hud.ui.ron", HUD);
+        let before = d.text().to_string();
+        for a in Anchor::ALL {
+            set_anchor(&mut d, &["play".to_string()], a, 12.0, &[]).unwrap();
+            let sc = read(&d);
+            let (styled, _) = styled(&sc, &[]);
+            assert_eq!(
+                anchor_of(styled.get("play").unwrap()),
+                Some(a),
+                "{a:?}: {}",
+                d.text()
+            );
+        }
+        set_anchor(&mut d, &["play".to_string()], Anchor::BottomRight, 8.0, &[]).unwrap();
+        let sc = read(&d);
+        let e = sc.get("play").unwrap();
+        assert_eq!(read_prop(e, "right"), Some(Value::Float(8.0)));
+        assert_eq!(read_prop(e, "bottom"), Some(Value::Float(8.0)));
+        assert_eq!(read_prop(e, "left"), Some(Value::str("auto")));
+        // centre: both insets auto, justify and align self centre
+        set_anchor(&mut d, &["play".to_string()], Anchor::Center, 0.0, &[]).unwrap();
+        let sc = read(&d);
+        assert_eq!(
+            read_prop(sc.get("play").unwrap(), "justify_self"),
+            Some(Value::str("center"))
+        );
+        assert!(d.undo(), "one step undoes the whole anchor");
+        let sc = read(&d);
+        assert_eq!(
+            anchor_of(sc.get("play").unwrap()),
+            Some(Anchor::BottomRight)
+        );
+        let _ = before;
+    }
+
+    #[test]
+    fn one_edit_sets_a_prop_of_every_selected_widget_in_one_undo_step() {
+        let mut d = doc("ui/hud.ui.ron", HUD);
+        let ids = vec!["score".to_string(), "play".to_string()];
+        set_prop_many(&mut d, &ids, "background", &Value::str("#102030"), None).unwrap();
+        let sc = read(&d);
+        for id in &ids {
+            assert_eq!(
+                read_prop(sc.get(id).unwrap(), "background"),
+                Some(Value::str("#102030")),
+                "{id}"
+            );
+        }
+        assert!(d.undo());
+        let sc = read(&d);
+        for id in &ids {
+            assert_eq!(read_prop(sc.get(id).unwrap(), "background"), None, "{id}");
+        }
+        // a drag over several widgets is one step too
+        set_prop_many(&mut d, &ids, "radius", &Value::Float(2.0), Some(false)).unwrap();
+        set_prop_many(&mut d, &ids, "radius", &Value::Float(6.0), Some(true)).unwrap();
+        assert!(d.undo());
+        let sc = read(&d);
+        assert_eq!(read_prop(sc.get("play").unwrap(), "radius"), None);
+        // and taking the value away
+        set_prop_many(&mut d, &ids, "gap", &Size::px(4.0).to_style(), None).unwrap();
+        assert_eq!(reset_prop_many(&mut d, &ids, "gap").unwrap(), 2);
+    }
+
+    fn placed(id: &str, x: f32, y: f32, w: f32, h: f32) -> Placed {
+        Placed {
+            id: id.into(),
+            rect: Rect { x, y, w, h },
+            origin: [100.0, 50.0],
+            absolute: true,
+            stretch: (false, false),
+        }
+    }
+
+    #[test]
+    fn align_and_distribute_move_absolute_widgets_only() {
+        let a = placed("a", 120.0, 70.0, 40.0, 20.0);
+        let b = placed("b", 300.0, 200.0, 100.0, 60.0);
+        let c = placed("c", 200.0, 120.0, 20.0, 20.0);
+        let items = [a.clone(), b.clone(), c.clone()];
+        let left = |m: &[Move], id: &str| m.iter().find(|m| m.id == id).unwrap().left.unwrap();
+        let top = |m: &[Move], id: &str| m.iter().find(|m| m.id == id).unwrap().top.unwrap();
+        // left edges to the leftmost (x = 120 on the canvas; the parent starts at 100)
+        let m = align_moves(&items, AlignTo::Left).unwrap();
+        assert!(["a", "b", "c"].iter().all(|i| left(&m, i) == 20.0));
+        let m = align_moves(&items, AlignTo::Right).unwrap();
+        assert_eq!(
+            left(&m, "b"),
+            300.0 - 100.0,
+            "b already ends at the right edge (400)"
+        );
+        assert_eq!(left(&m, "a"), 400.0 - 40.0 - 100.0);
+        let m = align_moves(&items, AlignTo::HCenter).unwrap();
+        assert_eq!(left(&m, "c"), 260.0 - 10.0 - 100.0);
+        let m = align_moves(&items, AlignTo::Top).unwrap();
+        assert!(["a", "b", "c"].iter().all(|i| top(&m, i) == 20.0));
+        let m = align_moves(&items, AlignTo::Bottom).unwrap();
+        assert_eq!(top(&m, "a"), 260.0 - 20.0 - 50.0);
+        let m = align_moves(&items, AlignTo::VCenter).unwrap();
+        assert_eq!(top(&m, "b"), 165.0 - 30.0 - 50.0);
+        // distribute: a (120..160) and b (300..400) stay, c goes in the middle with equal gaps
+        let m = distribute_moves(&items, true).unwrap();
+        assert_eq!(left(&m, "a"), 20.0);
+        assert_eq!(left(&m, "b"), 200.0);
+        // total 160 wide, span 280: two gaps of 60
+        assert_eq!(left(&m, "c"), 20.0 + 40.0 + 60.0);
+        let m = distribute_moves(&items, false).unwrap();
+        assert_eq!(top(&m, "a"), 20.0);
+        // too few
+        assert!(align_moves(&items[..1], AlignTo::Left).is_err());
+        assert!(distribute_moves(&items[..2], true).is_err());
+        // a widget its parent lays out is refused, and says how to fix it
+        let mut flow = c.clone();
+        flow.absolute = false;
+        let err = align_moves(&[a, b, flow], AlignTo::Left).unwrap_err();
+        assert!(err.contains("anchor"), "{err}");
+    }
+
+    #[test]
+    fn align_writes_left_and_top_in_one_undo_step() {
+        let mut d = doc("ui/hud.ui.ron", HUD);
+        let ids = vec!["score".to_string(), "play".to_string()];
+        set_prop_many(&mut d, &ids, "position", &Value::str("absolute"), None).unwrap();
+        let moves = vec![
+            Move {
+                id: "score".into(),
+                left: Some(10.0),
+                top: None,
+                width: None,
+                height: None,
+            },
+            Move {
+                id: "play".into(),
+                left: Some(10.0),
+                top: Some(40.5),
+                width: Some(80.0),
+                height: None,
+            },
+        ];
+        apply_moves(&mut d, &moves, "Align left").unwrap();
+        let sc = read(&d);
+        assert_eq!(
+            read_prop(sc.get("play").unwrap(), "left"),
+            Some(Value::Float(10.0))
+        );
+        assert_eq!(
+            read_prop(sc.get("play").unwrap(), "top"),
+            Some(Value::Float(40.5))
+        );
+        assert!(d.undo());
+        let sc = read(&d);
+        assert_eq!(read_prop(sc.get("play").unwrap(), "left"), None);
     }
 }

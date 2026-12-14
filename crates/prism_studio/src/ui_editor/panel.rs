@@ -27,6 +27,7 @@ use super::model::{EventField, PaletteItem, PreviewState, UiCmd};
 use crate::commands::StudioCommand;
 use crate::model::Studio;
 use crate::ui;
+use prism_studio_core::ui_edit::{AlignTo, Anchor, Sizing, Track};
 
 /// What a prop control edits.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +56,19 @@ pub enum Part {
     Bool,
     /// A colour.
     Color,
+    /// A part of grid track `i` of a `columns` or `rows` prop.
+    Track(usize, TrackPart),
+}
+
+/// Which control of a grid track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackPart {
+    /// px, %, fr, auto or minmax.
+    Kind,
+    /// The size (a minmax's smallest, in px).
+    A,
+    /// A minmax's largest.
+    B,
 }
 
 /// A control of a style prop.
@@ -368,6 +382,28 @@ pub fn prop_row(
             }
         }
         PropTy::Text => {}
+        PropTy::Tracks => {
+            let tracks = value.as_ref().map(ui_edit::tracks_of).unwrap_or_default();
+            for (i, t) in tracks.iter().enumerate() {
+                track_controls(c, theme, slot, target, key, i, t, &tracks);
+            }
+            let mut more = tracks.clone();
+            more.push(Track::fr(1.0));
+            let b = ui::button(
+                c,
+                theme,
+                slot,
+                format!("studio.ui.prop.{key}.add"),
+                "",
+                Some(Icon::Plus),
+                None,
+                ButtonKind::Ghost,
+                set_cmd(target, key, ui_edit::tracks_value(&more), None),
+                true,
+            );
+            c.entity(b)
+                .insert(Tooltip::new(format!("Add a 1fr track to {}", spec.label)));
+        }
     }
     // where the value comes from, and the way back
     match origin {
@@ -419,6 +455,338 @@ pub fn prop_row(
     }
 }
 
+/// The kinds a track control offers.
+const TRACK_KINDS: [&str; 5] = ["px", "%", "fr", "auto", "min-max"];
+
+/// Which of [`TRACK_KINDS`] a track is.
+pub fn track_kind(t: &Track) -> usize {
+    match (t.min, t.max) {
+        (Sizing::Px(_), Sizing::Px(a)) if t.min == Sizing::Px(a) => 0,
+        (Sizing::Percent(a), Sizing::Percent(b)) if a == b => 1,
+        (Sizing::Auto, Sizing::Fr(_)) => 2,
+        (Sizing::Auto, Sizing::Auto) => 3,
+        _ => 4,
+    }
+}
+
+/// The two numbers a track shows: its size (a minmax's smallest) and a minmax's largest.
+pub fn track_nums(t: &Track) -> (f32, f32) {
+    let n = |s: Sizing| match s {
+        Sizing::Px(v) | Sizing::Percent(v) | Sizing::Fr(v) => v,
+        _ => 0.0,
+    };
+    match track_kind(t) {
+        4 => (n(t.min), n(t.max)),
+        3 => (0.0, 0.0),
+        _ => (n(t.max), 0.0),
+    }
+}
+
+/// The track after one of its controls changed.
+pub fn track_changed(t: &Track, part: TrackPart, change: TrackChange) -> Option<Track> {
+    let (a, b) = track_nums(t);
+    match (part, change) {
+        (TrackPart::Kind, TrackChange::Choice(k)) => {
+            let n = if a > 0.0 { a } else { 1.0 };
+            Some(match k {
+                0 => Track::px(if a > 0.0 { a } else { 100.0 }),
+                1 => Track {
+                    min: Sizing::Percent(n),
+                    max: Sizing::Percent(n),
+                },
+                2 => Track::fr(n),
+                3 => Track::AUTO,
+                _ => Track::minmax(Sizing::Px(if a > 0.0 { a } else { 100.0 }), Sizing::Fr(1.0)),
+            })
+        }
+        (TrackPart::A, TrackChange::Num(v)) => Some(match track_kind(t) {
+            0 => Track::px(v.max(0.0)),
+            1 => Track {
+                min: Sizing::Percent(v.max(0.0)),
+                max: Sizing::Percent(v.max(0.0)),
+            },
+            2 => Track::fr(v.max(0.0)),
+            4 => Track::minmax(Sizing::Px(v.max(0.0)), t.max),
+            _ => return None,
+        }),
+        (TrackPart::B, TrackChange::Num(v)) if track_kind(t) == 4 => Some(Track::minmax(
+            t.min,
+            match t.max {
+                Sizing::Px(_) => Sizing::Px(v.max(0.0)),
+                _ => Sizing::Fr(v.max(0.0)),
+            },
+        )),
+        _ => {
+            let _ = b;
+            None
+        }
+    }
+}
+
+/// What changed in a track control.
+#[derive(Clone, Copy, Debug)]
+pub enum TrackChange {
+    /// A kind was chosen.
+    Choice(usize),
+    /// A number was typed or dragged.
+    Num(f32),
+}
+
+/// The controls of one grid track: its kind, its numbers and a button that takes it away.
+#[allow(clippy::too_many_arguments)]
+fn track_controls(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    slot: Entity,
+    target: &Target,
+    key: &str,
+    i: usize,
+    t: &Track,
+    all: &[Track],
+) {
+    let chip = c
+        .spawn((
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(2.0),
+                ..default()
+            },
+            ui::tid(format!("studio.ui.prop.{key}.track.{i}")),
+            ChildOf(slot),
+        ))
+        .id();
+    let kind = track_kind(t);
+    let f = spawn_enum_field(
+        c,
+        theme,
+        chip,
+        format!("studio.ui.prop.{key}.track.{i}.kind"),
+        EnumSpec::new(TRACK_KINDS),
+        kind,
+    );
+    c.entity(f)
+        .insert(ctl(target, key, Part::Track(i, TrackPart::Kind)));
+    let (a, b) = track_nums(t);
+    if kind != 3 {
+        let f = spawn_number_field(
+            c,
+            theme,
+            chip,
+            format!("studio.ui.prop.{key}.track.{i}.a"),
+            NumberSpec {
+                min: Some(0.0),
+                ..num_spec(None)
+            },
+            a,
+        );
+        c.entity(f).insert((
+            ctl(target, key, Part::Track(i, TrackPart::A)),
+            Node {
+                min_width: Val::Px(44.0),
+                width: Val::Px(52.0),
+                flex_grow: 0.0,
+                ..default()
+            },
+        ));
+    }
+    if kind == 4 {
+        let f = spawn_number_field(
+            c,
+            theme,
+            chip,
+            format!("studio.ui.prop.{key}.track.{i}.b"),
+            NumberSpec {
+                min: Some(0.0),
+                ..num_spec(Some(if matches!(t.max, Sizing::Px(_)) {
+                    "px"
+                } else {
+                    "fr"
+                }))
+            },
+            b,
+        );
+        c.entity(f).insert((
+            ctl(target, key, Part::Track(i, TrackPart::B)),
+            Node {
+                min_width: Val::Px(44.0),
+                width: Val::Px(56.0),
+                flex_grow: 0.0,
+                ..default()
+            },
+        ));
+    }
+    let mut rest = all.to_vec();
+    rest.remove(i);
+    let cmd = if rest.is_empty() {
+        // the last track: no tracks is the prop taken away
+        StudioCommand::Ui(match target {
+            Target::Widget(id) => UiCmd::ResetProp {
+                id: id.clone(),
+                key: key.to_string(),
+            },
+            Target::Class { sheet, class } => UiCmd::StyleRemoveProp {
+                sheet: sheet.clone(),
+                class: class.clone(),
+                prop: key.to_string(),
+            },
+        })
+    } else {
+        set_cmd(target, key, ui_edit::tracks_value(&rest), None)
+    };
+    let d = ui::button(
+        c,
+        theme,
+        chip,
+        format!("studio.ui.prop.{key}.track.{i}.remove"),
+        "",
+        Some(Icon::Close),
+        None,
+        ButtonKind::Ghost,
+        cmd,
+        true,
+    );
+    c.entity(d).insert(Tooltip::new("Take this track away"));
+}
+
+/// The 3x3 anchor pad and the stretch button: what the selected widgets are pinned to.
+pub fn anchor_pad(c: &mut Commands, theme: &PrismTheme, parent: Entity, now: Option<Anchor>) {
+    let row = row_node(c, parent, "studio.ui.anchor".into());
+    caption(c, theme, row, "Anchor", 78.0);
+    let pad = c
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                ..default()
+            },
+            ChildOf(row),
+        ))
+        .id();
+    const GLYPHS: [&str; 9] = [
+        "\u{2196}", "\u{2191}", "\u{2197}", "\u{2190}", "\u{25cf}", "\u{2192}", "\u{2199}",
+        "\u{2193}", "\u{2198}",
+    ];
+    for r in 0..3 {
+        let line = c
+            .spawn((
+                Node {
+                    column_gap: Val::Px(2.0),
+                    ..default()
+                },
+                ChildOf(pad),
+            ))
+            .id();
+        for col in 0..3 {
+            let a = Anchor::ALL[r * 3 + col];
+            let b = ui::button(
+                c,
+                theme,
+                line,
+                format!("studio.ui.anchor.{}", a.id()),
+                GLYPHS[r * 3 + col],
+                None,
+                None,
+                if now == Some(a) {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Ghost
+                },
+                StudioCommand::Ui(UiCmd::Anchor(a)),
+                true,
+            );
+            c.entity(b)
+                .insert(Tooltip::new(format!("Pin to the {}", a.label())));
+        }
+    }
+    let b = ui::button(
+        c,
+        theme,
+        row,
+        "studio.ui.anchor.stretch",
+        "Stretch",
+        None,
+        None,
+        if now == Some(Anchor::Stretch) {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Ghost
+        },
+        StudioCommand::Ui(UiCmd::Anchor(Anchor::Stretch)),
+        true,
+    );
+    c.entity(b)
+        .insert(Tooltip::new("Pin to all four sides (it fills its parent)"));
+}
+
+/// The align and distribute buttons, for a selection of several widgets.
+pub fn align_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, count: usize) {
+    let note = ui::label(
+        c,
+        theme,
+        parent,
+        TextRole::Caption,
+        token::ACCENT_TOOLS,
+        format!("{count} widgets selected: a change applies to all of them"),
+    );
+    c.entity(note).insert(ui::tid("studio.ui.multi.note"));
+    let row = c
+        .spawn((
+            Node {
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: Val::Px(2.0),
+                row_gap: Val::Px(2.0),
+                ..default()
+            },
+            ui::tid("studio.ui.align"),
+            ChildOf(parent),
+        ))
+        .id();
+    const GLYPH: [&str; 6] = ["L", "C", "R", "T", "M", "B"];
+    for (i, to) in AlignTo::ALL.iter().enumerate() {
+        let b = ui::button(
+            c,
+            theme,
+            row,
+            format!("studio.ui.align.{}", to.id()),
+            GLYPH[i],
+            None,
+            None,
+            ButtonKind::Ghost,
+            StudioCommand::Ui(UiCmd::Align(*to)),
+            true,
+        );
+        c.entity(b).insert(Tooltip::new(to.label().to_string()));
+    }
+    for (h, id, label, tip) in [
+        (
+            true,
+            "distribute_h",
+            "H",
+            "Space evenly, left to right (three or more)",
+        ),
+        (
+            false,
+            "distribute_v",
+            "V",
+            "Space evenly, top to bottom (three or more)",
+        ),
+    ] {
+        let b = ui::button(
+            c,
+            theme,
+            row,
+            format!("studio.ui.align.{id}"),
+            label,
+            None,
+            None,
+            ButtonKind::Ghost,
+            StudioCommand::Ui(UiCmd::Distribute(h)),
+            true,
+        );
+        c.entity(b).insert(Tooltip::new(tip.to_string()));
+    }
+}
+
 fn glyph(key: &str, label: &str) -> String {
     match (key, label) {
         ("direction", "row") => "\u{2192}".into(),
@@ -464,6 +832,10 @@ pub fn widget_rows(
     let Some(e) = styled.get(id) else { return };
     let kind = sui::kind_of(e);
     let target = Target::Widget(id.to_string());
+    let selected = studio.scene.selection.len();
+    if selected > 1 {
+        align_bar(c, theme, parent, selected);
+    }
     for g in Group::ALL {
         // a text widget has a font; a panel has none
         let rows: Vec<&PropSpec> = PROPS
@@ -478,6 +850,9 @@ pub fn widget_rows(
         header(c, theme, parent, g.title(), &g.title().to_lowercase());
         if studio.ui.closed.contains(&key) {
             continue;
+        }
+        if g == Group::Position {
+            anchor_pad(c, theme, parent, ui_edit::anchor_of(e));
         }
         for spec in rows {
             let v = ui_edit::read_prop(e, spec.key);
@@ -838,6 +1213,22 @@ fn command_for(
 ) -> Option<StudioCommand> {
     let spec = spec_of(&c.key)?;
     let cur = current(studio, &c.target, &c.key);
+    if let (PropTy::Tracks, Part::Track(i, part)) = (spec.ty, c.part) {
+        let mut tracks = cur.as_ref().map(ui_edit::tracks_of).unwrap_or_default();
+        let ch = match change {
+            Change::Num(v) => TrackChange::Num(v),
+            Change::Choice(k) => TrackChange::Choice(k),
+            _ => return None,
+        };
+        let t = tracks.get(i)?;
+        tracks[i] = track_changed(t, part, ch)?;
+        return Some(set_cmd(
+            &c.target,
+            &c.key,
+            ui_edit::tracks_value(&tracks),
+            gesture,
+        ));
+    }
     let value = match (spec.ty, c.part, change) {
         (PropTy::Size, Part::Mode, Change::Choice(i)) => {
             let old = size_of(&cur);

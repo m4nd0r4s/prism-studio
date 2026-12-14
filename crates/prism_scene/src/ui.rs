@@ -538,6 +538,219 @@ fn color_ron(c: [f32; 4]) -> String {
 }
 
 /// A `Val` as RON text: a number is pixels, `"50%"`, `"auto"`, `"12px"`, `"10vw"`, `"10vh"`.
+// ---- grid tracks ----------------------------------------------------------------------------------
+
+/// How one end of a grid track is sized.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sizing {
+    /// A fixed number of pixels.
+    Px(f32),
+    /// A percentage of the grid.
+    Percent(f32),
+    /// A share of the free space (`fr`; only the maximum of a track).
+    Fr(f32),
+    /// The layout decides.
+    Auto,
+    /// As small as the content gets.
+    MinContent,
+    /// As big as the content wants.
+    MaxContent,
+}
+
+impl Sizing {
+    fn text(self) -> String {
+        let n = |v: f32| {
+            if v.fract() == 0.0 {
+                format!("{}", v as i64)
+            } else {
+                format!("{v}")
+            }
+        };
+        match self {
+            Sizing::Px(v) => format!("{}px", n(v)),
+            Sizing::Percent(v) => format!("{}%", n(v)),
+            Sizing::Fr(v) => format!("{}fr", n(v)),
+            Sizing::Auto => "auto".into(),
+            Sizing::MinContent => "min-content".into(),
+            Sizing::MaxContent => "max-content".into(),
+        }
+    }
+
+    fn parse(s: &str) -> Option<Sizing> {
+        let s = s.trim();
+        Some(match s {
+            "auto" => Sizing::Auto,
+            "min-content" => Sizing::MinContent,
+            "max-content" => Sizing::MaxContent,
+            _ => {
+                if let Some(n) = s.strip_suffix("fr") {
+                    Sizing::Fr(n.trim().parse().ok()?)
+                } else if let Some(n) = s.strip_suffix('%') {
+                    Sizing::Percent(n.trim().parse().ok()?)
+                } else {
+                    Sizing::Px(s.trim_end_matches("px").trim().parse().ok()?)
+                }
+            }
+        })
+    }
+
+    /// The name and number of a Bevy sizing function (`Px(12.0)`, `Fraction(1.0)`, `Auto`).
+    fn ron(self, max: bool) -> Option<String> {
+        Some(match self {
+            Sizing::Px(v) => format!("Px({v:?})"),
+            Sizing::Percent(v) => format!("Percent({v:?})"),
+            Sizing::Fr(v) if max => format!("Fraction({v:?})"),
+            Sizing::Fr(_) => return None,
+            Sizing::Auto => "Auto".into(),
+            Sizing::MinContent => "MinContent".into(),
+            Sizing::MaxContent => "MaxContent".into(),
+        })
+    }
+
+    fn from_value(v: &Value) -> Option<Sizing> {
+        match v {
+            Value::Ident(i) => match i.as_str() {
+                "Auto" => Some(Sizing::Auto),
+                "MinContent" => Some(Sizing::MinContent),
+                "MaxContent" => Some(Sizing::MaxContent),
+                _ => None,
+            },
+            Value::Tuple(Some(name), items) if items.len() == 1 => {
+                let n = items[0].as_f64()? as f32;
+                match name.as_str() {
+                    "Px" => Some(Sizing::Px(n)),
+                    "Percent" => Some(Sizing::Percent(n)),
+                    "Fraction" => Some(Sizing::Fr(n)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// One grid track of a `columns` or `rows` prop: `200px`, `1fr`, `auto`, `30%`, or
+/// `minmax(100px, 1fr)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Track {
+    /// The smallest it gets.
+    pub min: Sizing,
+    /// The most it takes.
+    pub max: Sizing,
+}
+
+impl Track {
+    /// Pixels.
+    pub fn px(n: f32) -> Track {
+        Track {
+            min: Sizing::Px(n),
+            max: Sizing::Px(n),
+        }
+    }
+
+    /// A share of the free space.
+    pub fn fr(n: f32) -> Track {
+        Track {
+            min: Sizing::Auto,
+            max: Sizing::Fr(n),
+        }
+    }
+
+    /// The layout decides.
+    pub const AUTO: Track = Track {
+        min: Sizing::Auto,
+        max: Sizing::Auto,
+    };
+
+    /// `minmax(min, max)`.
+    pub fn minmax(min: Sizing, max: Sizing) -> Track {
+        Track { min, max }
+    }
+
+    /// Reads the text of a track (`200px`, `1fr`, `minmax(100, 2fr)`).
+    pub fn parse(s: &str) -> Option<Track> {
+        let s = s.trim();
+        if let Some(inner) = s.strip_prefix("minmax(").and_then(|r| r.strip_suffix(')')) {
+            let (a, b) = inner.split_once(',')?;
+            let (min, max) = (Sizing::parse(a)?, Sizing::parse(b)?);
+            if matches!(min, Sizing::Fr(_)) {
+                return None;
+            }
+            return Some(Track { min, max });
+        }
+        Some(match Sizing::parse(s)? {
+            Sizing::Fr(n) => Track::fr(n),
+            one => Track { min: one, max: one },
+        })
+    }
+
+    /// The text of the track, the shortest way that reads back.
+    pub fn text(&self) -> String {
+        match (self.min, self.max) {
+            (Sizing::Auto, Sizing::Fr(n)) => Sizing::Fr(n).text(),
+            (a, b) if a == b => a.text(),
+            (a, b) => format!("minmax({}, {})", a.text(), b.text()),
+        }
+    }
+
+    /// The track as Bevy's reflected `RepeatedGridTrack`, once.
+    pub fn ron(&self, times: u16) -> Option<String> {
+        Some(format!(
+            "(repetition: Count({times}), tracks: [(min_sizing_function: {}, max_sizing_function: {})])",
+            self.min.ron(false)?,
+            self.max.ron(true)?
+        ))
+    }
+
+    /// Reads a `RepeatedGridTrack` of a scene: its tracks, as many times as it repeats (an
+    /// `AutoFill` is not read).
+    pub fn from_value(v: &Value) -> Option<Vec<Track>> {
+        let rep = v.at(&["repetition"])?;
+        let times = match rep {
+            Value::Tuple(Some(n), items) if n == "Count" => items.first()?.as_f64()? as usize,
+            _ => return None,
+        };
+        let Value::List(tracks) = v.at(&["tracks"])? else {
+            return None;
+        };
+        let one: Vec<Track> = tracks
+            .iter()
+            .map(|t| {
+                Some(Track {
+                    min: Sizing::from_value(t.at(&["min_sizing_function"])?)?,
+                    max: Sizing::from_value(t.at(&["max_sizing_function"])?)?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some((0..times.min(64)).flat_map(|_| one.clone()).collect())
+    }
+}
+
+/// A list of tracks as the RON of `grid_template_columns` or `_rows`.
+pub fn tracks_ron(tracks: &[Track]) -> Option<String> {
+    let parts: Option<Vec<String>> = tracks.iter().map(|t| t.ron(1)).collect();
+    Some(format!("[{}]", parts?.join(", ")))
+}
+
+/// What a `columns` or `rows` style prop says: a number (that many equal `1fr` tracks) or a list of
+/// track texts (`["200px", "1fr", "auto"]`).
+pub fn tracks_of_style(v: &Value) -> Option<Vec<Track>> {
+    match v {
+        Value::Int(_) | Value::Float(_) => {
+            let n = v.as_f64()?;
+            (1.0..=64.0)
+                .contains(&n)
+                .then(|| vec![Track::fr(1.0); n as usize])
+        }
+        Value::List(items) => items
+            .iter()
+            .map(|i| i.as_str().and_then(Track::parse))
+            .collect(),
+        Value::Str(s) => s.split_whitespace().map(Track::parse).collect(),
+        _ => None,
+    }
+}
+
 fn val_ron(v: &Value) -> Option<String> {
     match v {
         Value::Int(_) | Value::Float(_) => Some(format!("Px({:?})", v.as_f64()? as f32)),
@@ -595,6 +808,24 @@ fn word(v: &Value, table: &[(&str, &str)]) -> Option<String> {
 const ALIGN: &[(&str, &str)] = &[
     ("start", "FlexStart"),
     ("end", "FlexEnd"),
+    ("center", "Center"),
+    ("stretch", "Stretch"),
+    ("baseline", "Baseline"),
+];
+/// `align_self` and `justify_self` (`auto` follows the parent's `align` / `justify`).
+const SELF: &[(&str, &str)] = &[
+    ("auto", "Auto"),
+    ("start", "FlexStart"),
+    ("end", "FlexEnd"),
+    ("center", "Center"),
+    ("stretch", "Stretch"),
+    ("baseline", "Baseline"),
+];
+/// `justify_self`: Bevy's `JustifySelf` has no `FlexStart`.
+const JUSTIFY_SELF: &[(&str, &str)] = &[
+    ("auto", "Auto"),
+    ("start", "Start"),
+    ("end", "End"),
     ("center", "Center"),
     ("stretch", "Stretch"),
     ("baseline", "Baseline"),
@@ -861,14 +1092,19 @@ pub const PROPS: &[(&str, &str)] = &[
         "justify",
         "start, center, end, between, around, evenly: the children along the direction",
     ),
-    ("align_self", "start, center, end, stretch"),
+    ("align_self", "auto, start, center, end, stretch"),
     ("position", "relative or absolute"),
     ("left", "a size (absolute position)"),
     ("right", "a size"),
     ("top", "a size"),
     ("bottom", "a size"),
     ("display", "flex, grid or none"),
-    ("columns", "grid: the number of equal columns"),
+    (
+        "columns",
+        "grid: the number of equal columns, or a list of tracks [\"200px\", \"1fr\", \"auto\", \"minmax(100px, 1fr)\"]",
+    ),
+    ("rows", "grid: the same as columns, for the rows"),
+    ("justify_self", "auto, start, center, end, stretch"),
     ("overflow", "visible, clip, scroll"),
     ("radius", "corner radius in pixels"),
     (
@@ -945,9 +1181,14 @@ fn emit(key: &str, v: &Value, out: &mut Vec<Part>) -> Result<(), String> {
             let r = word(v, ALIGN).ok_or_else(|| bad("start, center, end or stretch"))?;
             out.push(("Node", "align_items".into(), r));
         }
-        "align_self" => {
-            let r = word(v, ALIGN).ok_or_else(|| bad("start, center, end or stretch"))?;
-            out.push(("Node", "align_self".into(), r));
+        "align_self" | "justify_self" => {
+            let table = if key == "align_self" {
+                SELF
+            } else {
+                JUSTIFY_SELF
+            };
+            let r = word(v, table).ok_or_else(|| bad("auto, start, center, end or stretch"))?;
+            out.push(("Node", key.to_string(), r));
         }
         "justify" => {
             let r = word(v, JUSTIFY)
@@ -964,13 +1205,24 @@ fn emit(key: &str, v: &Value, out: &mut Vec<Part>) -> Result<(), String> {
                 .ok_or_else(|| bad("flex, grid or none"))?;
             out.push(("Node", "display".into(), r));
         }
-        "columns" => {
-            let n = v.as_f64().ok_or_else(|| bad("a number of columns"))? as u16;
+        "columns" | "rows" => {
+            let tracks = tracks_of_style(v)
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| {
+                    bad("a number of equal tracks, or a list like [\"200px\", \"1fr\", \"auto\"]")
+                })?;
+            let r = tracks_ron(&tracks)
+                .ok_or_else(|| bad("tracks (a `fr` is a maximum: minmax(100px, 1fr))"))?;
             out.push(("Node", "display".into(), "Grid".into()));
             out.push((
                 "Node",
-                "grid_template_columns".into(),
-                format!("[Repeat(({n}, [(Fraction(1.0))]))]"),
+                if key == "columns" {
+                    "grid_template_columns"
+                } else {
+                    "grid_template_rows"
+                }
+                .into(),
+                r,
             ));
         }
         "overflow" => {

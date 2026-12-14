@@ -86,7 +86,14 @@ pub enum UiOverlay {
     Grip(bool, Side),
     /// Where a drop would land.
     Hint,
+    /// The rectangle of a marquee being dragged.
+    Marquee,
+    /// The outline of the n-th other widget of a multi-selection (the primary has [`UiOverlay::Select`]).
+    Also(u8),
 }
+
+/// How many other selected widgets get an outline.
+pub const ALSO: u8 = 16;
 
 /// A palette entry that can be dragged onto the canvas or the hierarchy.
 #[derive(Component, Clone, Debug)]
@@ -424,6 +431,17 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, _studio: &Stu
         0.06,
     );
     overlay(c, UiOverlay::Select, "select".into(), 2.0, blue, 0.0);
+    for n in 0..ALSO {
+        overlay(
+            c,
+            UiOverlay::Also(n),
+            format!("also.{n}"),
+            1.0,
+            blue.with_alpha(0.7),
+            0.0,
+        );
+    }
+    overlay(c, UiOverlay::Marquee, "marquee".into(), 1.0, blue, 0.12);
     overlay(
         c,
         UiOverlay::Hint,
@@ -1099,6 +1117,23 @@ fn sync_overlay(
                 .and_then(|h| ui.rect_of(h))
                 .map(to_rect),
             UiOverlay::Select => sel_rect.map(to_rect),
+            UiOverlay::Also(n) => studio
+                .scene
+                .selection
+                .iter()
+                .filter(|s| Some(s.as_str()) != sel.as_deref())
+                .nth(n as usize)
+                .and_then(|id| ui.rect_of(id))
+                .map(to_rect),
+            UiOverlay::Marquee => match &ui.drag {
+                Some(UiDrag::Marquee { from, to, .. }) => Some(to_rect(rect(
+                    from[0].min(to[0]),
+                    from[1].min(to[1]),
+                    (from[0] - to[0]).abs(),
+                    (from[1] - to[1]).abs(),
+                ))),
+                _ => None,
+            },
             UiOverlay::Hint => ui.hint.as_ref().map(|h| to_rect(h.rect)),
             UiOverlay::Padding(s) => sel_rect.and_then(|r| {
                 let e = padding.side(s);
@@ -1255,6 +1290,31 @@ fn pick(studio: &Studio, pos: Vec2) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The widgets a marquee from `a` to `b` (document pixels) selects: those it touches, at the
+/// shallowest level that has any (the root is not one).
+pub fn marquee_ids(studio: &Studio, a: [f32; 2], b: [f32; 2]) -> Vec<String> {
+    let (x0, x1) = (a[0].min(b[0]), a[0].max(b[0]));
+    let (y0, y1) = (a[1].min(b[1]), a[1].max(b[1]));
+    let root = root_id(studio);
+    let hit: Vec<&ui_edit::Laid> = studio
+        .ui
+        .laid
+        .iter()
+        .filter(|l| Some(l.id.as_str()) != root.as_deref())
+        .filter(|l| {
+            let r = l.rect;
+            r.x < x1 && r.x + r.w > x0 && r.y < y1 && r.y + r.h > y0
+        })
+        .collect();
+    let Some(depth) = hit.iter().map(|l| l.depth).min() else {
+        return Vec::new();
+    };
+    hit.into_iter()
+        .filter(|l| l.depth == depth)
+        .map(|l| l.id.clone())
+        .collect()
+}
+
 fn grab_at(studio: &Studio, pos: Vec2) -> Option<Grab> {
     let id = studio.scene.primary()?;
     let r = studio.ui.rect_of(id)?;
@@ -1351,8 +1411,13 @@ fn input(
                         });
                     }
                     None => {
-                        out.write(StudioCommand::Scene(SceneCmd::Deselect));
-                        studio.ui.drag = None;
+                        // a click on nothing deselects (on release); a drag is a marquee
+                        let d = studio.ui.canvas.to_doc([pos.x, pos.y]);
+                        studio.ui.drag = Some(UiDrag::Marquee {
+                            from: d,
+                            to: d,
+                            extend: shift || command,
+                        });
                     }
                 }
             }
@@ -1396,6 +1461,10 @@ fn input(
                         edges: drag_edge(start, side, delta, studio.ui.snap),
                         gesture: Some(false),
                     }));
+                }
+                Some(UiDrag::Marquee { from, extend, .. }) => {
+                    let to = studio.ui.canvas.to_doc([pos.x, pos.y]);
+                    studio.ui.drag = Some(UiDrag::Marquee { from, to, extend });
                 }
                 Some(UiDrag::Press { id, from, moving }) => {
                     let far = (pos.x - from[0]).hypot(pos.y - from[1]) > 6.0;
@@ -1451,6 +1520,18 @@ fn input(
                             edges: drag_edge(start, side, delta, studio.ui.snap),
                             gesture: Some(true),
                         }));
+                    }
+                    Some(UiDrag::Marquee { from, extend, .. }) => {
+                        let to = studio.ui.canvas.to_doc([pos.x, pos.y]);
+                        let size = ((to[0] - from[0]).abs(), (to[1] - from[1]).abs());
+                        if size.0.max(size.1) * studio.ui.canvas.zoom < 4.0 {
+                            if !extend {
+                                out.write(StudioCommand::Scene(SceneCmd::Deselect));
+                            }
+                        } else {
+                            let ids = marquee_ids(&studio, from, to);
+                            out.write(StudioCommand::Ui(UiCmd::SelectMany { ids, extend }));
+                        }
                     }
                     Some(UiDrag::Press {
                         id, moving: true, ..

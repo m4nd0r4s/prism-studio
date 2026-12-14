@@ -10,7 +10,8 @@ use prism_scene::ui::{self, StyleSheet, WidgetKind};
 use prism_scene::{Scene, Value};
 use prism_studio_core::scene::{Place, SceneOpError};
 use prism_studio_core::ui_edit::{
-    self, Backdrop, Canvas, Controller, Edges, Handle, Laid, PRESETS, Rect, SampleData, Side,
+    self, AlignTo, Anchor, Backdrop, Canvas, Controller, Edges, Handle, Laid, PRESETS, Placed,
+    Rect, SampleData, Side,
 };
 
 use crate::commands::{Effect, StudioCommand, toast_err, toast_ok};
@@ -160,6 +161,19 @@ pub enum UiCmd {
         /// `Some(is_final)` while dragging.
         gesture: Option<bool>,
     },
+    /// Anchor the selected widgets (`position: absolute`, the sides they touch and the centred axes).
+    Anchor(Anchor),
+    /// Line the selected widgets up (their `left` or `top`).
+    Align(AlignTo),
+    /// Space the selected widgets evenly along an axis (`true`: horizontally).
+    Distribute(bool),
+    /// Select these widgets (a marquee on the canvas); `extend` adds them to the selection.
+    SelectMany {
+        /// The widgets.
+        ids: Vec<String>,
+        /// Keep what was selected.
+        extend: bool,
+    },
     /// Resize a widget (width and height in pixels).
     Resize {
         /// The widget.
@@ -307,6 +321,15 @@ pub enum UiDrag {
         /// The pointer, in document pixels, when it began.
         from: [f32; 2],
     },
+    /// A rectangle dragged on the empty canvas: what it touches is selected.
+    Marquee {
+        /// Where it began, in document pixels.
+        from: [f32; 2],
+        /// Where the pointer is, in document pixels.
+        to: [f32; 2],
+        /// Shift or Cmd was down: add to the selection.
+        extend: bool,
+    },
     /// A press on a widget: a click until it moves, then a move of the widget.
     Press {
         /// The widget.
@@ -387,6 +410,8 @@ pub struct UiEditor {
     pub closed: std::collections::HashSet<String>,
     /// Counters: the toolbar and palette, the side panels, and the canvas world.
     pub revs: UiRevs,
+    /// The distance an anchor keeps from the sides it touches, in pixels.
+    pub anchor_margin: f32,
     /// The class selected in the style editor.
     pub style_class: Option<String>,
     /// What the last build of the canvas world was made from.
@@ -448,6 +473,7 @@ impl Default for UiEditor {
                 panel: 1,
                 canvas: 1,
             },
+            anchor_margin: 16.0,
             style_class: None,
             built: String::new(),
             synced: String::new(),
@@ -737,6 +763,25 @@ impl Studio {
                     self.sync_scene();
                 }
             }
+            UiCmd::SelectMany { ids, extend } => {
+                let mut sel = if extend {
+                    self.scene.selection.clone()
+                } else {
+                    Vec::new()
+                };
+                for id in ids {
+                    if !sel.contains(&id) {
+                        sel.push(id);
+                    }
+                }
+                if sel != self.scene.selection {
+                    self.scene.selection = sel;
+                    self.scene.revs.rows += 1;
+                    self.scene.revs.details += 1;
+                    self.ui.revs.panel += 1;
+                    self.ui.revs.bar += 1;
+                }
+            }
             UiCmd::AddAtSelection(item) => {
                 let at = super::view::click_target(self);
                 self.edit_ui(UiCmd::Add { item, at }, fx)
@@ -773,6 +818,13 @@ impl Studio {
         }
         let resolved: Scene = self.scene.scene.clone().unwrap_or_default();
         let raw: Scene = self.scene.source.clone().unwrap_or_default();
+        let sel_ids: Vec<String> = self.scene.selection.clone();
+        let laid: Vec<Laid> = self.ui.laid.clone();
+        let styled_scene: Scene = {
+            let refs = self.ui.sheet_refs();
+            ui_edit::styled(&resolved, &refs).0
+        };
+        let anchor_margin = self.ui.anchor_margin;
         // "the root" of a UI document is its root widget: a second root would be another screen
         let root = ui::root_of(&raw).map(|r| r.id.clone());
         // a widget that takes no children (a Text, a Slider): what is dropped on it goes after it
@@ -818,6 +870,14 @@ impl Studio {
         };
         // a widget inside a prefab instance is the prefab's: the file only holds overrides
         let plain = |id: &str| raw.get(id).is_some_and(|e| e.instance.is_none());
+        // the widgets an edit of the selection reaches: all of them when `id` is one of several
+        let chosen = |id: &str| -> Vec<String> {
+            if sel_ids.len() > 1 && sel_ids.iter().any(|s| s == id) {
+                sel_ids.clone()
+            } else {
+                vec![id.to_string()]
+            }
+        };
         let Some(s) = &mut self.session else { return };
         let Some(doc) = s.docs_mut().get_mut(&rel) else {
             return;
@@ -843,10 +903,47 @@ impl Studio {
                 gesture,
             } => {
                 gesture_mid = gesture == Some(false);
-                if !plain(&id) {
+                let ids = chosen(&id);
+                if !ids.iter().all(|i| plain(i)) {
                     Err(inside_prefab())
                 } else {
-                    ui_edit::set_prop(doc, &id, &key, &value, gesture).map(|_| None)
+                    ui_edit::set_prop_many(doc, &ids, &key, &value, gesture).map(|_| None)
+                }
+            }
+            UiCmd::Anchor(a) => {
+                let ids = sel_ids.clone();
+                if ids.is_empty() {
+                    Err(SceneOpError::Refused("Select a widget to anchor".into()))
+                } else if !ids.iter().all(|i| plain(i)) {
+                    Err(inside_prefab())
+                } else {
+                    let main = centre_main_axis(&ids, a, &laid, &styled_scene);
+                    ui_edit::set_anchor(doc, &ids, a, anchor_margin, &main).map(|_| None)
+                }
+            }
+            UiCmd::Align(to) => {
+                match placed(&sel_ids, &laid, &styled_scene)
+                    .and_then(|p| ui_edit::align_moves(&p, to))
+                {
+                    Ok(m) => ui_edit::apply_moves(doc, &m, to.label()).map(|_| None),
+                    Err(e) => Err(SceneOpError::Refused(e)),
+                }
+            }
+            UiCmd::Distribute(h) => {
+                match placed(&sel_ids, &laid, &styled_scene)
+                    .and_then(|p| ui_edit::distribute_moves(&p, h))
+                {
+                    Ok(m) => ui_edit::apply_moves(
+                        doc,
+                        &m,
+                        if h {
+                            "Distribute horizontally"
+                        } else {
+                            "Distribute vertically"
+                        },
+                    )
+                    .map(|_| None),
+                    Err(e) => Err(SceneOpError::Refused(e)),
                 }
             }
             UiCmd::Resize {
@@ -870,13 +967,17 @@ impl Studio {
                 gesture,
             } => {
                 gesture_mid = gesture == Some(false);
-                if !plain(&id) {
+                let ids = chosen(&id);
+                if !ids.iter().all(|i| plain(i)) {
                     Err(inside_prefab())
                 } else {
-                    ui_edit::set_prop(doc, &id, &key, &edges.to_style(), gesture).map(|_| None)
+                    ui_edit::set_prop_many(doc, &ids, &key, &edges.to_style(), gesture)
+                        .map(|_| None)
                 }
             }
-            UiCmd::ResetProp { id, key } => ui_edit::reset_prop(doc, &id, &key).map(|_| None),
+            UiCmd::ResetProp { id, key } => {
+                ui_edit::reset_prop_many(doc, &chosen(&id), &key).map(|_| None)
+            }
             UiCmd::AddClass { id, class } => {
                 let mut cur = resolved
                     .get(&id)
@@ -1106,6 +1207,81 @@ fn resize(
     } else {
         doc.group("Resize", run)
     }
+}
+
+/// The selected widgets as the align and distribute tools see them: their boxes on the canvas, where
+/// their parents start, and whether the widget is positioned absolutely.
+/// `(id, left, top)` in pixels for the widgets a centring anchor cannot centre along the main axis
+/// of a flex parent (Taffy centres an absolute child across the parent's direction only).
+fn centre_main_axis(
+    ids: &[String],
+    a: ui_edit::Anchor,
+    laid: &[Laid],
+    styled: &Scene,
+) -> Vec<(String, Option<f32>, Option<f32>)> {
+    let Some((col, row)) = a.cell() else {
+        return Vec::new();
+    };
+    let rect = |id: &str| laid.iter().find(|l| l.id == id).map(|l| l.rect);
+    let word = |e: &prism_scene::SceneEntity, k: &str| match ui_edit::read_prop(e, k) {
+        Some(v) => v.as_str().unwrap_or("").to_lowercase(),
+        None => String::new(),
+    };
+    ids.iter()
+        .filter_map(|id| {
+            let e = styled.get(id)?;
+            let parent = styled.get(e.parent.as_deref()?)?;
+            if word(parent, "display") == "grid" {
+                return None;
+            }
+            let (own, pr) = (rect(id)?, rect(&parent.id)?);
+            let vertical = word(parent, "direction").starts_with("column");
+            let left = (!vertical && col == 1).then(|| (pr.w - own.w) / 2.0);
+            let top = (vertical && row == 1).then(|| (pr.h - own.h) / 2.0);
+            (left.is_some() || top.is_some()).then(|| (id.clone(), left, top))
+        })
+        .collect()
+}
+
+fn placed(sel: &[String], laid: &[Laid], styled: &Scene) -> Result<Vec<Placed>, String> {
+    if sel.len() < 2 {
+        return Err("Select two or more widgets".into());
+    }
+    let rect = |id: &str| laid.iter().find(|l| l.id == id).map(|l| l.rect);
+    sel.iter()
+        .map(|id| {
+            let r = rect(id).ok_or_else(|| format!("`{id}` is not on the canvas"))?;
+            let e = styled.get(id);
+            let origin = e
+                .and_then(|e| e.parent.as_deref())
+                .and_then(rect)
+                .map_or([0.0, 0.0], |p| [p.x, p.y]);
+            let margin = e
+                .and_then(|e| ui_edit::read_prop(e, "margin"))
+                .and_then(|v| ui_edit::Edges::from_style(&v))
+                .map_or([0.0, 0.0], |m| [m.left, m.top]);
+            let origin = [origin[0] + margin[0], origin[1] + margin[1]];
+            let absolute = e
+                .and_then(|e| ui_edit::read_prop(e, "position"))
+                .is_some_and(|v| v.as_str() == Some("absolute"));
+            let set = |k: &str| {
+                e.and_then(|e| ui_edit::read_prop(e, k))
+                    .and_then(|v| ui_edit::Size::from_style(&v))
+                    .is_some_and(|s| s.mode != ui_edit::SizeMode::Auto)
+            };
+            let auto = |k: &str| !set(k);
+            Ok(Placed {
+                id: id.clone(),
+                rect: r,
+                origin,
+                absolute,
+                stretch: (
+                    set("left") && set("right") && auto("width"),
+                    set("top") && set("bottom") && auto("height"),
+                ),
+            })
+        })
+        .collect()
 }
 
 fn inside_prefab() -> SceneOpError {
