@@ -82,6 +82,7 @@ mod i1;
 mod i2;
 mod i3;
 mod i4;
+mod i5;
 mod i6;
 mod input;
 mod instances;
@@ -669,11 +670,11 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             probe::thumbs_ready(w) >= 1,
             "the texture has its thumbnail (made by a worker, cached by hash)",
         );
-        let thumbs = session(w).root().join(".prism/cache/thumbs");
+        let thumbs = session(w).root().join(".prism/thumbs");
         let n = fs::read_dir(&thumbs).map(|d| d.count()).unwrap_or(0);
         r.ok(
             n >= 1,
-            format!("the thumbnails are cached under .prism/cache/thumbs ({n} files)"),
+            format!("the thumbnails are cached under .prism/thumbs ({n} files)"),
         );
     });
     p.shot(shots, "grid");
@@ -1857,6 +1858,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=i5: the previews and thumbnails of every kind on the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i5") {
+        i5::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=i6: the reference fields on the fixture project, then the Gobo exports
     // on a copy of Volley (its Formation and Ship behaviours).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i6") {
@@ -2497,6 +2505,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // ---- 9j. Details II: Enabled, multi-edit, the component menu (D1) ----------------------------
     d1::run(&mut p, &root);
+    i5::run(&mut p, &shots, &root);
     i6::run(&mut p, &shots, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
