@@ -676,11 +676,15 @@ pub fn sync(world: &mut World) {
         && world
             .get::<Node>(root)
             .is_some_and(|n| n.display != Display::None);
-    let active = visible && !other_active;
-    if let Some(mut c) = world.get_mut::<NodeCanvas>(canvas)
-        && c.active != active
-    {
-        c.active = active;
+    let mut active = visible && !other_active;
+    if let Some(mut c) = world.get_mut::<NodeCanvas>(canvas) {
+        // No boxes (the session closed or is reloading): Prism's minimap keeps its cached
+        // bounds and would write an empty storage buffer, which wgpu rejects (a Prism ask), so
+        // the canvas rests until the graph is back.
+        active &= !c.boxes.is_empty() || !c.minimap.shown;
+        if c.active != active {
+            c.active = active;
+        }
     }
     world.resource_mut::<GraphTab>().shown = visible;
     if !active {
