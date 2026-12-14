@@ -500,6 +500,9 @@ pub fn parse_input_live(v: &serde_json::Value) -> Option<(Vec<LiveAction>, u64)>
 
 const NONE: u64 = u64::MAX;
 
+/// The frames of the profiler's ring the Studio keeps.
+pub const PROFILE_FRAMES: usize = 600;
+
 /// See the module's docs.
 pub struct Play {
     /// The last reload report the game logged (S12).
@@ -515,6 +518,8 @@ pub struct Play {
     /// What the game last measured for the Profiler tab (empty while nothing is on).
     profile_detail: prism_slp::profile::Detail,
     detail_revision: u64,
+    /// The frames the game reported, newest last ([`PROFILE_FRAMES`] of them).
+    profile_frames: VecDeque<prism_slp::profile::FrameRec>,
     snapshot: Option<WorldSnapshot>,
     entity: Option<EntityValues>,
     /// The game's action values (U3), and how many times the game reloaded its map.
@@ -563,6 +568,7 @@ impl Play {
             history: VecDeque::new(),
             profile_detail: Default::default(),
             detail_revision: 0,
+            profile_frames: VecDeque::new(),
             snapshot: None,
             entity: None,
             input_live: None,
@@ -708,6 +714,16 @@ impl Play {
     /// What the game last measured for the Profiler.
     pub fn profile_detail(&self) -> &prism_slp::profile::Detail {
         &self.profile_detail
+    }
+
+    /// Forgets the frames the game reported (the Profiler's *Clear*).
+    pub fn clear_profile_frames(&mut self) {
+        self.profile_frames.clear();
+    }
+
+    /// The frames the game reported since the profiler went on, oldest first.
+    pub fn profile_frames(&self) -> &VecDeque<prism_slp::profile::FrameRec> {
+        &self.profile_frames
     }
 
     /// Moves whenever [`Play::profile_detail`] does.
@@ -1130,6 +1146,8 @@ impl Play {
         self.structured_logs = false;
         self.profile = None;
         self.history.clear();
+        self.profile_frames.clear();
+        self.profile_detail = Default::default();
         self.paused = false;
         self.want
             .control
@@ -1465,6 +1483,13 @@ impl Play {
                 ch.live = true;
             }
             Msg::Profile(d) => {
+                let last = self.profile_frames.back().map_or(0, |f| f.frame);
+                for f in d.frames.iter().filter(|f| f.frame > last) {
+                    if self.profile_frames.len() == PROFILE_FRAMES {
+                        self.profile_frames.pop_front();
+                    }
+                    self.profile_frames.push_back(f.clone());
+                }
                 self.profile_detail = *d;
                 self.detail_revision += 1;
                 ch.detail = true;

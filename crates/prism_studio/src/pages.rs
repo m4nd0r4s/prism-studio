@@ -30,6 +30,8 @@ pub const HIERARCHY: Panel = Panel::new("studio.hierarchy");
 pub const BUILD: Panel = Panel::new("studio.build");
 /// The console (S7).
 pub const CONSOLE: Panel = Panel::new("studio.console");
+/// The profiler (I8).
+pub const PROFILER: Panel = Panel::new("studio.profiler");
 /// The debugger (S12).
 pub const DEBUGGER: Panel = Panel::new("studio.debugger");
 /// The REPL (S12).
@@ -53,8 +55,8 @@ pub const VOID: Panel = Panel::new("studio.void");
 pub const ALL: [Panel; 1] = [VOID];
 
 /// The Studio's panels the dock tree draws: not pages of the shell.
-pub const DOCK_PANELS: [Panel; 9] = [
-    HIERARCHY, ASSETS, CONSOLE, BUILD, DEBUGGER, REPL, TESTS, PROPERTIES, DOCUMENT,
+pub const DOCK_PANELS: [Panel; 10] = [
+    HIERARCHY, ASSETS, CONSOLE, BUILD, PROFILER, DEBUGGER, REPL, TESTS, PROPERTIES, DOCUMENT,
 ];
 
 /// Whether the shell's own `Cmd+Z` takes the document's steps on this page (it names the host
@@ -187,6 +189,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         DOCUMENT => crate::hosted_ui::build_page(world, body),
         BUILD => crate::build_ui::build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
+        PROFILER => crate::profiler_ui::build_page(world, body),
         DEBUGGER => crate::debug_ui::build_debugger(world, body),
         REPL => crate::debug_ui::build_repl(world, body),
         TESTS => crate::debug_ui::build_tests(world, body),

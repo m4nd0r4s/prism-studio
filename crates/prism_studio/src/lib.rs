@@ -27,6 +27,7 @@ pub mod check;
 pub mod clip;
 pub mod code;
 pub mod commands;
+pub mod console_ui;
 pub mod data_model;
 pub mod data_ui;
 pub mod debug_ui;
@@ -48,6 +49,7 @@ pub mod ownership;
 pub mod pages;
 pub mod play_ui;
 pub mod previews;
+pub mod profiler_ui;
 pub mod project_assets;
 pub mod refs;
 pub mod scene_model;
@@ -167,6 +169,8 @@ impl Plugin for StudioPlugin {
                     play_ui::sync_bound,
                     scene_ui::sync,
                     play_ui::sync,
+                    console_ui::sync,
+                    profiler_ui::sync,
                     (pages::status, play_ui::status, sync_title).run_if(resource_changed::<Studio>),
                 )
                     .chain(),
@@ -209,6 +213,7 @@ fn ui_plugin(app: &mut App) {
     scene_ui::plugin(app);
     add_dialog::plugin(app);
     play_ui::plugin(app);
+    profiler_ui::plugin(app);
     topbar::plugin(app);
     build_ui::plugin(app);
     debug_ui::plugin(app);
@@ -378,6 +383,9 @@ fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
             }
             Effect::Ui(c) => commands.queue(move |w: &mut World| {
                 w.write_message(c);
+            }),
+            Effect::Copy(text) => commands.queue(move |w: &mut World| {
+                clip::write(w, &text);
             }),
             Effect::Exit => commands.queue(|w: &mut World| {
                 w.write_message(AppExit::Success);

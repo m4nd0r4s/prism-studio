@@ -85,6 +85,7 @@ mod i4;
 mod i5;
 mod i6;
 mod i7;
+mod i8;
 mod input;
 mod instances;
 mod play;
@@ -1891,6 +1892,20 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
         i3::open_volley(&mut p, &tmp);
         i7::on_volley(&mut p, &shots);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=i8: the Console's list, the Profiler and the graph tab on a copy of
+    // Volley.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i8") {
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i3::open_volley(&mut p, &tmp);
+        i8::on_volley(&mut p, &shots);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

@@ -1,9 +1,10 @@
 //! The profiler's collector (session I8), shared by a game over the link and by the Studio itself.
 //!
-//! **Off costs nothing.** The collector is a set of tiny *mark* schedules. While the profiler is
-//! off they are not in Bevy's [`MainScheduleOrder`], so the app runs exactly as without this
-//! module; turning an analysis on puts the marks in, turning everything off takes them out again.
-//! The archetype scan and the memory read run only inside a poll, which the Studio sends only
+//! **Off costs (next to) nothing.** The collector is a set of tiny *mark* schedules. Bevy's `Main`
+//! holds the [`MainScheduleOrder`] while it runs, so the labels are placed in it once, when the
+//! plugin is built; while the profiler is off there is no schedule behind a label (`Main` pays one
+//! failed lookup per label, nine in all) and nothing is measured; turning an analysis on gives the
+//! marks their schedules, turning everything off removes them again. The archetype scan and the memory read run only inside a poll, which the Studio sends only
 //! while its Profiler tab shows an analysis that needs them.
 //!
 //! What is measured (see [`prism_slp::profile`] for the wire form):
@@ -126,16 +127,34 @@ impl Profiler {
     }
 }
 
-/// Adds the collector's resource and its mark schedules (none of them runs until it is turned on).
+/// Adds the collector's resource and puts the marks' labels in the main schedule's order.
+///
+/// Bevy's `Main` takes the order out of the world while it runs, so the order cannot change
+/// mid-frame: the labels are placed once, here, and what an analysis turns on and off is the
+/// **schedule behind a label** ([`apply`] adds it to, or removes it from, `Schedules`). A label
+/// without a schedule costs `Main` one failed lookup (a hash probe).
 pub struct ProfilerPlugin;
 
 impl Plugin for ProfilerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Profiler>();
+        let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
         for i in 0..MARKS {
-            let mut schedule = Schedule::new(Mark(i as u8));
-            schedule.add_systems(mark(i));
-            app.add_schedule(schedule);
+            let label = Mark(i as u8).intern();
+            if order.labels.contains(&label) {
+                continue;
+            }
+            if i < PARTS.len() {
+                if let Some(at) = order.labels.iter().position(|l| label_is(l, PARTS[i])) {
+                    order.labels.insert(at, label);
+                }
+            } else if let Some(at) = order
+                .labels
+                .iter()
+                .position(|l| label_is(l, PARTS[PARTS.len() - 1]))
+            {
+                order.labels.insert(at + 1, label);
+            }
         }
     }
 }
@@ -158,31 +177,23 @@ fn label_is(l: &bevy::ecs::schedule::InternedScheduleLabel, name: &str) -> bool 
     format!("{l:?}") == name
 }
 
-/// Applies a configuration: puts the marks in the main schedule's order, or takes them out.
+/// Applies a configuration: gives each mark its schedule, or takes it away (off runs nothing).
 pub fn apply(world: &mut World, cfg: ProfileConfig) {
     let want = wanted(&cfg);
     let mut p = world.remove_resource::<Profiler>().unwrap_or_default();
     let was_active = p.cfg.active;
     p.cfg = cfg;
     {
-        let mut order = world.resource_mut::<MainScheduleOrder>();
+        let mut schedules = world.resource_mut::<Schedules>();
         for (i, want) in want.iter().enumerate() {
-            let label = Mark(i as u8).intern();
-            let has = order.labels.contains(&label);
+            let label = Mark(i as u8);
+            let has = schedules.contains(label.clone());
             if *want && !has {
-                if i < PARTS.len() {
-                    if let Some(at) = order.labels.iter().position(|l| label_is(l, PARTS[i])) {
-                        order.labels.insert(at, label);
-                    }
-                } else if let Some(at) = order
-                    .labels
-                    .iter()
-                    .position(|l| label_is(l, PARTS[PARTS.len() - 1]))
-                {
-                    order.labels.insert(at + 1, label);
-                }
+                let mut schedule = Schedule::new(label);
+                schedule.add_systems(mark(i));
+                schedules.insert(schedule);
             } else if !*want && has {
-                order.labels.retain(|l| *l != label);
+                schedules.remove(label);
             }
         }
     }
@@ -572,19 +583,19 @@ mod tests {
         app
     }
 
+    /// The marks that have a schedule behind their label (the ones that run).
     fn marks_in_order(app: &App) -> usize {
-        let order = app.world().resource::<MainScheduleOrder>();
-        order
-            .labels
-            .iter()
-            .filter(|l| format!("{l:?}").starts_with("Mark"))
+        let schedules = app.world().resource::<Schedules>();
+        (0..MARKS)
+            .filter(|i| schedules.contains(Mark(*i as u8)))
             .count()
     }
 
     #[test]
     fn off_has_no_marks_and_on_puts_them_in_and_out_again() {
         let mut app = app();
-        assert_eq!(marks_in_order(&app), 0, "a fresh app has no mark in it");
+        assert_eq!(marks_in_order(&app), 0, "a fresh app runs no mark");
+        let labels = app.world().resource::<MainScheduleOrder>().labels.len();
         let mut cfg = ProfileConfig::default();
         cfg.active = true;
         apply(app.world_mut(), cfg.clone());
@@ -605,9 +616,31 @@ mod tests {
         cfg.active = false;
         apply(app.world_mut(), cfg);
         assert_eq!(marks_in_order(&app), 0);
+        assert_eq!(app.world().resource::<Profiler>().marks_installed(), 0);
         let before = app.world().resource::<Profiler>().frame();
         app.update();
         assert_eq!(app.world().resource::<Profiler>().frame(), before);
+        // the order itself never moved (`Main` holds it while it runs)
+        assert_eq!(
+            app.world().resource::<MainScheduleOrder>().labels.len(),
+            labels
+        );
+    }
+
+    #[test]
+    fn a_system_can_turn_it_on_while_the_main_schedule_runs() {
+        let mut app = app();
+        app.add_systems(Update, |world: &mut World| {
+            let mut cfg = ProfileConfig::default();
+            cfg.active = true;
+            apply(world, cfg);
+        });
+        app.update();
+        app.update();
+        assert!(
+            app.world().resource::<Profiler>().frame() >= 1,
+            "the marks ran on the next frame"
+        );
     }
 
     #[test]

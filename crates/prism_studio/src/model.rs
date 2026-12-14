@@ -201,6 +201,8 @@ pub struct Studio {
     pub scripts: crate::scripts::ScriptsView,
     /// The Console's filter and the Live page's folding (S7).
     pub play_view: crate::play_ui::PlayView,
+    /// The Profiler tab (I8).
+    pub profiler: crate::profiler_ui::ProfilerView,
     /// The debugger, the REPL and the test runner (S12).
     pub debug: crate::debug_ui::DebugUi,
     /// The Build output's filter, selection and folds (SH2).
@@ -256,6 +258,7 @@ impl Studio {
             scripts: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),
+            profiler: Default::default(),
             build_ui: Default::default(),
             debug: Default::default(),
             hosted: Default::default(),

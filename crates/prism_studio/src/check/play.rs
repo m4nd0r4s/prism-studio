@@ -189,8 +189,9 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             ),
         );
         r.ok(
-            support::profiler_bars(w) > 0,
-            "the profiler strip draws its bars",
+            play.profile()
+                .is_some_and(|p| p.fps > 0.0 && p.entities > 0),
+            "the game reports fps and entities to the Profiler",
         );
         let hs = w.resource::<HostStatus>();
         r.ok(

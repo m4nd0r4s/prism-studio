@@ -13,32 +13,24 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::ValueChange;
-use bevy::window::RequestRedraw;
 use bevy_prism::inspector::Panel;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::shell::HostPageBody;
 use bevy_prism::inspector::shell::{HostStatus, StatusItem, StatusTone};
-use bevy_prism::inspector::theme::{PrismTheme, TextRole, token};
-use bevy_prism::inspector::widgets::kit::common::inert;
+use bevy_prism::inspector::theme::{PrismTheme, token};
 use bevy_prism::inspector::widgets::kit::toast::ShowToast;
 use bevy_prism::inspector::widgets::kit::{
     ButtonKind, SearchChanged, spawn_chip_button, spawn_empty_state, spawn_search_field,
 };
 use prism_slp::Level;
-use prism_studio_core::console::{Entry, Filter, Source};
+use prism_studio_core::console::Filter;
 use prism_studio_core::play::{PlayState, ReloadOutcome};
 
 use crate::commands::{StudioCommand, kbd};
 use crate::model::Studio;
 use crate::pages;
 use crate::ui;
-
-/// The most console rows built.
-pub const ROWS: usize = 250;
-/// The frames the sparkline draws.
-const BARS: usize = 60;
 
 /// What the console's toolbar does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +41,14 @@ pub enum ConsoleCmd {
     SetSearch(String),
     Clear,
     TogglePause,
+    /// Select an entry (`None`: none; the same one again clears it).
+    Select(Option<u64>),
+    /// Unfold or fold a multi-line entry.
+    ToggleExpand(u64),
+    /// Copy an entry; `None`: the selected one, else every entry that passes the filter.
+    Copy(Option<u64>),
+    /// Follow the tail again (the *↓ N new messages* button).
+    ToEnd,
 }
 
 /// Where the Hierarchy (and Details) read from while the game runs.
@@ -155,10 +155,10 @@ pub struct PlayView {
     pub(crate) then_restart: bool,
     /// When the project bar last got a profiler update.
     pub(crate) last_bar: Option<Instant>,
-    /// When the rows were last built (a burst is built at most five times a second).
-    last_rows: Option<Instant>,
     /// The crash of this run was already told.
     pub(crate) crash_told: bool,
+    /// The Console's virtual list (scroll, follow, folding).
+    pub list: crate::console_ui::ConsoleState,
 }
 
 impl Default for PlayView {
@@ -184,15 +184,32 @@ impl Default for PlayView {
             leaves: Vec::new(),
             then_restart: false,
             last_bar: None,
-            last_rows: None,
             crash_told: false,
+            list: Default::default(),
         }
     }
 }
 
 impl Studio {
     /// Console toolbar and search.
-    pub fn run_console(&mut self, c: ConsoleCmd) {
+    pub fn run_console(&mut self, c: ConsoleCmd, fx: &mut Vec<crate::commands::Effect>) {
+        if matches!(
+            c,
+            ConsoleCmd::Select(_)
+                | ConsoleCmd::ToggleExpand(_)
+                | ConsoleCmd::Copy(_)
+                | ConsoleCmd::ToEnd
+        ) {
+            if let Some(text) = self.run_console_list(&c) {
+                let n = text.lines().count();
+                fx.push(crate::commands::Effect::Copy(text));
+                fx.push(crate::commands::toast_ok(
+                    "Copied",
+                    format!("{n} line{}", plural(n)),
+                ));
+            }
+            return;
+        }
         let v = &mut self.play_view;
         match c {
             ConsoleCmd::ToggleLevel(l) => v.filter.toggle_level(l),
@@ -210,6 +227,10 @@ impl Studio {
                 }
             }
             ConsoleCmd::TogglePause => v.paused = !v.paused,
+            ConsoleCmd::Select(_)
+            | ConsoleCmd::ToggleExpand(_)
+            | ConsoleCmd::Copy(_)
+            | ConsoleCmd::ToEnd => {}
         }
         v.revs.toolbar += 1;
         v.revs.rows += 1;
@@ -773,8 +794,6 @@ pub fn status(studio: Res<Studio>, mut host: ResMut<HostStatus>) {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PRegion {
     Toolbar,
-    Strip,
-    Rows,
 }
 
 #[derive(Component)]
@@ -782,14 +801,6 @@ struct PBuilt(u64);
 
 #[derive(Component)]
 struct ConsoleSearch;
-
-/// A row of the console.
-#[derive(Component)]
-struct ConsoleRow;
-
-/// The bars of the profiler's sparkline.
-#[derive(Component)]
-struct ProfilerBars;
 
 #[derive(Component)]
 struct LevelChip(Level);
@@ -800,8 +811,6 @@ struct SourceChip(bool);
 fn rev_of(r: PRegion, v: &PlayView) -> u64 {
     match r {
         PRegion::Toolbar => v.revs.toolbar,
-        PRegion::Strip => v.revs.strip,
-        PRegion::Rows => v.revs.rows,
     }
 }
 
@@ -923,30 +932,7 @@ pub fn build_console_page(world: &mut World, body: Entity) {
             ..default()
         },
     );
-    region(
-        world,
-        root,
-        PRegion::Strip,
-        Node {
-            padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-            column_gap: Val::Px(10.0),
-            align_items: AlignItems::Center,
-            flex_shrink: 0.0,
-            ..default()
-        },
-    );
-    region(
-        world,
-        root,
-        PRegion::Rows,
-        Node {
-            flex_grow: 1.0,
-            min_height: Val::Px(0.0),
-            border: UiRect::top(Val::Px(1.0)),
-            flex_direction: FlexDirection::Column,
-            ..default()
-        },
-    );
+    crate::console_ui::build(world, root);
 }
 
 /// Binds the Hierarchy and Details to the running game while one is linked, and back to the
@@ -1131,8 +1117,6 @@ pub fn sync(world: &mut World) {
     let revs = world.resource::<Studio>().play_view.revs;
     let at = |r: PRegion| match r {
         PRegion::Toolbar => revs.toolbar,
-        PRegion::Strip => revs.strip,
-        PRegion::Rows => revs.rows,
     };
     let stale: Vec<(Entity, PRegion)> = world
         .query::<(Entity, &PRegion, &PBuilt)>()
@@ -1141,19 +1125,6 @@ pub fn sync(world: &mut World) {
         .map(|(e, r, _)| (e, *r))
         .collect();
     for (e, r) in stale {
-        // a burst is built at most five times a second
-        if r == PRegion::Rows {
-            let mut s = world.resource_mut::<Studio>();
-            let wait = s
-                .play_view
-                .last_rows
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(200));
-            if wait {
-                world.write_message(RequestRedraw);
-                continue;
-            }
-            s.bypass_change_detection().play_view.last_rows = Some(Instant::now());
-        }
         let rev = rev_of(r, &world.resource::<Studio>().play_view);
         let kids: Vec<Entity> = world
             .get::<Children>(e)
@@ -1171,8 +1142,6 @@ fn build_region(world: &mut World, holder: Entity, which: PRegion) {
     world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
         ui::build(world, |c, theme| match which {
             PRegion::Toolbar => build_toolbar(c, theme, holder, &studio),
-            PRegion::Strip => build_strip(c, theme, holder, &studio),
-            PRegion::Rows => build_rows(c, theme, holder, &studio),
         });
     });
 }
@@ -1238,6 +1207,18 @@ fn build_toolbar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         StudioCommand::Console(ConsoleCmd::Clear),
         true,
     );
+    ui::button(
+        c,
+        theme,
+        parent,
+        "studio.console.copy_all",
+        "Copy",
+        Some(Icon::Copy),
+        None,
+        ButtonKind::Secondary,
+        StudioCommand::Console(ConsoleCmd::Copy(None)),
+        true,
+    );
 }
 
 fn level_word(l: Level) -> &'static str {
@@ -1250,121 +1231,7 @@ fn level_word(l: Level) -> &'static str {
     }
 }
 
-// ---- the profiler strip ----------------------------------------------------------------------
-
-fn build_strip(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
-    let Some(s) = studio.session() else { return };
-    let play = s.play();
-    let Some(p) = play.profile().filter(|_| play.state().has_process()) else {
-        let text = match play.state() {
-            PlayState::Running { linked: false } => {
-                "No profiler: the game was built without the Studio link."
-            }
-            PlayState::Building | PlayState::Starting => "Waiting for the game…",
-            _ => "The profiler shows here while the game plays.",
-        };
-        ui::label(
-            c,
-            theme,
-            parent,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            text,
-        );
-        return;
-    };
-    ui::label(
-        c,
-        theme,
-        parent,
-        TextRole::BodyStrong,
-        token::TEXT_PRIMARY,
-        format!("{:.0} fps", p.fps),
-    );
-    ui::label(
-        c,
-        theme,
-        parent,
-        TextRole::MonoSmall,
-        token::TEXT_SECONDARY,
-        format!(
-            "{:.1} ms  p95 {:.1}  max {:.1}",
-            p.mean_ms, p.p95_ms, p.max_ms
-        ),
-    );
-    ui::label(
-        c,
-        theme,
-        parent,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        format!("{} entities", p.entities),
-    );
-    // the sparkline: one bar per sample, a frame budget of 16.7 ms is green, 33 ms yellow
-    let hist: Vec<f32> = play
-        .history()
-        .iter()
-        .rev()
-        .take(BARS)
-        .rev()
-        .copied()
-        .collect();
-    let top = hist.iter().cloned().fold(16.7_f32, f32::max) * 1.1;
-    let bars = c
-        .spawn((
-            Node {
-                height: Val::Px(24.0),
-                column_gap: Val::Px(1.0),
-                align_items: AlignItems::FlexEnd,
-                flex_shrink: 0.0,
-                ..default()
-            },
-            ProfilerBars,
-            ui::tid("studio.profiler.bars"),
-            ChildOf(parent),
-        ))
-        .id();
-    for ms in hist {
-        let color = if ms <= 16.8 {
-            token::STATUS_SUCCESS
-        } else if ms <= 33.4 {
-            token::STATUS_WARNING
-        } else {
-            token::STATUS_ERROR
-        };
-        c.spawn((
-            Node {
-                width: Val::Px(3.0),
-                height: Val::Px((ms / top * 24.0).clamp(1.0, 24.0)),
-                ..default()
-            },
-            BackgroundColor(theme.color(color)),
-            inert(),
-            ChildOf(bars),
-        ));
-    }
-}
-
 // ---- the console rows ------------------------------------------------------------------------
-
-fn level_color(l: Level) -> bevy::feathers::theme::ThemeToken {
-    match l {
-        Level::Error => token::STATUS_ERROR,
-        Level::Warn => token::STATUS_WARNING,
-        Level::Info => token::TEXT_SECONDARY,
-        Level::Debug | Level::Trace => token::TEXT_TERTIARY,
-    }
-}
-
-fn letter(l: Level) -> &'static str {
-    match l {
-        Level::Error => "E",
-        Level::Warn => "W",
-        Level::Info => "I",
-        Level::Debug => "D",
-        Level::Trace => "T",
-    }
-}
 
 /// `+12.345` seconds since the game started, `--` for what came before.
 pub fn stamp(ts_ms: u64, started_ms: u64) -> String {
@@ -1372,144 +1239,6 @@ pub fn stamp(ts_ms: u64, started_ms: u64) -> String {
         return "      --".into();
     }
     format!("{:>+8.3}", (ts_ms - started_ms) as f64 / 1000.0)
-}
-
-fn build_rows(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
-    let Some(s) = studio.session() else { return };
-    let play = s.play();
-    let (entries, total) = play.console().visible(&studio.play_view.filter, ROWS);
-    let scroll = ui::scroll_area(c, parent);
-    if !studio.play_view.paused {
-        // follow the tail: the layout clamps this to the end of the content
-        c.entity(scroll)
-            .insert(ScrollPosition(Vec2::new(0.0, 1.0e7)));
-    }
-    if entries.is_empty() {
-        let text = if play.console().is_empty() {
-            format!(
-                "Press Play ({}) to build and run the game. What it says shows here.",
-                kbd("R")
-            )
-        } else {
-            "Nothing passes the filter.".to_string()
-        };
-        ui::label(
-            c,
-            theme,
-            scroll,
-            TextRole::Small,
-            token::TEXT_TERTIARY,
-            text,
-        );
-        return;
-    }
-    if total > entries.len() {
-        ui::label(
-            c,
-            theme,
-            scroll,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            format!(
-                "… {} earlier lines (the last {} are shown)",
-                total - entries.len(),
-                entries.len()
-            ),
-        );
-    }
-    let started = play.started_ms();
-    for (i, e) in entries.iter().enumerate() {
-        row(c, theme, scroll, e, started, i);
-    }
-}
-
-fn row(c: &mut Commands, theme: &PrismTheme, parent: Entity, e: &Entry, started: u64, i: usize) {
-    let node = Node {
-        padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
-        column_gap: Val::Px(8.0),
-        align_items: AlignItems::FlexStart,
-        flex_shrink: 0.0,
-        border_radius: BorderRadius::all(Val::Px(3.0)),
-        ..default()
-    };
-    let r = match &e.at {
-        Some(at) => ui::clickable_row(
-            c,
-            theme,
-            parent,
-            node,
-            StudioCommand::OpenDocument {
-                rel: at.rel.clone(),
-                line: Some(at.line),
-            },
-        ),
-        None => c.spawn((node, ChildOf(parent))).id(),
-    };
-    c.entity(r)
-        .insert((ConsoleRow, ui::tid(format!("studio.console.row.{i}"))));
-    let stamp_text = stamp(e.ts_ms, started);
-    let mut stamp_font = theme.text(TextRole::MonoSmall);
-    stamp_font.font_size = bevy::text::FontSize::Px(11.5);
-    c.spawn((
-        Text::new(stamp_text),
-        stamp_font.clone(),
-        TextColor(theme.color(token::TEXT_TERTIARY)),
-        TextLayout {
-            linebreak: LineBreak::NoWrap,
-            ..default()
-        },
-        inert(),
-        ChildOf(r),
-    ));
-    c.spawn((
-        Text::new(letter(e.level)),
-        stamp_font,
-        TextColor(theme.color(level_color(e.level))),
-        inert(),
-        ChildOf(r),
-    ));
-    let message_color = match (e.source, e.level) {
-        (_, Level::Error) => token::STATUS_ERROR,
-        (_, Level::Warn) => token::STATUS_WARNING,
-        (Source::Studio, _) => token::ACCENT_TOOLS,
-        _ => token::TEXT_PRIMARY,
-    };
-    let text = if e.target.is_empty() || e.source == Source::Studio {
-        e.message.clone()
-    } else {
-        format!("{}  {}", short_target(&e.target), e.message)
-    };
-    c.spawn((
-        Text::new(text),
-        theme.text(TextRole::MonoSmall),
-        TextColor(theme.color(message_color)),
-        Node {
-            flex_grow: 1.0,
-            flex_basis: Val::Px(0.0),
-            min_width: Val::Px(0.0),
-            ..default()
-        },
-        inert(),
-        ChildOf(r),
-    ));
-    if let Some(at) = &e.at {
-        let name = at.rel.rsplit('/').next().unwrap_or(&at.rel);
-        c.spawn((
-            Text::new(format!("{name}:{}", at.line)),
-            theme.text(TextRole::MonoSmall),
-            TextColor(theme.color(token::ACCENT_TOOLS)),
-            TextLayout {
-                linebreak: LineBreak::NoWrap,
-                ..default()
-            },
-            Node {
-                flex_shrink: 0.0,
-                ..default()
-            },
-            inert(),
-            ChildOf(r),
-        ));
-    }
 }
 
 /// The last two segments of a Rust path: `volley::logic::fire` shows as `logic::fire`.
@@ -1795,18 +1524,7 @@ pub mod support {
 
     /// How many console rows are on screen.
     pub fn console_rows(world: &mut World) -> usize {
-        world.query::<&ConsoleRow>().iter(world).count()
-    }
-
-    /// How many bars the profiler's sparkline has.
-    pub fn profiler_bars(world: &mut World) -> usize {
-        let bars: Vec<Entity> = world
-            .query_filtered::<Entity, With<ProfilerBars>>()
-            .iter(world)
-            .collect();
-        bars.iter()
-            .map(|b| world.get::<Children>(*b).map_or(0, |c| c.len()))
-            .sum()
+        crate::console_ui::support::rows(world)
     }
 
     /// Whether any text on screen contains `needle`.

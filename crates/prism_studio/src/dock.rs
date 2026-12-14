@@ -894,15 +894,15 @@ fn build_visible(world: &mut World) {
     }
 }
 
-/// Problems and Profiler have no Studio panel yet: the Studio's problems list arrives with the
-/// zone's retirement (SH4) and the profiler strip moves with the status bar (SH2).
+/// Problems has no Studio panel yet: the Studio's problems list arrives with the zone's
+/// retirement (SH4).
 fn stub(world: &mut World, body: Entity, id: &str) {
     let (title, icon) = panel_info(id);
     let title = title.as_str();
     let text = if id == "studio.problems" {
         "Problems are listed in the right dock's Problems page until the zone is retired."
     } else {
-        "The profiler strip is in the Console for now."
+        "Nothing to show here yet."
     };
     ui::build(world, |c, theme| {
         spawn_empty_state(
