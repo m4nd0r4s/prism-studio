@@ -1822,6 +1822,17 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=ui: the visual UI editor (U2) alone.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("ui") {
         ui::run(&mut p, &shots, &root);
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        i3::open_volley(&mut p, &tmp);
+        ui::on_volley(
+            &mut p,
+            &shots,
+            std::env::var_os("PRISM_STUDIO_UI_OUT").map(PathBuf::from),
+        );
         p.act(8, "done", |_, _| {});
         return p.0;
     }

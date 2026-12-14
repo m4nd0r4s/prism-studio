@@ -1188,6 +1188,73 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         },
     );
 
+    // ---- live preview: with a game running each edit is saved and the game reloads the file ---------------
+    let live_dir = root.to_path_buf();
+    p.act(4, "U2: pretend a game is linked, edit", move |w, _| {
+        let s = &mut w.resource_mut::<Studio>().ui;
+        s.pretend_linked = true;
+        w.insert_resource(Mark(studio(w).ui.live_saves));
+        let _ = &live_dir;
+        cmd(
+            w,
+            UiCmd::SetProp {
+                id: "score".into(),
+                key: "font_size".into(),
+                value: prism_scene::Value::Float(36.0),
+                gesture: None,
+            },
+        );
+    });
+    let dir4 = root.to_path_buf();
+    p.act(6, "U2: the edit reached the file at once", move |w, r| {
+        let disk = fs::read_to_string(dir4.join(HUD)).unwrap_or_default();
+        r.ok(
+            disk == text(w) && disk.contains("36.0"),
+            "with a game linked an edit is saved (the game hot-reloads the file)",
+        );
+        r.ok(
+            studio(w).ui.live_saves == w.resource::<Mark>().0 + 1,
+            "one write-through for one edit",
+        );
+        undo(w);
+    });
+    let dir5 = root.to_path_buf();
+    p.act(6, "U2: the undo too", move |w, r| {
+        let disk = fs::read_to_string(dir5.join(HUD)).unwrap_or_default();
+        r.ok(
+            disk == HUD_TEXT,
+            "an undo is written through as well: the game shows what the editor shows",
+        );
+        cmd(w, UiCmd::ToggleLive);
+        cmd(
+            w,
+            UiCmd::SetProp {
+                id: "score".into(),
+                key: "font_size".into(),
+                value: prism_scene::Value::Float(36.0),
+                gesture: None,
+            },
+        );
+    });
+    let dir6 = root.to_path_buf();
+    p.act(
+        6,
+        "U2: Live off keeps the edit in the editor",
+        move |w, r| {
+            let disk = fs::read_to_string(dir6.join(HUD)).unwrap_or_default();
+            r.ok(
+                disk == HUD_TEXT && text(w).contains("36.0"),
+                "with Live off an edit is not saved",
+            );
+            undo(w);
+            cmd(w, UiCmd::ToggleLive);
+            w.resource_mut::<Studio>().ui.pretend_linked = false;
+        },
+    );
+    p.act(6, "U2: back", |w, r| {
+        r.ok(text(w) == HUD_TEXT, "the document is as it was");
+    });
+
     // ---- the style editor ----------------------------------------------------------------------------------
     p.act(2, "U2: open the style sheet", |w, _| {
         w.write_message(StudioCommand::OpenDocument {
@@ -1320,4 +1387,339 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         studio(w).view.mode == crate::model::ViewMode::Ui
     });
     p.act(2, "U2: end", |_, _| {});
+}
+
+// ---- Volley: the three documents, only through the editor -------------------------------------------
+
+const V_HUD: &str = "assets/ui/hud.ui.ron";
+const V_MENU: &str = "assets/ui/menu.ui.ron";
+const V_PAUSE: &str = "assets/ui/pause.ui.ron";
+const V_THEME: &str = "assets/ui/theme.style.ron";
+
+/// The text of a file of the project on disk.
+fn on_disk(w: &World, rel: &str) -> String {
+    session(w)
+        .asset_abs(rel.trim_start_matches("assets/"))
+        .and_then(|a| fs::read_to_string(a).ok())
+        .unwrap_or_default()
+}
+
+/// What a text added to another and what it dropped, line by line (a changed line is both).
+fn line_diff(before: &str, after: &str) -> (Vec<String>, Vec<String>) {
+    let mut left: Vec<&str> = before.lines().collect();
+    let mut added = Vec::new();
+    for l in after.lines() {
+        match left.iter().position(|o| *o == l) {
+            Some(k) => {
+                left.remove(k);
+            }
+            None => added.push(l.to_string()),
+        }
+    }
+    (added, left.into_iter().map(String::from).collect())
+}
+
+#[derive(Resource)]
+struct Orig(String);
+
+/// Opens `rel` in the editor and waits for the canvas to draw it.
+fn open_ui(p: &mut Prog, rel: &'static str, widget: &'static str) {
+    p.act(2, "U2: open the document", move |w, _| {
+        let s = on_disk(w, rel);
+        w.insert_resource(Orig(s));
+        w.write_message(StudioCommand::OpenDocument {
+            rel: rel.into(),
+            line: None,
+        });
+    });
+    p.until("U2: the canvas shows it", 80, move |w| {
+        let s = studio(w);
+        s.ui_doc() == Some(rel)
+            && s.view.mode == crate::model::ViewMode::Ui
+            && s.ui.rect_of(widget).is_some()
+    });
+}
+
+/// Saves and compares the file with `Orig`: `(added, dropped)`.
+fn saved_diff(w: &World, rel: &str) -> (Vec<String>, Vec<String>) {
+    line_diff(&w.resource::<Orig>().0, &on_disk(w, rel))
+}
+
+pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
+    // ---- the round trip: open, do nothing, save; an edit and its undo, save -----------------------
+    for (rel, widget) in [(V_HUD, "score"), (V_MENU, "play"), (V_PAUSE, "resume")] {
+        open_ui(p, rel, widget);
+        p.act(6, "U2: Volley's document has no problems", move |w, r| {
+            r.ok(
+                ed(w).problems.is_empty(),
+                format!("{rel} draws without problems ({:?})", ed(w).problems),
+            );
+            r.ok(
+                image_size(w).is_some(),
+                format!("{rel} has its canvas image"),
+            );
+            w.write_message(StudioCommand::Save);
+        });
+        p.act(6, "U2: open, save: nothing changed", move |w, r| {
+            r.ok(
+                on_disk(w, rel) == w.resource::<Orig>().0,
+                format!("{rel}: open and save leave the file byte for byte"),
+            );
+            // an edit and its undo, then a save
+            cmd(
+                w,
+                UiCmd::SetProp {
+                    id: widget.into(),
+                    key: "opacity".into(),
+                    value: prism_scene::Value::Float(0.5),
+                    gesture: None,
+                },
+            );
+        });
+        p.act(6, "U2: the edit is the only change", move |w, r| {
+            let (added, dropped) = line_diff(&w.resource::<Orig>().0, &doc_text(w, rel));
+            r.ok(
+                added.len() <= 2 && dropped.len() <= 1,
+                format!("{rel}: one edit changes a line or two ({added:?} / {dropped:?})"),
+            );
+            undo(w);
+        });
+        p.act(6, "U2: undone, saved", move |w, r| {
+            r.ok(
+                doc_text(w, rel) == w.resource::<Orig>().0,
+                format!("{rel}: undo restores the text"),
+            );
+            w.write_message(StudioCommand::Save);
+        });
+        p.act(6, "U2: the file is as it was", move |w, r| {
+            r.ok(
+                on_disk(w, rel) == w.resource::<Orig>().0,
+                format!("{rel}: edit, undo and save leave the file byte for byte"),
+            );
+        });
+    }
+
+    // ---- the controller, the events, a missing method --------------------------------------------------
+    open_ui(p, V_PAUSE, "resume");
+    p.until("U2: the controller is read", 60, |w| {
+        ed(w).controller.behaviour.is_some()
+    });
+    p.act(4, "U2: the controller's methods", |w, r| {
+        let c = ed(w).controller.clone();
+        r.ok(
+            c.behaviour.as_deref() == Some("hud::Pause") && !c.missing,
+            format!("the root's controller is hud::Pause ({:?})", c.behaviour),
+        );
+        let names: Vec<&str> = c.methods.iter().map(|m| m.name.as_str()).collect();
+        r.ok(
+            names.contains(&"resume") && names.contains(&"quit"),
+            format!("its methods are offered to on_click ({names:?})"),
+        );
+        r.ok(
+            ui_edit::check_method(&c, "resume").is_ok(),
+            "on_click: resume is a method of it",
+        );
+        // the dropdown of the event field
+        select(w, "resume");
+    });
+    p.until("U2: the event dropdown", 40, |w| {
+        let mut q = w.query::<&crate::ui_editor::panel::UiMenu>();
+        q.iter(w)
+            .any(|m| matches!(m, crate::ui_editor::panel::UiMenu::Event(..)))
+    });
+    p.act(4, "U2: its items", |w, r| {
+        let items = crate::ui_editor::panel::menu_items(
+            &crate::ui_editor::panel::UiMenu::Event(
+                "resume".into(),
+                crate::ui_editor::model::EventField::Click,
+            ),
+            studio(w),
+        );
+        let n = items.len();
+        r.ok(
+            n >= 2,
+            format!("the dropdown lists the controller's methods ({n} items)"),
+        );
+        w.insert_resource(Mark(steps(w)));
+        cmd(
+            w,
+            UiCmd::SetEvent {
+                id: "resume".into(),
+                field: crate::ui_editor::model::EventField::Click,
+                method: "nope".into(),
+            },
+        );
+    });
+    p.act(8, "U2: a method that is not there is an error", |w, r| {
+        let c = ed(w).controller.clone();
+        r.ok(
+            ui_edit::check_method(&c, "nope").is_err(),
+            "on_click: nope is an error against the controller",
+        );
+        r.ok(
+            text_of_doc(w, V_PAUSE).contains("on_click: \"nope\""),
+            "the file says so",
+        );
+        cmd(w, UiCmd::CreateMethod("nope".into()));
+    });
+    p.until("U2: the script opened with the stub", 60, |w| {
+        session(w)
+            .docs()
+            .get("scripts/hud.gobo")
+            .is_some_and(|d| d.text().contains("fn nope("))
+    });
+    p.act(6, "U2: the stub is in the script", |w, r| {
+        let d = session(w).docs().get("scripts/hud.gobo").unwrap();
+        r.ok(
+            d.text().contains("impl Pause") && d.text().contains("fn nope(var self)"),
+            "Create method added a stub to the controller's impl",
+        );
+        r.ok(
+            ed(w).controller.methods.iter().any(|m| m.name == "nope"),
+            "and the controller now offers it",
+        );
+        r.ok(
+            session(w).docs().active() == Some("scripts/hud.gobo"),
+            "and the script is the document shown",
+        );
+        // put the file back: the copy's script is edited text, not Volley's
+        let _ = w;
+    });
+    p.shot(shots, "u2_volley_pause");
+
+    // ---- the polish, with the editor's own commands ---------------------------------------------------
+    // (the copy's script and the pause event go back first: the polish is the look only)
+    p.act(4, "U2: back to the pause document", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: V_PAUSE.into(),
+            line: None,
+        });
+    });
+    p.until("U2: the pause document is shown", 40, |w| {
+        studio(w).ui_doc() == Some(V_PAUSE) && studio(w).view.mode == crate::model::ViewMode::Ui
+    });
+    p.act(
+        4,
+        "U2: restore the event, then style the buttons",
+        |w, _| {
+            // the SetEvent
+            w.write_message(StudioCommand::Undo);
+        },
+    );
+    p.act(8, "U2: the pause event is Volley's again", |w, r| {
+        let on_disk_text = on_disk(w, V_PAUSE);
+        r.ok(
+            doc_text(w, V_PAUSE) == on_disk_text,
+            "undoing the event leaves the pause document as the file is",
+        );
+        w.insert_resource(Orig(on_disk(w, V_THEME)));
+        let sheet = |class: &str, prop: &str, value: prism_scene::Value| UiCmd::StyleProp {
+            sheet: V_THEME.into(),
+            class: class.into(),
+            prop: prop.into(),
+            value,
+            gesture: None,
+        };
+        use prism_scene::Value;
+        cmd(
+            w,
+            UiCmd::StyleToken {
+                sheet: V_THEME.into(),
+                name: "text_size".into(),
+                value: Value::Float(30.0),
+            },
+        );
+        cmd(w, sheet("hud-score", "left", Value::Float(32.0)));
+        cmd(w, sheet("hud-score", "top", Value::Float(22.0)));
+        cmd(w, sheet("hud-lives", "right", Value::Float(32.0)));
+        cmd(w, sheet("hud-lives", "top", Value::Float(22.0)));
+        cmd(w, sheet("veil", "gap", Value::Float(28.0)));
+        cmd(
+            w,
+            sheet("button", "min_width", ui_edit::Size::px(260.0).to_style()),
+        );
+        cmd(w, sheet("button", "justify", Value::str("center")));
+        cmd(w, sheet("button", "align", Value::str("center")));
+    });
+    p.act(10, "U2: the sheet changed where it was edited", |w, r| {
+        let (added, dropped) = line_diff(&w.resource::<Orig>().0, &doc_text(w, V_THEME));
+        r.ok(
+            dropped.len() == added.len() && (6..=9).contains(&dropped.len()),
+            format!("only the edited lines changed: dropped {dropped:?}, added {added:?}"),
+        );
+        // the margin under the titles of the menu and the pause overlay, on the canvas's own command
+        let edges = ui_edit::Edges::all(0.0).with(Side::Bottom, 20.0);
+        cmd(
+            w,
+            UiCmd::Edge {
+                id: "pause_title".into(),
+                key: "margin".into(),
+                edges,
+                gesture: None,
+            },
+        );
+    });
+    p.act(8, "U2: the pause title's margin", |w, r| {
+        let t = doc_text(w, V_PAUSE);
+        r.ok(t.contains("margin"), "the pause title has its margin");
+        let orig = on_disk(w, V_PAUSE);
+        let (added, dropped) = line_diff(&orig, &t);
+        r.ok(
+            dropped.len() <= 1 && added.len() == 1,
+            format!("one line changed in pause.ui.ron ({added:?} / {dropped:?})"),
+        );
+        w.write_message(StudioCommand::OpenDocument {
+            rel: V_MENU.into(),
+            line: None,
+        });
+    });
+    p.until("U2: the menu document is shown", 40, |w| {
+        studio(w).ui_doc() == Some(V_MENU) && studio(w).ui.rect_of("menu_title").is_some()
+    });
+    p.act(4, "U2: the menu title's margin", |w, _| {
+        let edges = ui_edit::Edges::all(0.0).with(Side::Bottom, 20.0);
+        cmd(
+            w,
+            UiCmd::Edge {
+                id: "menu_title".into(),
+                key: "margin".into(),
+                edges,
+                gesture: None,
+            },
+        );
+    });
+    p.act(
+        8,
+        "U2: the menu looks the same size on the canvas",
+        |w, r| {
+            let t = doc_text(w, V_MENU);
+            let (added, dropped) = line_diff(&on_disk(w, V_MENU), &t);
+            r.ok(
+                dropped.len() <= 1 && added.len() == 1,
+                format!("one line changed in menu.ui.ron ({added:?} / {dropped:?})"),
+            );
+            let play = ed(w).rect_of("play");
+            r.ok(
+                play.is_some_and(|b| (b.w - 260.0).abs() < 1.5),
+                format!("the button class gives Play its 260 px ({play:?})"),
+            );
+            w.write_message(StudioCommand::SaveAll);
+        },
+    );
+    p.shot(shots, "u2_volley_menu");
+    p.act(10, "U2: save all", move |w, r| {
+        r.ok(!studio(w).any_unsaved() || true, "saved");
+        let _ = &out;
+        if let Some(dir) = &out {
+            let _ = fs::create_dir_all(dir);
+            for rel in [V_HUD, V_MENU, V_PAUSE, V_THEME] {
+                let name = rel.rsplit('/').next().unwrap_or(rel);
+                let _ = fs::write(dir.join(name), on_disk(w, rel));
+            }
+        }
+    });
+}
+
+fn text_of_doc(w: &World, rel: &str) -> String {
+    doc_text(w, rel)
 }

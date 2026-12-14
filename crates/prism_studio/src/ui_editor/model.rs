@@ -125,6 +125,8 @@ pub enum UiCmd {
     ToggleSafe,
     /// Snap to whole pixels on or off.
     ToggleSnap,
+    /// Save each edit while a game runs, so the game reloads it (live preview).
+    ToggleLive,
     /// The widget under the pointer (`None`: none).
     Hover(Option<String>),
     /// Show a widget in a state.
@@ -347,6 +349,12 @@ pub struct UiEditor {
     pub safe: bool,
     /// Whole pixels while dragging.
     pub snap: bool,
+    /// While a game is linked each edit is saved, and the game reloads the file (live preview).
+    pub live: bool,
+    /// Checks: act as if a game were linked, to test the write-through without one.
+    pub pretend_linked: bool,
+    /// How many times an edit was written through to a running game.
+    pub live_saves: usize,
     /// Fit the canvas to the surface on the next frame that knows its size.
     pub fit_pending: bool,
     /// The surface's size in pixels (set by the sync system).
@@ -417,6 +425,9 @@ impl Default for UiEditor {
             backdrop: Backdrop::Game,
             safe: false,
             snap: true,
+            live: true,
+            pretend_linked: false,
+            live_saves: 0,
             fit_pending: true,
             surface: [0.0, 0.0],
             hover: None,
@@ -692,6 +703,10 @@ impl Studio {
                 self.ui.snap = !self.ui.snap;
                 self.ui.revs.bar += 1;
             }
+            UiCmd::ToggleLive => {
+                self.ui.live = !self.ui.live;
+                self.ui.revs.bar += 1;
+            }
             UiCmd::Hover(h) => self.ui.hover = h,
             UiCmd::State(s) => {
                 self.ui.preview = s;
@@ -734,8 +749,8 @@ impl Studio {
     fn edit_ui(&mut self, cmd: UiCmd, fx: &mut Vec<Effect>) {
         if self.bound() {
             fx.push(toast_err(
-                "Stop the game to edit its UI file",
-                "While the game runs the editor shows its live widgets; edits go to the file when it stops.",
+                "Switch the Hierarchy's Source to the document",
+                "While the Hierarchy shows the running game, its widgets are the game's: with Source on the document the editor saves each edit and the game reloads it.",
             ));
             return;
         }
@@ -891,6 +906,8 @@ impl Studio {
             Ok(created) => {
                 if gesture_mid {
                     self.scene.own_edit = Some((rel.clone(), revision));
+                } else {
+                    self.write_through(&rel, fx);
                 }
                 self.revs.bar += 1;
                 self.sync_scene();
@@ -966,6 +983,9 @@ impl Studio {
         };
         match result {
             Ok(()) => {
+                if !mid {
+                    self.write_through(&rel, fx);
+                }
                 self.revs.bar += 1;
                 self.sync_ui();
                 self.ui.revs.canvas += 1;
@@ -976,6 +996,26 @@ impl Studio {
                 }
             }
             Err(e) => fx.push(toast_err("Could not change the style sheet", e.to_string())),
+        }
+    }
+
+    /// The active document when it is a UI document or a style sheet (what a game reloads).
+    pub(crate) fn live_doc(&self) -> Option<String> {
+        let s = self.session.as_ref()?;
+        let rel = s.docs().active()?;
+        let d = s.docs().get(rel)?;
+        (ui_edit::is_ui(d) || d.kind() == Some(&prism_studio_core::kind::kinds::STYLE))
+            .then(|| rel.to_string())
+    }
+
+    /// Live preview: while a game runs the edit is written to the file, which the game reloads
+    /// (a UI document or a style sheet is hot-reloaded on the Gobo side).
+    pub(crate) fn write_through(&mut self, rel: &str, fx: &mut Vec<Effect>) {
+        if self.ui.live
+            && (self.linked() || self.ui.pretend_linked)
+            && self.save_one(rel, fx, false)
+        {
+            self.ui.live_saves += 1;
         }
     }
 

@@ -493,8 +493,16 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, _studio: &Stu
 fn bar_key(s: &Studio) -> String {
     let c = s.ui.canvas;
     format!(
-        "{}|{}x{}|{:.2}|{:?}|{}|{}|{:?}",
-        s.ui.revs.bar, c.w, c.h, c.zoom, s.ui.backdrop, s.ui.safe, s.ui.snap, s.ui.preview
+        "{}|{}x{}|{:.2}|{:?}|{}|{}|{}|{:?}",
+        s.ui.revs.bar,
+        c.w,
+        c.h,
+        c.zoom,
+        s.ui.backdrop,
+        s.ui.safe,
+        s.ui.snap,
+        s.ui.live,
+        s.ui.preview
     )
 }
 
@@ -779,6 +787,16 @@ fn build_bar(c: &mut Commands, theme: &PrismTheme, bar: Entity, studio: &Studio)
         studio.ui.snap,
         UiCmd::ToggleSnap,
         "Whole pixels while dragging",
+    );
+    toggle_btn(
+        c,
+        theme,
+        bar,
+        "studio.ui.live",
+        "Live",
+        studio.ui.live,
+        UiCmd::ToggleLive,
+        "While the game runs, save each edit so the game reloads it",
     );
 }
 

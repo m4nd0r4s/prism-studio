@@ -229,6 +229,10 @@ impl Studio {
                         self.revs.doc += 1;
                     }
                 }
+                // live preview: a running game gets the undone UI document or style sheet too
+                if let Some(rel) = self.live_doc() {
+                    self.write_through(&rel, fx);
+                }
             }
             C::Build => self.build(false, fx),
             C::Check => self.build(true, fx),
@@ -659,7 +663,7 @@ impl Studio {
     }
 
     /// Saves one document; `true` if it is now saved (or had nothing to save).
-    fn save_one(&mut self, rel: &str, fx: &mut Vec<Effect>, say: bool) -> bool {
+    pub(crate) fn save_one(&mut self, rel: &str, fx: &mut Vec<Effect>, say: bool) -> bool {
         let Some(s) = &mut self.session else {
             return false;
         };
