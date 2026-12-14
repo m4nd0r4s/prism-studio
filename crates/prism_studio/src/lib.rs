@@ -47,6 +47,7 @@ pub mod menu;
 pub mod model;
 pub mod ownership;
 pub mod pages;
+pub mod ping;
 pub mod play_ui;
 pub mod previews;
 pub mod profiler_ui;
@@ -217,6 +218,7 @@ fn ui_plugin(app: &mut App) {
     assets_ui::plugin(app);
     previews::plugin(app);
     refs::plugin(app);
+    ping::plugin(app);
     scene_ui::plugin(app);
     add_dialog::plugin(app);
     play_ui::plugin(app);

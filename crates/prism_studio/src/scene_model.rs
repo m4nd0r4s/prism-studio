@@ -32,6 +32,9 @@ pub enum SceneCmd {
     },
     /// Clear the selection.
     Deselect,
+    /// Show where an entity is (its ancestors opened, scrolled into view, a pulse) without
+    /// touching the selection (a click on a reference field, I9).
+    Ping(String),
     /// Open or close a row.
     Toggle(String),
     /// The search text.
@@ -813,6 +816,29 @@ impl Studio {
                     self.scene.revs.rows += 1;
                     self.scene.revs.details += 1;
                 }
+            }
+            C::Ping(id) => {
+                // every ancestor open, out of any search
+                if let Some(sc) = &self.scene.scene {
+                    let mut up = sc
+                        .entities
+                        .iter()
+                        .find(|e| e.id == id)
+                        .and_then(|e| e.parent.clone());
+                    while let Some(p) = up {
+                        self.scene.collapsed.remove(&p);
+                        up = sc
+                            .entities
+                            .iter()
+                            .find(|e| e.id == p)
+                            .and_then(|e| e.parent.clone());
+                    }
+                }
+                self.scene.query.clear();
+                self.scene.refresh_rows();
+                self.ping = Some(crate::ping::PingReq {
+                    target: crate::ping::PingTarget::Entity(id),
+                });
             }
             C::Toggle(id) => {
                 if !self.scene.collapsed.remove(&id) {

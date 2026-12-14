@@ -66,6 +66,9 @@ pub enum AssetCmd {
     },
     /// Select this asset, going to its folder first (a link of the dependency view).
     Reveal(String),
+    /// Show where this asset is (its folder, scrolled into view, a pulse) without touching the
+    /// selection (a click on a reference field, I9).
+    Ping(String),
     /// Open an asset as a document, or go into a folder.
     Open(String),
     /// Open a scene (or prefab) and select one of its entities (a "Used by" row of a script).
@@ -836,6 +839,34 @@ impl Studio {
                 self.browser.dir = parent_of(&path).to_string();
                 self.browser.built_inputs = 0;
                 self.browser.select_one(&path);
+            }
+            A::Ping(path) => {
+                let dir = parent_of(&path).to_string();
+                let is_dir = self
+                    .session()
+                    .and_then(|s| s.with_library(|l| l.is_dir(&path) && l.get(&path).is_none()))
+                    .unwrap_or(false);
+                let dir = if is_dir { path.clone() } else { dir };
+                // out of any search, in the folder; the selection stays as it is
+                self.browser.query.clear();
+                self.browser.kinds.clear();
+                self.browser.revs.chips += 1;
+                if self.browser.dir != dir {
+                    self.browser.dir = dir.clone();
+                    let mut acc = String::new();
+                    for seg in dir.split('/').filter(|s| !s.is_empty()) {
+                        acc = join(&acc, seg);
+                        if acc != dir {
+                            self.browser.expanded.insert(acc.clone());
+                        }
+                    }
+                    self.browser.built_lib = 0;
+                }
+                self.browser.changed_inputs();
+                self.browser.built_inputs = 0;
+                self.ping = Some(crate::ping::PingReq {
+                    target: crate::ping::PingTarget::Asset(path),
+                });
             }
             A::Open(path) => self.open_asset(&path, fx),
             A::OpenEntity { path, id } => {

@@ -2306,6 +2306,30 @@ fn virtual_lists(world: &mut World) {
     });
 }
 
+/// Where row `i` of the content list is, for a ping (I9): `None` while the list is not on screen.
+pub fn locate_content(world: &mut World, i: usize) -> Option<crate::ping::Locate> {
+    let (list, g, pool) = world
+        .query::<(Entity, &VList)>()
+        .iter(world)
+        .find(|(_, l)| l.kind == ListKind::Content && l.geom.is_some())
+        .and_then(|(e, l)| Some((e, l.geom?, l.pool.clone())))?;
+    let row = i / g.cols;
+    // a row not yet placed by the virtual list has no cell: the ping scrolls first and finds it
+    // on the next frames
+    let cell = pool.into_iter().find(|&c| {
+        world
+            .get::<Cell>(c)
+            .is_some_and(|k| k.list == ListKind::Content && k.index == i)
+    });
+    Some(crate::ping::Locate {
+        list,
+        top: PAD + row as f32 * g.stride_h,
+        h: g.stride_h - GAP,
+        view_h: g.view_h,
+        cell,
+    })
+}
+
 fn update_list(
     world: &mut World,
     theme: &PrismTheme,

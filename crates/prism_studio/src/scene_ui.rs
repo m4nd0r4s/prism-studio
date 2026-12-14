@@ -1056,6 +1056,25 @@ fn sync_rename(
 
 // ---- the virtual list -------------------------------------------------------------------------
 
+/// Where row `i` of the Hierarchy is, for a ping (I9): `None` while the list is not on screen.
+pub fn locate_row(world: &mut World, i: usize) -> Option<crate::ping::Locate> {
+    let (list, geom, pool) = world
+        .query::<(Entity, &HList)>()
+        .iter(world)
+        .find(|(_, l)| l.geom.is_some())
+        .and_then(|(e, l)| Some((e, l.geom?, l.pool.clone())))?;
+    let cell = pool
+        .into_iter()
+        .find(|&c| world.get::<HCell>(c).is_some_and(|k| k.index == i));
+    Some(crate::ping::Locate {
+        list,
+        top: 2.0 + i as f32 * ROW_H,
+        h: ROW_H,
+        view_h: geom.1,
+        cell,
+    })
+}
+
 fn virtual_lists(world: &mut World) {
     let lists: Vec<Entity> = world
         .query_filtered::<Entity, With<HList>>()

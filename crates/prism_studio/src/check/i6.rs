@@ -793,6 +793,43 @@ fn real_click(p: &mut Prog, what: &'static str, find: fn(&mut World) -> Option<E
     });
 }
 
+static BASE_DONE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static BASE_SEL: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+fn ping_done(w: &World) -> u32 {
+    w.resource::<crate::ping::PingState>().done
+}
+
+fn flagship_chip(w: &mut World) -> Option<Entity> {
+    field_of(w, "Formation", Some("flagship")).map(|(f, _)| chip_of(w, f))
+}
+
+/// `n` real clicks in a row (a double click is two in quick succession) on what `find` returns.
+fn real_clicks_n(
+    p: &mut Prog,
+    what: &'static str,
+    find: fn(&mut World) -> Option<Entity>,
+    n: usize,
+) {
+    p.act(
+        4,
+        &format!("I9: {what}: the pointer moves onto it"),
+        move |w, r| match find(w).and_then(|e| super::i3::center_of(w, e)) {
+            Some(at) => super::i3::mouse_to(w, at),
+            None => r.ok(false, "the control is on screen"),
+        },
+    );
+    for i in 0..n {
+        p.act(2, &format!("I9: {what}: press {i}"), |w, _| {
+            super::i3::mouse(w, ButtonState::Pressed);
+        });
+        p.act(1, &format!("I9: {what}: release {i}"), |w, _| {
+            super::i3::mouse(w, ButtonState::Released);
+        });
+    }
+    p.act(6, &format!("I9: {what}: done"), |_, _| {});
+}
+
 fn director_selected(w: &World) -> bool {
     studio(w).scene.primary() == Some("director")
 }
@@ -838,18 +875,101 @@ pub fn real_clicks(p: &mut Prog, shots: &Option<PathBuf>) {
     });
     p.shot(shots, "i6_click_director");
 
-    // ---- the chip: a click reveals the asset in Assets (Properties follows the asset) -----------
+    // ---- the chip: a click PINGS the asset in Assets (I9): the folder opens, the row is scrolled
+    // into view and pulses; nothing is selected, so Properties stays on the Director -------------
+    p.act(1, "I9 ping: note what Assets has selected", |w, _| {
+        BASE_DONE.store(ping_done(w), std::sync::atomic::Ordering::SeqCst);
+        *BASE_SEL.lock().unwrap() = Some(studio(w).browser.selection.clone());
+    });
     real_click(p, "the field", waves_chip);
-    p.act(4, "I6 clicks: the field click reveals the asset", |w, r| {
-        r.ok(
-            studio(w)
-                .browser
-                .single()
-                .is_some_and(|f| f.ends_with("wave_1.data.ron")),
-            format!("Assets selects the wave ({:?})", studio(w).browser.single()),
-        );
-        r.ok(director_selected(w), "the scene's selection is untouched");
-        select(w, "director");
+    p.until("I9 ping: the ping played to its end", 600, |w| {
+        ping_done(w) > BASE_DONE.load(std::sync::atomic::Ordering::SeqCst)
+    });
+    p.act(
+        4,
+        "I9 ping: it showed the asset and changed no selection",
+        |w, r| {
+            let before = BASE_SEL.lock().unwrap().clone().unwrap_or_default();
+            r.ok(
+                studio(w).browser.selection == before,
+                format!(
+                    "Assets' selection is untouched ({:?})",
+                    studio(w).browser.selection
+                ),
+            );
+            r.ok(
+                studio(w).browser.dir == "data/waves",
+                format!(
+                    "Assets went to the asset's folder ({:?})",
+                    studio(w).browser.dir
+                ),
+            );
+            r.ok(director_selected(w), "the scene's selection is untouched");
+            r.ok(
+                waves(w).is_some_and(|(_, r)| r.target == "data/waves/wave_1.data.ron")
+                    && waves_clear(w).is_some(),
+                "Properties still shows the Director's field",
+            );
+            let last = w.resource::<crate::ping::PingState>().last.clone();
+            r.ok(
+                last.as_ref().is_some_and(|l| {
+                    l.target
+                        == Some(crate::ping::PingTarget::Asset(
+                            "data/waves/wave_1.data.ron".into(),
+                        ))
+                }),
+                format!(
+                    "the ping was on the wave ({:?})",
+                    last.as_ref().map(|l| &l.target)
+                ),
+            );
+            r.ok(
+                last.as_ref()
+                    .is_some_and(|l| l.frames_on_row >= 10 && l.peak_alpha > 0.3),
+                format!(
+                    "the pulse was drawn on the asset's cell ({} frames, peak alpha {:.2})",
+                    last.as_ref().map_or(0, |l| l.frames_on_row),
+                    last.as_ref().map_or(0.0, |l| l.peak_alpha)
+                ),
+            );
+            r.ok(
+                w.query::<&crate::ping::PingFlash>().iter(w).count() == 0,
+                "and the overlay is gone when it ends",
+            );
+        },
+    );
+    p.shot(shots, "i9_ping_asset");
+
+    // ---- a double click opens the asset --------------------------------------------------------
+    real_clicks_n(p, "the field, twice", waves_chip, 2);
+    p.until("I9 ping: the double click opened the wave", 120, |w| {
+        studio(w)
+            .session()
+            .and_then(|s| {
+                s.docs()
+                    .active_doc()
+                    .map(|d| d.rel().ends_with("wave_1.data.ron"))
+            })
+            .unwrap_or(false)
+    });
+    p.act(2, "I9 ping: back to the arena and its Director", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: "assets/levels/arena.scene.ron".into(),
+            line: None,
+        });
+    });
+    p.until("I9 ping: the arena is back", 90, |w| {
+        studio(w)
+            .session()
+            .and_then(|s| {
+                s.docs()
+                    .active_doc()
+                    .map(|d| d.rel().ends_with("arena.scene.ron"))
+            })
+            .unwrap_or(false)
+    });
+    p.act(2, "I9 ping: select the Director", |w, _| {
+        select(w, "director")
     });
     p.until("I6 clicks: Properties is the Director's again", 40, |w| {
         director_selected(w)
@@ -857,6 +977,90 @@ pub fn real_clicks(p: &mut Prog, shots: &Option<PathBuf>) {
             && waves_clear(w).is_some()
             && waves_pick(w).is_some()
     });
+
+    // ---- an entity reference: the Formation's flagship pings the Hierarchy ----------------------
+    p.act(2, "I9 ping: select the Formation", |w, _| {
+        select(w, "formation");
+    });
+    p.until("I9 ping: its flagship is a reference field", 90, |w| {
+        field_of(w, "Formation", Some("flagship"))
+            .is_some_and(|(_, r)| r.kind == RefKind::Entity && r.target == "enemy_0_0")
+    });
+    p.act(
+        1,
+        "I9 ping: fold the formation, note the counters",
+        |w, _| {
+            BASE_DONE.store(ping_done(w), std::sync::atomic::Ordering::SeqCst);
+            // the ping must open a folded parent to show the flagship
+            if !studio(w).scene.collapsed.contains("formation") {
+                scmd(w, SceneCmd::Toggle("formation".into()));
+            }
+        },
+    );
+    real_click(p, "the flagship", flagship_chip);
+    p.until("I9 ping: the Hierarchy ping played to its end", 600, |w| {
+        ping_done(w) > BASE_DONE.load(std::sync::atomic::Ordering::SeqCst)
+    });
+    p.act(
+        4,
+        "I9 ping: it opened the parent and selected nothing",
+        |w, r| {
+            r.ok(
+                studio(w).scene.primary() == Some("formation"),
+                format!(
+                    "the selection is still the Formation ({:?})",
+                    studio(w).scene.selection
+                ),
+            );
+            r.ok(
+                !studio(w).scene.collapsed.contains("formation"),
+                "the folded parent was opened to show the flagship",
+            );
+            let last = w.resource::<crate::ping::PingState>().last.clone();
+            r.ok(
+                last.as_ref().is_some_and(|l| {
+                    l.target == Some(crate::ping::PingTarget::Entity("enemy_0_0".into()))
+                }),
+                format!(
+                    "the ping was on the flagship ({:?})",
+                    last.as_ref().map(|l| &l.target)
+                ),
+            );
+            r.ok(
+                last.as_ref()
+                    .is_some_and(|l| l.frames_on_row >= 10 && l.peak_alpha > 0.3),
+                format!(
+                    "the pulse was drawn on the flagship's row ({} frames)",
+                    last.as_ref().map_or(0, |l| l.frames_on_row)
+                ),
+            );
+            r.ok(
+                field_of(w, "Formation", Some("flagship")).is_some(),
+                "Properties still shows the Formation",
+            );
+        },
+    );
+    p.shot(shots, "i9_ping_entity");
+    real_clicks_n(p, "the flagship, twice", flagship_chip, 2);
+    p.act(6, "I9 ping: a double click selects the entity", |w, r| {
+        r.ok(
+            studio(w).scene.primary() == Some("enemy_0_0"),
+            format!("the flagship is selected ({:?})", studio(w).scene.selection),
+        );
+    });
+    p.act(2, "I9 ping: select the Director again", |w, _| {
+        select(w, "director")
+    });
+    p.until(
+        "I6 clicks: Properties is the Director's once more",
+        40,
+        |w| {
+            director_selected(w)
+                && waves(w).is_some_and(|(_, r)| r.target == "data/waves/wave_1.data.ron")
+                && waves_clear(w).is_some()
+                && waves_pick(w).is_some()
+        },
+    );
 
     // ---- ⌕ opens the picker -------------------------------------------------------------------
     real_click(p, "⌕", waves_pick);

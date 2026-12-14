@@ -214,6 +214,8 @@ pub struct Studio {
     /// How many undos and redos were done: a script editor that is built again after one puts its
     /// caret at the end of the text; after any other rebuild, where it was.
     pub undone: u64,
+    /// A ping asked for: the lists play it (I9).
+    pub ping: Option<crate::ping::PingReq>,
 }
 
 impl Studio {
@@ -262,6 +264,7 @@ impl Studio {
             hosted: Default::default(),
             reload_assets: Vec::new(),
             undone: 0,
+            ping: None,
         }
     }
 

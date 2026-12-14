@@ -678,8 +678,9 @@ pub fn set(world: &mut World, field: Entity, target: &str) {
 
 // ---- observers --------------------------------------------------------------------------------
 
-/// A click on the field: the target is shown in Assets or the Hierarchy; a double click opens an
-/// asset.
+/// A click on the field pings the target in Assets or the Hierarchy (it scrolls into view and
+/// pulses; nothing is selected, so Properties stays on the owner of the field); a double click opens
+/// an asset or selects the entity.
 pub fn on_click(
     ev: On<PointerClick>,
     chips: Query<&RefChip>,
@@ -700,19 +701,25 @@ pub fn on_click(
     match &rf.kind {
         RefKind::Asset(_) => {
             let path = file_of(&rf.target).to_string();
+            // a click pings (Assets scrolls to it and pulses; the selection and Properties stay);
+            // a double click opens it
             out.write(StudioCommand::Assets(if ev.count >= 2 {
                 AssetCmd::Open(path)
             } else {
-                AssetCmd::Reveal(path)
+                AssetCmd::Ping(path)
             }));
         }
         RefKind::Entity => {
             // a running entity has no row of the scene to select
             if crate::live_value::live_entity(&rf.target).is_none() {
-                out.write(StudioCommand::Scene(SceneCmd::Select {
-                    id: rf.target.clone(),
-                    extend: false,
-                    range: false,
+                out.write(StudioCommand::Scene(if ev.count >= 2 {
+                    SceneCmd::Select {
+                        id: rf.target.clone(),
+                        extend: false,
+                        range: false,
+                    }
+                } else {
+                    SceneCmd::Ping(rf.target.clone())
                 }));
             }
         }
