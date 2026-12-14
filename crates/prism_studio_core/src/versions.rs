@@ -1,6 +1,8 @@
 //! The versions this build of the Studio targets (proposal §1.2 "Versioning": one Bevy per Prism
 //! minor, decision D1).
 
+/// The Studio's own version, for what a package `requires`.
+pub const STUDIO_VERSION: &str = "0.1.0";
 /// The Prism minor this Studio edits.
 pub const PRISM_MINOR: &str = "0.9";
 /// The Bevy minor that goes with it.

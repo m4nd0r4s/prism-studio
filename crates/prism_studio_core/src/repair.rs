@@ -296,7 +296,7 @@ pub fn apply_moves(
         let Some(info) = scan.files.get(referrer) else {
             continue;
         };
-        let path = project.asset_roots()[info.root].path.join(referrer);
+        let path = project.asset_roots()[info.root].file(referrer);
         let mut text = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?;
         list.sort_by_key(|e| std::cmp::Reverse(e.0.start));
         let mut done = 0;

@@ -1,0 +1,651 @@
+//! Installing, removing, updating and linking packages in a project (K1), as **plans**.
+//!
+//! [`plan`] works out what an operation does to the project without touching the project: the new
+//! text of `Prism.toml` and of `prism.lock`, and the list of packages that come, go or change
+//! version. (It does put the packages it needs into the registry's cache, which is only a cache.)
+//! The CLI writes the files of a plan ([`apply_files`]); the Studio records them as one step of
+//! the project's history, so an install is undone with Cmd+Z like a move.
+//!
+//! The rules:
+//! * `[packages]` holds what the project **asks for**; `prism.lock` holds **every** installed
+//!   package, dependencies included, with the exact version and the content hash.
+//! * One version per id ([`super::resolve`]). Installing never upgrades what is installed
+//!   ([`resolve`](super::resolve::resolve) prefers the locked versions); `update` does.
+//! * A package with a code kind is refused (K2/K3), and so is one that `requires` another Studio
+//!   or Prism than this one.
+//! * Removing a package also drops the dependencies nobody else needs. A package another one
+//!   depends on cannot be removed on its own.
+//! * A **linked** dev package (`{ path = "../dev" }`) is read in place, not cached, and is not
+//!   pinned by a hash: its files change while you work and the Studio hot-reloads them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::lock::{Lock, LockedPackage, PackageDep};
+use super::package::{Package, PkgError};
+use super::registry::{IndexEntry, Registry};
+use super::resolve::{Candidate, Source, resolve};
+use super::semver::{Version, VersionReq};
+use crate::project::Project;
+use crate::util::{normalize, write_atomic};
+use crate::versions::{PRISM_MINOR, STUDIO_VERSION};
+
+/// What to do.
+#[derive(Clone, Debug)]
+pub enum Op {
+    /// A package of the registry, at a requirement (default: `^<newest>`).
+    Install { id: String, req: Option<VersionReq> },
+    /// A package folder read in place.
+    Link { dir: PathBuf },
+    /// Remove one of the packages the project asked for.
+    Remove { id: String },
+    /// Move to the newest versions the requirements allow: one package, or all of them.
+    Update { id: Option<String> },
+}
+
+/// One package that comes, goes or changes version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PkgChange {
+    pub id: String,
+    pub from: Option<Version>,
+    pub to: Option<Version>,
+    pub linked: bool,
+}
+
+impl PkgChange {
+    /// `Install` / `Remove` / `Update` wording for a list.
+    pub fn describe(&self) -> String {
+        match (&self.from, &self.to) {
+            (None, Some(t)) => format!("{} {t} (new)", self.id),
+            (Some(f), None) => format!("{} {f} (removed)", self.id),
+            (Some(f), Some(t)) => format!("{} {f} -> {t}", self.id),
+            (None, None) => self.id.clone(),
+        }
+    }
+}
+
+/// A file an operation rewrites: `before` and `after` are the whole bytes (`None`: no file).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEdit {
+    pub path: PathBuf,
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
+}
+
+/// What an operation would do.
+#[derive(Clone, Debug)]
+pub struct PkgPlan {
+    /// The History's label: `Install prism.ui-kit-dark 1.0.0`.
+    pub label: String,
+    pub changes: Vec<PkgChange>,
+    /// The files that differ afterwards: `Prism.toml` and `prism.lock`.
+    pub files: Vec<FileEdit>,
+    /// The package the operation was about.
+    pub subject: Option<String>,
+}
+
+impl PkgPlan {
+    /// Nothing would change.
+    pub fn is_noop(&self) -> bool {
+        self.files.is_empty()
+    }
+}
+
+/// Writes the files of a plan (the CLI's way; the Studio goes through its history).
+pub fn apply_files(files: &[FileEdit]) -> Result<(), PkgError> {
+    for f in files {
+        match &f.after {
+            Some(bytes) => write_atomic(&f.path, bytes).map_err(|e| PkgError::io(&f.path, e))?,
+            None => match fs::remove_file(&f.path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(PkgError::io(&f.path, e)),
+            },
+        }
+    }
+    Ok(())
+}
+
+/// `target` as a path relative to the directory `from` (`../dev-pack`); `target` itself when
+/// there is no common root.
+pub fn relative_path(from: &Path, target: &Path) -> PathBuf {
+    let from = normalize(from);
+    let target = normalize(target);
+    let a: Vec<_> = from.components().collect();
+    let b: Vec<_> = target.components().collect();
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    if common == 0 {
+        return target;
+    }
+    let mut out = PathBuf::new();
+    for _ in common..a.len() {
+        out.push("..");
+    }
+    for c in &b[common..] {
+        out.push(c.as_os_str());
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
+/// Whether this Studio and Prism satisfy what a package requires.
+pub fn check_requires(
+    id: &str,
+    version: &Version,
+    r: &super::package::Requires,
+) -> Result<(), PkgError> {
+    let studio: Version = STUDIO_VERSION.parse().expect("a version");
+    if let Some(req) = &r.studio
+        && !req.matches(&studio)
+    {
+        return Err(PkgError::Resolve(format!(
+            "{id} {version} requires Prism Studio {req}, this is {studio}"
+        )));
+    }
+    let prism: Version = format!("{PRISM_MINOR}.0").parse().expect("a version");
+    if let Some(req) = &r.prism
+        && !req.matches(&prism)
+    {
+        return Err(PkgError::Resolve(format!(
+            "{id} {version} requires Prism {req}, this Studio edits Prism {PRISM_MINOR}"
+        )));
+    }
+    Ok(())
+}
+
+/// The registry, with linked dev packages overlaid: a linked id has exactly the version its folder
+/// says.
+struct Overlay<'a> {
+    reg: &'a Registry,
+    linked: BTreeMap<String, Candidate>,
+}
+
+impl Source for Overlay<'_> {
+    fn candidates(&self, id: &str) -> Vec<Candidate> {
+        match self.linked.get(id) {
+            Some(c) => vec![c.clone()],
+            None => self.reg.candidates(id),
+        }
+    }
+}
+
+fn locked_versions(lock: &Lock) -> BTreeMap<String, Version> {
+    lock.packages
+        .iter()
+        .filter(|p| p.path.is_none())
+        .map(|p| (p.id.clone(), p.version.clone()))
+        .collect()
+}
+
+/// Works out an operation. Reads the project and the registry; writes nothing but the cache.
+pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgError> {
+    let old_lock = Lock::load(project.root())?;
+    let mut deps: BTreeMap<String, PackageDep> = project.manifest().packages.clone();
+    let mut prefer = locked_versions(&old_lock);
+    let mut set_dep: Option<(String, PackageDep)> = None;
+    let mut remove_dep: Option<String> = None;
+    let subject;
+
+    match op {
+        Op::Install { id, req } => {
+            subject = Some(id.clone());
+            if let Some(PackageDep::Link { path }) = deps.get(id) {
+                return Err(PkgError::Other(format!(
+                    "{id} is linked from {path}: remove the link first"
+                )));
+            }
+            let req = match req {
+                Some(r) => r.clone(),
+                None => match deps.get(id) {
+                    Some(PackageDep::Req(r)) if old_lock.get(id).is_some() => {
+                        return Err(PkgError::Other(format!(
+                            "{id} {} is already installed (asked for {r}); `update` moves it",
+                            old_lock
+                                .get(id)
+                                .map(|p| p.version.to_string())
+                                .unwrap_or_default()
+                        )));
+                    }
+                    _ => {
+                        let e = reg.latest(id).ok_or_else(|| {
+                            PkgError::NotFound(format!(
+                                "no package `{id}` in the registry ({})",
+                                reg.home().join("registry/index.json").display()
+                            ))
+                        })?;
+                        format!("^{}", e.version)
+                            .parse()
+                            .map_err(|e: String| PkgError::Other(e))?
+                    }
+                },
+            };
+            let dep = PackageDep::Req(req);
+            deps.insert(id.clone(), dep.clone());
+            set_dep = Some((id.clone(), dep));
+        }
+        Op::Link { dir } => {
+            let pkg = Package::load(dir)?;
+            pkg.manifest.check_supported()?;
+            let id = pkg.manifest.id.clone();
+            subject = Some(id.clone());
+            let rel = relative_path(
+                project.root(),
+                &fs::canonicalize(dir).unwrap_or_else(|_| dir.clone()),
+            );
+            let dep = PackageDep::Link {
+                path: rel.to_string_lossy().replace('\\', "/"),
+            };
+            deps.insert(id.clone(), dep.clone());
+            set_dep = Some((id, dep));
+            prefer.remove(&pkg.manifest.id);
+        }
+        Op::Remove { id } => {
+            subject = Some(id.clone());
+            if !deps.contains_key(id) {
+                return Err(match old_lock.get(id) {
+                    Some(_) => {
+                        let users: Vec<String> = deps.keys().cloned().collect();
+                        PkgError::Other(format!(
+                            "{id} is installed because another package needs it ({}): remove that one instead",
+                            users.join(", ")
+                        ))
+                    }
+                    None => PkgError::NotFound(format!("{id} is not installed")),
+                });
+            }
+            // another package that depends on it keeps it
+            for p in &old_lock.packages {
+                if p.id == *id {
+                    continue;
+                }
+                let needs = installed_depends(project, reg, p).contains_key(id.as_str());
+                if needs && deps.contains_key(&p.id) {
+                    return Err(PkgError::Other(format!(
+                        "{} needs {id}: remove {} first",
+                        p.id, p.id
+                    )));
+                }
+            }
+            deps.remove(id);
+            remove_dep = Some(id.clone());
+        }
+        Op::Update { id } => {
+            subject = id.clone();
+            match id {
+                Some(id) => {
+                    if !deps.contains_key(id) {
+                        return Err(PkgError::NotFound(format!(
+                            "{id} is not a package of this project (`prism pkg list`)"
+                        )));
+                    }
+                    prefer.remove(id);
+                }
+                None => prefer.clear(),
+            }
+        }
+    }
+
+    // what the project asks for: requirements, and the folders linked in place
+    let mut roots: Vec<(String, VersionReq)> = Vec::new();
+    let mut linked: BTreeMap<String, Candidate> = BTreeMap::new();
+    let mut linked_paths: BTreeMap<String, String> = BTreeMap::new();
+    for (id, dep) in &deps {
+        match dep {
+            PackageDep::Req(r) => roots.push((id.clone(), r.clone())),
+            PackageDep::Link { path } => {
+                let dir = normalize(&project.root().join(path));
+                let pkg = Package::load(&dir)?;
+                pkg.manifest.check_supported()?;
+                if pkg.manifest.id != *id {
+                    return Err(PkgError::Other(format!(
+                        "{path}: the folder is package {}, but Prism.toml links it as {id}",
+                        pkg.manifest.id
+                    )));
+                }
+                roots.push((id.clone(), VersionReq::exact(&pkg.manifest.version)));
+                linked.insert(
+                    id.clone(),
+                    Candidate {
+                        version: pkg.manifest.version.clone(),
+                        depends: pkg.manifest.depends.clone(),
+                    },
+                );
+                linked_paths.insert(id.clone(), path.clone());
+            }
+        }
+    }
+    let source = Overlay { reg, linked };
+    let chosen = resolve(&roots, &source, &prefer)?;
+
+    let mut packages = Vec::new();
+    for (id, version) in &chosen {
+        if let Some(path) = linked_paths.get(id) {
+            packages.push(LockedPackage {
+                id: id.clone(),
+                version: version.clone(),
+                hash: None,
+                path: Some(path.clone()),
+            });
+            continue;
+        }
+        let entry = reg
+            .entry(id, version)
+            .ok_or_else(|| PkgError::NotFound(format!("{id} {version} is not in the registry")))?;
+        check_entry(entry)?;
+        reg.ensure_cached(entry)?;
+        packages.push(LockedPackage {
+            id: id.clone(),
+            version: version.clone(),
+            hash: Some(entry.hash.clone()),
+            path: None,
+        });
+    }
+    let new_lock = Lock { packages };
+
+    // the changes against the old lock
+    let mut changes = Vec::new();
+    let ids: BTreeSet<&str> = old_lock
+        .packages
+        .iter()
+        .chain(&new_lock.packages)
+        .map(|p| p.id.as_str())
+        .collect();
+    for id in ids {
+        let (old, new) = (old_lock.get(id), new_lock.get(id));
+        let differs = match (old, new) {
+            (Some(a), Some(b)) => a.version != b.version || a.hash != b.hash || a.path != b.path,
+            _ => true,
+        };
+        if differs {
+            changes.push(PkgChange {
+                id: id.to_string(),
+                from: old.map(|p| p.version.clone()),
+                to: new.map(|p| p.version.clone()),
+                linked: new.or(old).is_some_and(|p| p.path.is_some()),
+            });
+        }
+    }
+
+    // the files
+    let mut files = Vec::new();
+    let manifest_before = fs::read(project.manifest_path()).ok();
+    let mut doc = project.manifest_doc().clone();
+    if let Some((id, dep)) = &set_dep {
+        doc.set_package(id, dep)
+            .map_err(|e| PkgError::Other(e.to_string()))?;
+    }
+    if let Some(id) = &remove_dep {
+        doc.remove_package(id)
+            .map_err(|e| PkgError::Other(e.to_string()))?;
+    }
+    let manifest_after = doc.text().into_bytes();
+    if manifest_before.as_deref() != Some(manifest_after.as_slice()) {
+        files.push(FileEdit {
+            path: project.manifest_path(),
+            before: manifest_before,
+            after: Some(manifest_after),
+        });
+    }
+    let lock_path = project.lock_path();
+    let lock_before = fs::read(&lock_path).ok();
+    let lock_after = if new_lock.packages.is_empty() {
+        None
+    } else {
+        Some(new_lock.to_text().into_bytes())
+    };
+    if lock_before != lock_after {
+        files.push(FileEdit {
+            path: lock_path,
+            before: lock_before,
+            after: lock_after,
+        });
+    }
+
+    let label = label_of(op, &changes);
+    Ok(PkgPlan {
+        label,
+        changes,
+        files,
+        subject,
+    })
+}
+
+/// A registry version that can be installed here: content kinds only, and compatible.
+fn check_entry(e: &IndexEntry) -> Result<(), PkgError> {
+    for k in &e.kinds {
+        if let Some(why) = k.unsupported() {
+            return Err(PkgError::Unsupported {
+                package: format!("{} {}", e.id, e.version),
+                what: format!("kind `{}`", k.id()),
+                why: why.into(),
+            });
+        }
+    }
+    check_requires(&e.id, &e.version, &e.requires)
+}
+
+/// What an installed package says it depends on (read from the cache or its linked folder).
+fn installed_depends(
+    project: &Project,
+    reg: &Registry,
+    p: &LockedPackage,
+) -> BTreeMap<String, VersionReq> {
+    if let Some(m) = project.packages().iter().find(|m| m.id == p.id)
+        && let Some(man) = &m.manifest
+    {
+        return man.depends.clone();
+    }
+    reg.entry(&p.id, &p.version)
+        .map(|e| e.depends.clone())
+        .unwrap_or_default()
+}
+
+fn label_of(op: &Op, changes: &[PkgChange]) -> String {
+    match op {
+        Op::Install { id, .. } => {
+            let v = changes
+                .iter()
+                .find(|c| c.id == *id)
+                .and_then(|c| c.to.as_ref())
+                .map(|v| format!(" {v}"))
+                .unwrap_or_default();
+            format!("Install {id}{v}")
+        }
+        Op::Link { dir } => {
+            let name = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!("Link dev package {name}")
+        }
+        Op::Remove { id } => format!("Remove {id}"),
+        Op::Update { id } => {
+            let ups: Vec<&PkgChange> = changes
+                .iter()
+                .filter(|c| c.from.is_some() && c.to.is_some())
+                .collect();
+            match (id, ups.as_slice()) {
+                (Some(id), [c]) => format!(
+                    "Update {id} {} to {}",
+                    c.from.as_ref().unwrap(),
+                    c.to.as_ref().unwrap()
+                ),
+                (Some(id), _) => format!("Update {id}"),
+                (None, [c]) => format!(
+                    "Update {} {} to {}",
+                    c.id,
+                    c.from.as_ref().unwrap(),
+                    c.to.as_ref().unwrap()
+                ),
+                (None, ups) => format!("Update {} packages", ups.len()),
+            }
+        }
+    }
+}
+
+/// One installed package with what the registry has newer, for the Installed tab's badges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outdated {
+    pub id: String,
+    pub installed: Version,
+    pub available: Version,
+}
+
+/// The packages an `update` would move.
+pub fn outdated(project: &Project, reg: &Registry) -> Vec<Outdated> {
+    match plan(project, reg, &Op::Update { id: None }) {
+        Ok(p) => p
+            .changes
+            .iter()
+            .filter_map(|c| match (&c.from, &c.to) {
+                (Some(f), Some(t)) if t > f => Some(Outdated {
+                    id: c.id.clone(),
+                    installed: f.clone(),
+                    available: t.clone(),
+                }),
+                _ => None,
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The module name of a package's Gobo scripts under the project's scripts root: `prism.gobo-utils`
+/// is `pkg::prism_gobo_utils`.
+pub fn script_module(id: &str) -> String {
+    id.replace(['.', '-'], "_")
+}
+
+const LINKS_DIR: &str = "pkg";
+
+/// Makes `<scripts root>/pkg/<module>` point at each installed package's Gobo modules, and removes
+/// the ones of packages that are gone. Gobo finds modules by their path under one script root, so
+/// this is what lets a project `use pkg::prism_gobo_utils::steer`. The links are generated and
+/// git-ignored (`prism pkg install` makes them again on a fresh checkout). Returns the module
+/// names that were linked now.
+pub fn sync_script_links(project: &Project) -> Result<Vec<String>, PkgError> {
+    let scripts = project.scripts_root();
+    let dir = scripts.join(LINKS_DIR);
+    let wanted: BTreeMap<String, PathBuf> = project
+        .packages()
+        .iter()
+        .filter_map(|m| {
+            m.scripts
+                .as_ref()
+                .map(|s| (script_module(&m.id), s.clone()))
+        })
+        .collect();
+    if wanted.is_empty() && !dir.exists() {
+        return Ok(Vec::new());
+    }
+    // our own directory: only links inside; a real folder of the user's is left alone
+    if dir.exists() {
+        let ours = fs::read_dir(&dir)
+            .map(|rd| {
+                rd.flatten()
+                    .all(|e| e.file_type().is_ok_and(|t| t.is_symlink()))
+            })
+            .unwrap_or(false);
+        if !ours {
+            return Err(PkgError::Other(format!(
+                "{} is a folder of the project's own scripts: rename it so packages can be linked there",
+                dir.display()
+            )));
+        }
+    }
+    let mut made = Vec::new();
+    fs::create_dir_all(&dir).map_err(|e| PkgError::io(&dir, e))?;
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let keep = wanted
+                .get(&name)
+                .is_some_and(|t| fs::read_link(e.path()).is_ok_and(|l| l == *t));
+            if !keep {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    for (name, target) in &wanted {
+        let link = dir.join(name);
+        if link.symlink_metadata().is_ok() {
+            continue;
+        }
+        link_dir(target, &link)?;
+        made.push(name.clone());
+    }
+    if wanted.is_empty() {
+        let _ = fs::remove_dir(&dir);
+    } else {
+        ignore_links(project)?;
+    }
+    Ok(made)
+}
+
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) -> Result<(), PkgError> {
+    std::os::unix::fs::symlink(target, link).map_err(|e| PkgError::io(link, e))
+}
+
+#[cfg(not(unix))]
+fn link_dir(_target: &Path, link: &Path) -> Result<(), PkgError> {
+    Err(PkgError::Other(format!(
+        "{}: linking package scripts is not supported on this system yet",
+        link.display()
+    )))
+}
+
+/// `<scripts>/pkg/` in the project's `.gitignore`.
+fn ignore_links(project: &Project) -> Result<(), PkgError> {
+    let rel = project
+        .scripts_root()
+        .strip_prefix(project.root())
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let line = if rel.is_empty() {
+        format!("{LINKS_DIR}/")
+    } else {
+        format!("{rel}/{LINKS_DIR}/")
+    };
+    let path = project.root().join(".gitignore");
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    if text.lines().any(|l| l.trim() == line) {
+        return Ok(());
+    }
+    let mut out = text;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out += &format!("# Gobo modules of installed packages (made by `prism pkg install`)\n{line}\n");
+    fs::write(&path, out).map_err(|e| PkgError::io(&path, e))
+}
+
+/// Brings the cache in line with the lock: every locked package is in the cache with its hash
+/// (what `prism pkg install` with no argument does on a fresh checkout). Returns what it fetched.
+pub fn restore(project: &Project, reg: &Registry) -> Result<Vec<String>, PkgError> {
+    let lock = Lock::load(project.root())?;
+    let mut fetched = Vec::new();
+    for p in &lock.packages {
+        let Some(hash) = &p.hash else { continue };
+        let entry = reg.entry(&p.id, &p.version).ok_or_else(|| {
+            PkgError::NotFound(format!(
+                "{} {} is locked but not in the registry: publish it, or install it with `--path`",
+                p.id, p.version
+            ))
+        })?;
+        if entry.hash != *hash {
+            return Err(PkgError::Hash(format!(
+                "{} {}: prism.lock pins {hash} but the registry has {}",
+                p.id, p.version, entry.hash
+            )));
+        }
+        if !reg.is_cached(entry) {
+            reg.ensure_cached(entry)?;
+            fetched.push(format!("{} {}", p.id, p.version));
+        }
+    }
+    Ok(fetched)
+}

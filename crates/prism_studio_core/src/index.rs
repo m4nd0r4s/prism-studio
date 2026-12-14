@@ -324,7 +324,7 @@ fn read_node(
     let Some(Refs::Reader(reader)) = registry.get(kind).map(|s| &s.refs) else {
         return node;
     };
-    let abs = project.asset_roots()[root].path.join(path);
+    let abs = project.asset_roots()[root].file(path);
     let text = match std::fs::read_to_string(&abs) {
         Ok(text) => text,
         Err(e) => {

@@ -839,6 +839,9 @@ pub struct Documents {
     /// `.prism/history`: snapshots of every save, the autosaves, crash recovery.
     history: HistoryStore,
     autosave_every: Duration,
+    /// The installed packages' folders: `(asset path prefix, directory)`, longest prefix first.
+    /// A file in one opens read-only under its `pkg://<id>/…` key.
+    mounts: Vec<(String, PathBuf)>,
 }
 
 /// The most closed documents whose stacks are kept.
@@ -896,8 +899,16 @@ impl Documents {
             retired: Vec::new(),
             history: HistoryStore::new(&root),
             autosave_every: AUTOSAVE_EVERY,
+            mounts: Vec::new(),
             root,
         }
+    }
+
+    /// Tells the manager where the installed packages are (`(asset path prefix, directory)`, as
+    /// [`crate::project::AssetRoot`] has them).
+    pub fn set_mounts(&mut self, mut mounts: Vec<(String, PathBuf)>) {
+        mounts.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
+        self.mounts = mounts;
     }
 
     fn reindex(&mut self) {
@@ -915,6 +926,17 @@ impl Documents {
             return Ok(slash(&normalize(path)));
         }
         let abs = normalize(path);
+        // a file of an installed package: its `pkg://<id>/…` asset path is its key
+        for (prefix, dir) in &self.mounts {
+            if let Ok(under) = abs.strip_prefix(dir) {
+                let under = slash(under);
+                return Ok(if under.is_empty() {
+                    prefix.clone()
+                } else {
+                    format!("{prefix}/{under}")
+                });
+            }
+        }
         if let Ok(rel) = abs.strip_prefix(normalize(&self.root)) {
             return Ok(slash(rel));
         }
@@ -933,6 +955,13 @@ impl Documents {
 
     /// The absolute path of a key.
     pub fn abs_of(&self, rel: &str) -> PathBuf {
+        if crate::project::is_package_path(rel) {
+            for (prefix, dir) in &self.mounts {
+                if let Some(rest) = rel.strip_prefix(prefix.as_str()) {
+                    return dir.join(rest.trim_start_matches('/'));
+                }
+            }
+        }
         self.root.join(rel)
     }
 
@@ -950,6 +979,12 @@ impl Documents {
                 .map_err(|_| DocumentError::NotText { rel: rel.clone() })?;
             let kind = self.registry.kind_of(&rel);
             let mut doc = Document::new(rel.clone(), kind, text)?;
+            if crate::project::is_package_path(&rel) {
+                doc.set_read_only(Some(
+                    "part of an installed package, which is read-only: Make local copy to edit it"
+                        .into(),
+                ));
+            }
             // A document closed clean and opened again with the file as it was: its stack is back.
             if let Some(r) = self.take_retired(&rel)
                 && r.text == doc.text()

@@ -295,6 +295,16 @@ impl Registry {
                 fs::write(&path, data).map_err(|e| PkgError::io(&path, e))?;
             }
             Package::load(&tmp)?;
+            // the cache is shared by every project: its files are read-only (a stray edit through
+            // a mounted path fails instead of changing the package for everyone)
+            for (rel, _) in &files {
+                let path = tmp.join(rel);
+                if let Ok(meta) = fs::metadata(&path) {
+                    let mut perm = meta.permissions();
+                    perm.set_readonly(true);
+                    let _ = fs::set_permissions(&path, perm);
+                }
+            }
             fs::rename(&tmp, dest).map_err(|e| PkgError::io(dest, e))
         })();
         if let Err(e) = result {
@@ -522,6 +532,11 @@ pub(crate) mod tests {
         let src = make_package(t.path(), "t.one", "1.0.0", "", &[("assets/a.txt", "a")]);
         let e = reg.publish_local(&src).unwrap();
         let dir = reg.cache_dir("t.one", &e.version);
+        assert!(
+            fs::write(dir.join("assets/a.txt"), "edit").is_err(),
+            "the cache is read-only"
+        );
+        fs::remove_file(dir.join("assets/a.txt")).unwrap();
         fs::write(dir.join("assets/a.txt"), "tampered").unwrap();
         assert!(!reg.is_cached(&e));
         reg.ensure_cached(&e).unwrap();

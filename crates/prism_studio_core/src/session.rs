@@ -134,6 +134,20 @@ pub struct Session {
     restart_after_stop: bool,
 }
 
+/// `(asset path prefix, folder)` of every mounted package folder, for the documents.
+fn package_mounts(project: &Project) -> Vec<(String, PathBuf)> {
+    project
+        .asset_roots()
+        .into_iter()
+        .filter_map(|r| r.package.map(|p| (p.prefix, r.path)))
+        .collect()
+}
+
+/// A note for the log without a logging dependency (the core has none): stderr.
+fn tracing_note(msg: &str) {
+    eprintln!("prism: {msg}");
+}
+
 /// The open documents among `dirty` that an operation would lose edits in.
 fn blocked(dirty: &[String], at_risk: &[String]) -> std::result::Result<(), OpError> {
     let hit: Vec<String> = dirty
@@ -197,7 +211,20 @@ impl Session {
         path: impl AsRef<Path>,
         wake: Option<Waker>,
     ) -> std::result::Result<Self, OpenError> {
-        let project = Project::open(path)?;
+        Self::open_in(path, wake, None)
+    }
+
+    /// As [`Session::open`], with the packages resolved against the registry at `home` (tests and
+    /// the scripted check use a temporary one; the default is `$PRISM_HOME`, else `~/.prism`).
+    pub fn open_in(
+        path: impl AsRef<Path>,
+        wake: Option<Waker>,
+        home: Option<PathBuf>,
+    ) -> std::result::Result<Self, OpenError> {
+        let mut project = Project::open(path)?;
+        if home.is_some() {
+            project.set_registry_home(home);
+        }
         let compat = project.compatibility();
         if let Some(m) = &compat.prism {
             return Err(OpenError::Incompatible {
@@ -207,7 +234,8 @@ impl Session {
             });
         }
         let registry = Arc::new(KindRegistry::builtin());
-        let docs = Documents::new(project.root(), registry.clone());
+        let mut docs = Documents::new(project.root(), registry.clone());
+        docs.set_mounts(package_mounts(&project));
         let watcher = ProjectWatcher::start(
             &project,
             registry.clone(),
@@ -256,6 +284,10 @@ impl Session {
             restart_after_stop: false,
         };
         session.last_good = session.read_last_good();
+        // the Gobo modules of installed packages are linked into the scripts root
+        if let Err(e) = crate::pkg::install::sync_script_links(&session.project) {
+            tracing_note(&format!("package scripts not linked: {e}"));
+        }
         Ok(session)
     }
 
@@ -758,7 +790,11 @@ impl Session {
                 files |= !asset_class && !matches!(c.kind, ChangeKind::Modified);
                 match c.class {
                     FileClass::Manifest => {
+                        let before = self.package_signature();
                         let r = self.project.reload_manifest().map_err(|e| e.to_string());
+                        if self.package_signature() != before {
+                            self.on_packages_changed();
+                        }
                         // the badge on the main scene follows an edit made outside
                         self.assets_revision += 1;
                         events.push(SessionEvent::ManifestReloaded(r));
@@ -905,13 +941,104 @@ impl Session {
         };
         let applied = f(&mut assets, &dirty)?;
         drop(cell);
-        // an undo or a redo may have written Prism.toml back (the main scene): read it again
+        // an undo or a redo may have written Prism.toml or prism.lock back (the main scene, a
+        // package install): read them again
+        let before = self.package_signature();
         let _ = self.project.reload_manifest();
+        if self.package_signature() != before {
+            self.on_packages_changed();
+        }
         let t = &applied.touched;
         self.docs.follow(&t.renamed, &t.rewritten, &t.removed);
         *self.files.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.assets_revision += 1;
         Ok(applied)
+    }
+
+    // ---- packages (K1) ----
+
+    /// What the mounted packages are, to tell when they changed.
+    fn package_signature(&self) -> Vec<(String, String, PathBuf)> {
+        self.project
+            .packages()
+            .iter()
+            .map(|m| (m.id.clone(), m.version.to_string(), m.dir.clone()))
+            .collect()
+    }
+
+    /// The installed packages changed (an install, a removal, an undo, an edit of the lock):
+    /// link the scripts, tell the documents, scan the roots again, watch the linked folders.
+    fn on_packages_changed(&mut self) {
+        if let Err(e) = crate::pkg::install::sync_script_links(&self.project) {
+            tracing_note(&format!("package scripts not linked: {e}"));
+        }
+        self.docs.set_mounts(package_mounts(&self.project));
+        // a restarted watcher sees the linked folders that are mounted now
+        if let Ok(w) = ProjectWatcher::start(
+            &self.project,
+            self.registry.clone(),
+            WatchConfig {
+                wake: self.wake.clone(),
+                ..WatchConfig::default()
+            },
+        ) {
+            *self.watcher.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
+        }
+        self.refresh_library();
+        *self.files.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.assets_revision += 1;
+    }
+
+    /// The local registry this project installs from.
+    pub fn pkg_registry(&self) -> std::result::Result<crate::pkg::Registry, crate::pkg::PkgError> {
+        match self.project.registry_home() {
+            Some(home) => crate::pkg::Registry::open(&home),
+            None => crate::pkg::Registry::open_default(),
+        }
+    }
+
+    /// What an install, a removal, an update or a link would do. Does not change the project.
+    pub fn pkg_plan(
+        &self,
+        op: &crate::pkg::install::Op,
+    ) -> std::result::Result<crate::pkg::install::PkgPlan, crate::pkg::PkgError> {
+        crate::pkg::install::plan(&self.project, &self.pkg_registry()?, op)
+    }
+
+    /// Applies a plan: writes `Prism.toml` and `prism.lock`, records **one step of the project
+    /// history** (Cmd+Z takes the install back), mounts the packages.
+    pub fn pkg_apply(
+        &mut self,
+        plan: &crate::pkg::install::PkgPlan,
+    ) -> std::result::Result<(), String> {
+        if plan.is_noop() {
+            return Ok(());
+        }
+        let changes: Vec<crate::ops::Change> = plan
+            .files
+            .iter()
+            .map(|f| crate::ops::Change::Write {
+                path: f.path.clone(),
+                before: f.before.clone(),
+                after: f.after.clone(),
+            })
+            .collect();
+        crate::ops::run(&changes).map_err(|e| e.to_string())?;
+        self.project_undo
+            .record(crate::ops::Group::new(plan.label.clone(), changes));
+        let _ = self.project.reload_manifest();
+        self.on_packages_changed();
+        Ok(())
+    }
+
+    /// **Make local copy**: copies package files into the project (see
+    /// [`Assets::make_local_copy`]).
+    pub fn make_local_copy(
+        &mut self,
+        paths: &[String],
+        dest: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.make_local_copy(paths, dest))
     }
 
     /// A new folder.

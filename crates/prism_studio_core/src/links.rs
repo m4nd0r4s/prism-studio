@@ -38,7 +38,7 @@ pub fn behaviour_file(prefix: &str, ty: &str) -> Option<String> {
 fn read_asset(project: &Project, scan: &Scan, path: &str) -> Option<String> {
     let info = scan.files.get(path)?;
     let root = project.asset_roots().into_iter().nth(info.root)?;
-    std::fs::read_to_string(root.path.join(path)).ok()
+    std::fs::read_to_string(root.file(path)).ok()
 }
 
 impl LinkTable {
@@ -57,7 +57,7 @@ impl LinkTable {
             let Some(root) = roots.get(info.root) else {
                 continue;
             };
-            let Ok(text) = std::fs::read_to_string(root.path.join(path)) else {
+            let Ok(text) = std::fs::read_to_string(root.file(path)) else {
                 continue;
             };
             if is_map {

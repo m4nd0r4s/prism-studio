@@ -176,6 +176,9 @@ impl Classifier {
     /// `None`: ignored. Otherwise what the file is.
     pub fn classify(&self, abs: &Path) -> Option<FileClass> {
         let abs = normalize(abs);
+        if let Some(found) = self.classify_package(&abs) {
+            return found;
+        }
         let rel_path = abs.strip_prefix(&self.root).ok()?;
         let rel = slash(rel_path);
         let mut parts = rel.split('/');
@@ -198,12 +201,15 @@ impl Classifier {
             return None; // .DS_Store, editor swap files, our own temporary writes
         }
         match rel.as_str() {
-            "Prism.toml" => return Some(FileClass::Manifest),
+            "Prism.toml" | "prism.lock" => return Some(FileClass::Manifest),
             "Cargo.toml" | "Cargo.lock" => return Some(FileClass::Cargo),
             "build.rs" => return Some(FileClass::RustSource),
             _ => {}
         }
         for (index, root) in self.asset_roots.iter().enumerate() {
+            if root.package.is_some() {
+                continue; // a package's files are classified by `classify_package`
+            }
             let Ok(under) = abs.strip_prefix(&root.path) else {
                 continue;
             };
@@ -240,6 +246,33 @@ impl Classifier {
         Some(FileClass::Other)
     }
 
+    /// A file of a **linked** dev package (the Studio hot-reloads it): `Some(class)` if `abs` is
+    /// inside one, with the asset path `pkg://<id>/…`. The cache folders of installed packages are
+    /// not watched: nothing changes them.
+    fn classify_package(&self, abs: &Path) -> Option<Option<FileClass>> {
+        let (index, asset_path) = self.asset_roots.iter().enumerate().find_map(|(i, r)| {
+            r.package.as_ref().filter(|p| p.linked)?;
+            Some((i, r.rel_of(abs)?))
+        })?;
+        let name = asset_path.rsplit('/').next().unwrap_or(&asset_path);
+        if name.starts_with('.') || name.ends_with('~') || name.ends_with(".prism-tmp") {
+            return Some(None);
+        }
+        if let Some(base) = asset_path.strip_suffix(".meta") {
+            return Some(Some(FileClass::AssetMeta {
+                asset_path: base.to_string(),
+            }));
+        }
+        Some(Some(match self.registry.kind_of(&asset_path) {
+            Some(kind) => FileClass::Asset {
+                kind,
+                root: index,
+                asset_path,
+            },
+            None => FileClass::Other,
+        }))
+    }
+
     /// Every tracked file that exists now under the watched places (the project root's own files,
     /// the asset roots, `src/` and the extension directories).
     pub fn walk(&self) -> HashMap<PathBuf, FileClass> {
@@ -272,6 +305,7 @@ impl Classifier {
         for root in self
             .asset_roots
             .iter()
+            .filter(|r| r.package.as_ref().is_none_or(|p| p.linked))
             .map(|r| r.base())
             .chain(self.extension_roots.iter().cloned())
         {
@@ -328,6 +362,14 @@ impl Classifier {
     }
 
     fn rel(&self, abs: &Path) -> String {
+        // a file of a linked package: its `pkg://<id>/…` asset path
+        for r in &self.asset_roots {
+            if r.package.as_ref().is_some_and(|p| p.linked)
+                && let Some(rel) = r.rel_of(&normalize(abs))
+            {
+                return rel;
+            }
+        }
         abs.strip_prefix(&self.root)
             .map(slash)
             .unwrap_or_else(|_| abs.to_string_lossy().into_owned())
@@ -490,6 +532,8 @@ impl ProjectWatcher {
         let mut deep: Vec<PathBuf> = project
             .asset_roots()
             .into_iter()
+            // the cache folders of installed packages never change: only linked ones are watched
+            .filter(|r| r.package.as_ref().is_none_or(|p| p.linked))
             .map(|r| r.base())
             .collect();
         deep.push(project.root().join("src"));

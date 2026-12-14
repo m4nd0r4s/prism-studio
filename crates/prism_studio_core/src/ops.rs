@@ -95,9 +95,21 @@ pub enum OpError {
     /// A file changed since the operation was recorded, so it cannot be undone or redone.
     #[error("{0} changed since")]
     Stale(String),
+    /// The path is part of an installed package: its content is read-only.
+    #[error("{0} is part of an installed package, which is read-only: Make local copy to edit it")]
+    ReadOnly(String),
     /// Reading or writing failed.
     #[error("{0}")]
     Io(String),
+}
+
+/// `Err` for a path that is inside an installed package.
+pub(crate) fn writable(path: &str) -> Result<(), OpError> {
+    if crate::project::is_package_path(path) {
+        Err(OpError::ReadOnly(path.to_string()))
+    } else {
+        Ok(())
+    }
 }
 
 impl From<Error> for OpError {
@@ -215,7 +227,7 @@ impl Change {
 }
 
 /// Applies `changes` in order, all or nothing.
-fn run(changes: &[Change]) -> Result<(), OpError> {
+pub(crate) fn run(changes: &[Change]) -> Result<(), OpError> {
     for (i, c) in changes.iter().enumerate() {
         if let Err(e) = c.check().and_then(|()| c.apply()) {
             for done in changes[..i].iter().rev() {
@@ -537,11 +549,22 @@ pub fn check_name(name: &str) -> Result<(), &'static str> {
 
 /// The parent folder of an asset path (`""` for the root).
 pub fn parent_of(path: &str) -> &str {
+    // `pkg://<id>` is a top-level folder
+    if let Some(rest) = path.strip_prefix(crate::project::PKG_SCHEME)
+        && !rest.contains('/')
+    {
+        return "";
+    }
     path.rsplit_once('/').map_or("", |(p, _)| p)
 }
 
 /// The last segment of an asset path.
 pub fn name_of(path: &str) -> &str {
+    if let Some(rest) = path.strip_prefix(crate::project::PKG_SCHEME)
+        && !rest.contains('/')
+    {
+        return path;
+    }
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -696,6 +719,7 @@ impl Assets<'_> {
             name: name.into(),
             reason,
         })?;
+        writable(parent)?;
         let path = join(parent, name);
         let root = self.primary()?;
         if self.lib.is_dir(&path) || self.lib.get(&path).is_some() || root.join(&path).exists() {
@@ -860,6 +884,7 @@ impl Assets<'_> {
             name: name.into(),
             reason,
         })?;
+        writable(parent)?;
         let path = join(parent, &file);
         // a mounted root (the scripts outside the asset roots) holds what is under its directory
         let root = match self
@@ -890,6 +915,146 @@ impl Assets<'_> {
         changes.extend(self.catalog_change(&catalog));
         let group = Group::new(format!("New {what} {file}"), changes);
         self.commit(group, None)
+    }
+
+    /// **Make local copy**: copies files or folders of installed packages (`paths`, asset paths
+    /// under `pkg://`) into the folder `dest` of the project's primary asset root, so they can be
+    /// edited. Each item keeps its name (a folder keeps its structure; a whole package, `pkg://<id>`,
+    /// lands in a folder named after the id's last part). References between the copied files are
+    /// rewritten to the copies; references to package files that are not copied stay as they are.
+    /// Nothing is overwritten. One undoable step.
+    pub fn make_local_copy(&mut self, paths: &[String], dest: &str) -> Result<Applied, OpError> {
+        if paths.is_empty() {
+            return Err(OpError::NothingToDo);
+        }
+        if crate::project::is_package_path(dest) {
+            return Err(OpError::ReadOnly(dest.to_string()));
+        }
+        let root = self.primary()?;
+        let roots = self.project.asset_roots();
+        // (package asset path, local asset path)
+        let mut files: Vec<(String, String)> = Vec::new();
+        let mut label_name = String::new();
+        for p in paths {
+            if !crate::project::is_package_path(p) {
+                return Err(OpError::Io(format!(
+                    "{p} is not in a package: nothing to copy"
+                )));
+            }
+            // the folder an item's name hangs from: a whole package or a package's scripts
+            // folder is named by its id
+            let whole = roots
+                .iter()
+                .filter_map(|r| r.package.as_ref())
+                .find(|pk| pk.prefix == *p);
+            let (parent, name) = match whole {
+                Some(pk) => (
+                    p.clone(),
+                    pk.id.rsplit('.').next().unwrap_or(&pk.id).to_string(),
+                ),
+                None => (parent_of(p).to_string(), name_of(p).to_string()),
+            };
+            if label_name.is_empty() {
+                label_name.clone_from(&name);
+            }
+            let members: Vec<String> = if self.lib.is_dir(p) && self.lib.get(p).is_none() {
+                self.lib.files_under(p).map(String::from).collect()
+            } else if self.lib.get(p).is_some() {
+                vec![p.clone()]
+            } else {
+                return Err(OpError::NotFound(p.clone()));
+            };
+            for m in members {
+                let under = if whole.is_some() {
+                    format!("{name}/{}", m[p.len()..].trim_start_matches('/'))
+                } else {
+                    m[parent.len()..].trim_start_matches('/').to_string()
+                };
+                files.push((m, join(dest, &under)));
+            }
+        }
+        files.sort();
+        files.dedup();
+        let map: HashMap<&str, &str> = files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        let mut changes: Vec<Change> = Vec::new();
+        let mut made_dirs: HashSet<PathBuf> = HashSet::new();
+        let mut catalog = self.lib.catalog.clone();
+        let mut references = 0;
+        let mut referrers = 0;
+        for (from, to) in &files {
+            check_name(name_of(to)).map_err(|reason| OpError::BadName {
+                name: name_of(to).into(),
+                reason,
+            })?;
+            if self.lib.get(to).is_some() || root.join(to).exists() {
+                return Err(OpError::Exists(to.clone()));
+            }
+            let info = self
+                .lib
+                .get(from)
+                .ok_or_else(|| OpError::NotFound(from.clone()))?;
+            let src = roots[info.root].file(from);
+            let mut bytes = fs::read(&src).map_err(|e| io(&src, e))?;
+            // the references between copied files
+            let mut edits: Vec<(Range<usize>, &str)> = self
+                .lib
+                .index
+                .dependencies_of(from)
+                .iter()
+                .filter(|r| r.class == RefClass::Path)
+                .filter_map(|r| map.get(r.target.as_str()).map(|new| (r.span.clone(), *new)))
+                .collect();
+            if !edits.is_empty()
+                && let Ok(mut text) = String::from_utf8(bytes.clone())
+            {
+                edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
+                for (span, new) in &edits {
+                    text.replace_range(span.clone(), new);
+                }
+                references += edits.len();
+                referrers += 1;
+                bytes = text.into_bytes();
+            }
+            let abs = root.join(to);
+            let mut dirs = Vec::new();
+            let mut d = abs.parent();
+            while let Some(dir) = d {
+                if dir == root || dir.is_dir() || made_dirs.contains(dir) {
+                    break;
+                }
+                dirs.push(dir.to_path_buf());
+                d = dir.parent();
+            }
+            for dir in dirs.into_iter().rev() {
+                made_dirs.insert(dir.clone());
+                changes.push(Change::MakeDir(dir));
+            }
+            catalog.insert_new(CatalogEntry {
+                path: to.clone(),
+                kind: info.kind.clone(),
+                hash: hash_bytes(&bytes),
+            });
+            changes.push(Change::Write {
+                path: abs,
+                before: None,
+                after: Some(bytes),
+            });
+        }
+        changes.extend(self.catalog_change(&catalog));
+        let n = files.len();
+        let label = if n == 1 {
+            format!("Make local copy of {label_name}")
+        } else {
+            format!("Make local copy of {label_name} ({n} files)")
+        };
+        let mut applied = self.commit(Group::new(label, changes), None)?;
+        applied.moved = n;
+        applied.references = references;
+        applied.referrers = referrers;
+        Ok(applied)
     }
 
     /// The change that writes `catalog` (none if it would not differ from the disk).
@@ -953,6 +1118,10 @@ impl Assets<'_> {
     /// Plans moving each `(from, to)` (asset paths; a file or a folder).
     pub fn plan_move(&self, items: &[(String, String)]) -> Result<MovePlan, OpError> {
         let lib = &*self.lib;
+        for (from, to) in items {
+            writable(from)?;
+            writable(to)?;
+        }
         // Without no-ops, and without items inside another moved folder.
         let mut items: Vec<&(String, String)> = items.iter().filter(|(f, t)| f != t).collect();
         if items.is_empty() {
@@ -1055,8 +1224,14 @@ impl Assets<'_> {
             let Some(info) = lib.get(referrer) else {
                 continue;
             };
-            let root = self.project.asset_roots()[info.root].path.clone();
-            let abs = root.join(referrer);
+            let root_info = &self.project.asset_roots()[info.root];
+            if root_info.is_readonly() {
+                skipped.push(format!(
+                    "{referrer}: in a package (read-only), left as it is"
+                ));
+                continue;
+            }
+            let abs = root_info.file(referrer);
             let bytes = fs::read(&abs).map_err(|e| io(&abs, e))?;
             let Ok(mut text) = String::from_utf8(bytes.clone()) else {
                 skipped.push(format!("{referrer}: not text, left as it is"));
@@ -1080,7 +1255,7 @@ impl Assets<'_> {
             lines.sort_unstable();
             let final_path = map.get(referrer).copied().unwrap_or(referrer);
             writes.push(Change::Write {
-                path: root.join(final_path),
+                path: root_info.path.join(final_path),
                 before: Some(bytes),
                 after: Some(text.clone().into_bytes()),
             });
@@ -1188,6 +1363,9 @@ impl Assets<'_> {
     /// What deleting `paths` (assets or folders) would do: nothing is changed.
     pub fn plan_delete(&self, paths: &[String]) -> Result<DeletePlan, OpError> {
         let lib = &*self.lib;
+        for p in paths {
+            writable(p)?;
+        }
         let mut items: Vec<&String> = paths.iter().collect();
         let dirs: Vec<&str> = paths
             .iter()

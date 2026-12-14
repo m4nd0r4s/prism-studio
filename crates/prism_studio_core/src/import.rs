@@ -126,9 +126,7 @@ impl Assets<'_> {
             .lib
             .get(asset)
             .ok_or_else(|| OpError::NotFound(asset.into()))?;
-        let meta = self.project.asset_roots()[info.root]
-            .path
-            .join(format!("{asset}.meta"));
+        let meta = self.project.asset_roots()[info.root].file(&format!("{asset}.meta"));
         let Ok(text) = fs::read_to_string(&meta) else {
             return Ok(TextureImport {
                 exists: false,
@@ -169,9 +167,8 @@ impl Assets<'_> {
                 "{asset} has no import settings the Studio edits"
             )));
         }
-        let meta = self.project.asset_roots()[info.root]
-            .path
-            .join(format!("{asset}.meta"));
+        crate::ops::writable(asset)?;
+        let meta = self.project.asset_roots()[info.root].file(&format!("{asset}.meta"));
         let before = fs::read(&meta).ok();
         let text = match &before {
             Some(b) => String::from_utf8(b.clone())

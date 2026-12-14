@@ -9,7 +9,9 @@
 //! | [`zip`] | `.prismpkg`: a zip with stored entries, byte-for-byte reproducible |
 //! | [`registry`] | `~/.prism`: the cache, `registry/index.json`, publish |
 //! | [`lock`] | a project's `[packages]` and `prism.lock`, and what they mount |
+//! | [`install`] | install, remove, update and link as plans; the script links; restore |
 
+pub mod install;
 pub mod lock;
 pub mod package;
 pub mod registry;

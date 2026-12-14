@@ -19,6 +19,7 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::manifest::{MANIFEST_FILE, Manifest, ManifestDoc};
+use crate::pkg::{self, Lock, PkgMount};
 use crate::util::{normalize, slash};
 use crate::versions;
 
@@ -29,6 +30,11 @@ pub const GITIGNORE_LINES: [&str; 3] = ["target/", ".prism/", "imported_assets/"
 pub struct Project {
     root: PathBuf,
     doc: ManifestDoc,
+    /// What `prism.lock` mounts (K1): the installed packages, read when the project opens and
+    /// again after an install, a removal, an undo or an edit of the lock.
+    mounts: Vec<PkgMount>,
+    /// The registry home the mounts were resolved against (`None`: the default).
+    home: Option<PathBuf>,
 }
 
 /// One mounted asset root.
@@ -46,9 +52,37 @@ pub struct AssetRoot {
     /// out of the browser). Asset paths under it keep the prefix, so `path.join(asset path)` is
     /// still the file.
     pub only: Option<String>,
+    /// `Some`: this root is a package's content, read-only, with asset paths `pkg://<id>/…`
+    /// (K1). `path` is the package's assets (or scripts) folder.
+    pub package: Option<PackageRoot>,
+}
+
+/// What an asset root that is a package says about itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PackageRoot {
+    pub id: String,
+    pub version: String,
+    /// The asset path prefix of everything in the root: `pkg://<id>` (`pkg://<id>/scripts` for
+    /// the package's Gobo modules).
+    pub prefix: String,
+    /// A linked dev package.
+    pub linked: bool,
+}
+
+/// The asset paths of a package start with this.
+pub const PKG_SCHEME: &str = "pkg://";
+
+/// Whether an asset path is inside a package (read-only).
+pub fn is_package_path(asset_path: &str) -> bool {
+    asset_path.starts_with(PKG_SCHEME)
 }
 
 impl AssetRoot {
+    /// A package's content: not writable.
+    pub fn is_readonly(&self) -> bool {
+        self.package.is_some()
+    }
+
     /// The directory a scan walks.
     pub fn base(&self) -> PathBuf {
         match &self.only {
@@ -57,8 +91,40 @@ impl AssetRoot {
         }
     }
 
+    /// The file of the asset path `rel` in this root (it may not exist).
+    pub fn file(&self, rel: &str) -> PathBuf {
+        match &self.package {
+            Some(p) => {
+                let rest = rel
+                    .strip_prefix(&p.prefix)
+                    .map_or(rel, |r| r.trim_start_matches('/'));
+                self.path.join(rest)
+            }
+            None => self.path.join(rel),
+        }
+    }
+
+    /// The asset path of the file `abs` if it is inside this root (no check of `holds`).
+    pub fn rel_of(&self, abs: &Path) -> Option<String> {
+        let under = slash(abs.strip_prefix(&self.path).ok()?);
+        Some(match &self.package {
+            Some(p) if under.is_empty() => p.prefix.clone(),
+            Some(p) => format!("{}/{under}", p.prefix),
+            None => under,
+        })
+    }
+
     /// Whether the asset path `rel` (or a directory) can live in this root.
     pub fn holds(&self, rel: &str) -> bool {
+        if let Some(p) = &self.package {
+            return rel == p.prefix
+                || rel
+                    .strip_prefix(p.prefix.as_str())
+                    .is_some_and(|r| r.starts_with('/'));
+        }
+        if is_package_path(rel) {
+            return false;
+        }
         match &self.only {
             Some(d) => {
                 rel == d
@@ -140,11 +206,54 @@ impl Project {
     pub fn open(path: impl AsRef<Path>) -> Result<Project> {
         let root = Self::find_root(path)?;
         let doc = ManifestDoc::load(root.join(MANIFEST_FILE))?;
-        Ok(Project { root, doc })
+        let mut project = Project {
+            root,
+            doc,
+            mounts: Vec::new(),
+            home: None,
+        };
+        project.reload_packages();
+        Ok(project)
     }
 
     pub(crate) fn from_parts(root: PathBuf, doc: ManifestDoc) -> Project {
-        Project { root, doc }
+        Project {
+            root,
+            doc,
+            mounts: Vec::new(),
+            home: None,
+        }
+    }
+
+    /// The installed packages and where they are on disk (from `prism.lock`).
+    pub fn packages(&self) -> &[PkgMount] {
+        &self.mounts
+    }
+
+    /// Reads `prism.lock` again and rebuilds the mounts. A lock that does not read mounts
+    /// nothing (`prism check` reports it).
+    pub fn reload_packages(&mut self) {
+        self.mounts = match Lock::load(&self.root) {
+            Ok(lock) => pkg::lock::mounts(&self.root, self.home.as_deref(), &lock),
+            Err(_) => Vec::new(),
+        };
+    }
+
+    /// Resolves packages against another registry home (tests and the scripted check; the
+    /// default is `$PRISM_HOME`, else `~/.prism`).
+    pub fn set_registry_home(&mut self, home: Option<PathBuf>) {
+        self.home = home;
+        self.reload_packages();
+    }
+
+    /// The registry home this project resolves packages against.
+    pub fn registry_home(&self) -> Option<PathBuf> {
+        self.home.clone().or_else(pkg::registry::home_dir)
+    }
+
+    /// `prism.lock`.
+    pub fn lock_path(&self) -> PathBuf {
+        self.root.join(pkg::lock::LOCK_FILE)
     }
 
     pub fn root(&self) -> &Path {
@@ -176,6 +285,7 @@ impl Project {
     /// Re-read `Prism.toml` from disk (after an external change), dropping unsaved edits.
     pub fn reload_manifest(&mut self) -> Result<()> {
         self.doc = ManifestDoc::load(self.manifest_path())?;
+        self.reload_packages();
         Ok(())
     }
 
@@ -197,6 +307,7 @@ impl Project {
                 path: normalize(&self.root.join(name)),
                 primary: index == 0,
                 only: None,
+                package: None,
             })
             .collect();
         // the Gobo scripts outside every asset root (`scripts/` beside `src/`): an extra root
@@ -213,7 +324,28 @@ impl Project {
                 path: normalize(&self.root),
                 primary: false,
                 only: Some(slash(rel)),
+                package: None,
             });
+        }
+        // the installed packages: read-only roots, `pkg://<id>/…`
+        for m in &self.mounts {
+            for (dir, prefix) in [(&m.assets, m.prefix()), (&m.scripts, m.scripts_prefix())] {
+                if let Some(dir) = dir {
+                    roots.push(AssetRoot {
+                        index: roots.len(),
+                        name: prefix.clone(),
+                        path: normalize(dir),
+                        primary: false,
+                        only: None,
+                        package: Some(PackageRoot {
+                            id: m.id.clone(),
+                            version: m.version.to_string(),
+                            prefix,
+                            linked: m.linked,
+                        }),
+                    });
+                }
+            }
         }
         roots
     }
@@ -237,11 +369,14 @@ impl Project {
     /// `assets`); `None` when it lies outside every asset root.
     pub fn scripts_asset_prefix(&self) -> Option<String> {
         let scripts = self.scripts_root();
-        self.asset_roots().iter().find_map(|root| {
-            let rel = scripts.strip_prefix(&root.path).ok()?;
-            let rel = slash(rel);
-            (!rel.is_empty()).then_some(rel)
-        })
+        self.asset_roots()
+            .iter()
+            .filter(|r| !r.is_readonly())
+            .find_map(|root| {
+                let rel = scripts.strip_prefix(&root.path).ok()?;
+                let rel = slash(rel);
+                (!rel.is_empty()).then_some(rel)
+            })
     }
 
     /// The folder a new script goes in, as an asset path: the scripts root inside an asset root,
@@ -368,9 +503,11 @@ impl Project {
     pub fn asset_path_of(&self, abs: &Path) -> Option<(usize, String)> {
         let abs = normalize(abs);
         self.asset_roots().into_iter().find_map(|root| {
-            let rel = abs.strip_prefix(&root.path).ok()?;
-            let rel = slash(rel);
-            (!rel.is_empty() && root.holds(&rel)).then_some((root.index, rel))
+            let rel = root.rel_of(&abs)?;
+            (rel != root.package.as_ref().map_or("", |p| p.prefix.as_str())
+                && !rel.is_empty()
+                && root.holds(&rel))
+            .then_some((root.index, rel))
         })
     }
 
@@ -379,7 +516,7 @@ impl Project {
         self.asset_roots()
             .into_iter()
             .filter(|r| r.holds(asset_path))
-            .map(|r| r.path.join(asset_path))
+            .map(|r| r.file(asset_path))
             .find(|p| p.is_file())
     }
 

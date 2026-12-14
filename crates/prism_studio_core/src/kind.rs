@@ -285,7 +285,7 @@ impl ReferenceReader for RonPathReader {
             let value = &ctx.text[lit.clone()];
             let plausible = !value.is_empty()
                 && !value.starts_with('/')
-                && !value.contains("://")
+                && (!value.contains("://") || crate::project::is_package_path(value))
                 && !value.chars().any(char::is_whitespace);
             if plausible && ctx.registry.classify(value).is_some() {
                 refs.push(RawRef {

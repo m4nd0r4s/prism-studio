@@ -181,13 +181,13 @@ impl Library {
     /// The absolute path of an asset (or of a directory): the first root that has it.
     pub fn abs(&self, project: &Project, path: &str) -> Option<PathBuf> {
         if let Some(info) = self.scan.files.get(path) {
-            return Some(project.asset_roots()[info.root].path.join(path));
+            return Some(project.asset_roots()[info.root].file(path));
         }
         project
             .asset_roots()
             .into_iter()
             .filter(|r| r.holds(path))
-            .map(|r| r.path.join(path))
+            .map(|r| r.file(path))
             .find(|p| p.exists())
     }
 
@@ -207,6 +207,19 @@ impl Library {
             if !rest.is_empty() && !rest.contains('/') {
                 out.dirs.push(rest.to_string());
             }
+        }
+        if dir.is_empty() {
+            // an installed package is a top-level folder, named `pkg://<id>`
+            let pk = crate::project::PKG_SCHEME;
+            for d in self.scan.dirs.range(pk.to_string()..) {
+                if !d.starts_with(pk) {
+                    break;
+                }
+                if !d[pk.len()..].contains('/') {
+                    out.dirs.push(d.clone());
+                }
+            }
+            out.dirs.sort();
         }
         for (path, _) in self.scan.files.range(prefix.clone()..) {
             if !path.starts_with(&prefix) {

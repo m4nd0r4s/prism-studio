@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, Result};
 use crate::kind::{KindId, KindRegistry};
 use crate::project::Project;
-use crate::util::{hex, slash};
+use crate::util::hex;
 
 /// Length of a content hash in hex digits (48 bits of SHA-256).
 pub const HASH_LEN: usize = 12;
@@ -74,6 +74,10 @@ impl Scan {
             if let Some(only) = &root.only {
                 scan.dirs.insert(only.clone());
             }
+            if let Some(p) = &root.package {
+                // `pkg://<id>` is a folder of the tree (and `pkg://<id>/scripts`)
+                scan.dirs.insert(p.prefix.clone());
+            }
             let mut stack = vec![root.base()];
             while let Some(dir) = stack.pop() {
                 let entries = fs::read_dir(&dir).map_err(|e| Error::io(&dir, e))?;
@@ -87,12 +91,12 @@ impl Scan {
                         continue;
                     };
                     if file_type.is_dir() {
-                        if let Ok(rel) = entry.path().strip_prefix(&root.path).map(slash) {
+                        if let Some(rel) = root.rel_of(&entry.path()) {
                             scan.dirs.insert(rel);
                         }
                         stack.push(entry.path());
                     } else if file_type.is_file() {
-                        let Ok(rel) = entry.path().strip_prefix(&root.path).map(slash) else {
+                        let Some(rel) = root.rel_of(&entry.path()) else {
                             continue;
                         };
                         if root.primary && rel == "catalog.ron" {
@@ -133,7 +137,7 @@ impl Scan {
                 .asset_roots()
                 .into_iter()
                 .filter(|r| r.holds(rel))
-                .map(|r| (r.index, r.path.join(rel)))
+                .map(|r| (r.index, r.file(rel)))
                 .find(|(_, p)| p.is_file());
             let kind = registry.kind_of(rel);
             let skip = ignore.is_ignored(rel)
