@@ -157,11 +157,11 @@ fn solve(
 mod tests {
     use super::*;
 
+    type Deps = &'static [(&'static str, &'static str)];
+    type Spec<'a> = &'a [(&'static str, &'static str, Deps)];
     type Universe = BTreeMap<&'static str, Vec<(&'static str, Vec<(&'static str, &'static str)>)>>;
 
-    fn universe(
-        spec: &[(&'static str, &'static str, &[(&'static str, &'static str)])],
-    ) -> Universe {
+    fn universe(spec: Spec) -> Universe {
         let mut u: Universe = BTreeMap::new();
         for (id, v, deps) in spec {
             u.entry(id).or_default().push((v, deps.to_vec()));

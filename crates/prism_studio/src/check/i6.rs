@@ -410,15 +410,19 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
         w.write_message(StudioCommand::Undo);
     });
-    p.act(8, "I6: a click reveals the asset in Assets", |w, r| {
-        r.ok(
-            scene_text(w).contains("textures/moss.png"),
-            "undo brought the path back",
-        );
-        let (img, _) = field_of(w, "Sprite", Some("image")).unwrap();
-        let chip = chip_of(w, img);
-        click(w, chip, 1);
-    });
+    p.act(
+        8,
+        "I6: a double click reveals the asset in Assets",
+        |w, r| {
+            r.ok(
+                scene_text(w).contains("textures/moss.png"),
+                "undo brought the path back",
+            );
+            let (img, _) = field_of(w, "Sprite", Some("image")).unwrap();
+            let chip = chip_of(w, img);
+            click(w, chip, 2); // a single click only pings (I9)
+        },
+    );
     p.until("I6: Assets selected the texture", 20, |w| {
         studio(w).browser.single() == Some("textures/moss.png")
     });
@@ -588,7 +592,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
             );
             let (f, _) = field_of(w, "Formation", Some("flagship")).unwrap();
             let chip = chip_of(w, f);
-            click(w, chip, 1);
+            click(w, chip, 2); // a single click only pings (I9)
         },
     );
     p.until("I6: the Hierarchy selected the enemy", 20, |w| {

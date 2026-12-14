@@ -183,11 +183,14 @@ struct Comparator {
     v: Partial,
 }
 
+/// One parsed comparator: operator tag, major, optional minor, optional patch, optional pre-release.
+type Part = (u8, u64, Option<u64>, Option<u64>, Option<String>);
+
 /// A version requirement: comparators that must all hold.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct VersionReq {
     text: String,
-    parts: Vec<(u8, u64, Option<u64>, Option<u64>, Option<String>)>,
+    parts: Vec<Part>,
 }
 
 impl Comparator {
