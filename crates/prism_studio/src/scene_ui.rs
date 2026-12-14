@@ -424,7 +424,11 @@ fn build_region(world: &mut World, holder: Entity, which: HRegion) {
                 ui::build(world, |c, theme| {
                     let scroll = ui::scroll_area(c, holder);
                     c.entity(scroll).insert(ui::tid("studio.details.scroll"));
-                    crate::assets_ui::script_properties(c, theme, scroll, &studio, &path);
+                    if path.ends_with(".pgraph") {
+                        crate::graph_editor::view::properties(c, theme, scroll, &studio);
+                    } else {
+                        crate::assets_ui::script_properties(c, theme, scroll, &studio, &path);
+                    }
                 });
             });
             return;

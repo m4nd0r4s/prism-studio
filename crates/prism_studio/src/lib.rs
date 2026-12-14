@@ -36,6 +36,7 @@ pub mod dock;
 pub mod drag;
 pub mod game_ui;
 pub mod game_view;
+pub mod graph_editor;
 pub mod hosted;
 pub mod hosted_ui;
 pub mod hub;
@@ -214,6 +215,7 @@ fn ui_plugin(app: &mut App) {
     viewport::plugin(app);
     ui_editor::plugin(app);
     input_editor::plugin(app);
+    graph_editor::plugin(app);
     game_view::plugin(app);
     hosted::plugin(app);
     dock::plugin(app);

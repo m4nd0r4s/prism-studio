@@ -684,7 +684,7 @@ impl Studio {
             .docs()
             .active_doc()
             .map(|d| d.rel().to_string())
-            .filter(|r| r.ends_with(".gobo"))
+            .filter(|r| r.ends_with(".gobo") || r.ends_with(".pgraph"))
             .map(|r| (r, s.assets_revision(), s.play().world_revision()));
         let mut changed = false;
         if script != self.scene.props_script {

@@ -2049,6 +2049,32 @@ pub struct LargeNote;
 const LARGE_BOX: f32 = 240.0;
 
 fn build_large(c: &mut Commands, theme: &PrismTheme, parent: Entity, path: &str) {
+    build_large_inner(c, theme, parent, path, None);
+}
+
+/// A large preview of `path` drawn the way `how` says, whatever the library plans for its kind
+/// (the graph editor draws a `.pgraph` as the material it is).
+pub(crate) fn build_large_as(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    path: &str,
+    how: How,
+) {
+    build_large_inner(c, theme, parent, path, Some(how));
+}
+
+/// The way a large preview is drawn, when it is not the library's plan.
+#[derive(Component)]
+struct LargeAs(How);
+
+fn build_large_inner(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    path: &str,
+    how: Option<How>,
+) {
     let boxed = c
         .spawn((
             Node {
@@ -2068,6 +2094,9 @@ fn build_large(c: &mut Commands, theme: &PrismTheme, parent: Entity, path: &str)
             ChildOf(parent),
         ))
         .id();
+    if let Some(how) = how {
+        c.entity(boxed).insert(LargeAs(how));
+    }
     c.spawn((
         Node {
             width: Val::Px(LARGE_BOX),
@@ -2137,6 +2166,15 @@ fn large_sync(world: &mut World) {
     let plan = world.resource_scope(|world: &mut World, mut cache: Mut<ThumbCache>| {
         cache.plan(world.resource::<Studio>(), &path)
     });
+    // a graph is drawn as the material it is, live (its key follows the text it is drawn from)
+    let plan = match world.get::<LargeAs>(boxed).map(|l| l.0.clone()) {
+        Some(how) => Some(Plan {
+            key: format!("as:{path}"),
+            how,
+            render: path.clone(),
+        }),
+        None => plan,
+    };
     let kids: Vec<Entity> = world
         .get::<Children>(boxed)
         .map(|c| c.iter().collect())

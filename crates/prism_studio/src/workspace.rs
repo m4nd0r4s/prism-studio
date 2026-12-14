@@ -343,6 +343,8 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             seg(c, "Editor", ViewMode::Style, "studio.view.style");
         } else if prism_studio_core::input_map::is_input(doc) {
             seg(c, "Editor", ViewMode::Input, "studio.view.input");
+        } else if prism_studio_core::graph_edit::is_graph(doc) {
+            seg(c, "Graph", ViewMode::Graph, "studio.view.graph");
         } else if prism_studio_core::scene::is_scene(doc) {
             seg(c, "Viewport", ViewMode::Viewport, "studio.view.viewport");
         }
@@ -489,7 +491,10 @@ pub fn build_doc(
     banner(c, theme, parent, doc);
     // A panel of Prism's edits this file, or no panel can (S6).
     crate::hosted_ui::header(c, theme, parent, studio, doc);
-    let mode = if doc.is_ron() || prism_studio_core::editor::Lang::of(doc.rel()).is_code() {
+    let mode = if doc.is_ron()
+        || prism_studio_core::editor::Lang::of(doc.rel()).is_code()
+        || prism_studio_core::graph_edit::is_graph(doc)
+    {
         studio.view.mode
     } else {
         ViewMode::Values
@@ -511,6 +516,9 @@ pub fn build_doc(
         // the input editor is an input map's
         ViewMode::Input if prism_studio_core::input_map::is_input(doc) => ViewMode::Input,
         ViewMode::Input => ViewMode::Values,
+        // the graph editor is a shader graph's
+        ViewMode::Graph if prism_studio_core::graph_edit::is_graph(doc) => ViewMode::Graph,
+        ViewMode::Graph => ViewMode::Values,
         // The data view is a data asset's; any other document in that mode shows its values.
         ViewMode::Data if prism_studio_core::data::is_data(doc) => ViewMode::Data,
         ViewMode::Data => ViewMode::Values,
@@ -525,6 +533,7 @@ pub fn build_doc(
         ViewMode::Ui => crate::ui_editor::view::build(c, theme, parent, studio),
         ViewMode::Style => crate::ui_editor::style::build(c, theme, parent, studio),
         ViewMode::Input => crate::input_editor::view::build(c, theme, parent, studio),
+        ViewMode::Graph => crate::graph_editor::view::build(c, theme, parent, studio),
         ViewMode::Data => match data {
             Some(v) => crate::data_ui::build(c, theme, parent, v),
             None => crate::code::build(c, theme, parent, studio, doc.rel()),

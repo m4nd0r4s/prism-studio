@@ -11,6 +11,7 @@ use prism_studio_core::dock::{Dock, Node as DockNode};
 use super::*;
 use crate::Region;
 use crate::dock::{DockCmd, DockState};
+use crate::graph_editor::model::GraphCmd;
 use crate::input_editor::model::InputCmd;
 use crate::input_editor::view::{ActionRow, CtxGroup, CtxHeader};
 use prism_studio_core::input_map::InputMap;
@@ -749,6 +750,7 @@ pub fn tree(p: &mut Prog) {
 pub fn on_volley(p: &mut Prog, _shots: &Option<PathBuf>) {
     tree(p);
     used(p);
+    graph(p);
     layout(p);
 }
 
@@ -948,6 +950,497 @@ pub fn used(p: &mut Prog) {
         r.ok(
             safe == gaps.is_empty(),
             format!("safe to delete only when the scan is complete (safe {safe}, gaps {gaps:?})"),
+        );
+    });
+}
+
+// ---- the graph editor -------------------------------------------------------------------------------
+
+const GRAPH: &str = "assets/demo/glow.pgraph";
+
+fn gcmd(w: &mut World, c: crate::graph_editor::model::GraphCmd) {
+    w.write_message(StudioCommand::Graph(c));
+}
+
+fn gsnap(w: &World) -> Option<prism_studio_core::graph_edit::Snapshot> {
+    studio(w).graph_snapshot()?.ok()
+}
+
+fn node_ent(w: &mut World, id: &str) -> Option<Entity> {
+    w.query::<(Entity, &crate::graph_editor::view::NodeEnt)>()
+        .iter(w)
+        .find(|(_, n)| n.id == id)
+        .map(|(e, _)| e)
+}
+
+fn pin_ent(w: &mut World, node: &str, port: &str, input: bool) -> Option<Entity> {
+    w.query::<(Entity, &crate::graph_editor::view::PinEnt)>()
+        .iter(w)
+        .find(|(_, p)| p.node == node && p.port == port && p.input == input)
+        .map(|(e, _)| e)
+}
+
+fn wires(w: &World) -> usize {
+    gsnap(w).map_or(0, |s| s.wires.len())
+}
+
+fn has_node(w: &World, id: &str) -> bool {
+    gsnap(w).is_some_and(|s| s.node(id).is_some())
+}
+
+/// Adds the palette entry `key` at a canvas position through the menu (the commands the menu's
+/// rows send).
+fn add(p: &mut Prog, key: &'static str, id: &'static str, at: (f32, f32)) {
+    p.act(2, &format!("I7: add {id} at the menu"), move |w, _| {
+        gcmd(w, GraphCmd::Menu(Some(Some(at))));
+    });
+    p.act(2, &format!("I7: add {id}"), move |w, _| {
+        gcmd(w, GraphCmd::Add { key: key.into() });
+    });
+    p.until(
+        &format!("I7: the node {id} is in the graph"),
+        40,
+        move |w| has_node(w, id),
+    );
+}
+
+fn connect(
+    p: &mut Prog,
+    from: &'static str,
+    out: &'static str,
+    to: &'static str,
+    inp: &'static str,
+) {
+    p.act(
+        2,
+        &format!("I7: connect {from}.{out} to {to}.{inp}"),
+        move |w, _| {
+            gcmd(
+                w,
+                GraphCmd::Connect {
+                    from: from.into(),
+                    out: out.into(),
+                    to: to.into(),
+                    inp: inp.into(),
+                },
+            );
+        },
+    );
+}
+
+fn set(p: &mut Prog, id: &'static str, inp: &'static str, value: f32) {
+    p.act(2, &format!("I7: set {id}.{inp} to {value}"), move |w, _| {
+        gcmd(
+            w,
+            GraphCmd::SetValue {
+                id: id.into(),
+                inp: inp.into(),
+                value,
+            },
+        );
+    });
+}
+
+pub fn graph(p: &mut Prog) {
+    // create: + Graph
+    p.act(2, "I7: + Graph in demo/", |w, _| {
+        w.write_message(bevy_prism::inspector::InspectorUiCommand::Show(
+            crate::pages::ASSETS,
+        ));
+    });
+    p.act(4, "I7: the new-graph prompt", |w, _| {
+        w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::GoTo(
+            "demo".into(),
+        )));
+        w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::NewGraph));
+    });
+    name_prompt(p, "glow");
+    p.keys(&[], KeyCode::Enter, 2);
+    p.until("I7: the new graph exists", 60, |w| {
+        studio(w)
+            .session()
+            .and_then(|s| s.with_library(|l| l.get("demo/glow.pgraph").map(|f| f.kind.clone())))
+            .flatten()
+            == Some(prism_studio_core::kind::kinds::SHADER_GRAPH)
+    });
+    p.act(
+        2,
+        "I7: the new graph is a surface graph with its output",
+        |w, r| {
+            let root = studio(w).session().unwrap().project().root().to_path_buf();
+            let text = std::fs::read_to_string(root.join(GRAPH)).unwrap_or_default();
+            let g = prism_studio_core::graph_edit::read(&text);
+            r.ok(
+                g.as_ref()
+                    .is_ok_and(|g| g.name == "glow" && g.node("out").is_some()),
+                format!("+ Graph writes a readable graph with its output node: {text:?}"),
+            );
+            let cat = std::fs::read_to_string(root.join("assets/catalog.ron")).unwrap_or_default();
+            r.ok(
+                cat.contains("glow.pgraph") && cat.contains("ShaderGraph"),
+                "and tracks it in the catalog",
+            );
+            let plan = studio(w)
+                .session()
+                .and_then(|s| {
+                    s.with_library(|l| prism_studio_core::previews::plan(l, "demo/glow.pgraph"))
+                })
+                .flatten();
+            r.ok(
+                plan.is_some_and(|p| p.how == prism_studio_core::previews::How::Graph),
+                "its thumbnail is the graph's card",
+            );
+        },
+    );
+    // open it in its editor
+    p.act(2, "I7: open the graph", |w, _| {
+        w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::Open(
+            "demo/glow.pgraph".into(),
+        )));
+        // the OS window may be narrow: the centre keeps room for the canvas
+        for d in [Dock::Left, Dock::Right] {
+            if w.resource::<DockState>().layout.shows(d) {
+                w.write_message(StudioCommand::Dock(DockCmd::Toggle(d)));
+            }
+        }
+    });
+    p.until("I7: the graph editor shows", 80, |w| {
+        studio(w).view.mode == crate::model::ViewMode::Graph && node_ent(w, "out").is_some()
+    });
+    p.act(
+        2,
+        "I7: the graph opens in its own tab, in the editor",
+        |w, r| {
+            let s = studio(w);
+            r.ok(
+                s.session()
+                    .and_then(|x| x.docs().active())
+                    .is_some_and(|a| a == GRAPH),
+                "the graph is the active document",
+            );
+            r.ok(
+                gsnap(w).is_some_and(|s| s.nodes.len() == 1 && s.wires.is_empty()),
+                "one box, no wire",
+            );
+        },
+    );
+    // the searchable menu
+    p.act(2, "I7: open the menu with the toolbar", |w, _| {
+        gcmd(w, GraphCmd::Menu(Some(None)));
+    });
+    p.until("I7: the menu lists nodes", 40, |w| {
+        !w.resource::<crate::graph_editor::view::MenuHits>()
+            .0
+            .is_empty()
+    });
+    p.act(2, "I7: search \"time\"", |w, _| {
+        gcmd(w, GraphCmd::Query("time".into()));
+    });
+    p.until("I7: the search narrows the list", 40, |w| {
+        let h = &w.resource::<crate::graph_editor::view::MenuHits>().0;
+        h.iter().any(|k| k == "op:Time") && h.len() < 20
+    });
+    p.act(2, "I7: the pointer on the Time row", |w, _| {
+        let rows: Vec<(Entity, bool)> = w
+            .query::<(Entity, &crate::ui::Clickable)>()
+            .iter(w)
+            .map(|(e, c)| {
+                (
+                    e,
+                    c.command
+                        == StudioCommand::Graph(GraphCmd::Add {
+                            key: "op:Time".into(),
+                        }),
+                )
+            })
+            .collect();
+        if let Some((e, _)) = rows.into_iter().find(|(_, m)| *m) {
+            pointer_over(w, e);
+        }
+    });
+    p.act(2, "I7: press", |w, _| {
+        super::i3::mouse(w, ButtonState::Pressed);
+    });
+    p.act(2, "I7: release: the row adds the node", |w, _| {
+        super::i3::mouse(w, ButtonState::Released);
+    });
+    p.until("I7: Time is in the graph", 40, |w| has_node(w, "time"));
+    p.act(
+        2,
+        "I7: the menu closed and the new node is selected",
+        |w, r| {
+            r.ok(
+                studio(w).graph_state.menu.is_none() && studio(w).graph_state.sel == ["time"],
+                "the menu closes and selects what it added",
+            );
+            r.ok(
+                doc_text(w, GRAPH).contains("Time"),
+                "the document has the node (one undo step)",
+            );
+        },
+    );
+    // the rest of the chain
+    add(p, "op:Mul", "mul", (220.0, 0.0));
+    add(p, "op:Sin", "sin", (440.0, 0.0));
+    add(p, "op:Mul", "mul_2", (660.0, 0.0));
+    p.act(2, "I7: move the output out of the way", |w, _| {
+        gcmd(
+            w,
+            GraphCmd::Move(vec![
+                ("out".into(), (900.0, 0.0)),
+                ("time".into(), (0.0, 0.0)),
+            ]),
+        );
+    });
+    p.until("I7: the output moved", 40, |w| {
+        gsnap(w).is_some_and(|s| s.node("out").is_some_and(|n| n.at == (900.0, 0.0)))
+    });
+    // a real drag of a box (fit first: the OS window may be narrow)
+    p.act(2, "I7: the docks out of the canvas' way", |w, _| {
+        for d in [Dock::Left, Dock::Right] {
+            if w.resource::<DockState>().layout.shows(d) {
+                w.write_message(StudioCommand::Dock(DockCmd::Toggle(d)));
+            }
+        }
+    });
+    p.act(6, "I7: fit the graph in the view", |w, _| {
+        gcmd(w, GraphCmd::Fit);
+    });
+    p.act(3, "I7: the pointer on the sin box", |w, _| {
+        if let Some(e) = node_ent(w, "sin") {
+            pointer_over(w, e);
+        }
+    });
+    p.act(2, "I7: press the box", |w, _| {
+        super::i3::mouse(w, ButtonState::Pressed);
+    });
+    p.act(2, "I7: drag the box", |w, _| {
+        if let Some(e) = node_ent(w, "sin")
+            && let Some(at) = super::i3::center_of(w, e)
+        {
+            super::i3::mouse_to(w, at + Vec2::new(40.0, 56.0));
+        }
+    });
+    p.act(2, "I7: drag more", |w, _| {
+        if let Some(e) = node_ent(w, "sin")
+            && let Some(at) = super::i3::center_of(w, e)
+        {
+            super::i3::mouse_to(w, at + Vec2::new(8.0, 8.0));
+        }
+    });
+    p.act(3, "I7: release the box", |w, _| {
+        super::i3::mouse(w, ButtonState::Released);
+    });
+    p.until("I7: the drag moved the box in the document", 40, |w| {
+        gsnap(w).is_some_and(|s| s.node("sin").is_some_and(|n| n.at != (440.0, 0.0)))
+    });
+    p.act(2, "I7: put it back", |w, _| {
+        gcmd(w, GraphCmd::Move(vec![("sin".into(), (440.0, 0.0))]));
+    });
+    // a real drag of a wire: time.out to mul.a
+    p.act(4, "I7: the pointer on time's output pin", |w, _| {
+        if let Some(e) = pin_ent(w, "time", "out", false) {
+            pointer_over(w, e);
+        }
+    });
+    p.act(2, "I7: press the pin", |w, _| {
+        super::i3::mouse(w, ButtonState::Pressed);
+    });
+    p.act(2, "I7: pull the wire", |w, _| {
+        if let Some(e) = pin_ent(w, "mul", "a", true)
+            && let Some(at) = super::i3::center_of(w, e)
+        {
+            super::i3::mouse_to(w, at + Vec2::new(-30.0, 0.0));
+        }
+    });
+    p.act(2, "I7: over mul.a", |w, _| {
+        if let Some(e) = pin_ent(w, "mul", "a", true) {
+            pointer_over(w, e);
+        }
+    });
+    p.act(3, "I7: drop the wire", |w, _| {
+        super::i3::mouse(w, ButtonState::Released);
+    });
+    p.until("I7: the wire is in the graph", 40, |w| wires(w) == 1);
+    p.act(2, "I7: the wire connects what it was dropped on", |w, r| {
+        r.ok(
+            gsnap(w).is_some_and(|s| {
+                s.wires
+                    .iter()
+                    .any(|x| x.from == "time" && x.to == "mul" && x.to_port == "a" && x.ok)
+            }),
+            "a wire pulled from time.out and dropped on mul.a connects them",
+        );
+    });
+    // type and cycle checks refuse
+    connect(p, "mul", "out", "sin", "x");
+    connect(p, "sin", "out", "mul_2", "a");
+    connect(p, "mul_2", "out", "out", "emissive");
+    p.until("I7: the chain is wired", 40, |w| wires(w) == 4);
+    p.act(
+        2,
+        "I7: a wire that would loop is refused with a reason",
+        |w, _| {
+            gcmd(
+                w,
+                GraphCmd::Connect {
+                    from: "mul_2".into(),
+                    out: "out".into(),
+                    to: "time".into(),
+                    inp: "x".into(),
+                },
+            );
+            gcmd(
+                w,
+                GraphCmd::Connect {
+                    from: "sin".into(),
+                    out: "out".into(),
+                    to: "mul".into(),
+                    inp: "b".into(),
+                },
+            );
+        },
+    );
+    p.until("I7: the refusal is shown", 40, |w| {
+        studio(w).graph_state.notice.is_some()
+    });
+    p.act(2, "I7: the refused wire changed nothing", |w, r| {
+        r.ok(wires(w) == 4, "the document still has its four wires");
+        r.ok(
+            studio(w).graph_state.notice.as_deref().is_some_and(|n| {
+                n.contains("feed each other")
+                    || n.contains("no input")
+                    || n.contains("does not take")
+            }),
+            format!("the notice says why: {:?}", studio(w).graph_state.notice),
+        );
+    });
+    // disconnect with a click on a wired input, then undo and redo
+    p.act(3, "I7: the pointer on the wired pin mul.a", |w, _| {
+        if let Some(e) = pin_ent(w, "mul", "a", true) {
+            pointer_over(w, e);
+        }
+    });
+    p.act(2, "I7: press mul.a", |w, _| {
+        super::i3::mouse(w, ButtonState::Pressed);
+    });
+    p.act(2, "I7: release mul.a", |w, _| {
+        super::i3::mouse(w, ButtonState::Released);
+    });
+    p.until("I7: a click on a wired input cuts its wire", 40, |w| {
+        wires(w) == 3
+    });
+    p.act(2, "I7: undo", |w, _| {
+        w.write_message(StudioCommand::Undo);
+    });
+    p.until("I7: undo brings the wire back", 40, |w| wires(w) == 4);
+    p.act(2, "I7: redo", |w, _| {
+        w.write_message(StudioCommand::Redo);
+    });
+    p.until("I7: redo cuts it again", 40, |w| wires(w) == 3);
+    p.act(2, "I7: undo again", |w, _| {
+        w.write_message(StudioCommand::Undo);
+    });
+    p.until("I7: the wire is back", 40, |w| wires(w) == 4);
+    // Properties of the selected node
+    p.act(2, "I7: the right dock is back", |w, _| {
+        if !w.resource::<DockState>().layout.shows(Dock::Right) {
+            w.write_message(StudioCommand::Dock(DockCmd::Toggle(Dock::Right)));
+        }
+    });
+    p.act(2, "I7: select mul", |w, _| {
+        gcmd(
+            w,
+            GraphCmd::Select {
+                id: Some("mul".into()),
+                extend: false,
+            },
+        );
+    });
+    p.until("I7: Properties shows the node", 60, |w| {
+        has(w, "Mul") && has(w, "INPUTS")
+    });
+    p.act(2, "I7: Properties lists the inputs of the node", |w, r| {
+        let t = props_texts(w);
+        r.ok(
+            t.iter().any(|x| x.starts_with("Mul")) && t.iter().any(|x| x == "b"),
+            format!("a Mul has its b input as a field, a is wired: {t:?}"),
+        );
+        r.ok(
+            t.iter().any(|x| x.contains("time.out")),
+            "the wired input says where it comes from",
+        );
+    });
+    set(p, "mul", "b", 2.0);
+    set(p, "mul_2", "b", 0.4);
+    set(p, "out", "base_color", 0.15);
+    set(p, "out", "roughness", 0.25);
+    p.until("I7: the numbers are in the document", 40, |w| {
+        let t = doc_text(w, GRAPH);
+        t.contains("0.15") && t.contains("0.25") && t.contains("0.4")
+    });
+    p.act(2, "I7: the graph types without problems", |w, r| {
+        let s = gsnap(w).unwrap_or_default();
+        r.ok(
+            s.problems.is_empty(),
+            format!("no type problem: {:?}", s.problems),
+        );
+        r.ok(
+            s.nodes.len() == 5 && s.wires.len() == 4,
+            format!(
+                "five nodes and four wires ({} {})",
+                s.nodes.len(),
+                s.wires.len()
+            ),
+        );
+    });
+    // save
+    p.act(2, "I7: Cmd+S", |w, _| {
+        w.write_message(StudioCommand::Save);
+    });
+    p.until("I7: the file is saved", 60, |w| {
+        studio(w)
+            .session()
+            .and_then(|s| s.docs().get(GRAPH))
+            .is_some_and(|d| !d.is_dirty())
+    });
+    p.act(2, "I7: the file on disk is the graph", |w, r| {
+        let root = studio(w).session().unwrap().project().root().to_path_buf();
+        let disk = std::fs::read_to_string(root.join(GRAPH)).unwrap_or_default();
+        let g = prism_studio_core::graph_edit::read(&disk);
+        r.ok(
+            g.as_ref().is_ok_and(|g| g.nodes.len() == 5),
+            "Cmd+S writes the graph (five nodes)",
+        );
+        if let Ok(path) = std::env::var("PRISM_STUDIO_I7_EXPORT") {
+            // Volley ships it as demo/pulse.pgraph
+            let _ = std::fs::write(path, disk.replace("name: \"glow\"", "name: \"pulse\""));
+        }
+    });
+    // the live preview of the material the graph is
+    p.until("I7: the preview is asked for", 80, |w| {
+        w.query::<&crate::assets_ui::LargePreview>()
+            .iter(w)
+            .any(|l| l.0 == "demo/glow.pgraph")
+            && w.resource::<crate::previews::Previews>()
+                .large
+                .want
+                .as_ref()
+                .is_some_and(|j| j.render == "demo/glow.pgraph")
+    });
+    p.until(
+        "I7: the preview draws the graph or says why not",
+        600,
+        |w| {
+            let l = &w.resource::<crate::previews::Previews>().large;
+            l.live || l.failed.is_some()
+        },
+    );
+    p.act(2, "I7: the preview is live", |w, r| {
+        let l = &w.resource::<crate::previews::Previews>().large;
+        r.ok(
+            l.live && l.failed.is_none(),
+            format!("the sphere of the graph is drawn ({:?})", l.failed),
         );
     });
 }

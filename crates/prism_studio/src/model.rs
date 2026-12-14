@@ -43,6 +43,9 @@ pub enum ViewMode {
     /// An input map's editor (U3): actions, bindings and the live test. Other documents show their
     /// values.
     Input,
+    /// A shader graph's node editor (I7): canvas, add-node menu, Properties of the node. Other
+    /// documents show their values.
+    Graph,
 }
 
 /// A question the user has to answer before the Studio goes on.
@@ -192,6 +195,8 @@ pub struct Studio {
     pub ui: crate::ui_editor::model::UiEditor,
     /// The input editor (U3).
     pub input: crate::input_editor::model::InputEditor,
+    /// The graph editor (I7).
+    pub graph_state: crate::graph_editor::model::GraphState,
     /// The analysis of the project's Gobo scripts: diagnostics, tokens, the type table (S11).
     pub scripts: crate::scripts::ScriptsView,
     /// The Console's filter and the Live page's folding (S7).
@@ -247,6 +252,7 @@ impl Studio {
             data: Default::default(),
             ui: Default::default(),
             input: Default::default(),
+            graph_state: Default::default(),
             scripts: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),
