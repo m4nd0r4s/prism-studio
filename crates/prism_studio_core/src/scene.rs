@@ -72,9 +72,10 @@ pub enum Place {
     Before(String),
 }
 
-/// Whether the document is a scene.
+/// Whether the document is a scene: a `.scene.ron`, or a UI document (`.ui.ron`, a scene of UI nodes
+/// that the Hierarchy, Details and every operation here treat the same way).
 pub fn is_scene(doc: &Document) -> bool {
-    doc.kind() == Some(&kinds::SCENE)
+    doc.kind() == Some(&kinds::SCENE) || doc.kind() == Some(&kinds::UI)
 }
 
 /// Reads the scene from the document's text.

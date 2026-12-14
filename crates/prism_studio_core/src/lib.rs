@@ -74,6 +74,7 @@ pub mod session;
 pub mod testrun;
 pub mod text_lang;
 pub mod thumbs;
+pub mod ui_edit;
 pub mod undo;
 mod util;
 pub mod versions;

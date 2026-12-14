@@ -790,6 +790,50 @@ pub fn check_props(sheet: &StyleSheet) -> Vec<(String, String, String)> {
     out
 }
 
+/// The component fields a style prop sets, `(component, field, RON)` (an empty field is the whole
+/// component): what the Studio's editor uses to tell a value that comes from a class from one the
+/// widget sets itself (U2).
+pub fn prop_parts(key: &str, v: &Value) -> Result<Vec<(String, String, String)>, String> {
+    let mut parts = Vec::new();
+    emit(key, v, &mut parts)?;
+    Ok(parts
+        .into_iter()
+        .map(|(c, f, r)| (c.to_string(), f, r))
+        .collect())
+}
+
+/// The style classes a widget names, the implicit class of its kind first (`button`, then
+/// `class: "primary big"`): later ones win.
+pub fn class_names_of(e: &SceneEntity) -> Vec<String> {
+    let mut names = vec![kind_of(e).class().to_string()];
+    names.extend(text_field(e, "class").split_whitespace().map(String::from));
+    names
+}
+
+/// The class that gives the component field `comp.field` its value: the last of `names` whose props
+/// (in any of `sheets`, `extends` followed) set it. `None`: no class does.
+pub fn class_origin(
+    sheets: &[&StyleSheet],
+    names: &[String],
+    comp: &str,
+    field: &str,
+) -> Option<String> {
+    let mut found = None;
+    for n in names {
+        for sheet in sheets {
+            for (k, v) in sheet.props(n) {
+                let Ok(parts) = prop_parts(&k, &v) else {
+                    continue;
+                };
+                if parts.iter().any(|(c, f, _)| c == comp && f == field) {
+                    found = Some(n.clone());
+                }
+            }
+        }
+    }
+    found
+}
+
 /// The props a class may set, for completion and the editor's style panel.
 pub const PROPS: &[(&str, &str)] = &[
     ("width", "a size: 120, \"50%\", \"auto\", \"10vw\""),
