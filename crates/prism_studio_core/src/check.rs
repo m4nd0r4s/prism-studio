@@ -200,6 +200,7 @@ pub fn check_project(project: &Project, registry: &KindRegistry) -> CheckReport 
     };
     check_manifest(project, &mut report);
     check_layout(project, &mut report);
+    check_packages(project, &mut report);
 
     let scan = match Scan::run(project, registry, None) {
         Ok(scan) => scan,
@@ -233,6 +234,123 @@ pub fn check_project(project: &Project, registry: &KindRegistry) -> CheckReport 
         (b.severity, &a.file, a.line, &a.code).cmp(&(a.severity, &b.file, b.line, &b.code))
     });
     report
+}
+
+/// `[packages]`, `prism.lock` and the installed folders agree (K1).
+fn check_packages(project: &Project, report: &mut CheckReport) {
+    use crate::pkg::{Lock, PackageDep, Registry};
+    let manifest = project.manifest();
+    let lock = match Lock::load(project.root()) {
+        Ok(l) => l,
+        Err(e) => {
+            report.problems.push(
+                Problem::new(Severity::Error, "packages/lock", e.to_string()).at(
+                    crate::pkg::lock::LOCK_FILE,
+                    None,
+                    None,
+                ),
+            );
+            return;
+        }
+    };
+    if manifest.packages.is_empty() && lock.packages.is_empty() {
+        return;
+    }
+    let fix = "run `prism pkg install`";
+    for (id, dep) in &manifest.packages {
+        match (lock.get(id), dep) {
+            (None, _) => report.problems.push(
+                Problem::new(
+                    Severity::Error,
+                    "packages/not-locked",
+                    format!("{id} is in [packages] but not in prism.lock: {fix}"),
+                )
+                .at(MANIFEST_FILE, None, None),
+            ),
+            (Some(l), PackageDep::Req(req)) if !req.matches(&l.version) => {
+                report.problems.push(
+                    Problem::new(
+                        Severity::Error,
+                        "packages/lock-stale",
+                        format!(
+                            "prism.lock has {id} {} but Prism.toml asks for {req}: {fix}",
+                            l.version
+                        ),
+                    )
+                    .at(MANIFEST_FILE, None, None),
+                );
+            }
+            _ => {}
+        }
+    }
+    // what is reachable from [packages]
+    let mut needed: std::collections::BTreeSet<String> =
+        manifest.packages.keys().cloned().collect();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for m in project.packages() {
+            if needed.contains(&m.id)
+                && let Some(man) = &m.manifest
+            {
+                for dep in man.depends.keys() {
+                    grew |= needed.insert(dep.clone());
+                }
+            }
+        }
+    }
+    for m in project.packages() {
+        if !needed.contains(&m.id) {
+            report.problems.push(
+                Problem::new(
+                    Severity::Warning,
+                    "packages/orphan",
+                    format!(
+                        "{} is in prism.lock but nothing asks for it: remove it from the lock or `prism pkg install` again",
+                        m.id
+                    ),
+                )
+                .at(crate::pkg::lock::LOCK_FILE, None, None),
+            );
+        }
+        if let Some(why) = &m.problem {
+            report.problems.push(
+                Problem::new(Severity::Error, "packages/missing", why.clone()).at(
+                    crate::pkg::lock::LOCK_FILE,
+                    None,
+                    None,
+                ),
+            );
+            continue;
+        }
+        if let Some(man) = &m.manifest
+            && let Err(e) = man.check_supported()
+        {
+            report.problems.push(
+                Problem::new(Severity::Error, "packages/unsupported", e.to_string()).at(
+                    crate::pkg::lock::LOCK_FILE,
+                    None,
+                    None,
+                ),
+            );
+        }
+        if let (Some(want), false) = (&m.hash, m.linked)
+            && let Ok(have) = Registry::hash_of(&m.dir)
+            && have != *want
+        {
+            report.problems.push(
+                Problem::new(
+                    Severity::Error,
+                    "packages/hash",
+                    format!(
+                        "{} {}: the installed files do not match prism.lock (expected {want}, found {have})",
+                        m.id, m.version
+                    ),
+                )
+                .at(crate::pkg::lock::LOCK_FILE, None, None),
+            );
+        }
+    }
 }
 
 fn check_manifest(project: &Project, report: &mut CheckReport) {

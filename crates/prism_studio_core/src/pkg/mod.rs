@@ -11,6 +11,7 @@
 //! | [`lock`] | a project's `[packages]` and `prism.lock`, and what they mount |
 //! | [`install`] | install, remove, update and link as plans; the script links; restore |
 
+pub mod create;
 pub mod install;
 pub mod lock;
 pub mod package;

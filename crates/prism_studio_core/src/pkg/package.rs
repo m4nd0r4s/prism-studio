@@ -276,7 +276,7 @@ pub enum PkgError {
 }
 
 impl PkgError {
-    pub(crate) fn io(path: &Path, e: std::io::Error) -> PkgError {
+    pub fn io(path: &Path, e: std::io::Error) -> PkgError {
         PkgError::Io(format!("{}: {e}", path.display()))
     }
 }

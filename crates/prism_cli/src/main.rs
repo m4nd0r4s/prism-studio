@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod pkg;
+
 use clap::{Parser, Subcommand};
 use prism_studio_core::Project;
 use prism_studio_core::check::{CheckReport, check_path};
@@ -54,6 +56,12 @@ enum Command {
         #[arg(long)]
         strict: bool,
     },
+    /// Packages: asset packs, material packs, UI kits and script libraries (the local registry is
+    /// `~/.prism`, or `$PRISM_HOME`).
+    Pkg {
+        #[command(subcommand)]
+        command: pkg::PkgCommand,
+    },
 }
 
 fn main() -> ExitCode {
@@ -70,6 +78,7 @@ fn main() -> ExitCode {
             fix,
             strict,
         } => run_check(path.as_deref().unwrap_or(Path::new(".")), json, fix, strict),
+        Command::Pkg { command } => pkg::run(command),
     }
 }
 
