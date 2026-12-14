@@ -248,6 +248,12 @@ pub fn reset_local(doc: &mut Document, id: &str, comp: &str, path: &[&str]) -> R
     };
     let value = &e.component(comp).expect("found").value;
     let path: Vec<String> = path.iter().map(|s| s.to_string()).collect();
+    if path.is_empty() {
+        let label = format!("Remove {comp} of {}", e.name);
+        let comp_path = scene::components_path(id).join(Seg::key(&key));
+        doc.group(&label, |d| d.remove(&comp_path))?;
+        return Ok(true);
+    }
     if value.at(&path).is_none() {
         return Ok(false);
     }
@@ -806,6 +812,543 @@ pub const ALIGN: [(&str, &str); 4] = [
     ("end", "FlexEnd"),
     ("stretch", "Stretch"),
 ];
+
+// ---- style props as controls --------------------------------------------------------------------
+
+/// How a prop is edited.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PropTy {
+    /// A length: auto, px, %, fr.
+    Size,
+    /// Four lengths in pixels.
+    Edges,
+    /// A number.
+    Number {
+        /// Smallest.
+        min: f32,
+        /// Largest.
+        max: f32,
+        /// A step of the control.
+        step: f32,
+    },
+    /// A colour.
+    Color,
+    /// One of a few words: `(label in the style sheet, RON identifier)`.
+    Choice(&'static [(&'static str, &'static str)]),
+    /// On or off.
+    Bool,
+    /// Text.
+    Text,
+}
+
+/// The groups of the layout panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// Display, direction, wrap, justify, align, gap, columns.
+    Layout,
+    /// Width, height and their limits.
+    Size,
+    /// Padding, margin, border.
+    Spacing,
+    /// Position, offsets, grow, shrink, z.
+    Position,
+    /// Colours, radius, text.
+    Look,
+}
+
+impl Group {
+    /// Every group in order.
+    pub const ALL: [Group; 5] = [
+        Group::Layout,
+        Group::Size,
+        Group::Spacing,
+        Group::Position,
+        Group::Look,
+    ];
+
+    /// The title of the section.
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Layout => "Layout",
+            Group::Size => "Size",
+            Group::Spacing => "Spacing",
+            Group::Position => "Position",
+            Group::Look => "Look",
+        }
+    }
+}
+
+/// One prop of the layout panel and the style editor.
+#[derive(Clone, Copy, Debug)]
+pub struct PropSpec {
+    /// The key in a style sheet (`padding`).
+    pub key: &'static str,
+    /// What the panel calls it.
+    pub label: &'static str,
+    /// Its section.
+    pub group: Group,
+    /// How it is edited.
+    pub ty: PropTy,
+}
+
+const DISPLAY: &[(&str, &str)] = &[("flex", "Flex"), ("grid", "Grid"), ("none", "None")];
+const POSITION: &[(&str, &str)] = &[("relative", "Relative"), ("absolute", "Absolute")];
+const OVERFLOW: &[(&str, &str)] = &[
+    ("visible", "(x: Visible, y: Visible)"),
+    ("clip", "(x: Clip, y: Clip)"),
+    ("scroll", "(x: Visible, y: Scroll)"),
+    ("scroll_x", "(x: Scroll, y: Visible)"),
+];
+const TEXT_ALIGN: &[(&str, &str)] = &[("left", "Left"), ("center", "Center"), ("right", "Right")];
+const DIRECTION: &[(&str, &str)] = &DIRECTIONS;
+const JUSTIFY_T: &[(&str, &str)] = &JUSTIFY;
+const ALIGN_T: &[(&str, &str)] = &ALIGN;
+
+/// The props the editor offers, in the order of the panel.
+pub const PROPS: &[PropSpec] = &[
+    PropSpec {
+        key: "display",
+        label: "Display",
+        group: Group::Layout,
+        ty: PropTy::Choice(DISPLAY),
+    },
+    PropSpec {
+        key: "direction",
+        label: "Direction",
+        group: Group::Layout,
+        ty: PropTy::Choice(DIRECTION),
+    },
+    PropSpec {
+        key: "wrap",
+        label: "Wrap",
+        group: Group::Layout,
+        ty: PropTy::Bool,
+    },
+    PropSpec {
+        key: "justify",
+        label: "Justify",
+        group: Group::Layout,
+        ty: PropTy::Choice(JUSTIFY_T),
+    },
+    PropSpec {
+        key: "align",
+        label: "Align",
+        group: Group::Layout,
+        ty: PropTy::Choice(ALIGN_T),
+    },
+    PropSpec {
+        key: "gap",
+        label: "Gap",
+        group: Group::Layout,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "columns",
+        label: "Columns",
+        group: Group::Layout,
+        ty: PropTy::Number {
+            min: 1.0,
+            max: 24.0,
+            step: 1.0,
+        },
+    },
+    PropSpec {
+        key: "width",
+        label: "Width",
+        group: Group::Size,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "height",
+        label: "Height",
+        group: Group::Size,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "min_width",
+        label: "Min width",
+        group: Group::Size,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "max_width",
+        label: "Max width",
+        group: Group::Size,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "min_height",
+        label: "Min height",
+        group: Group::Size,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "max_height",
+        label: "Max height",
+        group: Group::Size,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "padding",
+        label: "Padding",
+        group: Group::Spacing,
+        ty: PropTy::Edges,
+    },
+    PropSpec {
+        key: "margin",
+        label: "Margin",
+        group: Group::Spacing,
+        ty: PropTy::Edges,
+    },
+    PropSpec {
+        key: "border",
+        label: "Border",
+        group: Group::Spacing,
+        ty: PropTy::Edges,
+    },
+    PropSpec {
+        key: "position",
+        label: "Position",
+        group: Group::Position,
+        ty: PropTy::Choice(POSITION),
+    },
+    PropSpec {
+        key: "left",
+        label: "Left",
+        group: Group::Position,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "right",
+        label: "Right",
+        group: Group::Position,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "top",
+        label: "Top",
+        group: Group::Position,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "bottom",
+        label: "Bottom",
+        group: Group::Position,
+        ty: PropTy::Size,
+    },
+    PropSpec {
+        key: "align_self",
+        label: "Align self",
+        group: Group::Position,
+        ty: PropTy::Choice(ALIGN_T),
+    },
+    PropSpec {
+        key: "grow",
+        label: "Grow",
+        group: Group::Position,
+        ty: PropTy::Number {
+            min: 0.0,
+            max: 100.0,
+            step: 0.5,
+        },
+    },
+    PropSpec {
+        key: "shrink",
+        label: "Shrink",
+        group: Group::Position,
+        ty: PropTy::Number {
+            min: 0.0,
+            max: 100.0,
+            step: 0.5,
+        },
+    },
+    PropSpec {
+        key: "z",
+        label: "Z index",
+        group: Group::Position,
+        ty: PropTy::Number {
+            min: -1000.0,
+            max: 1000.0,
+            step: 1.0,
+        },
+    },
+    PropSpec {
+        key: "background",
+        label: "Background",
+        group: Group::Look,
+        ty: PropTy::Color,
+    },
+    PropSpec {
+        key: "color",
+        label: "Text colour",
+        group: Group::Look,
+        ty: PropTy::Color,
+    },
+    PropSpec {
+        key: "border_color",
+        label: "Border colour",
+        group: Group::Look,
+        ty: PropTy::Color,
+    },
+    PropSpec {
+        key: "radius",
+        label: "Radius",
+        group: Group::Look,
+        ty: PropTy::Number {
+            min: 0.0,
+            max: 512.0,
+            step: 1.0,
+        },
+    },
+    PropSpec {
+        key: "font_size",
+        label: "Font size",
+        group: Group::Look,
+        ty: PropTy::Number {
+            min: 1.0,
+            max: 512.0,
+            step: 1.0,
+        },
+    },
+    PropSpec {
+        key: "text_align",
+        label: "Text align",
+        group: Group::Look,
+        ty: PropTy::Choice(TEXT_ALIGN),
+    },
+    PropSpec {
+        key: "overflow",
+        label: "Overflow",
+        group: Group::Look,
+        ty: PropTy::Choice(OVERFLOW),
+    },
+];
+
+/// The spec of a prop.
+pub fn prop_spec(key: &str) -> Option<&'static PropSpec> {
+    PROPS.iter().find(|p| p.key == key)
+}
+
+/// The component field that carries a prop (the first part it writes): `(component, field)`; an empty
+/// field is the whole component.
+pub fn primary(key: &str) -> Option<(&'static str, &'static str)> {
+    Some(match key {
+        "width" | "height" | "min_width" | "min_height" | "max_width" | "max_height" | "left"
+        | "right" | "top" | "bottom" | "padding" | "margin" | "border" | "align_self"
+        | "display" | "overflow" => ("Node", PROPS.iter().find(|p| p.key == key)?.key),
+        "gap" => ("Node", "row_gap"),
+        "direction" => ("Node", "flex_direction"),
+        "wrap" => ("Node", "flex_wrap"),
+        "grow" => ("Node", "flex_grow"),
+        "shrink" => ("Node", "flex_shrink"),
+        "align" => ("Node", "align_items"),
+        "justify" => ("Node", "justify_content"),
+        "position" => ("Node", "position_type"),
+        "columns" => ("Node", "grid_template_columns"),
+        "radius" => ("Node", "border_radius"),
+        "background" => ("BackgroundColor", ""),
+        "color" => ("TextColor", ""),
+        "border_color" => ("BorderColor", ""),
+        "font_size" => ("TextFont", "font_size"),
+        "text_align" => ("TextLayout", "justify"),
+        "z" => ("GlobalZIndex", ""),
+        _ => return None,
+    })
+}
+
+/// A colour as `#rrggbb` (`#rrggbbaa` with transparency).
+pub fn hex_of(c: [f32; 4]) -> String {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    if (c[3] - 1.0).abs() < 1e-3 {
+        format!("#{:02x}{:02x}{:02x}", b(c[0]), b(c[1]), b(c[2]))
+    } else {
+        format!(
+            "#{:02x}{:02x}{:02x}{:02x}",
+            b(c[0]),
+            b(c[1]),
+            b(c[2]),
+            b(c[3])
+        )
+    }
+}
+
+/// A colour as a component stores it (`Srgba((red: 1.0, green: 0.5, blue: 0.0, alpha: 1.0))`), as
+/// sRGB `[r, g, b, a]`.
+pub fn color_of_component(v: &Value) -> Option<[f32; 4]> {
+    match v {
+        Value::Tuple(_, items) if items.len() == 1 => color_of_component(&items[0]),
+        Value::Struct(_, fields) => {
+            let f = |k: &str| {
+                fields
+                    .iter()
+                    .find(|(n, _)| n == k)
+                    .and_then(|(_, v)| v.as_f64())
+                    .map(|x| x as f32)
+            };
+            Some([
+                f("red")?,
+                f("green")?,
+                f("blue")?,
+                f("alpha").unwrap_or(1.0),
+            ])
+        }
+        other => ui::color_of(other),
+    }
+}
+
+fn label_of(table: &[(&str, &str)], ron: &str) -> Option<String> {
+    table
+        .iter()
+        .find(|(_, r)| *r == ron)
+        .map(|(l, _)| (*l).to_string())
+}
+
+/// The value of a style prop as the entity's components say it (`None`: they do not set it, or it is
+/// in a form the controls do not read).
+pub fn read_prop(e: &SceneEntity, key: &str) -> Option<Value> {
+    let spec = prop_spec(key)?;
+    let (comp, field) = primary(key)?;
+    let c = e.component(comp)?;
+    let v = if field.is_empty() {
+        // a newtype component: `(value)`
+        match &c.value {
+            Value::Tuple(_, items) if items.len() == 1 => &items[0],
+            other => other,
+        }
+    } else {
+        c.value.at(&[field])?
+    };
+    let ident = |v: &Value| -> Option<String> {
+        match v {
+            Value::Ident(i) => Some(i.clone()),
+            _ => None,
+        }
+    };
+    match (spec.ty, key) {
+        (PropTy::Size, _) => Size::from_val(v).map(Size::to_style),
+        (PropTy::Edges, _) => Edges::from_val(v).map(Edges::to_style),
+        (PropTy::Color, "border_color") => {
+            color_of_component(v.at(&["top"])?).map(|c| Value::str(hex_of(c)))
+        }
+        (PropTy::Color, _) => color_of_component(v).map(|c| Value::str(hex_of(c))),
+        (PropTy::Bool, _) => Some(Value::Bool(ident(v)? == "Wrap")),
+        (PropTy::Choice(t), "overflow") => {
+            let x = v.at(&["x"]).and_then(ident)?;
+            let y = v.at(&["y"]).and_then(ident)?;
+            label_of(t, &format!("(x: {x}, y: {y})")).map(Value::str)
+        }
+        (PropTy::Choice(t), _) => label_of(t, &ident(v)?).map(Value::str),
+        (PropTy::Number { .. }, "radius") => {
+            let tl = v.at(&["top_left", "x"])?;
+            Size::from_val(tl).map(|s| Value::Float(s.n as f64))
+        }
+        (PropTy::Number { .. }, "font_size") => Size::from_val(v).map(|s| Value::Float(s.n as f64)),
+        (PropTy::Number { .. }, "columns") => match v {
+            Value::List(l) => match l.first()? {
+                Value::Tuple(_, t) if !t.is_empty() => match &t[0] {
+                    Value::Tuple(_, n) => n.first().and_then(Value::as_f64).map(Value::Float),
+                    other => other.as_f64().map(Value::Float),
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        (PropTy::Number { .. }, _) => match v {
+            Value::Tuple(_, items) if items.len() == 1 => items[0].as_f64().map(Value::Float),
+            other => other.as_f64().map(Value::Float),
+        },
+        (PropTy::Text, _) => v.as_str().map(Value::str),
+    }
+}
+
+/// The component fields a style prop writes: `(component, field, value)`. An error says why the value
+/// does not fit the prop.
+pub fn prop_writes(
+    key: &str,
+    value: &Value,
+) -> std::result::Result<Vec<(String, String, Value)>, String> {
+    let parts = ui::prop_parts(key, value)?;
+    parts
+        .into_iter()
+        .map(|(c, f, ron)| {
+            Value::parse(&ron)
+                .map(|v| (c, f, v))
+                .map_err(|e| format!("`{key}`: {e}"))
+        })
+        .collect()
+}
+
+/// Sets a style prop of widget `id` as its own value (a local override), one undo step; with `gesture`
+/// a drag is one step.
+pub fn set_prop(
+    doc: &mut Document,
+    id: &str,
+    key: &str,
+    value: &Value,
+    gesture: Option<bool>,
+) -> Result<()> {
+    let writes = prop_writes(key, value).map_err(SceneOpError::Refused)?;
+    let name = scene::read(doc)?
+        .get(id)
+        .map(|e| e.name.clone())
+        .unwrap_or_default();
+    doc.group(&format!("Set {key} of {name}"), |d| {
+        for (comp, field, v) in &writes {
+            let path: Vec<&str> = if field.is_empty() {
+                vec![]
+            } else {
+                vec![field.as_str()]
+            };
+            set_local(d, id, comp, &path, v, gesture)?;
+        }
+        Ok::<(), SceneOpError>(())
+    })
+}
+
+/// Takes the widget's own value of a style prop away (the class's value shows again). `Ok(false)`: it
+/// had none.
+pub fn reset_prop(doc: &mut Document, id: &str, key: &str) -> Result<bool> {
+    let writes = prop_writes(key, &Value::Unit).unwrap_or_else(|_| Vec::new());
+    let mut fields: Vec<(String, String)> = writes.into_iter().map(|(c, f, _)| (c, f)).collect();
+    if fields.is_empty() {
+        let (c, f) =
+            primary(key).ok_or_else(|| SceneOpError::Refused(format!("`{key}` is not a prop")))?;
+        fields.push((c.to_string(), f.to_string()));
+    }
+    let mut any = false;
+    doc.group(&format!("Reset {key}"), |d| {
+        for (c, f) in &fields {
+            let path: Vec<&str> = if f.is_empty() {
+                vec![]
+            } else {
+                vec![f.as_str()]
+            };
+            any |= reset_local(d, id, c, &path)?;
+        }
+        Ok::<(), SceneOpError>(())
+    })?;
+    Ok(any)
+}
+
+/// Where a style prop of a widget comes from.
+pub fn prop_origin(resolved: &Scene, sheets: &[&StyleSheet], id: &str, key: &str) -> Origin {
+    match primary(key) {
+        Some((c, f)) if !f.is_empty() => origin(resolved, sheets, id, c, f),
+        Some((c, _)) => {
+            let Some(e) = resolved.get(id) else {
+                return Origin::Default;
+            };
+            if e.component(c).is_some() {
+                return Origin::Local;
+            }
+            match ui::class_origin(sheets, &ui::class_names_of(e), c, "") {
+                Some(n) => Origin::Class(n),
+                None => Origin::Default,
+            }
+        }
+        None => Origin::Default,
+    }
+}
 
 // ---- the controller ----------------------------------------------------------------------------
 
@@ -1686,6 +2229,53 @@ mod tests {
         // every edit undoes
         while d.undo() {}
         assert_eq!(d.text(), THEME);
+    }
+
+    #[test]
+    fn props_read_write_and_reset_through_components() {
+        let mut d = doc("ui/hud.ui.ron", HUD);
+        let sheet = StyleSheet::read(THEME).unwrap();
+        set_prop(&mut d, "play", "padding", &Edges::all(6.0).to_style(), None).unwrap();
+        set_prop(&mut d, "play", "direction", &Value::str("column"), None).unwrap();
+        set_prop(&mut d, "play", "background", &Value::str("#112233"), None).unwrap();
+        set_prop(&mut d, "play", "justify", &Value::str("between"), None).unwrap();
+        set_prop(&mut d, "play", "gap", &Size::px(4.0).to_style(), None).unwrap();
+        set_prop(&mut d, "play", "wrap", &Value::Bool(true), None).unwrap();
+        set_prop(&mut d, "play", "radius", &Value::Float(5.0), None).unwrap();
+        let s = read(&d);
+        let e = s.get("play").unwrap();
+        assert_eq!(read_prop(e, "padding"), Some(Value::Float(6.0)));
+        assert_eq!(read_prop(e, "direction"), Some(Value::str("column")));
+        assert_eq!(read_prop(e, "background"), Some(Value::str("#112233")));
+        assert_eq!(read_prop(e, "justify"), Some(Value::str("between")));
+        assert_eq!(read_prop(e, "gap"), Some(Value::Float(4.0)));
+        assert_eq!(read_prop(e, "wrap"), Some(Value::Bool(true)));
+        assert_eq!(read_prop(e, "radius"), Some(Value::Float(5.0)));
+        assert_eq!(read_prop(e, "width"), Some(Value::Float(120.0)));
+        assert_eq!(prop_origin(&s, &[&sheet], "play", "padding"), Origin::Local);
+        assert_eq!(prop_origin(&s, &[&sheet], "play", "width"), Origin::Local);
+        assert_eq!(
+            prop_origin(&s, &[&sheet], "play", "height"),
+            Origin::Default
+        );
+        assert!(reset_prop(&mut d, "play", "padding").unwrap());
+        assert_eq!(
+            prop_origin(&read(&d), &[&sheet], "play", "padding"),
+            Origin::Class("button".into()),
+            "the class's value shows again"
+        );
+        assert!(reset_prop(&mut d, "play", "background").unwrap());
+        assert!(
+            read(&d)
+                .get("play")
+                .unwrap()
+                .component("BackgroundColor")
+                .is_none()
+        );
+        assert!(set_prop(&mut d, "play", "nonsense", &Value::Float(1.0), None).is_err());
+        assert!(set_prop(&mut d, "play", "direction", &Value::str("diagonal"), None).is_err());
+        // the other widgets' lines did not move
+        assert!(d.text().contains("class: \"hud-score\""));
     }
 
     #[test]
