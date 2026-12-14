@@ -264,8 +264,8 @@ check (no prompt, no document with an external change after the whole session).
 The document keeps its own stack (`DocUndo`, S2). The **project stack** (`ProjectUndo`, 100 groups)
 holds the group of every operation above and of every import setting. `Cmd+Z` / `Cmd+Shift+Z` act on
 the project stack while the Assets page is open and on the active document everywhere else; the page
-has ↶ ↷ buttons whose tooltips name the group (`Undo Rename moss.png to lichen.png`). Bead
-`prism-studio-nq1.60` tracks one key for both.
+has ↶ ↷ buttons whose tooltips name the group (`Undo Rename moss.png to lichen.png`). S10 adds one
+timeline over both (below).
 
 ### Virtual lists and thumbnails
 
@@ -921,6 +921,78 @@ document text ─(overlay)─▶ AssetServer ─▶ the asset ─▶ Prism's pan
 The strip above a hosted document says which panel edits it, whether the asset loaded (and why not)
 and has *Show in Materials*. Toasts now sit **inside the zone's bottom right**
 (`ToastPlacement::InsideZone`), no longer over the document area (bead `.52`).
+
+## Undo, history and recovery (session S10)
+
+One model, three views. Nothing new holds edits: every document keeps its `DocUndo`, the session its
+`ProjectUndo`; S10 puts them on **one clock** and adds the safety net on disk.
+
+**The timeline.** `undo::stamp()` is a process-wide counter: every document step and every project
+group gets `(seq, at)` when it is recorded. `Session::timeline()` is those steps sorted by `seq`,
+one entry per step, a cross-document group (Apply to prefab, Make unique, a rename that rewrites
+referrers) merged into one entry. `Cmd+Z` still follows the focus (the focused document's stack; the
+project stack with Assets focused). *Edit ▸ Undo (project)* takes the **newest applied** step of
+any document or of the project stack; *Redo (project)* applies the step that was **undone most
+recently** (every step remembers when it was undone), so it is always the reverse of the last undo.
+A click on a History row (*jump*) walks one step at a time to just after that entry: undo while the
+newest applied entry is after it, redo (oldest first) while an undone one is at or before it. It
+stops, and says why, at the first step that cannot be done (a document with later edits of its own).
+
+**Branches are truncated, and say so.** A new edit drops the undone steps of *its* stack, as
+always, and the timeline gets a *3 steps dropped* row where it happened (a stack that is cleared
+because its file was rewritten or changed on disk says the same). Undone steps of other
+documents stay redoable. One branch, no tree: simple, and nothing is dropped silently. Limit: a
+project operation that rewrites a *clean open referrer* reloads it and drops its stack (S3's rule);
+the note makes it visible, keeping the stack across such a rewrite is a follow-up.
+
+**Closed documents keep their stack** for the session (the last 64 closed clean documents). Reopening
+restores it if the file is the text it was closed with; any other text drops it. Undoing a closed
+document's step reopens it.
+
+**The History panel** (`Window ▸ History`, `Ctrl+Shift+Y`, *Edit ▸ History*; a dock tab beside
+Properties). *Project*: the rows newest first (name, files, a small diff summary like `+120 B −40 B ·
+3 edits` or `3 files`, relative time), undone rows dimmed, the Undo/Redo (project) buttons.
+*File*: the saved versions of one file (*Show history* in Assets and Properties opens it on that
+file), a diff against the text now, *Restore* (an ordinary undoable edit). *Live edits*: the play
+change set.
+
+**`.prism/history`** (per project):
+
+```
+files/<key>/<unix-ms>-<save|base|discarded|replaced>.snap   raw text of the file
+recovery/<key>.unsaved                                      "#prism-history v1 base=<fnv64> at=<ms>" + the unsaved text
+```
+
+`<key>` is the project-relative path with `%` → `%25` and `/` → `%2F`. A save writes a `save`
+snapshot (the first save of a file also keeps the text it replaced as `base`); *Don't save* on close
+writes `discarded`; a restore writes `replaced`. **Autosave** writes only `recovery/`: about every
+30 s while a document is dirty (the timer starts with the first unsaved edit), never the file. A
+save, a close, a clean shutdown, or undoing back to the saved text removes it. After a crash the
+next *open* finds the files and shows **Restore unsaved changes**: a row per document with the size
+of the change, the diff of the picked one, *Restore* (an undoable edit; the document is open and
+unsaved) or *Discard* per document, *Restore all*, *Discard all*, *Decide later* (they stay). A file
+that changed on disk since is marked. Limits (`history::Limits`): 40 snapshots per file, 30 days
+(the newest 3 are exempt), 32 MB in all, oldest first, pruned when a project opens.
+
+**The play change set.** Edits made to a running game (Properties) are `LiveEdit`s in the session;
+the UI editor's live preview saves the UI document or style sheet to disk while a game runs, so
+the first such save remembers the text before it. *Stop* and *Restart* open **Keep 3 live edits?**:
+a ticked row per change (click to untick), *Keep selected*, *Discard all*, *Cancel*. Keep writes the
+ticked component edits into the open scene as **one undo step** ("Keep live edits"); an unticked
+document goes back to its text before the game wrote it (an undoable edit, saved again so the
+game reloads it). The input editor has no live edits: its live view is read-only. *Live edits* in
+the History lists the same set.
+
+**The audit** (`crate::audit`). Every command enum has a table written as an exhaustive `match`
+(no `_` arm), so a new command does not compile until it says how it is undone: `Doc` (a step of
+its document), `Linked` (several documents, one group), `Project` (a file operation group),
+`Delegates` (to another enum), or `Not(reason)` (view state, a running process, a lifecycle
+command, a save, undo itself). The scripted check `history` classifies all of them, then runs a
+sample of the mutating commands of the asset browser, the scene model and the input editor on a
+fixture project: each must change something, give every file and document back with one project
+undo, and do it again exactly with one redo. The audit found the *main scene* (a write of
+`Prism.toml`) outside any stack; it is a project step now (and the manifest is read again after an
+undo or redo).
 
 ## Editor layout (proposal)
 

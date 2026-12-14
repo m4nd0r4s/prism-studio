@@ -1322,3 +1322,16 @@ Open… and New… from the hub froze the window. Cause: the command system call
 ### What remains
 
 Beads under `prism-studio-nq1`: `.62` (an edit parses the whole document: cache the container tree), `.63` (Hierarchy follow-ups: inline rename, drop between rows, arrow keys, multi-select Details, copy and paste a component), `.64` (tests for the Hierarchy's pointer paths), `.65` (Details widgets: entity picker, list and map editors, units, the asset picker), `.66` (Prism: reflect the material wrappers; move `prism_scene` to Prism), `.67` (a game's own types in Details, S7), `.68` (S5 picks through `SceneEntityId`). Not tested in S4: a real pointer drag, the context menu opening and a double click (their handlers and `drop_commands` are), a scene of more than 2,000 entities in the window (the numbers are the core's and the spawner's; the page is a pool of cells), Windows and Linux.
+
+## Deviations (S10)
+
+| Where | The proposal says | What was built | Why |
+|---|---|---|---|
+| §2.4 "one stack" | one project-wide undo stack with groups | No new stack: the documents' `DocUndo`s and the session's `ProjectUndo` share a clock (`undo::stamp`), and the timeline is their steps sorted by it | The stacks already hold the inverses; a third one would have to stay in step with both |
+| History "branches kept or truncated" | pick one | **Truncated** per stack, with a *N steps dropped* row on the timeline | One branch is what every editor does; the note makes it honest |
+| Redo (project) | | Applies the step undone most recently; a jump forward walks oldest first | The reverse of the last undo is what the key should do |
+| Safety net | snapshots on every save and autosave | A save writes a snapshot; **autosave writes only a recovery file** (about every 30 s while dirty), never a snapshot and never the file | A snapshot per autosave would bury the saved versions; a recovery file is one per dirty document and goes when the work is saved |
+| Change set | list, Keep all / Discard all / per change | Ticked rows in the Stop sheet, *Keep selected* (one undo step), *Discard all*; a UI document that the live preview saved joins the set and is restored on discard | The live preview writes the file, so discarding must write it back |
+| Audit | a check that enumerates the commands | Exhaustive tables (`crate::audit`) plus a sampled run of ~25 mutating commands in the check `history` | Classifying every command is compile-time; running every one needs every editor's fixture (bead) |
+| Open referrer rewritten by a project operation | stacks keep working | Still S3's rule: a clean open referrer reloads and drops its stack (now with a visible note) | Keeping it needs a rebase of the stack over the rewrite (bead) |
+
