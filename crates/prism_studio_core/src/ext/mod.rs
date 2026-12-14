@@ -17,6 +17,7 @@ pub mod api;
 pub mod ctx;
 pub mod host;
 pub mod perm;
+pub mod settings;
 pub mod widget;
 
 pub use ctx::{Effect, Env, ExtCtx, Gizmo, Out, Registrations, Shape};

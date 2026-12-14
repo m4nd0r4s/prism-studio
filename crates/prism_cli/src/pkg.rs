@@ -23,7 +23,7 @@ pub enum PkgCommand {
         /// The package id, `publisher.name`.
         #[arg(long)]
         id: String,
-        /// A kind: asset-pack, material-pack, ui-kit or script-library (repeat for several).
+        /// A kind: asset-pack, material-pack, ui-kit, script-library or editor-tool (repeat for several).
         #[arg(long = "kind", value_name = "KIND")]
         kinds: Vec<String>,
         /// The display name (default: the last part of the id).
@@ -57,6 +57,10 @@ pub enum PkgCommand {
         /// Say what would change and change nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Approve the permissions the package declares (`fs:outside-project`, `net`, `process`,
+        /// or `all`); an editor tool runs without the ones that are not approved.
+        #[arg(long, value_name = "PERMISSION")]
+        allow: Vec<String>,
         /// The project (default: the current directory).
         #[arg(long)]
         project: Option<PathBuf>,
@@ -148,15 +152,16 @@ pub fn run(cmd: PkgCommand) -> ExitCode {
             path,
             link,
             dry_run,
+            allow,
             project,
             json,
         } => (
             json,
-            install(spec, path, link, dry_run, project.as_deref(), json),
+            install(spec, path, link, dry_run, &allow, project.as_deref(), json),
         ),
         PkgCommand::Link { dir, project, json } => (
             json,
-            install(None, Some(dir), true, false, project.as_deref(), json),
+            install(None, Some(dir), true, false, &[], project.as_deref(), json),
         ),
         PkgCommand::Remove {
             id,
@@ -165,7 +170,7 @@ pub fn run(cmd: PkgCommand) -> ExitCode {
             json,
         } => (
             json,
-            change(&Op::Remove { id }, dry_run, project.as_deref(), json),
+            change(&Op::Remove { id }, dry_run, project.as_deref(), json).map(drop),
         ),
         PkgCommand::Update {
             id,
@@ -174,7 +179,7 @@ pub fn run(cmd: PkgCommand) -> ExitCode {
             json,
         } => (
             json,
-            change(&Op::Update { id }, dry_run, project.as_deref(), json),
+            change(&Op::Update { id }, dry_run, project.as_deref(), json).map(drop),
         ),
         PkgCommand::List {
             available,
@@ -323,6 +328,7 @@ fn install(
     path: Option<PathBuf>,
     link: bool,
     dry_run: bool,
+    allow: &[String],
     project: Option<&Path>,
     json: bool,
 ) -> Result<(), Failure> {
@@ -371,11 +377,58 @@ fn install(
             }
         }
     };
-    change(&op, dry_run, Some(proj.root()), json)
+    let plan = change(&op, dry_run, Some(proj.root()), json)?;
+    if !dry_run && !allow.is_empty() {
+        approve(proj.root(), &plan, allow)?;
+    }
+    Ok(())
+}
+
+/// `--allow`: approves the declared permissions of the packages this install brought.
+fn approve(root: &Path, plan: &PkgPlan, allow: &[String]) -> Result<(), Failure> {
+    let mut wanted = Vec::new();
+    for a in allow {
+        if a == "all" {
+            wanted.extend(prism_studio_core::pkg::Permission::ALL);
+        } else {
+            wanted.push(
+                prism_studio_core::pkg::Permission::from_id(a)
+                    .ok_or_else(|| other(format!("unknown permission `{a}`")))?,
+            );
+        }
+    }
+    let after = Project::open(root).map_err(|e| other(e.to_string()))?;
+    for c in plan.changes.iter().filter(|c| c.to.is_some()) {
+        let Some(m) = after.packages().iter().find(|m| m.id == c.id) else {
+            continue;
+        };
+        let Some(man) = &m.manifest else { continue };
+        let perms: Vec<_> = man
+            .permissions
+            .iter()
+            .copied()
+            .filter(|p| wanted.contains(p))
+            .collect();
+        if !perms.is_empty() {
+            prism_studio_core::ext::settings::approve(root, &c.id, &perms)
+                .map_err(|e| other(e.to_string()))?;
+            println!(
+                "Approved for {}: {}",
+                c.id,
+                perms.iter().map(|p| p.id()).collect::<Vec<_>>().join(", ")
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Plans, prints and (unless `--dry-run`) applies one operation.
-fn change(op: &Op, dry_run: bool, project: Option<&Path>, json: bool) -> Result<(), Failure> {
+fn change(
+    op: &Op,
+    dry_run: bool,
+    project: Option<&Path>,
+    json: bool,
+) -> Result<PkgPlan, Failure> {
     let proj = open_project(project)?;
     let reg = Registry::open_default().map_err(lift)?;
     let plan = install::plan(&proj, &reg, op).map_err(lift)?;
@@ -386,7 +439,7 @@ fn change(op: &Op, dry_run: bool, project: Option<&Path>, json: bool) -> Result<
         install::sync_script_links(&after).map_err(lift)?;
     }
     print_plan(&plan, dry_run, json);
-    Ok(())
+    Ok(plan)
 }
 
 fn print_plan(plan: &PkgPlan, dry_run: bool, json: bool) {

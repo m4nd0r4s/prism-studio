@@ -63,7 +63,7 @@ pub enum Status {
 pub struct Settings {
     /// Ids turned off in this project.
     pub disabled: BTreeSet<String>,
-    /// Approved permissions by package (`prism.lock`).
+    /// Approved permissions by package (`.prism/extensions.toml`).
     pub approved: BTreeMap<String, Vec<Permission>>,
 }
 
