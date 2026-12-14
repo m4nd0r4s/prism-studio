@@ -76,6 +76,17 @@ pub struct InputEditor {
     pub usages: Vec<Usage>,
     /// A delete that waits for a second go because scripts use the action.
     pub confirm_delete: Option<String>,
+    /// The "Add binding" popover is open.
+    pub add_open: bool,
+    /// What the popover's search field says.
+    pub add_search: String,
+    /// The binding being dragged by its grip (its index in the selected action).
+    pub bdrag: Option<usize>,
+    /// The card the dragged binding is over.
+    pub bdrop: Option<usize>,
+    /// A width (logical px) the editor is laid out in, whatever the window is: the checks narrow
+    /// it to see the columns collapse.
+    pub width_cap: Option<f32>,
     /// The view is rebuilt when this changes.
     pub rev: u64,
 }
@@ -153,6 +164,14 @@ pub enum InputCmd {
         to: String,
     },
     Listen(Option<Listen>),
+    /// Opens or closes the "Add binding" popover.
+    AddOpen(bool),
+    /// Moves a binding of an action to another place in its list (drag by the grip).
+    MoveBinding {
+        action: String,
+        from: usize,
+        to: usize,
+    },
     /// Puts a modifier on a chord binding or takes it off (a chord keeps at least one).
     ChordMod {
         action: String,
@@ -336,6 +355,8 @@ impl Studio {
                     .unwrap_or_default();
                 self.input.sel = a;
                 self.input.listen = None;
+                self.input.add_open = false;
+                self.input.add_search.clear();
                 self.input.confirm_delete = None;
                 self.input_changed();
             }
@@ -441,7 +462,7 @@ impl Studio {
                 });
             }
             InputCmd::AddBinding { action, binding } => {
-                self.edit_input(&format!("Bind {action}"), fx, |t, m| {
+                let done = self.edit_input(&format!("Bind {action}"), fx, |t, m| {
                     let i = m.find(&action).ok_or("no such action")?;
                     im::check_binding(&binding)?;
                     let a = &m.actions[i];
@@ -457,6 +478,33 @@ impl Studio {
                     }
                     let mut bs = a.bindings.clone();
                     bs.push(binding.clone());
+                    im::set_bindings(t, i, &bs)
+                });
+                if done {
+                    // the popover has done its job
+                    self.input.add_open = false;
+                    self.input.add_search.clear();
+                    self.input.rev += 1;
+                    self.revs.doc += 1;
+                }
+            }
+            InputCmd::AddOpen(open) => {
+                self.input.add_open = open;
+                if !open {
+                    self.input.listen = None;
+                }
+                self.input.rev += 1;
+                self.revs.doc += 1;
+            }
+            InputCmd::MoveBinding { action, from, to } => {
+                self.edit_input(&format!("Reorder the bindings of {action}"), fx, |t, m| {
+                    let i = m.find(&action).ok_or("no such action")?;
+                    let mut bs = m.actions[i].bindings.clone();
+                    if from >= bs.len() || to >= bs.len() || from == to {
+                        return Err("nothing to move".into());
+                    }
+                    let b = bs.remove(from);
+                    bs.insert(to, b);
                     im::set_bindings(t, i, &bs)
                 });
             }

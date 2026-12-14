@@ -24,14 +24,14 @@ use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui_widgets::ValueChange;
 use bevy_prism::inspector::fonts::Icon;
-use bevy_prism::inspector::theme::{Pillar, PrismTheme, TextRole, token};
+use bevy_prism::inspector::theme::{PrismTheme, TextRole, token};
 use bevy_prism::inspector::widgets::kit::{
-    ButtonKind, NotesChanged, NumberSpec, Tooltip, spawn_notes_field, spawn_number_field,
-    spawn_toggle_field,
+    ButtonKind, EnumSpec, NotesChanged, Tooltip, spawn_enum_field, spawn_notes_field,
 };
 use prism_studio_core::input_map::{self as im, Binding, Devices, InputMap, Kind};
 
-use super::model::{InputCmd, Listen, LiveSource, slots_of};
+use super::form::{Part, devices_of, editor_column, live_column};
+use super::model::{InputCmd, Listen, LiveSource};
 use crate::commands::StudioCommand;
 use crate::model::{Studio, ViewMode};
 use crate::ui;
@@ -56,6 +56,8 @@ pub enum Field {
     CtxNew,
     /// A context's header while it is renamed.
     CtxRename,
+    /// The search field of the "Add binding" popover.
+    AddSearch,
 }
 
 /// The warning of a conflict: on an action's row (`binding: None`) or on a binding's.
@@ -89,6 +91,8 @@ pub enum Live {
     Text(String),
     /// The dot of a pressed action.
     Dot(String),
+    /// The dot of a vec2 in its ring.
+    Stick(String),
     /// The panel's title.
     Title,
 }
@@ -98,6 +102,9 @@ pub enum Live {
 pub struct LiveValues {
     pub values: std::collections::HashMap<String, (f32, f32, bool)>,
     pub source: LiveSource,
+    pub kinds: std::collections::HashMap<String, Kind>,
+    /// The bindings (action, index) that fire against the Studio's own devices.
+    pub fired: std::collections::HashSet<(String, usize)>,
 }
 
 /// Registers the tab's observers and systems.
@@ -110,7 +117,20 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_row_drag_end)
         .add_observer(on_ctx_enter)
         .add_observer(on_ctx_drop)
-        .add_systems(Update, (filter_rows, listen, update_live).chain());
+        .add_observer(super::form::on_enum)
+        .init_resource::<super::form::InputLayout>()
+        .add_systems(
+            Update,
+            (
+                filter_rows,
+                super::form::filter_picker,
+                listen,
+                super::form::update_live,
+                super::form::paint_live,
+                super::form::responsive,
+            )
+                .chain(),
+        );
 }
 
 fn on_field(ev: On<NotesChanged>, fields: Query<&Field>, mut studio: ResMut<Studio>) {
@@ -126,6 +146,7 @@ fn on_field(ev: On<NotesChanged>, fields: Query<&Field>, mut studio: ResMut<Stud
         Field::Key => st.key_text = t,
         Field::CtxNew => st.ctx_new = t,
         Field::CtxRename => st.ctx_rename_text = t,
+        Field::AddSearch => st.add_search = t,
     }
 }
 
@@ -155,7 +176,13 @@ fn on_invert(
 
 // ---- the build -----------------------------------------------------------------------------
 
-fn column(c: &mut Commands, parent: Entity, width: Option<f32>, id: &str) -> Entity {
+pub(super) fn column(
+    c: &mut Commands,
+    parent: Entity,
+    width: Option<f32>,
+    id: &str,
+    part: super::form::Part,
+) -> Entity {
     c.spawn((
         Node {
             width: width.map_or(Val::Auto, Val::Px),
@@ -171,12 +198,13 @@ fn column(c: &mut Commands, parent: Entity, width: Option<f32>, id: &str) -> Ent
             min_width: Val::Px(if width.is_some() { 180.0 } else { 240.0 }),
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(Val::Px(10.0)),
-            row_gap: Val::Px(3.0),
+            row_gap: Val::Px(4.0),
             overflow: Overflow::scroll_y(),
             ..default()
         },
         // the wheel and the trackpad scroll it (I7)
         bevy::ui_widgets::ScrollArea,
+        part,
         ui::tid(id.to_string()),
         ChildOf(parent),
     ))
@@ -187,8 +215,9 @@ fn header(c: &mut Commands, theme: &PrismTheme, parent: Entity, title: &str, id:
     let h = c
         .spawn((
             Node {
-                margin: UiRect::top(Val::Px(8.0)),
+                margin: UiRect::top(Val::Px(10.0)),
                 padding: UiRect::vertical(Val::Px(2.0)),
+                flex_shrink: 0.0,
                 ..default()
             },
             ui::tid(format!("studio.input.section.{id}")),
@@ -205,14 +234,14 @@ fn header(c: &mut Commands, theme: &PrismTheme, parent: Entity, title: &str, id:
     );
 }
 
-fn row(c: &mut Commands, parent: Entity, gap: i32) -> Entity {
+pub(super) fn row(c: &mut Commands, parent: Entity, gap: i32) -> Entity {
     c.spawn((
         Node {
             align_items: AlignItems::Center,
             column_gap: Val::Px(gap as f32),
-            flex_wrap: FlexWrap::Wrap,
-            row_gap: Val::Px(3.0),
             min_height: Val::Px(26.0),
+            // never shrunk and never wrapped: a wrapped row in a column that may shrink has no height
+            flex_shrink: 0.0,
             ..default()
         },
         ChildOf(parent),
@@ -220,7 +249,7 @@ fn row(c: &mut Commands, parent: Entity, gap: i32) -> Entity {
     .id()
 }
 
-fn text_field(
+pub(super) fn text_field(
     c: &mut Commands,
     theme: &PrismTheme,
     parent: Entity,
@@ -233,7 +262,7 @@ fn text_field(
     f
 }
 
-fn chip_button(
+pub(super) fn chip_button(
     c: &mut Commands,
     theme: &PrismTheme,
     parent: Entity,
@@ -270,9 +299,11 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             Node {
                 flex_grow: 1.0,
                 min_height: Val::Px(0.0),
+                min_width: Val::Px(0.0),
                 ..default()
             },
             BackgroundColor(theme.color(token::SURFACE_BASE)),
+            Part::Host,
             ui::tid("studio.input"),
             ChildOf(parent),
         ))
@@ -280,7 +311,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
     let map = match studio.input_map() {
         Some(Ok(m)) => m,
         Some(Err(e)) => {
-            let body = column(c, host, None, "studio.input.error");
+            let body = column(c, host, None, "studio.input.error", Part::Editor);
             ui::label(
                 c,
                 theme,
@@ -309,17 +340,33 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         .filter(|s| map.find(s).is_some())
         .or_else(|| map.actions.first().map(|a| a.name.clone()));
     actions_column(c, theme, host, studio, &map, &conflicts, sel.as_deref());
+    // the form and the live panel: side by side when wide, one under the other when not
+    let right = c
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                min_height: Val::Px(0.0),
+                ..default()
+            },
+            Part::Right,
+            bevy::ui_widgets::ScrollArea,
+            ui::tid("studio.input.right"),
+            ChildOf(host),
+        ))
+        .id();
     editor_column(
         c,
         theme,
-        host,
+        right,
         studio,
         &map,
         &conflicts,
         sel.as_deref(),
         &rel,
     );
-    live_column(c, theme, host, &map);
+    live_column(c, theme, right, &map);
 }
 
 fn actions_column(
@@ -331,7 +378,7 @@ fn actions_column(
     conflicts: &[im::Conflict],
     sel: Option<&str>,
 ) {
-    let col = column(c, host, Some(300.0), "studio.input.actions");
+    let col = column(c, host, Some(300.0), "studio.input.actions", Part::Actions);
     header(
         c,
         theme,
@@ -371,18 +418,37 @@ fn actions_column(
             continue;
         }
         if idxs.is_empty() {
-            let l = ui::label(
+            // a place to drop an action: dashed in spirit, a plain border in fact
+            let z = c
+                .spawn((
+                    Node {
+                        margin: UiRect::new(
+                            Val::Px(18.0),
+                            Val::Px(0.0),
+                            Val::Px(2.0),
+                            Val::Px(4.0),
+                        ),
+                        min_height: Val::Px(34.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BorderColor::all(theme.color(token::BORDER_SUBTLE)),
+                    ui::tid(format!("studio.input.ctx.{}.empty", ctx_key(&ctx))),
+                    ChildOf(group),
+                ))
+                .id();
+            ui::label(
                 c,
                 theme,
-                group,
+                z,
                 TextRole::Caption,
                 token::TEXT_TERTIARY,
-                "No actions: drag one here",
+                "Drop an action here",
             );
-            c.entity(l).insert(Node {
-                margin: UiRect::left(Val::Px(22.0)),
-                ..default()
-            });
         }
         for &i in &idxs {
             let a = &map.actions[i];
@@ -402,17 +468,15 @@ fn actions_column(
     );
     let kind = studio.input.new_kind.unwrap_or(Kind::Button);
     let r2 = row(c, col, 4);
-    for k in Kind::ALL {
-        chip_button(
-            c,
-            theme,
-            r2,
-            format!("studio.input.new.kind.{}", k.name()),
-            k.name(),
-            InputCmd::NewKind(k),
-            k == kind,
-        );
-    }
+    let nk = spawn_enum_field(
+        c,
+        theme,
+        r2,
+        "studio.input.new.kind",
+        EnumSpec::new(Kind::ALL.iter().map(|k| k.name())),
+        Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0),
+    );
+    c.entity(nk).insert(super::form::NewKindCtl);
     let b = ui::button(
         c,
         theme,
@@ -557,7 +621,7 @@ fn ctx_header(
         );
         return;
     }
-    let name = if ctx.is_empty() { "(none)" } else { ctx };
+    let name = if ctx.is_empty() { "No context" } else { ctx };
     let l = ui::label(
         c,
         theme,
@@ -638,7 +702,7 @@ fn action_row(
             align_items: AlignItems::Center,
             column_gap: Val::Px(6.0),
             min_height: Val::Px(28.0),
-            padding: UiRect::new(Val::Px(22.0), Val::Px(6.0), Val::Px(0.0), Val::Px(0.0)),
+            padding: UiRect::new(Val::Px(18.0), Val::Px(6.0), Val::Px(0.0), Val::Px(0.0)),
             border_radius: BorderRadius::all(Val::Px(4.0)),
             display: if q.is_empty() || hay.contains(q) {
                 Display::Flex
@@ -694,23 +758,28 @@ fn action_row(
         min_width: Val::Px(0.0),
         ..default()
     });
+    // the devices its bindings are on, as small icons
     let count = a.bindings.len();
-    let b = ui::label(
-        c,
-        theme,
-        r,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        format!("\u{d7}{count}"),
-    );
-    c.entity(b).insert((
-        Tooltip::new(match count {
-            0 => "No bindings".to_string(),
-            1 => "1 binding".to_string(),
-            n => format!("{n} bindings"),
-        }),
-        ui::tid(format!("studio.input.action.{}.bindings", a.name)),
-    ));
+    let devs = c
+        .spawn((
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(4.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            Tooltip::new(match count {
+                0 => "No bindings".to_string(),
+                1 => "1 binding".to_string(),
+                n => format!("{n} bindings"),
+            }),
+            ui::tid(format!("studio.input.action.{}.bindings", a.name)),
+            ChildOf(r),
+        ))
+        .id();
+    for d in devices_of(a) {
+        ui::icon(c, theme, devs, d.icon(), 12.0, token::TEXT_TERTIARY);
+    }
     if in_conflict {
         let w = ui::icon(c, theme, r, Icon::Warning, 12.0, token::STATUS_WARNING);
         c.entity(w).insert((
@@ -748,608 +817,13 @@ fn action_row(
     }));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn editor_column(
-    c: &mut Commands,
-    theme: &PrismTheme,
-    host: Entity,
-    studio: &Studio,
-    map: &InputMap,
-    conflicts: &[im::Conflict],
-    sel: Option<&str>,
-    rel: &str,
-) {
-    let col = column(c, host, None, "studio.input.editor");
-    // a notice after a save while a game runs
-    if let Some(n) = studio.input_notice() {
-        let l = ui::label(c, theme, col, TextRole::Caption, token::STATUS_WARNING, n);
-        c.entity(l).insert((
-            Banner::Notice,
-            ui::tid("studio.input.notice"),
-            Node {
-                flex_shrink: 1.0,
-                ..default()
-            },
-        ));
-    }
-    if let Some(w) = &studio.input.warn {
-        warn_box(c, theme, col, studio, w);
-    }
-    let Some(a) = sel.and_then(|s| map.find(s)).map(|i| &map.actions[i]) else {
-        ui::label(
-            c,
-            theme,
-            col,
-            TextRole::Body,
-            token::TEXT_TERTIARY,
-            "No action yet: add one on the left.",
-        );
-        ui::label(
-            c,
-            theme,
-            col,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            format!("{rel} · scripts read an action as input::pressed(Action::Fire)"),
-        );
-        return;
-    };
-    let t = ui::label(
-        c,
-        theme,
-        col,
-        TextRole::Title,
-        token::TEXT_PRIMARY,
-        a.name.clone(),
-    );
-    c.entity(t).insert(ui::tid("studio.input.title"));
-    ui::label(
-        c,
-        theme,
-        col,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        format!("Action::{} in scripts", im::variant_name(&a.name)),
-    );
-    // name
-    header(c, theme, col, "Name and kind", "name");
-    let r = row(c, col, 4);
-    let rename = if studio.input.rename_text.is_empty() {
-        a.name.clone()
-    } else {
-        studio.input.rename_text.clone()
-    };
-    text_field(c, theme, r, "studio.input.rename", &rename, Field::Rename);
-    let b = ui::button(
-        c,
-        theme,
-        r,
-        "studio.input.rename.go",
-        "Rename",
-        None,
-        None,
-        ButtonKind::Secondary,
-        StudioCommand::Input(InputCmd::RenameFromField),
-        true,
-    );
-    c.entity(b).insert(Tooltip::new(
-        "Rename the action and every Action::Name in the scripts",
-    ));
-    let r = row(c, col, 4);
-    for k in Kind::ALL {
-        chip_button(
-            c,
-            theme,
-            r,
-            format!("studio.input.kind.{}", k.name()),
-            k.name(),
-            InputCmd::SetKind {
-                action: a.name.clone(),
-                kind: k,
-            },
-            a.kind == k,
-        );
-    }
-    // bindings
-    header(c, theme, col, "Bindings", "bindings");
-    if a.bindings.is_empty() {
-        ui::label(
-            c,
-            theme,
-            col,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            "Nothing drives this action yet.",
-        );
-    }
-    for (i, b) in a.bindings.iter().enumerate() {
-        binding_row(c, theme, col, studio, a, i, b, conflicts);
-    }
-    // add
-    header(c, theme, col, "Add a binding", "add");
-    let r = row(c, col, 4);
-    let listening = studio
-        .input
-        .listen
-        .as_ref()
-        .is_some_and(|l| l.action == a.name && l.slot.is_none());
-    let l = ui::button(
-        c,
-        theme,
-        r,
-        "studio.input.listen",
-        if listening {
-            "Press a key, a button or move a stick…"
-        } else {
-            "Listen"
-        },
-        Some(Icon::Keyboard),
-        None,
-        if listening {
-            ButtonKind::Primary
-        } else {
-            ButtonKind::Secondary
-        },
-        StudioCommand::Input(InputCmd::Listen(if listening {
-            None
-        } else {
-            Some(Listen {
-                action: a.name.clone(),
-                slot: None,
-            })
-        })),
-        true,
-    );
-    c.entity(l).insert(Tooltip::new(
-        "Press a key (with Shift, Ctrl or Alt held for a chord), a mouse button or a gamepad button (Esc cancels): it is bound",
-    ));
-    text_field(
-        c,
-        theme,
-        r,
-        "studio.input.key",
-        &studio.input.key_text,
-        Field::Key,
-    );
-    let kb = ui::button(
-        c,
-        theme,
-        r,
-        "studio.input.key.add",
-        "Add key",
-        Some(Icon::Plus),
-        None,
-        ButtonKind::Ghost,
-        StudioCommand::Input(InputCmd::AddKeyFromField),
-        true,
-    );
-    c.entity(kb).insert(Tooltip::new(
-        "Bind the key the field names (Space, F5, W, ArrowUp ...); Shift+W makes a chord",
-    ));
-    let add = |c: &mut Commands, parent: Entity, id: String, label: &str, b: Binding| {
-        let fits = im::fits(a.kind, &b);
-        let e = chip_button(
-            c,
-            theme,
-            parent,
-            id,
-            label,
-            InputCmd::AddBinding {
-                action: a.name.clone(),
-                binding: b,
-            },
-            false,
-        );
-        if !fits {
-            c.entity(e).insert(bevy::ui::InteractionDisabled);
-        }
-    };
-    let r = row(c, col, 3);
-    ui::label(
-        c,
-        theme,
-        r,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        "Mouse",
-    );
-    for m in im::MOUSE {
-        add(
-            c,
-            r,
-            format!("studio.input.add.mouse.{m}"),
-            m,
-            Binding::Mouse((*m).into()),
-        );
-    }
-    let r = row(c, col, 3);
-    ui::label(
-        c,
-        theme,
-        r,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        "Gamepad",
-    );
-    for p in im::PAD_BUTTONS {
-        add(
-            c,
-            r,
-            format!("studio.input.add.pad.{p}"),
-            p,
-            Binding::Pad((*p).into()),
-        );
-    }
-    if im::has_analog(a.kind) {
-        let r = row(c, col, 3);
-        ui::label(c, theme, r, TextRole::Caption, token::TEXT_TERTIARY, "Axis");
-        for p in im::PAD_AXES {
-            add(
-                c,
-                r,
-                format!("studio.input.add.padaxis.{p}"),
-                p,
-                Binding::PadAxis((*p).into()),
-            );
-        }
-        if a.kind == Kind::Vec2 {
-            for s in im::STICKS {
-                add(
-                    c,
-                    r,
-                    format!("studio.input.add.stick.{s}"),
-                    &format!("{s} stick"),
-                    Binding::Stick((*s).into()),
-                );
-            }
-        }
-    }
-    let r = row(c, col, 3);
-    ui::label(c, theme, r, TextRole::Caption, token::TEXT_TERTIARY, "Keys");
-    match a.kind {
-        Kind::Vec2 => add(
-            c,
-            r,
-            "studio.input.add.wasd".into(),
-            "WASD composite",
-            Binding::Keys {
-                up: vec!["W".into()],
-                down: vec!["S".into()],
-                left: vec!["A".into()],
-                right: vec!["D".into()],
-            },
-        ),
-        Kind::Axis => add(
-            c,
-            r,
-            "studio.input.add.keyaxis".into(),
-            "Two keys (- and +)",
-            Binding::KeyAxis {
-                neg: vec!["A".into()],
-                pos: vec!["D".into()],
-            },
-        ),
-        Kind::Button => {
-            ui::label(
-                c,
-                theme,
-                r,
-                TextRole::Caption,
-                token::TEXT_TERTIARY,
-                "a button takes single keys, mouse and gamepad buttons",
-            );
-        }
-    }
-    // context: conflicts count inside one
-    header(c, theme, col, "Context", "context");
-    let r = row(c, col, 4);
-    text_field(
-        c,
-        theme,
-        r,
-        "studio.input.context",
-        &studio.input.context_text,
-        Field::Context,
-    );
-    let b = ui::button(
-        c,
-        theme,
-        r,
-        "studio.input.context.go",
-        "Set",
-        None,
-        None,
-        ButtonKind::Secondary,
-        StudioCommand::Input(InputCmd::SetContextFromField),
-        true,
-    );
-    c.entity(b).insert(Tooltip::new(
-        "Put the action in this context (empty: the default one); two actions conflict only inside one context",
-    ));
-    let r = row(c, col, 4);
-    let mut all = im::contexts(map);
-    all.insert(0, String::new());
-    for ctx in all {
-        let label = if ctx.is_empty() {
-            "none".to_string()
-        } else {
-            ctx.clone()
-        };
-        let on = a.context == ctx;
-        chip_button(
-            c,
-            theme,
-            r,
-            format!(
-                "studio.input.context.{}",
-                if ctx.is_empty() { "none" } else { &ctx }
-            ),
-            &label,
-            InputCmd::SetContext {
-                action: a.name.clone(),
-                context: ctx,
-            },
-            on,
-        );
-    }
-    // dead zone and invert
-    if im::has_analog(a.kind) {
-        header(c, theme, col, "Response", "response");
-        let r = row(c, col, 6);
-        ui::label(
-            c,
-            theme,
-            r,
-            TextRole::Caption,
-            token::TEXT_SECONDARY,
-            "Dead zone",
-        );
-        let f = spawn_number_field(
-            c,
-            theme,
-            r,
-            "studio.input.deadzone",
-            NumberSpec {
-                min: Some(0.0),
-                max: Some(0.95),
-                step: Some(0.05),
-                precision: 2,
-                pillar: Pillar::Tools,
-                default: Some(0.15),
-                ..default()
-            },
-            a.deadzone.unwrap_or(0.15),
-        );
-        c.entity(f).insert(DeadzoneCtl(a.name.clone()));
-        let r = row(c, col, 6);
-        ui::label(
-            c,
-            theme,
-            r,
-            TextRole::Caption,
-            token::TEXT_SECONDARY,
-            "Invert",
-        );
-        let t = spawn_toggle_field(
-            c,
-            theme,
-            r,
-            "studio.input.invert",
-            a.invert,
-            Some(false),
-            Pillar::Tools,
-        );
-        c.entity(t).insert(InvertCtl(a.name.clone()));
-        ui::label(
-            c,
-            theme,
-            col,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            "Sticks and axes under the dead zone read zero; invert negates an axis (a vec2's y).",
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn binding_row(
+pub(super) fn warn_box(
     c: &mut Commands,
     theme: &PrismTheme,
     col: Entity,
     studio: &Studio,
-    a: &im::Action,
-    i: usize,
-    b: &Binding,
-    conflicts: &[im::Conflict],
+    text: &str,
 ) {
-    let shared: Vec<&im::Conflict> = im::inputs_of(b)
-        .iter()
-        .filter_map(|inp| {
-            conflicts
-                .iter()
-                .find(|c| c.input == *inp && c.actions.contains(&a.name))
-        })
-        .collect();
-    let r = c
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(2.0),
-                padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(theme.color(token::SURFACE_RAISED)),
-            ui::tid(format!("studio.input.binding.{i}")),
-            ChildOf(col),
-        ))
-        .id();
-    let top = row(c, r, 6);
-    let slots = slots_of(b);
-    let title = ui::label(
-        c,
-        theme,
-        top,
-        TextRole::Body,
-        if shared.is_empty() {
-            token::TEXT_PRIMARY
-        } else {
-            token::STATUS_WARNING
-        },
-        if slots.is_empty() {
-            im::describe(b)
-        } else {
-            match b {
-                Binding::Keys { .. } => "Keys, four directions".to_string(),
-                _ => "Keys, two directions".to_string(),
-            }
-        },
-    );
-    c.entity(title).insert(Node {
-        flex_grow: 1.0,
-        ..default()
-    });
-    if !shared.is_empty() {
-        let w = ui::icon(c, theme, top, Icon::Warning, 12.0, token::STATUS_WARNING);
-        c.entity(w).insert((
-            ConflictMark {
-                action: a.name.clone(),
-                binding: Some(i),
-            },
-            ui::tid(format!("studio.input.binding.{i}.conflict")),
-        ));
-        let text = shared
-            .iter()
-            .map(|s| {
-                format!(
-                    "{} is also {}",
-                    s.label,
-                    s.actions
-                        .iter()
-                        .filter(|n| **n != a.name)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        let l = ui::label(
-            c,
-            theme,
-            top,
-            TextRole::Caption,
-            token::STATUS_WARNING,
-            text,
-        );
-        c.entity(l)
-            .insert(ui::tid(format!("studio.input.binding.{i}.conflict_text")));
-    }
-    let d = ui::button(
-        c,
-        theme,
-        top,
-        format!("studio.input.binding.{i}.remove"),
-        "",
-        Some(Icon::Close),
-        None,
-        ButtonKind::Ghost,
-        StudioCommand::Input(InputCmd::RemoveBinding {
-            action: a.name.clone(),
-            index: i,
-        }),
-        true,
-    );
-    c.entity(d).insert(Tooltip::new("Remove this binding"));
-    if let Binding::Chord { mods, .. } = b {
-        let sr = row(c, r, 4);
-        for (mi, m) in im::MODIFIERS.iter().enumerate() {
-            let on = mods.iter().any(|x| im::modifier_id(x) == Some(mi));
-            let e = chip_button(
-                c,
-                theme,
-                sr,
-                format!("studio.input.binding.{i}.mod.{m}"),
-                m,
-                InputCmd::ChordMod {
-                    action: a.name.clone(),
-                    index: i,
-                    modifier: (*m).to_string(),
-                },
-                on,
-            );
-            c.entity(e).insert(Tooltip::new(format!(
-                "{} {m} in this chord",
-                if on { "Take" } else { "Put" }
-            )));
-        }
-    }
-    for (slot, keys) in slots {
-        let sr = row(c, r, 4);
-        let l = ui::label(c, theme, sr, TextRole::Caption, token::TEXT_SECONDARY, slot);
-        c.entity(l).insert(Node {
-            width: Val::Px(40.0),
-            flex_shrink: 0.0,
-            ..default()
-        });
-        for k in keys {
-            let kb = ui::button(
-                c,
-                theme,
-                sr,
-                format!("studio.input.binding.{i}.{slot}.key.{k}"),
-                &format!("{}  ✕", im::key_label(k)),
-                None,
-                None,
-                ButtonKind::Secondary,
-                StudioCommand::Input(InputCmd::SlotRemove {
-                    action: a.name.clone(),
-                    index: i,
-                    slot: slot.to_string(),
-                    key: k.clone(),
-                }),
-                true,
-            );
-            c.entity(kb)
-                .insert(Tooltip::new(format!("Take {} off", im::key_label(k))));
-        }
-        let listening =
-            studio.input.listen.as_ref().is_some_and(|l| {
-                l.action == a.name && l.slot.as_ref() == Some(&(i, slot.to_string()))
-            });
-        let lb = ui::button(
-            c,
-            theme,
-            sr,
-            format!("studio.input.binding.{i}.{slot}.listen"),
-            if listening {
-                "Press a key…"
-            } else {
-                "Listen"
-            },
-            Some(Icon::Keyboard),
-            None,
-            if listening {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Ghost
-            },
-            StudioCommand::Input(InputCmd::Listen(if listening {
-                None
-            } else {
-                Some(Listen {
-                    action: a.name.clone(),
-                    slot: Some((i, slot.to_string())),
-                })
-            })),
-            true,
-        );
-        c.entity(lb)
-            .insert(Tooltip::new(format!("Press a key to add it to {slot}")));
-    }
-}
-
-fn warn_box(c: &mut Commands, theme: &PrismTheme, col: Entity, studio: &Studio, text: &str) {
     let b = c
         .spawn((
             Node {
@@ -1402,101 +876,10 @@ fn warn_box(c: &mut Commands, theme: &PrismTheme, col: Entity, studio: &Studio, 
     }
 }
 
-fn live_column(c: &mut Commands, theme: &PrismTheme, host: Entity, map: &InputMap) {
-    let col = column(c, host, Some(300.0), "studio.input.live");
-    header(c, theme, col, "Live test", "live");
-    let t = ui::label(
-        c,
-        theme,
-        col,
-        TextRole::Caption,
-        token::TEXT_TERTIARY,
-        "Local preview: press keys over this window",
-    );
-    c.entity(t)
-        .insert((Live::Title, ui::tid("studio.input.live.title")));
-    for a in &map.actions {
-        let r = row(c, col, 6);
-        c.entity(r).insert(Node {
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(6.0),
-            min_height: Val::Px(24.0),
-            ..default()
-        });
-        let n = ui::label(
-            c,
-            theme,
-            r,
-            TextRole::Body,
-            token::TEXT_PRIMARY,
-            a.name.clone(),
-        );
-        c.entity(n).insert(Node {
-            width: Val::Px(86.0),
-            flex_shrink: 0.0,
-            ..default()
-        });
-        c.spawn((
-            Node {
-                width: Val::Px(10.0),
-                height: Val::Px(10.0),
-                border_radius: BorderRadius::all(Val::Px(5.0)),
-                flex_shrink: 0.0,
-                ..default()
-            },
-            BackgroundColor(theme.color(token::SURFACE_HIGH)),
-            Live::Dot(a.name.clone()),
-            ui::tid(format!("studio.input.live.{}.dot", a.name)),
-            ChildOf(r),
-        ));
-        if a.kind != Kind::Button {
-            let bar = c
-                .spawn((
-                    Node {
-                        width: Val::Px(90.0),
-                        height: Val::Px(8.0),
-                        flex_shrink: 0.0,
-                        border_radius: BorderRadius::all(Val::Px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(theme.color(token::SURFACE_HIGH)),
-                    ChildOf(r),
-                ))
-                .id();
-            // the fill grows from the middle of the bar: -1 is the left half, +1 the right
-            c.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Percent(50.0),
-                    width: Val::Percent(0.0),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                BackgroundColor(theme.color(token::ACCENT_TOOLS)),
-                Live::Fill(a.name.clone()),
-                ui::tid(format!("studio.input.live.{}.fill", a.name)),
-                ChildOf(bar),
-            ));
-        }
-        let v = ui::label(
-            c,
-            theme,
-            r,
-            TextRole::Caption,
-            token::TEXT_SECONDARY,
-            if a.kind == Kind::Button { "up" } else { "0.00" },
-        );
-        c.entity(v).insert((
-            Live::Text(a.name.clone()),
-            ui::tid(format!("studio.input.live.{}.text", a.name)),
-        ));
-    }
-}
-
 // ---- systems -------------------------------------------------------------------------------
 
 /// Is the input editor the view on screen?
-fn showing(studio: &Studio) -> bool {
+pub(super) fn showing(studio: &Studio) -> bool {
     studio.view.mode == ViewMode::Input && studio.input_doc().is_some()
 }
 
@@ -1633,7 +1016,7 @@ fn pad_axis_of(name: &str) -> Option<GamepadAxis> {
 }
 
 /// What the Studio's own devices say right now.
-fn devices(
+pub(super) fn devices(
     keys: Option<&ButtonInput<KeyCode>>,
     mouse: Option<&ButtonInput<MouseButton>>,
     pads: &Query<&Gamepad>,
@@ -1778,108 +1161,6 @@ fn listen(
                 .is_some_and(|v| v.abs() > 0.7)
             {
                 return bind(&mut out, Binding::PadAxis((*name).to_string()));
-            }
-        }
-    }
-}
-
-type LiveParts<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static Live,
-        Option<&'static mut Node>,
-        Option<&'static mut Text>,
-        Option<&'static mut BackgroundColor>,
-    ),
->;
-
-/// Fills the live panel: the running game's values over the link, or the Studio's own devices
-/// hitting the bindings.
-fn update_live(
-    studio: Res<Studio>,
-    keys: Option<Res<ButtonInput<KeyCode>>>,
-    mouse: Option<Res<ButtonInput<MouseButton>>>,
-    pads: Query<&Gamepad>,
-    mut live: ResMut<LiveValues>,
-    mut parts: LiveParts,
-    theme: Res<PrismTheme>,
-) {
-    let show = showing(&studio);
-    if let Some(s) = studio.session() {
-        s.play().set_input_wanted(show && studio.linked());
-    }
-    if !show {
-        return;
-    }
-    let Some(Ok(map)) = studio.input_map() else {
-        return;
-    };
-    let mut values = std::collections::HashMap::new();
-    let game = studio
-        .linked()
-        .then(|| {
-            studio
-                .session()
-                .and_then(|s| s.play().input_live().cloned())
-        })
-        .flatten();
-    let source = if let Some((acts, _)) = game {
-        for a in acts {
-            values.insert(a.name.clone(), (a.x, a.y, a.pressed));
-        }
-        LiveSource::Game
-    } else {
-        let d = devices(keys.as_deref(), mouse.as_deref(), &pads);
-        let taken = im::taken_keys(&map.actions, &d);
-        for a in &map.actions {
-            values.insert(a.name.clone(), im::evaluate_with(a, &d, &taken));
-        }
-        LiveSource::Local
-    };
-    if live.values == values && live.source == source {
-        return;
-    }
-    live.values = values;
-    live.source = source;
-    let on = theme.color(token::ACCENT_TOOLS);
-    let off = theme.color(token::SURFACE_HIGH);
-    for (part, node, text, bg) in &mut parts {
-        match part {
-            Live::Title => {
-                if let Some(mut t) = text {
-                    t.0 = match source {
-                        LiveSource::Game => "Live from the running game".to_string(),
-                        LiveSource::Local => {
-                            "Local preview: press keys over this window".to_string()
-                        }
-                    };
-                }
-            }
-            Live::Fill(n) => {
-                let v = live.values.get(n).copied().unwrap_or_default();
-                if let Some(mut node) = node {
-                    let x = v.0.clamp(-1.0, 1.0);
-                    node.width = Val::Percent(x.abs() * 50.0);
-                    node.left = Val::Percent(if x < 0.0 { 50.0 + x * 50.0 } else { 50.0 });
-                }
-            }
-            Live::Text(n) => {
-                let v = live.values.get(n).copied().unwrap_or_default();
-                if let Some(mut t) = text {
-                    let kind = map.actions.iter().find(|a| a.name == *n).map(|a| a.kind);
-                    t.0 = match kind {
-                        Some(Kind::Button) => if v.2 { "down" } else { "up" }.to_string(),
-                        Some(Kind::Vec2) => format!("{:.2}, {:.2}", v.0, v.1),
-                        _ => format!("{:.2}", v.0),
-                    };
-                }
-            }
-            Live::Dot(n) => {
-                let v = live.values.get(n).copied().unwrap_or_default();
-                if let Some(mut bg) = bg {
-                    bg.0 = if v.2 { on } else { off };
-                }
             }
         }
     }

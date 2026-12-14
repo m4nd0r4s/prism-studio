@@ -14,6 +14,9 @@ use bevy::input::gamepad::{
 use bevy::input::mouse::{MouseButton, MouseButtonInput};
 
 use super::*;
+#[path = "input_polish.rs"]
+mod polish_checks;
+
 use crate::input_editor::model::{InputCmd, Listen, LiveSource};
 use crate::input_editor::view::{ActionRow, Banner, ConflictMark, Live, LiveValues};
 use prism_studio_core::input_map::{self as im, Binding, InputMap, Kind};
@@ -1325,6 +1328,8 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
             "ship.gobo is byte for byte again",
         );
     });
+
+    polish_checks::polish(p, shots);
 
     // ---- the real edit ------------------------------------------------------------------------------
     p.act(2, "U3: start from the file as it was", |w, _| {

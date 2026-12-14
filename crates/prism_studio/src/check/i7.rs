@@ -525,12 +525,29 @@ pub fn tree(p: &mut Prog) {
         for a in &m.actions {
             let t = row_texts(w, &a.name);
             r.ok(
-                t.len() == 3
-                    && t[0] == a.kind.name()
-                    && t[1] == a.name
-                    && t[2] == format!("\u{d7}{}", a.bindings.len()),
+                t.len() == 2 && t[0] == a.kind.name() && t[1] == a.name,
                 format!(
-                    "{}: its row shows the kind, the name and {} bindings ({t:?})",
+                    "{}: its row shows the kind and the name, no count ({t:?})",
+                    a.name
+                ),
+            );
+            // the bindings show as one small icon per device
+            let icons = row_of(w, &a.name)
+                .and_then(|row| {
+                    let kids: Vec<Entity> = w.get::<Children>(row)?.iter().collect();
+                    kids.into_iter().find_map(|k| {
+                        let tip = w.get::<bevy_prism::inspector::widgets::kit::Tooltip>(k)?;
+                        tip.title
+                            .contains("binding")
+                            .then(|| w.get::<Children>(k).map_or(0, |c| c.len()))
+                    })
+                })
+                .unwrap_or(0);
+            let want = crate::input_editor::form::devices_of(a).len();
+            r.ok(
+                icons == want,
+                format!(
+                    "{}: {} bindings on {want} devices show {icons} icons",
                     a.name,
                     a.bindings.len()
                 ),

@@ -9,6 +9,7 @@
 //! The pure parts (reading the map, every text edit, conflicts, the script rename, the local
 //! evaluation) are `prism_studio_core::input_map`.
 
+pub mod form;
 pub mod model;
 pub mod view;
 
