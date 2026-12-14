@@ -705,8 +705,8 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
                 );
                 let tool = make(
                     &tmp.join("src-tool"),
-                    "[package]\nid = \"t.tool\"\nversion = \"1.0.0\"\nname = \"Tool\"\nkinds = [\"runtime\"]\n[contents]\nscripts = \"scripts/\"\n",
-                    &[("scripts/t.gobo", "//\n")],
+                    "[package]\nid = \"t.tool\"\nversion = \"1.0.0\"\nname = \"Tool\"\nkinds = [\"runtime\"]\n[contents]\nrust = \"crate/\"\n",
+                    &[("crate/lib.rs", "//\n")],
                 );
                 let e = publish(&tool).expect_err("a runtime package");
                 r.ok(
