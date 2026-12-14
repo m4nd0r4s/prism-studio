@@ -153,6 +153,12 @@ pub enum InputCmd {
         to: String,
     },
     Listen(Option<Listen>),
+    /// Puts a modifier on a chord binding or takes it off (a chord keeps at least one).
+    ChordMod {
+        action: String,
+        index: usize,
+        modifier: String,
+    },
 }
 
 /// The slots of a composite binding, in the order a row shows them.
@@ -454,9 +460,62 @@ impl Studio {
                     im::set_bindings(t, i, &bs)
                 });
             }
+            InputCmd::ChordMod {
+                action,
+                index,
+                modifier,
+            } => {
+                self.edit_input(&format!("Chord of {action}"), fx, |t, m| {
+                    let i = m.find(&action).ok_or("no such action")?;
+                    let id = im::modifier_id(&modifier).ok_or("not a modifier")?;
+                    let mut bs = m.actions[i].bindings.clone();
+                    let Some(Binding::Chord { mods, .. }) = bs.get_mut(index) else {
+                        return Err("not a chord".into());
+                    };
+                    if mods.iter().any(|x| im::modifier_id(x) == Some(id)) {
+                        mods.retain(|x| im::modifier_id(x) != Some(id));
+                        if mods.is_empty() {
+                            return Err("A chord needs a modifier: remove the binding or add the key instead.".into());
+                        }
+                    } else {
+                        mods.push(im::MODIFIERS[id].to_string());
+                        mods.sort_by_key(|x| im::modifier_id(x));
+                    }
+                    im::set_bindings(t, i, &bs)
+                });
+            }
             InputCmd::AddKeyFromField => {
                 if let Some(action) = self.input.sel.clone() {
-                    let key = self.input.key_text.trim().to_string();
+                    let text = self.input.key_text.trim().to_string();
+                    // `Shift+W`: modifiers, then the key
+                    let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
+                    let key = parts.pop().unwrap_or_default().to_string();
+                    let mut ids: Vec<usize> =
+                        parts.iter().filter_map(|m| im::modifier_id(m)).collect();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let chord: Vec<String> =
+                        ids.iter().map(|i| im::MODIFIERS[*i].to_string()).collect();
+                    if parts.iter().any(|m| im::modifier_id(m).is_none()) {
+                        fx.push(toast_err(
+                            "Not a modifier",
+                            format!("`{text}`: a chord is written Shift+W (modifiers Shift, Ctrl, Alt, Cmd)"),
+                        ));
+                        return;
+                    }
+                    if !chord.is_empty() && im::is_key(&key) {
+                        self.run_input(
+                            InputCmd::AddBinding {
+                                action,
+                                binding: Binding::Chord {
+                                    mods: chord,
+                                    key: im::key_spelling(&key),
+                                },
+                            },
+                            fx,
+                        );
+                        return;
+                    }
                     if !im::is_key(&key) {
                         fx.push(toast_err(
                             "Not a key",

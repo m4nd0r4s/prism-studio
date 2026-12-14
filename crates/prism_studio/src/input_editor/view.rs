@@ -901,7 +901,7 @@ fn editor_column(
         true,
     );
     c.entity(l).insert(Tooltip::new(
-        "Press a key, a mouse button or a gamepad button (Esc cancels): it is bound",
+        "Press a key (with Shift, Ctrl or Alt held for a chord), a mouse button or a gamepad button (Esc cancels): it is bound",
     ));
     text_field(
         c,
@@ -924,7 +924,7 @@ fn editor_column(
         true,
     );
     c.entity(kb).insert(Tooltip::new(
-        "Bind the key the field names (Space, F5, W, ArrowUp ...)",
+        "Bind the key the field names (Space, F5, W, ArrowUp ...); Shift+W makes a chord",
     ));
     let add = |c: &mut Commands, parent: Entity, id: String, label: &str, b: Binding| {
         let fits = im::fits(a.kind, &b);
@@ -1261,6 +1261,29 @@ fn binding_row(
         true,
     );
     c.entity(d).insert(Tooltip::new("Remove this binding"));
+    if let Binding::Chord { mods, .. } = b {
+        let sr = row(c, r, 4);
+        for (mi, m) in im::MODIFIERS.iter().enumerate() {
+            let on = mods.iter().any(|x| im::modifier_id(x) == Some(mi));
+            let e = chip_button(
+                c,
+                theme,
+                sr,
+                format!("studio.input.binding.{i}.mod.{m}"),
+                m,
+                InputCmd::ChordMod {
+                    action: a.name.clone(),
+                    index: i,
+                    modifier: (*m).to_string(),
+                },
+                on,
+            );
+            c.entity(e).insert(Tooltip::new(format!(
+                "{} {m} in this chord",
+                if on { "Take" } else { "Put" }
+            )));
+        }
+    }
     for (slot, keys) in slots {
         let sr = row(c, r, 4);
         let l = ui::label(c, theme, sr, TextRole::Caption, token::TEXT_SECONDARY, slot);
@@ -1636,7 +1659,8 @@ fn devices(
     d
 }
 
-/// Listen: the next key, mouse button or gamepad button (or a pushed stick) is bound.
+/// Listen: the next key, chord (Shift, Ctrl or Alt held with a key), mouse button or gamepad button
+/// (or a pushed stick) is bound.
 fn listen(
     studio: Res<Studio>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
@@ -1645,6 +1669,7 @@ fn listen(
     mut out: MessageWriter<StudioCommand>,
     mut was: Local<Option<Listen>>,
     mut frames: Local<u32>,
+    mut used: Local<bool>,
 ) {
     let Some(l) = studio.input.listen.clone() else {
         *was = None;
@@ -1671,11 +1696,40 @@ fn listen(
             out.write(StudioCommand::Input(InputCmd::Listen(None)));
             return;
         }
-        // a chord (Cmd+S ...) is a command, not a binding
-        let chord = k.pressed(KeyCode::SuperLeft) || k.pressed(KeyCode::SuperRight);
-        if !chord && let Some(key) = k.get_just_pressed().next() {
-            let name = format!("{key:?}");
-            if im::is_key(&name) {
+        // Cmd+key is a Studio command (Cmd+S saves), not a binding: a Cmd chord is set with the
+        // modifier chips of a chord row
+        let cmd = k.pressed(KeyCode::SuperLeft) || k.pressed(KeyCode::SuperRight);
+        let held: Vec<&str> = im::MODIFIERS
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                *i != 3
+                    && k.get_pressed()
+                        .any(|p| im::modifier_of_key(&format!("{p:?}")) == Some(*i))
+            })
+            .map(|(_, n)| *n)
+            .collect();
+        if !cmd {
+            // a modifier on its own is a key once it is let go without a key pressed with it
+            if let Some(m) = k
+                .get_just_released()
+                .find(|r| im::modifier_of_key(&format!("{r:?}")).is_some())
+                && !*used
+            {
+                let name = format!("{m:?}");
+                if im::is_key(&name) && l.slot.is_none() {
+                    *used = false;
+                    return bind(&mut out, Binding::Key(im::key_spelling(&name)));
+                }
+            }
+            if held.is_empty() {
+                *used = false;
+            }
+            let pressed = k
+                .get_just_pressed()
+                .map(|key| format!("{key:?}"))
+                .find(|n| im::modifier_of_key(n).is_none() && im::is_key(n));
+            if let Some(name) = pressed {
                 if let Some((i, slot)) = &l.slot {
                     out.write(StudioCommand::Input(InputCmd::SlotAdd {
                         action: l.action.clone(),
@@ -1684,8 +1738,17 @@ fn listen(
                         key: name,
                     }));
                     out.write(StudioCommand::Input(InputCmd::Listen(None)));
-                } else {
+                } else if held.is_empty() {
                     bind(&mut out, Binding::Key(im::key_spelling(&name)));
+                } else {
+                    *used = true;
+                    bind(
+                        &mut out,
+                        Binding::Chord {
+                            mods: held.iter().map(|m| (*m).to_string()).collect(),
+                            key: im::key_spelling(&name),
+                        },
+                    );
                 }
                 return;
             }
@@ -1768,8 +1831,9 @@ fn update_live(
         LiveSource::Game
     } else {
         let d = devices(keys.as_deref(), mouse.as_deref(), &pads);
+        let taken = im::taken_keys(&map.actions, &d);
         for a in &map.actions {
-            values.insert(a.name.clone(), im::evaluate(a, &d));
+            values.insert(a.name.clone(), im::evaluate_with(a, &d, &taken));
         }
         LiveSource::Local
     };

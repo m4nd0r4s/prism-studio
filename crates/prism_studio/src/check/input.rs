@@ -728,6 +728,147 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>, out: Option<PathBuf>) {
         key(w, KeyCode::KeyJ, false);
     });
 
+    // ---- I9: chords (Shift/Ctrl/Alt + key) -------------------------------------------------------
+    p.act(2, "I9: a button for the chords", |w, _| {
+        cmd(
+            w,
+            InputCmd::Add {
+                name: "dash".into(),
+                kind: Kind::Button,
+            },
+        );
+        cmd(w, InputCmd::Select(Some("dash".into())));
+        cmd(
+            w,
+            InputCmd::Listen(Some(Listen {
+                action: "dash".into(),
+                slot: None,
+            })),
+        );
+    });
+    p.act(4, "I9: Shift+K while Listen waits", |w, _| {
+        chord(w, &[KeyCode::ShiftLeft], KeyCode::KeyK, true);
+    });
+    p.until("I9: the chord was bound", 10, |w| {
+        action(&map(w), "dash").bindings.contains(&Binding::Chord {
+            mods: vec!["Shift".into()],
+            key: "K".into(),
+        })
+    });
+    p.act(
+        4,
+        "I9: chord bound; Shift alone is a key on release",
+        |w, r| {
+            chord(w, &[KeyCode::ShiftLeft], KeyCode::KeyK, false);
+            let m = map(w);
+            let dash = action(&m, "dash");
+            r.ok(
+                dash.bindings.len() == 1 && studio(w).input.listen.is_none(),
+                "Shift held with K binds one chord, not Shift and K separately",
+            );
+            r.ok(
+                doc_text(w, MAP).contains("Chord(mods: [\"Shift\"], key: \"K\")"),
+                "the file says Chord(mods: [\"Shift\"], key: \"K\")",
+            );
+            cmd(
+                w,
+                InputCmd::Listen(Some(Listen {
+                    action: "dash".into(),
+                    slot: None,
+                })),
+            );
+        },
+    );
+    p.act(4, "I9: Alt pressed and let go on its own", |w, _| {
+        key(w, KeyCode::AltLeft, true);
+    });
+    p.act(4, "I9: Alt released", |w, _| {
+        key(w, KeyCode::AltLeft, false);
+    });
+    p.until("I9: a lone modifier binds as a key on release", 10, |w| {
+        action(&map(w), "dash")
+            .bindings
+            .contains(&Binding::Key("AltLeft".into()))
+    });
+    p.act(4, "I9: the field takes Ctrl+Shift+J", |w, _| {
+        w.resource_mut::<Studio>().input.key_text = "Ctrl+Shift+J".into();
+        cmd(w, InputCmd::AddKeyFromField);
+    });
+    p.act(4, "I9: typed chord", |w, r| {
+        let m = map(w);
+        r.ok(
+            action(&m, "dash").bindings.contains(&Binding::Chord {
+                mods: vec!["Shift".into(), "Ctrl".into()],
+                key: "J".into(),
+            }),
+            "Ctrl+Shift+J typed in the field is a chord (modifiers in the file's order)",
+        );
+        cmd(
+            w,
+            InputCmd::ChordMod {
+                action: "dash".into(),
+                index: 0,
+                modifier: "Alt".into(),
+            },
+        );
+    });
+    p.act(4, "I9: Alt put on the chord", |w, r| {
+        let m = map(w);
+        r.ok(
+            matches!(&action(&m, "dash").bindings[0], Binding::Chord { mods, .. } if mods == &["Shift", "Alt"]),
+            "a modifier chip puts Alt on Shift+K",
+        );
+        cmd(
+            w,
+            InputCmd::ChordMod {
+                action: "dash".into(),
+                index: 0,
+                modifier: "Shift".into(),
+            },
+        );
+        cmd(
+            w,
+            InputCmd::ChordMod {
+                action: "dash".into(),
+                index: 0,
+                modifier: "Alt".into(),
+            },
+        );
+    });
+    p.act(4, "I9: the last modifier stays", |w, r| {
+        let m = map(w);
+        r.ok(
+            matches!(&action(&m, "dash").bindings[0], Binding::Chord { mods, .. } if mods == &["Alt"]),
+            "taking Shift off leaves Alt; taking the last modifier off is refused",
+        );
+        // Shift+K was Alt+K now: the live preview needs the exact modifier
+        key(w, KeyCode::KeyK, true);
+        key(w, KeyCode::ShiftLeft, true);
+    });
+    p.act(6, "I9: Shift+K is not Alt+K", |w, r| {
+        r.ok(
+            w.resource::<LiveValues>().values.get("dash").map(|v| v.2) == Some(false),
+            "the preview wants exactly the chord's modifiers",
+        );
+        key(w, KeyCode::ShiftLeft, false);
+        key(w, KeyCode::AltRight, true);
+    });
+    p.act(6, "I9: Alt+K", |w, r| {
+        r.ok(
+            w.resource::<LiveValues>().values.get("dash").map(|v| v.2) == Some(true),
+            "Alt (either side) + K drives the chord in the live preview",
+        );
+        key(w, KeyCode::AltRight, false);
+        key(w, KeyCode::KeyK, false);
+        cmd(
+            w,
+            InputCmd::Delete {
+                name: "dash".into(),
+                force: true,
+            },
+        );
+    });
+
     // ---- conflicts --------------------------------------------------------------------------------
     p.act(
         2,

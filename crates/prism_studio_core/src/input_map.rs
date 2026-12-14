@@ -57,6 +57,36 @@ pub enum Binding {
         left: Vec<String>,
         right: Vec<String>,
     },
+    /// A key with modifiers held (`Chord(mods: ["Shift"], key: "W")`).
+    Chord {
+        mods: Vec<String>,
+        key: String,
+    },
+}
+
+/// The modifiers a chord can name, in the order they are written.
+pub const MODIFIERS: &[&str] = &["Shift", "Ctrl", "Alt", "Cmd"];
+
+/// Which of [`MODIFIERS`] a name is (the game also takes `Control`, `Option`, `Super`, `Meta`).
+pub fn modifier_id(name: &str) -> Option<usize> {
+    match name {
+        "Shift" => Some(0),
+        "Ctrl" | "Control" => Some(1),
+        "Alt" | "Option" => Some(2),
+        "Cmd" | "Super" | "Meta" => Some(3),
+        _ => None,
+    }
+}
+
+/// Which modifier a key is (`ShiftLeft` is 0), if it is one.
+pub fn modifier_of_key(key: &str) -> Option<usize> {
+    match key_id(key).as_str() {
+        "ShiftLeft" | "ShiftRight" => Some(0),
+        "ControlLeft" | "ControlRight" => Some(1),
+        "AltLeft" | "AltRight" => Some(2),
+        "SuperLeft" | "SuperRight" => Some(3),
+        _ => None,
+    }
 }
 
 /// One action of the map.
@@ -337,13 +367,27 @@ pub fn check_binding(b: &Binding) -> Result<(), String> {
             .chain(left)
             .chain(right)
             .try_for_each(key),
+        Binding::Chord { mods, key: k } => {
+            if mods.is_empty() {
+                return Err("a chord needs a modifier (Shift, Ctrl, Alt or Cmd)".into());
+            }
+            for m in mods {
+                if modifier_id(m).is_none() {
+                    return Err(format!("`{m}` is not a modifier (Shift, Ctrl, Alt, Cmd)"));
+                }
+            }
+            key(k)
+        }
     }
 }
 
 /// Does this kind of action take this binding?
 pub fn fits(kind: Kind, b: &Binding) -> bool {
     match (kind, b) {
-        (Kind::Button, Binding::Key(_) | Binding::Mouse(_) | Binding::Pad(_)) => true,
+        (
+            Kind::Button,
+            Binding::Key(_) | Binding::Mouse(_) | Binding::Pad(_) | Binding::Chord { .. },
+        ) => true,
         (Kind::Button, _) => false,
         (Kind::Axis, Binding::Keys { .. } | Binding::Stick(_)) => false,
         (Kind::Axis, _) => true,
@@ -383,7 +427,22 @@ pub fn describe(b: &Binding) -> String {
             keys(left),
             keys(right)
         ),
+        Binding::Chord { mods, key } => chord_label(mods, key),
     }
+}
+
+/// `Shift + W`: a chord as it reads on screen.
+pub fn chord_label(mods: &[String], key: &str) -> String {
+    let mut ids: Vec<usize> = mods.iter().filter_map(|m| modifier_id(m)).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut s = String::new();
+    for i in ids {
+        s.push_str(MODIFIERS[i]);
+        s.push_str(" + ");
+    }
+    s.push_str(&key_label(key));
+    s
 }
 
 /// The single inputs a binding listens to, as ids (`key:KeyW`, `pad:South`): what two actions can
@@ -413,7 +472,22 @@ pub fn inputs_of(b: &Binding) -> Vec<String> {
             v.extend(keys(right));
             v
         }
+        Binding::Chord { mods, key } => vec![chord_id(mods, key)],
     }
+}
+
+/// The id of a chord (`chord:Shift+KeyW`): modifiers in the written order, the key by full name.
+pub fn chord_id(mods: &[String], key: &str) -> String {
+    let mut ids: Vec<usize> = mods.iter().filter_map(|m| modifier_id(m)).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut s = String::from("chord:");
+    for i in ids {
+        s.push_str(MODIFIERS[i]);
+        s.push('+');
+    }
+    s.push_str(&key_id(key));
+    s
 }
 
 /// An input that two or more actions listen to.
@@ -462,6 +536,12 @@ pub fn input_label(id: &str) -> String {
         Some(("pad", n)) => format!("Pad {}", spaced(n)),
         Some(("padaxis", n)) => format!("Pad axis {}", spaced(n)),
         Some(("stick", n)) => format!("{n} stick"),
+        Some(("chord", n)) => {
+            let mut parts: Vec<&str> = n.split('+').collect();
+            let key = parts.pop().unwrap_or_default();
+            let mods: Vec<String> = parts.into_iter().map(String::from).collect();
+            chord_label(&mods, key)
+        }
         _ => id.to_string(),
     }
 }
@@ -751,6 +831,7 @@ pub fn render_binding(b: &Binding) -> String {
             list(left),
             list(right)
         ),
+        Binding::Chord { mods, key } => format!("Chord(mods: {}, key: {})", list(mods), q(key)),
     }
 }
 
@@ -1120,8 +1201,39 @@ pub struct Devices {
 /// An action's value as the game would read it from these devices: `(x, y, pressed)`.
 /// The same rules as `bevy_gobo::input` (strongest binding wins, a dead zone, `invert`).
 pub fn evaluate(a: &Action, d: &Devices) -> (f32, f32, bool) {
+    evaluate_with(a, d, &taken_keys(std::slice::from_ref(a), d))
+}
+
+/// The keys the chords of these actions hold in these devices (full names): the plain bindings of
+/// them stay quiet while a chord is down (Shift+W is not W).
+pub fn taken_keys(actions: &[Action], d: &Devices) -> Vec<String> {
+    let modifier_down = |i: usize| d.keys.iter().any(|k| modifier_of_key(k) == Some(i));
+    let mut v = Vec::new();
+    for a in actions {
+        for b in &a.bindings {
+            if let Binding::Chord { mods, key } = b {
+                let want: Vec<usize> = mods.iter().filter_map(|m| modifier_id(m)).collect();
+                let id = key_id(key);
+                if d.keys.contains(&id) && (0..4).all(|i| modifier_down(i) == want.contains(&i)) {
+                    v.push(id);
+                }
+            }
+        }
+    }
+    v
+}
+
+/// [`evaluate`] with the keys other actions' chords hold ([`taken_keys`] of the whole map).
+pub fn evaluate_with(a: &Action, d: &Devices, taken: &[String]) -> (f32, f32, bool) {
     let dz = a.deadzone.unwrap_or(0.15);
-    let key = |n: &String| d.keys.iter().any(|k| *k == key_id(n));
+    let held = |n: &str| d.keys.iter().any(|k| *k == key_id(n));
+    let modifier_down = |i: usize| d.keys.iter().any(|k| modifier_of_key(k) == Some(i));
+    // a chord is down with its key and exactly its modifiers
+    let chord_down = |mods: &[String], k: &str| {
+        let want: Vec<usize> = mods.iter().filter_map(|m| modifier_id(m)).collect();
+        held(k) && (0..4).all(|i| modifier_down(i) == want.contains(&i))
+    };
+    let key = |n: &String| held(n) && !taken.contains(&key_id(n));
     let any = |ns: &[String]| ns.iter().any(key);
     let axis = |n: &str| {
         let v = d
@@ -1149,6 +1261,7 @@ pub fn evaluate(a: &Action, d: &Devices) -> (f32, f32, bool) {
             Binding::KeyAxis { neg, pos } => f(any(pos)) - f(any(neg)),
             Binding::Stick(n) => stick(n).0,
             Binding::Keys { left, right, .. } => f(any(right)) - f(any(left)),
+            Binding::Chord { mods, key } => f(chord_down(mods, key)),
         }
     };
     let mut best = (0.0f32, 0.0f32);
@@ -1445,5 +1558,46 @@ mod tests {
         let fire = &m.actions[1];
         d.pad_buttons.push("South".into());
         assert_eq!(evaluate(fire, &d), (1.0, 0.0, true));
+    }
+
+    #[test]
+    fn a_chord_reads_renders_checks_and_previews() {
+        let text = r#"(actions: [
+            (name: "move", kind: Vec2, bindings: [Keys(up: ["W"], down: ["S"], left: ["A"], right: ["D"])]),
+            (name: "dash", kind: Button, bindings: [Chord(mods: ["Shift"], key: "W")]),
+        ])"#;
+        let m = InputMap::read(text).unwrap();
+        let dash = &m.actions[1];
+        assert_eq!(describe(&dash.bindings[0]), "Shift + W");
+        assert_eq!(inputs_of(&dash.bindings[0]), vec!["chord:Shift+KeyW"]);
+        assert_eq!(input_label("chord:Shift+Ctrl+KeyS"), "Shift + Ctrl + S");
+        assert_eq!(
+            render_binding(&dash.bindings[0]),
+            "Chord(mods: [\"Shift\"], key: \"W\")"
+        );
+        assert!(fits(Kind::Button, &dash.bindings[0]));
+        // the same chord and the plain key are two inputs: no conflict
+        assert!(conflicts(&m).is_empty());
+        assert!(
+            InputMap::read(
+                r#"(actions: [(name: "a", kind: Button, bindings: [Chord(mods: [], key: "W")])])"#
+            )
+            .is_err()
+        );
+        let mut d = Devices::default();
+        d.keys = vec!["KeyW".into()];
+        let taken = taken_keys(&m.actions, &d);
+        assert_eq!(evaluate_with(dash, &d, &taken).2, false, "W alone");
+        assert_eq!(evaluate_with(&m.actions[0], &d, &taken).1, 1.0, "W walks");
+        d.keys.push("ShiftRight".into());
+        let taken = taken_keys(&m.actions, &d);
+        assert_eq!(evaluate_with(dash, &d, &taken).2, true, "Shift + W");
+        assert_eq!(
+            evaluate_with(&m.actions[0], &d, &taken).1,
+            0.0,
+            "the chord took the W"
+        );
+        d.keys.push("ControlLeft".into());
+        assert!(!evaluate(dash, &d).2, "an extra modifier breaks it");
     }
 }
