@@ -314,6 +314,37 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         }
         w.resource_mut::<Memo>().rendered = rendered;
     });
+    // I9: the `.ui.ron` thumbnail was empty (a target scale factor other than 1 drew nothing): the
+    // cached picture is the document, laid out as a 1280x720 screen and shrunk onto 192x108
+    p.act(2, "I9: the UI thumbnail draws its document", |w, r| {
+        let path = "i5/hud.ui.ron";
+        r.ok(
+            slot(w, path) == "ready",
+            format!("{path}: {}", slot(w, path)),
+        );
+        let Some(k) = plan_key(w, path) else { return };
+        let file = prism_studio_core::thumbs::cache_path(&session(w).thumbs_dir(), &k.0);
+        match image::open(&file) {
+            Ok(img) => {
+                let img = img.to_rgba8();
+                r.ok(
+                    img.dimensions() == (192, 108),
+                    format!("the picture is 192x108 ({:?})", img.dimensions()),
+                );
+                let ground = *img.get_pixel(0, 0);
+                r.ok(
+                    ground.0[3] == 255 && ground.0[..3] != [0, 0, 0],
+                    format!("the ground was drawn ({ground:?}), not left empty"),
+                );
+                let ink = img.pixels().filter(|px| px.0[..3] != ground.0[..3]).count();
+                r.ok(
+                    ink >= 8,
+                    format!("the document's text was drawn ({ink} pixels differ from the ground)"),
+                );
+            }
+            Err(e) => r.ok(false, format!("the thumbnail file is a picture ({e})")),
+        }
+    });
     p.shot(shots, "i5_grid");
     if let Some(dir) = shots.clone() {
         // the pictures themselves, to look at (a blank one says what the screen did)

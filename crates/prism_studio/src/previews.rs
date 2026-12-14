@@ -370,15 +370,21 @@ fn begin(world: &mut World, job: &GpuJob, stage: usize, large: bool) -> Result<A
         (SIZE, SIZE)
     };
     let below = BELOW - 500.0 * (layer as f32 - FIRST_LAYER as f32);
-    let root = world
-        .spawn((
-            EditorOwned,
-            Name::new("preview stage"),
-            Transform::from_xyz(0.0, below, 0.0),
-            Visibility::default(),
-            layers.clone(),
-        ))
-        .id();
+    // a UI stage is a UI root: a plain node, no transform, no layers of its own (the camera that
+    // draws it is the stage's `UiTargetCamera`)
+    let root = if ui {
+        world.spawn((EditorOwned, Name::new("preview stage"))).id()
+    } else {
+        world
+            .spawn((
+                EditorOwned,
+                Name::new("preview stage"),
+                Transform::from_xyz(0.0, below, 0.0),
+                Visibility::default(),
+                layers.clone(),
+            ))
+            .id()
+    };
     let built: Result<(), String> = match job.how {
         How::Material => {
             let server = world.resource::<AssetServer>().clone();
@@ -438,7 +444,9 @@ fn begin(world: &mut World, job: &GpuJob, stage: usize, large: bool) -> Result<A
     let target = make_target(world, w, h);
     let rt = RenderTarget::Image(ImageRenderTarget {
         handle: target.clone(),
-        scale_factor: if ui { UI_W as f32 / 1280.0 } else { 1.0 },
+        // (a target scale factor other than 1 drew nothing at all: the UI is shrunk by a
+        // transform on its root instead, see `spawn_ui`)
+        scale_factor: 1.0,
     });
     let (camera, light) = if ui {
         let cam = world
@@ -561,6 +569,10 @@ fn descendants(world: &World, root: Entity) -> Vec<Entity> {
 /// The UI document, with the project's style sheets, under a holder of `root`.
 fn spawn_ui(world: &mut World, root: Entity, scene: &Scene) {
     use prism_scene::ui::{self, StyleSheet};
+    let ui_scale = world
+        .get_resource::<UiScale>()
+        .map_or(1.0, |s| s.0)
+        .max(0.01);
     use prism_studio_core::ui_edit;
     let all: Vec<String> = world
         .resource::<Studio>()
@@ -595,15 +607,16 @@ fn spawn_ui(world: &mut World, root: Entity, scene: &Scene) {
     // background is what the camera draws first
     world.entity_mut(root).insert((
         BackgroundColor(Color::srgb(0.07, 0.08, 0.1)),
-        RenderLayers::layer(0),
+        // laid out as a 1280x720 screen and shrunk around its centre onto the picture
         Node {
             position_type: PositionType::Absolute,
-            left: Val::Px(0.0),
-            top: Val::Px(0.0),
+            left: Val::Px((UI_W as f32 - 1280.0 * ui_scale) / 2.0),
+            top: Val::Px((UI_W as f32 * 9.0 / 16.0 - 720.0 * ui_scale) / 2.0),
             width: Val::Px(1280.0),
             height: Val::Px(720.0),
             ..default()
         },
+        UiTransform::from_scale(Vec2::splat(UI_W as f32 / 1280.0 / ui_scale)),
     ));
     spawn_scene(world, &styled, root, &SpawnOptions::default());
 }
@@ -704,7 +717,8 @@ fn step(world: &mut World, a: &mut Active) -> Step {
                 if a.age >= 6 {
                     set_camera(world, a.camera, true);
                 }
-                if a.age >= 8 {
+                // (a retry waits again, longer each time: the UI pipelines compile on first use)
+                if a.age >= 8 + 40 * a.tries as u32 {
                     a.phase = if a.large { Phase::Live } else { Phase::Armed };
                     a.wait = a.age;
                 }
@@ -836,7 +850,7 @@ fn finish_capture(world: &mut World, p: &mut Previews, cam: Entity, image: Image
         // a pipeline was still compiling: draw again after a few frames
         a.tries += 1;
         p.stats.retries += 1;
-        a.phase = Phase::Armed;
+        a.phase = if a.ui { Phase::Wait } else { Phase::Armed };
         p.stages[i] = Some(a);
         return;
     }
