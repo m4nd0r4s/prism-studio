@@ -44,7 +44,12 @@ fn main() {
         .env("PRISM_EMBED", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        // `PRISM_FPS_LOG=1` makes the game print its frame rate once a second: keep it
+        .stderr(if std::env::var_os("PRISM_FPS_LOG").is_some() {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .expect("spawn the game");
     let stop = Arc::new(AtomicBool::new(false));
@@ -53,9 +58,30 @@ fn main() {
         width: w,
         height: h,
         scale: 1.0,
-        fps: 60,
+        // `PROBE_FPS=120` asks for a faster stream (the Studio asks for the display's rate)
+        fps: std::env::var("PROBE_FPS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60),
         embedded: true,
     });
+    // `PROBE_WATCH=1`: ask for the world ten times a second, as the Studio's Hierarchy does
+    if std::env::var_os("PROBE_WATCH").is_some() {
+        let (client, s3) = (prism_slp::Client::new(port, token.clone()), stop.clone());
+        std::thread::spawn(move || {
+            let mut cursor: Option<u64> = None;
+            while !s3.load(Ordering::SeqCst) {
+                if let Ok(v) = client.call(
+                    "prism.world.watch",
+                    serde_json::json!({"cursor": cursor, "limit": 3000}),
+                    Duration::from_secs(3),
+                ) {
+                    cursor = v.get("seq").and_then(serde_json::Value::as_u64);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+    }
     let s2 = stop.clone();
     embed.start(prism_slp::Client::new(port, token), move || {
         s2.load(Ordering::SeqCst)

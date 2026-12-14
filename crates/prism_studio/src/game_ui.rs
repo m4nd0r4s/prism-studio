@@ -180,11 +180,16 @@ fn build_picture(
         GameMenu,
         Tooltip::new("Resolution: the size of the game's window".to_string()),
     ));
-    let (fps, ms, input) = studio
+    let (game, fps, ms, input) = studio
         .session()
         .map(|s| {
             let st = s.play().embed().stats();
-            (st.fps, st.frame_mean_ms, st.input_mean_ms)
+            (
+                s.play().profile().map(|p| p.fps),
+                st.fps,
+                st.frame_mean_ms,
+                st.input_mean_ms,
+            )
         })
         .unwrap_or_default();
     let stats = ui::label(
@@ -193,7 +198,7 @@ fn build_picture(
         bar,
         TextRole::Caption,
         token::TEXT_SECONDARY,
-        stats_line(fps, ms, input, UVec2::ZERO),
+        stats_line(game, fps, ms, input, UVec2::ZERO),
     );
     c.entity(stats).insert((
         GameStatsText,

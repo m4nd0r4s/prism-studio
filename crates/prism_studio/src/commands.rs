@@ -104,6 +104,9 @@ pub enum StudioCommand {
     Play,
     /// Build the game in release and run it in its own window, as it ships (I2).
     RunStandalone,
+    /// Play with an optimised (release) build: the link, the embed and the Gobo debugger as in Play,
+    /// the speed of a shipped game (I9).
+    PlayOptimized,
     /// End the game (or the build that precedes it).
     Stop,
     /// Stop the game and start it again.
@@ -303,6 +306,7 @@ impl Studio {
             }
             C::Play => self.play(PlayMode::Debug, fx),
             C::RunStandalone => self.play(PlayMode::Standalone, fx),
+            C::PlayOptimized => self.play_optimized(fx),
             C::Stop => {
                 if self.live_edits() > 0 {
                     // the change set is not lost silently: keep it or discard it first
@@ -784,9 +788,22 @@ impl Studio {
     }
 
     fn play(&mut self, mode: PlayMode, fx: &mut Vec<Effect>) {
+        self.play_with(mode, false, fx)
+    }
+
+    fn play_optimized(&mut self, fx: &mut Vec<Effect>) {
+        self.play_with(PlayMode::Debug, true, fx)
+    }
+
+    fn play_with(&mut self, mode: PlayMode, optimized: bool, fx: &mut Vec<Effect>) {
         self.save_before_play(fx);
         let Some(s) = &mut self.session else { return };
-        match s.start_play_mode(mode) {
+        let started = if optimized {
+            s.start_play_optimized()
+        } else {
+            s.start_play_mode(mode)
+        };
+        match started {
             Ok(()) => {
                 self.revs.bar += 1;
                 self.revs.pages += 1;
@@ -1047,6 +1064,7 @@ pub fn keymap() -> Vec<(Chord, StudioCommand)> {
         (k("Period"), StudioCommand::CancelBuild),
         (k("Shift+R"), StudioCommand::Restart),
         (k("Alt+R"), StudioCommand::RunStandalone),
+        (k("Alt+Shift+R"), StudioCommand::PlayOptimized),
         (k("R"), StudioCommand::TogglePlay),
         (k("Shift+P"), StudioCommand::Pause),
         (k("Alt+P"), StudioCommand::Step),
@@ -1159,6 +1177,16 @@ pub fn register(app: &mut App) {
             .shortcut(key("R"))
             .enabled_if(|w| open(w) && !playing(w))
             .keywords("run,start,game,launch,embedded,debugger"),
+    )
+    .register_command(
+        Command::message(
+            "studio.play_optimized",
+            "Play optimized (release)",
+            StudioCommand::PlayOptimized,
+        )
+        .shortcut(key("Alt+Shift+R"))
+        .enabled_if(|w| open(w) && !playing(w))
+        .keywords("run,start,game,launch,release,fast,slow,embedded,debugger,optimised"),
     )
     .register_command(
         Command::message(

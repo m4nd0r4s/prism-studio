@@ -148,6 +148,53 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_menu_button)
         .add_observer(on_menu_chosen)
         .add_systems(Update, (drive, forward).chain());
+    // `PRISM_STUDIO_FPS_LOG=1`: once a second, to stderr, how the Studio itself draws while it
+    // plays (I9: the numbers of the embedded-Play comparison)
+    if std::env::var_os("PRISM_STUDIO_FPS_LOG").is_some_and(|v| v != "0") {
+        app.init_resource::<StudioFpsLog>()
+            .add_systems(Last, studio_fps_log);
+    }
+}
+
+#[derive(Resource, Default)]
+struct StudioFpsLog {
+    ms: Vec<f32>,
+    since: Option<Instant>,
+}
+
+fn studio_fps_log(
+    time: Res<Time<bevy::time::Real>>,
+    studio: Res<Studio>,
+    mut log: ResMut<StudioFpsLog>,
+) {
+    log.ms.push(time.delta_secs() * 1000.0);
+    let since = *log.since.get_or_insert_with(Instant::now);
+    if since.elapsed() < Duration::from_secs(1) {
+        return;
+    }
+    let secs = since.elapsed().as_secs_f32();
+    let mut v = std::mem::take(&mut log.ms);
+    log.since = Some(Instant::now());
+    v.sort_by(|a, b| a.total_cmp(b));
+    let at = |p: f32| v[((v.len() as f32 * p) as usize).min(v.len() - 1)];
+    let (display, delay, input, game) = studio
+        .session()
+        .filter(|s| s.play().state().has_process())
+        .map(|s| {
+            let st = s.play().embed().stats();
+            let g = s.play().profile().map(|p| (p.fps, p.p95_ms));
+            (st.fps, st.frame_mean_ms, st.input_mean_ms, g)
+        })
+        .unwrap_or_default();
+    eprintln!(
+        "[studio-fps] studio {:.1} fps (frame p50 {:.1} p95 {:.1} max {:.1} ms); display {display:.0} pictures/s, delay {delay:.1} ms, input {} ms; game {}",
+        v.len() as f32 / secs,
+        at(0.5),
+        at(0.95),
+        v.last().copied().unwrap_or(0.0),
+        input.map_or("-".into(), |i| format!("{i:.0}")),
+        game.map_or("-".into(), |(f, p)| format!("{f:.0} fps p95 {p:.1} ms")),
+    );
 }
 
 // ---- the menu ----------------------------------------------------------------------------------
@@ -251,6 +298,21 @@ fn wanted_size(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The rate the game draws and streams at: what the display refreshes at (60 on a 60 Hz one, 120 on
+/// a ProMotion one), 60 when it cannot be told. A game at 60 behind a 120 Hz Studio looked half as
+/// smooth as the same game in its own window.
+pub fn stream_fps(
+    monitors: &Query<(&bevy::window::Monitor, Has<bevy::window::PrimaryMonitor>)>,
+) -> u32 {
+    let hz = monitors
+        .iter()
+        .filter(|(_, primary)| *primary)
+        .chain(monitors.iter().filter(|(_, primary)| !*primary))
+        .find_map(|(m, _)| m.refresh_rate_millihertz)
+        .map_or(60, |mhz| (mhz as f32 / 1000.0).round() as u32);
+    hz.clamp(30, 120)
+}
+
 fn drive(
     studio: Res<Studio>,
     mut view: ResMut<GameView>,
@@ -260,9 +322,11 @@ fn drive(
     mut stats: Query<&mut Text, With<GameStatsText>>,
     mut out: MessageWriter<StudioCommand>,
     mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+    monitors: Query<(&bevy::window::Monitor, Has<bevy::window::PrimaryMonitor>)>,
 ) {
     let Some(s) = studio.session() else { return };
     let play = s.play();
+    let play_optimized = s.play_optimized();
     let embed = play.embed();
     if !play.state().has_process() {
         if view.have_frame || view.last_status.is_some() {
@@ -292,7 +356,7 @@ fn drive(
         width: size.x,
         height: size.y,
         scale,
-        fps: if on_screen { 60 } else { 0 },
+        fps: if on_screen { stream_fps(&monitors) } else { 0 },
         embedded: true,
     };
     if view.last_want != Some(want) {
@@ -366,7 +430,19 @@ fn drive(
     {
         view.stats_at = Some(Instant::now());
         let st = embed.stats();
-        let line = stats_line(st.fps, st.frame_mean_ms, st.input_mean_ms, view.picture);
+        let game_fps = play.profile().map(|p| p.fps);
+        let line = stats_line(
+            game_fps,
+            st.fps,
+            st.frame_mean_ms,
+            st.input_mean_ms,
+            view.picture,
+        );
+        let line = if play_optimized {
+            format!("release \u{b7} {line}")
+        } else {
+            line
+        };
         if text.0 != line {
             text.0 = line;
         }
@@ -384,11 +460,24 @@ fn lit_share(buf: &[u8]) -> f32 {
 }
 
 /// `1280×720 · 59 fps · 8 ms · input 21 ms`.
-pub fn stats_line(fps: f32, frame_ms: f32, input_ms: Option<f32>, picture: UVec2) -> String {
-    let mut s = format!(
-        "{}\u{d7}{} \u{b7} {fps:.0} fps \u{b7} {frame_ms:.0} ms",
-        picture.x, picture.y
-    );
+///
+/// `game` is how often the game draws a frame (its own profiler sample), `view` how many of its
+/// pictures the Studio shows a second; they are two numbers because they can differ: a game at 120
+/// fps seen through a view that shows 60 looks half as smooth (I9).
+pub fn stats_line(
+    game_fps: Option<f32>,
+    fps: f32,
+    frame_ms: f32,
+    input_ms: Option<f32>,
+    picture: UVec2,
+) -> String {
+    let mut s = format!("{}\u{d7}{}", picture.x, picture.y);
+    if let Some(g) = game_fps {
+        s.push_str(&format!(" \u{b7} game {g:.0} fps"));
+    }
+    s.push_str(&format!(
+        " \u{b7} view {fps:.0} fps \u{b7} {frame_ms:.0} ms"
+    ));
     if let Some(i) = input_ms {
         s.push_str(&format!(" \u{b7} input {i:.0} ms"));
     }
@@ -556,12 +645,12 @@ mod tests {
     #[test]
     fn the_stats_line_reads_in_one_breath() {
         assert_eq!(
-            stats_line(59.4, 7.6, Some(20.5), UVec2::new(1280, 720)),
-            "1280\u{d7}720 \u{b7} 59 fps \u{b7} 8 ms \u{b7} input 20 ms"
+            stats_line(Some(120.3), 59.4, 7.6, Some(20.5), UVec2::new(1280, 720)),
+            "1280\u{d7}720 \u{b7} game 120 fps \u{b7} view 59 fps \u{b7} 8 ms \u{b7} input 20 ms"
         );
         assert_eq!(
-            stats_line(30.0, 1.0, None, UVec2::new(800, 600)),
-            "800\u{d7}600 \u{b7} 30 fps \u{b7} 1 ms"
+            stats_line(None, 30.0, 1.0, None, UVec2::new(800, 600)),
+            "800\u{d7}600 \u{b7} view 30 fps \u{b7} 1 ms"
         );
     }
 }

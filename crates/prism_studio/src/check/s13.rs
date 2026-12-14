@@ -25,7 +25,7 @@ use super::volley::{copy_dir, find};
 use super::*;
 use crate::game_view::{GameCmd, GamePreset, GameView};
 
-fn exe() -> Option<PathBuf> {
+pub(super) fn exe() -> Option<PathBuf> {
     let p = std::env::var_os("PRISM_STUDIO_VOLLEY_EXE")
         .map(PathBuf::from)
         .or_else(|| find().map(|d| d.join("target/debug/volley")))?;
@@ -35,7 +35,7 @@ fn exe() -> Option<PathBuf> {
 /// The game's process id, remembered across the steps.
 static PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-fn status(w: &World) -> EmbedStatus {
+pub(super) fn status(w: &World) -> EmbedStatus {
     studio(w)
         .session()
         .map_or(EmbedStatus::Off, |s| s.play().embed().status())

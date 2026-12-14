@@ -122,6 +122,8 @@ pub struct Session {
     play_build: bool,
     /// The game is built with the link feature (so it will say hello).
     play_linked: bool,
+    /// The Play build is a release one ("Play optimized": the link and the embed, optimised code).
+    play_optimized: bool,
     /// How Play launches the game (the last choice; Restart repeats it).
     play_mode: PlayMode,
     last_good: Option<LastGood>,
@@ -244,6 +246,7 @@ impl Session {
             play,
             play_build: false,
             play_linked: false,
+            play_optimized: false,
             play_mode: PlayMode::Debug,
             last_good: None,
             restart_after_stop: false,
@@ -445,6 +448,21 @@ impl Session {
     /// [`Session::start_play`], or **Run Standalone** (`PlayMode::Standalone`): a release build
     /// without the Studio link, in the game's own window.
     pub fn start_play_mode(&mut self, mode: PlayMode) -> io::Result<()> {
+        self.start_play_inner(mode, false)
+    }
+
+    /// **Play optimized**: the same as Play (the Studio link, embedded in the Game tab, the Gobo
+    /// debugger) but built in release, for a game whose debug build is too slow to judge by.
+    pub fn start_play_optimized(&mut self) -> io::Result<()> {
+        self.start_play_inner(PlayMode::Debug, true)
+    }
+
+    /// Whether the last Play was built in release (see [`Session::start_play_optimized`]).
+    pub fn play_optimized(&self) -> bool {
+        self.play_optimized
+    }
+
+    fn start_play_inner(&mut self, mode: PlayMode, optimized: bool) -> io::Result<()> {
         if self.play.state().is_active() {
             return Err(io::Error::other("the game is already running"));
         }
@@ -457,6 +475,9 @@ impl Session {
                 let feature = link_feature(&self.project);
                 self.play_linked = feature.is_some();
                 options.features.extend(feature);
+                if optimized {
+                    options.profile = Some("release".into());
+                }
             }
             PlayMode::Standalone => {
                 self.play_linked = false;
@@ -464,6 +485,7 @@ impl Session {
             }
         }
         self.play_mode = mode;
+        self.play_optimized = optimized && mode == PlayMode::Debug;
         self.start_cargo(options, true)?;
         self.play.begin_build();
         Ok(())

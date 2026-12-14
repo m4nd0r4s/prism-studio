@@ -241,6 +241,12 @@ pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 Sep,
                 item("build.play", "Play (debug)", Some("Cmd+R"), C::TogglePlay),
                 item(
+                    "build.play_optimized",
+                    "Play optimized (release)",
+                    Some("Alt+Shift+Cmd+R"),
+                    C::PlayOptimized,
+                ),
+                item(
                     "build.standalone",
                     "Run Standalone (release)",
                     Some("Alt+Cmd+R"),
@@ -383,7 +389,7 @@ pub fn enabled(cmd: &StudioCommand, studio: &Studio) -> bool {
         C::Build | C::Check => !s.build_running(),
         C::CancelBuild => s.build_running(),
         C::TogglePlay => !matches!(state, PlayState::Stopping),
-        C::RunStandalone => !state.is_active() && !s.build_running(),
+        C::RunStandalone | C::PlayOptimized => !state.is_active() && !s.build_running(),
         C::Restart => matches!(state, PlayState::Running { .. } | PlayState::Crashed { .. }),
         C::Pause | C::Step => play.can_control(),
         C::PlayLastGood => !state.is_active() && s.last_good_build().is_some(),

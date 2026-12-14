@@ -88,6 +88,7 @@ mod i7;
 mod i8;
 mod input;
 mod instances;
+mod perf;
 mod play;
 mod s11;
 mod s12;
@@ -1976,6 +1977,18 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         p.until("back at the hub", 20, |w| !studio(w).is_open());
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
         s13::run(&mut p, &shots, &tmp);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=embedfps: the embedded game's speed against the standalone one (I9).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("embedfps") {
+        p.act(0, "close the fixture project", |w, _| {
+            w.write_message(StudioCommand::CloseProject);
+        });
+        p.until("back at the hub", 20, |w| !studio(w).is_open());
+        let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+        perf::run(&mut p, &shots, &tmp);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

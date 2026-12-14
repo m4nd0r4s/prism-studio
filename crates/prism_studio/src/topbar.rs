@@ -774,6 +774,11 @@ fn on_more_button(
                 running,
             ),
             off(
+                MenuEntry::new("optimized", "Play optimized (release) · embedded, fast")
+                    .shortcut(crate::commands::kbd("Alt+Shift+R")),
+                running,
+            ),
+            off(
                 MenuEntry::new("standalone", "Run Standalone (release) · its own window")
                     .shortcut(crate::commands::kbd("Alt+R")),
                 running,
@@ -805,6 +810,9 @@ fn on_more_chosen(
     match &*ev.id {
         "play" => {
             out.write(StudioCommand::Play);
+        }
+        "optimized" => {
+            out.write(StudioCommand::PlayOptimized);
         }
         "standalone" => {
             out.write(StudioCommand::RunStandalone);

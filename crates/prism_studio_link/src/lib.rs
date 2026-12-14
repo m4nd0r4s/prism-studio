@@ -98,8 +98,51 @@ struct Frames {
     last_sample: Option<Instant>,
 }
 
+/// `PRISM_FPS_LOG=1`: once a second the game prints its own frame rate and frame time to stderr
+/// (`[fps] game 60.0 fps, frame p50 16.7 p95 17.1 max 18.0 ms`), with or without the Studio: the
+/// same number in a standalone run and in Play, for comparing them (I9).
+#[derive(Resource, Default)]
+struct FpsLog {
+    ms: Vec<f32>,
+    since: Option<Instant>,
+}
+
+/// The longest the Studio's requests held the main thread this second, microseconds (what a
+/// `prism.world.watch` costs the game: `PRISM_FPS_LOG` prints it).
+static REQUEST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static REQUEST_TOTAL_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn fps_log(time: Res<Time<Real>>, mut log: ResMut<FpsLog>) {
+    log.ms.push(time.delta_secs() * 1000.0);
+    let since = *log.since.get_or_insert_with(Instant::now);
+    if since.elapsed() < Duration::from_secs(1) {
+        return;
+    }
+    let secs = since.elapsed().as_secs_f32();
+    let mut v = std::mem::take(&mut log.ms);
+    log.since = Some(Instant::now());
+    v.sort_by(|a, b| a.total_cmp(b));
+    if v.is_empty() {
+        return;
+    }
+    let at = |p: f32| v[((v.len() as f32 * p) as usize).min(v.len() - 1)];
+    use std::sync::atomic::Ordering::Relaxed;
+    eprintln!(
+        "[fps] game {:.1} fps, frame p50 {:.1} p95 {:.1} max {:.1} ms; Studio requests: longest {:.2} ms, {:.1} ms a second",
+        v.len() as f32 / secs,
+        at(0.5),
+        at(0.95),
+        v.last().copied().unwrap_or(0.0),
+        REQUEST_US.swap(0, Relaxed) as f32 / 1000.0,
+        REQUEST_TOTAL_US.swap(0, Relaxed) as f32 / 1000.0 / secs,
+    );
+}
+
 impl Plugin for StudioLink {
     fn build(&self, app: &mut App) {
+        if std::env::var_os("PRISM_FPS_LOG").is_some_and(|v| v != "0") {
+            app.init_resource::<FpsLog>().add_systems(Last, fps_log);
+        }
         if let Some(path) = std::env::var_os(prism_slp::ENV_DUMP_SCHEMA) {
             // the registry export reads the plugin's schema metadata: it is part of the dump
             if !app.is_plugin_added::<RemotePlugin>() {
@@ -241,12 +284,26 @@ fn report_reloads<A: Asset>(
 const BOOKKEEPING: [&str; 4] = ["IsResource", "Observer", "ObserverState", "Resource"];
 
 fn game_entities(world: &World) -> u64 {
-    let skip: Vec<ComponentId> = world
-        .components()
-        .iter_registered()
-        .filter(|(_, i)| BOOKKEEPING.contains(&i.name().shortname().to_string().as_str()))
-        .map(|(id, _)| id)
-        .collect();
+    // the ids of the bookkeeping components: found once per set of registered components (every
+    // sample used to name every component of the world)
+    thread_local! {
+        static SKIP: std::cell::RefCell<(usize, Vec<ComponentId>)> =
+            const { std::cell::RefCell::new((usize::MAX, Vec::new())) };
+    }
+    let registered = world.components().len();
+    let skip: Vec<ComponentId> = SKIP.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 != registered {
+            c.1 = world
+                .components()
+                .iter_registered()
+                .filter(|(_, i)| BOOKKEEPING.contains(&i.name().shortname().to_string().as_str()))
+                .map(|(id, _)| id)
+                .collect();
+            c.0 = registered;
+        }
+        c.1.clone()
+    });
     world
         .archetypes()
         .iter()
@@ -309,6 +366,7 @@ fn serve_requests(world: &mut World) {
         None => return,
     };
     for (method, params, reply) in pending {
+        let began = Instant::now();
         let answer = match method.as_str() {
             "prism.world.snapshot" => {
                 let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(3000) as usize;
@@ -346,6 +404,9 @@ fn serve_requests(world: &mut World) {
             "prism.frame.unsubscribe" => embed::unsubscribe(world),
             _ => Err(RpcError::new(-32601, "unknown method")),
         };
+        let took = began.elapsed().as_micros() as u64;
+        REQUEST_US.fetch_max(took, std::sync::atomic::Ordering::Relaxed);
+        REQUEST_TOTAL_US.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
         let _ = reply.send(answer);
     }
 }
@@ -417,12 +478,26 @@ fn finish_step(mut step: ResMut<Stepping>, mut time: ResMut<Time<Virtual>>) {
 }
 
 /// The short name of a component: `bevy_transform::components::transform::Transform` → `Transform`.
+///
+/// Cached by id: a snapshot names every component of every entity, and building each name is an
+/// allocation (a 1.3 ms pass on Volley, ten times a second, on the game's main thread).
 fn short(world: &World, id: ComponentId) -> String {
-    world
-        .components()
-        .get_info(id)
-        .map(|i| i.name().shortname().to_string())
-        .unwrap_or_default()
+    thread_local! {
+        static NAMES: std::cell::RefCell<std::collections::HashMap<ComponentId, String>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    NAMES.with(|n| {
+        n.borrow_mut()
+            .entry(id)
+            .or_insert_with(|| {
+                world
+                    .components()
+                    .get_info(id)
+                    .map(|i| i.name().shortname().to_string())
+                    .unwrap_or_default()
+            })
+            .clone()
+    })
 }
 
 fn snapshot(world: &mut World, limit: usize) -> WorldSnapshot {

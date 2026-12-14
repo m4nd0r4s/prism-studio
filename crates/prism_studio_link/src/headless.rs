@@ -116,21 +116,47 @@ pub(crate) fn install(app: &mut App) -> bool {
 }
 
 /// The loop: what `ScheduleRunnerPlugin` does, paced to the stream's rate, ended by `AppExit`.
+///
+/// The pace is kept with **absolute deadlines** (the next frame is due one period after the last
+/// one was *due*, not after it ended) and the last milliseconds of a wait are spent spinning:
+/// `thread::sleep` in a background-only process wakes 2 to 3 ms late (timer coalescing), which on
+/// a 16.7 ms period made the loop run at 52 fps instead of 60 (I9, measured). The spin margin
+/// follows the overshoot actually seen, so a machine whose sleep is exact spins almost nothing.
 fn runner(mut app: App) -> AppExit {
     while app.plugins_state() == PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();
     }
     app.finish();
     app.cleanup();
+    let mut due = Instant::now();
+    let mut margin = Duration::from_micros(2500);
     loop {
-        let start = Instant::now();
         app.update();
         if let Some(exit) = app.should_exit() {
             return exit;
         }
         let period = Duration::from_secs_f64(1.0 / TARGET_FPS.load(Ordering::Relaxed) as f64);
-        if let Some(rest) = period.checked_sub(start.elapsed()) {
-            std::thread::sleep(rest);
+        due += period;
+        let now = Instant::now();
+        if due <= now {
+            // late: do not try to catch up with a burst of frames
+            if now - due > period * 2 {
+                due = now;
+            }
+            continue;
+        }
+        if let Some(coarse) = (due - now).checked_sub(margin) {
+            let slept = Instant::now();
+            std::thread::sleep(coarse);
+            let over = slept.elapsed().saturating_sub(coarse);
+            // the margin: the worst overshoot lately, decaying slowly
+            margin = margin
+                .mul_f32(0.98)
+                .max(over + Duration::from_micros(300))
+                .clamp(Duration::from_micros(300), Duration::from_millis(5));
+        }
+        while Instant::now() < due {
+            std::hint::spin_loop();
         }
     }
 }

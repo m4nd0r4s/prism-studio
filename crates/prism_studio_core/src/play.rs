@@ -344,6 +344,17 @@ pub const DEFAULT_RATE_HZ: u32 = 10;
 /// Above this frame time (ms) the game is struggling: the Studio halves its asking rate.
 const SLOW_FRAME_MS: f32 = 33.0;
 
+/// How often, in milliseconds, the Hierarchy asks the game for its world: 100 while the answers
+/// carry changes, then 250 and 500 as they come back empty (a world that stands still costs the
+/// game next to nothing to watch; each ask is a pass over every entity on the game's main thread).
+fn world_every(quiet_polls: u32) -> u64 {
+    match quiet_polls {
+        0..=9 => 100,
+        10..=29 => 250,
+        _ => 500,
+    }
+}
+
 /// A live edit waiting for the link thread (`world.mutate_components`).
 struct Mutation {
     entity: u64,
@@ -1839,6 +1850,8 @@ fn link_thread(
     let mut prof_at = long_ago;
     let mut prof_cursor = 0u64;
     let mut cursor: Option<u64> = None;
+    // consecutive world polls that found nothing new (the polling backs off, see `world_every`)
+    let mut quiet_polls = 0u32;
     let mut mirror = WorldSnapshot::default();
     let mut held = WatchedEntity::default();
     let mut held_names: Vec<String> = Vec::new();
@@ -1873,6 +1886,7 @@ fn link_thread(
         if live != was_live {
             was_live = live;
             cursor = None;
+            quiet_polls = 0;
             mirror = WorldSnapshot::default();
             snap_at = long_ago;
         }
@@ -1880,7 +1894,11 @@ fn link_thread(
         let slow = want.frame_x10.load(Ordering::Relaxed) as f32 > SLOW_FRAME_MS * 10.0;
         let back_off = if slow { 2 } else { 1 };
         if live {
-            let every = if watch { 100 } else { 1000 } * back_off;
+            let every = if watch {
+                world_every(quiet_polls)
+            } else {
+                1000
+            } * back_off;
             if snap_at.elapsed() >= Duration::from_millis(every) {
                 snap_at = Instant::now();
                 if watch {
@@ -1893,6 +1911,11 @@ fn link_thread(
                             Some(d) => {
                                 let first = cursor.is_none();
                                 cursor = Some(d.seq);
+                                quiet_polls = if d.any() || first {
+                                    0
+                                } else {
+                                    quiet_polls.saturating_add(1)
+                                };
                                 if d.any() || first {
                                     send(Msg::Snapshot(mirror.clone()), false);
                                 }
