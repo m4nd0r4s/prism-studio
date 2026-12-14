@@ -693,3 +693,27 @@ fn the_api_has_an_interface_with_docs_for_the_language_server() {
     assert!(text.contains("struct Pointer"), "the types are in it");
     assert!(text.contains("fn column("), "the ui module is in it");
 }
+
+#[test]
+fn the_new_package_template_loads_and_its_command_and_panel_work() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("demo");
+    project(&root);
+    let main = prism_studio_core::ext::TEMPLATE_MAIN.replace("{id}", "t.ext");
+    let pkg = package(&t.path().join("pkg"), "", &main);
+    let mut s = open(&root);
+    let mut h = host(&pkg, &root, &[]);
+    active(&h);
+    let regs = h.get("t.ext").unwrap().regs().unwrap().clone();
+    assert_eq!(regs.commands.len(), 1);
+    assert_eq!(regs.panels.len(), 1);
+    let mut en = env(&mut s);
+    let tree = h
+        .call(&mut en, "t.ext", &regs.panels[0].build, &[], "panel")
+        .unwrap()
+        .tree;
+    assert!(tree.is_some(), "the panel builds a tree");
+    let mut en = env(&mut s);
+    h.call(&mut en, "t.ext", &regs.commands[0].handler, &[], "Hello")
+        .unwrap();
+}

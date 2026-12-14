@@ -131,6 +131,30 @@ package, K3). Volley installs `prism.prototype-materials` and uses it in `demo/p
   shipped game has no `~/.prism`: the export has to copy the packages (a follow-up).
 - `requires.gobo` is not checked; `requires.studio` and `requires.prism` are.
 
+## K2, as built (2026-12-14)
+
+Editor extensions: packages of kind `editor-tool` (the authoring guide is `docs/extensions.md`).
+`editor-tool` is no longer refused; only `runtime` is (K3).
+
+- **Host.** `prism_studio_core::ext`: one Gobo VM per enabled extension (`gobo-host`, a path
+  dependency on the sibling `gobo` repo), `activate` registers, callbacks run by name
+  (`main::fn`), budget of 60 M instructions and 400 ms per call (8 s for a generator), errors
+  isolated per extension and shown in Problems (`ext:<id>`), edits applied as one batch and rolled
+  back on failure. Linked and installed packages alike are polled for edits (0.5 s) and hot-reloaded;
+  a broken edit keeps the last good version.
+- **API.** Gobo host modules `editor` and `ui` (`prism pkg api` prints the interface with docs; the
+  scaffold ships it as `editor/host.goboi`). Studio side: `ext_ui.rs` (Tools menu, palette,
+  shortcuts, panels as dock tabs `ext.<id>.<panel>`, generator form, toolbar buttons, asset kinds
+  through `Session::set_extension_kinds`, hooks), `viewport/ext_draw.rs` (gizmos and the preview
+  layer), `StudioCommand::Ext` (undo audit: delegates to the document manager).
+- **Permissions.** Declared in `package.toml`, approved per project and machine in
+  `.prism/extensions.toml` (CLI `prism pkg install --allow`, the Marketplace's Installed tab).
+  Without approval the call fails naming the permission. `net` is gated but has no client yet.
+- **Proof.** `prism.array-tool` (parity with the I9 tool, the built-in stays as the fallback),
+  `prism.dungeon-gen` (BSP rooms and corridors from the prefabs of `prism.prototype-materials`
+  1.1.0). Checks: `PRISM_STUDIO_CHECK_ONLY=k2` (56) and `tests/extensions.rs`.
+- **Not built:** see the end of `docs/extensions.md`.
+
 ## Plugin ideas
 - **Procedural:** dungeon (BSP), WFC tilemaps, noise terrain, scatter painter, array/formation tool, splines.
 - **Gameplay:**
