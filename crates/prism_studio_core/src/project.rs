@@ -263,6 +263,11 @@ impl Project {
         self.prism_dir().join("cache")
     }
 
+    /// The previews of the asset browser (I5): `.prism/thumbs/<key>.png`, local and rebuildable.
+    pub fn thumbs_dir(&self) -> PathBuf {
+        self.prism_dir().join("thumbs")
+    }
+
     pub fn index_dir(&self) -> PathBuf {
         self.prism_dir().join("index")
     }
@@ -309,6 +314,7 @@ impl Project {
     pub fn ensure_prism_dir(&self) -> Result<()> {
         for dir in [
             self.cache_dir(),
+            self.thumbs_dir(),
             self.index_dir(),
             self.history_dir(),
             self.schema_dir(),
@@ -516,11 +522,14 @@ pub(crate) mod tests {
         let (_guard, project) = temp_project();
         assert!(!project.prism_dir().exists());
         project.ensure_prism_dir().unwrap();
-        for dir in ["cache", "index", "history", "schema"] {
+        for dir in ["cache", "index", "history", "schema", "thumbs"] {
             assert!(project.prism_dir().join(dir).is_dir(), "{dir}");
         }
         let ignore = fs::read_to_string(project.prism_dir().join(".gitignore")).unwrap();
         assert!(ignore.lines().any(|l| l == "*"));
+        // the previews live under it: git never sees them, the project's own .gitignore names it too
+        assert_eq!(project.thumbs_dir(), project.prism_dir().join("thumbs"));
+        assert!(GITIGNORE_LINES.contains(&".prism/"));
         // idempotent, and never overwrites
         fs::write(project.prism_dir().join(".gitignore"), "custom\n").unwrap();
         project.ensure_prism_dir().unwrap();

@@ -1,10 +1,12 @@
-//! Thumbnails of textures (S3), made off the main thread and cached on disk.
+//! Thumbnails (S3, I5), made off the main thread and cached on disk.
 //!
-//! A thumbnail is the image itself, downscaled to fit [`SIZE`] px, kept in
-//! `.prism/cache/thumbs/<hash>-<SIZE>-v<VERSION>.png`. **The key is the content hash** the library
-//! already has for the file, so a rename or a move finds the same thumbnail and an edit of the
-//! pixels (a new hash) makes a new one; bumping [`VERSION`] invalidates every cached thumbnail
-//! when the way they are made changes. Nothing here is ever committed (`.prism/` is ignored).
+//! A texture's thumbnail is the image itself, downscaled to fit [`SIZE`] px; the other kinds are
+//! described in [`crate::previews`] (cards, waveforms, and the images the Studio renders). They are
+//! kept in `.prism/thumbs/<key>.png` (or `.json` for a card). **The key is a content hash**
+//! ([`crate::previews::plan`]: the file's own hash plus those of its dependencies), so a rename or
+//! a move finds the same thumbnail, an edit of the file or of anything it uses makes a new one,
+//! and bumping [`crate::previews::VERSION`] invalidates every cached thumbnail when the way they
+//! are made changes. Nothing here is ever committed (`.prism/` is ignored).
 //!
 //! [`Thumbnailer`] owns two worker threads. [`Thumbnailer::request`] queues a texture;
 //! [`Thumbnailer::want`] says which hashes are still on screen, and queued work for anything else
@@ -21,13 +23,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
+use crate::previews::Card;
 use crate::util::write_atomic;
 use crate::wake::Waker;
 
 /// The longest side of a thumbnail, px.
 pub const SIZE: u32 = 128;
-/// Bump it when thumbnails are made differently: every cached one is then stale.
-pub const VERSION: u32 = 1;
+/// The cache keeps at most this many files.
+pub const MAX_FILES: usize = 6000;
 /// Source files bigger than this are not decoded for a preview (bytes).
 pub const MAX_SOURCE: u64 = 96 * 1024 * 1024;
 
@@ -42,18 +45,106 @@ pub struct Thumb {
     pub rgba: Arc<Vec<u8>>,
 }
 
+/// What a thumbnail is: a picture or a card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// RGBA pixels.
+    Image(Thumb),
+    /// An icon and a few lines.
+    Card(Card),
+}
+
 /// What one request ended as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Done {
-    /// The content hash it was requested under.
+    /// The key it was requested under.
     pub hash: String,
-    /// The pixels, or why there are none.
-    pub result: Result<Thumb, String>,
+    /// The preview, or why there is none ([`MISS`]: only the cache was asked and it has none).
+    pub result: Result<Preview, String>,
 }
 
-/// The cache file of a content hash, inside `dir` (`.prism/cache/thumbs`).
-pub fn cache_path(dir: &Path, hash: &str) -> PathBuf {
-    dir.join(format!("{hash}-{SIZE}-v{VERSION}.png"))
+/// The reason of a [`Make::Cached`] request the cache could not answer: the Studio renders it.
+pub const MISS: &str = "not cached";
+
+/// What a request asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Make {
+    /// A texture: the image, scaled down.
+    Image,
+    /// The card of a data asset.
+    Data,
+    /// The mini code card of a script.
+    Script,
+    /// The card of an input map.
+    Input,
+    /// The waveform of a `.wav`.
+    Wave,
+    /// Only what the cache has (a picture the Studio rendered before); [`MISS`] otherwise.
+    Cached,
+    /// Writes a picture the Studio rendered into the cache (nothing is reported back).
+    Store(Thumb),
+}
+
+/// The cache file of a key, inside `dir` (`.prism/thumbs`).
+pub fn cache_path(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("{key}.png"))
+}
+
+/// The cache file of a card.
+pub fn card_path(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("{key}.json"))
+}
+
+/// Writes a picture into the cache (best effort: a read-only checkout only misses the cache).
+pub fn store(cache_dir: &Path, key: &str, t: &Thumb) {
+    if std::fs::create_dir_all(cache_dir).is_err() {
+        return;
+    }
+    let mut png = Vec::new();
+    use image::ImageEncoder;
+    let enc = image::codecs::png::PngEncoder::new(&mut png);
+    if enc
+        .write_image(
+            t.rgba.as_slice(),
+            t.width,
+            t.height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .is_ok()
+    {
+        let _ = write_atomic(&cache_path(cache_dir, key), &png);
+    }
+}
+
+/// Reads a cached picture.
+pub fn cached(cache_dir: &Path, key: &str) -> Option<Thumb> {
+    image::open(cache_path(cache_dir, key))
+        .ok()
+        .map(|i| from_rgba(i.into_rgba8()))
+}
+
+/// Keeps the cache from growing for ever: the oldest files go once there are more than `max`.
+pub fn trim(cache_dir: &Path, max: usize) -> usize {
+    let Ok(rd) = std::fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file()
+                .then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), e.path()))
+        })
+        .collect();
+    if files.len() <= max {
+        return 0;
+    }
+    files.sort();
+    let drop = files.len() - max;
+    for (_, p) in files.iter().take(drop) {
+        let _ = std::fs::remove_file(p);
+    }
+    drop
 }
 
 /// Whether a file name is a format a thumbnail can be made of.
@@ -79,9 +170,8 @@ fn from_rgba(img: image::RgbaImage) -> Thumb {
 /// Makes (or reads from the cache) the thumbnail of `src` under `hash`. The bool is whether it
 /// came from the cache. A cache file that does not decode is made again.
 pub fn render(src: &Path, cache_dir: &Path, hash: &str) -> Result<(Thumb, bool), String> {
-    let cached = cache_path(cache_dir, hash);
-    if let Ok(img) = image::open(&cached) {
-        return Ok((from_rgba(img.into_rgba8()), true));
+    if let Some(t) = cached(cache_dir, hash) {
+        return Ok((t, true));
     }
     let size = std::fs::metadata(src)
         .map_err(|e| format!("cannot read the file: {e}"))?
@@ -99,29 +189,70 @@ pub fn render(src: &Path, cache_dir: &Path, hash: &str) -> Result<(Thumb, bool),
     } else {
         img.thumbnail(SIZE, SIZE).into_rgba8()
     };
-    // Best effort: a read-only checkout still gets its thumbnails, only not cached.
-    if std::fs::create_dir_all(cache_dir).is_ok() {
-        let mut png = Vec::new();
-        let enc = image::codecs::png::PngEncoder::new(&mut png);
-        use image::ImageEncoder;
-        if enc
-            .write_image(
-                small.as_raw(),
-                small.width(),
-                small.height(),
-                image::ExtendedColorType::Rgba8,
-            )
-            .is_ok()
+    let thumb = from_rgba(small);
+    store(cache_dir, hash, &thumb);
+    Ok((thumb, false))
+}
+
+/// Makes what a request asks for. The bool is whether it came from the cache.
+fn make(
+    kind: &Make,
+    src: &Path,
+    cache_dir: &Path,
+    key: &str,
+) -> Result<(Option<Preview>, bool), String> {
+    let text = |what: &str| {
+        std::fs::read_to_string(src).map_err(|e| format!("cannot read the {what}: {e}"))
+    };
+    let card = |build: &dyn Fn(&str) -> Card| -> Result<(Option<Preview>, bool), String> {
+        if let Some(c) = std::fs::read_to_string(card_path(cache_dir, key))
+            .ok()
+            .and_then(|t| crate::previews::card_from_json(&t))
         {
-            let _ = write_atomic(&cached, &png);
+            return Ok((Some(Preview::Card(c)), true));
+        }
+        let c = build(&text("file")?);
+        if std::fs::create_dir_all(cache_dir).is_ok()
+            && let Ok(j) = serde_json::to_string(&c)
+        {
+            let _ = write_atomic(&card_path(cache_dir, key), j.as_bytes());
+        }
+        Ok((Some(Preview::Card(c)), false))
+    };
+    match kind {
+        Make::Image => render(src, cache_dir, key).map(|(t, c)| (Some(Preview::Image(t)), c)),
+        Make::Cached => cached(cache_dir, key)
+            .map(|t| (Some(Preview::Image(t)), true))
+            .ok_or_else(|| MISS.to_string()),
+        Make::Store(t) => {
+            store(cache_dir, key.strip_prefix("store:").unwrap_or(key), t);
+            Ok((None, false))
+        }
+        Make::Data => card(&crate::previews::data_card),
+        Make::Input => card(&crate::previews::input_card),
+        Make::Script => {
+            let name = src
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            card(&|t| crate::previews::script_card(t, &name))
+        }
+        Make::Wave => {
+            if let Some(t) = cached(cache_dir, key) {
+                return Ok((Some(Preview::Image(t)), true));
+            }
+            let (peaks, _secs) = crate::previews::wav_peaks(src, SIZE as usize)?;
+            let t = crate::previews::waveform_image(&peaks, SIZE, SIZE / 2);
+            store(cache_dir, key, &t);
+            Ok((Some(Preview::Image(t)), false))
         }
     }
-    Ok((from_rgba(small), false))
 }
 
 struct Job {
     hash: String,
     src: PathBuf,
+    make: Make,
 }
 
 #[derive(Default)]
@@ -152,6 +283,13 @@ pub struct Thumbnailer {
 impl Thumbnailer {
     /// Starts the workers; thumbnails are cached in `cache_dir`.
     pub fn new(cache_dir: PathBuf, waker: Option<Waker>) -> Self {
+        // the cache never grows without bound: the oldest files go (off the caller's thread)
+        let dir = cache_dir.clone();
+        let _ = std::thread::Builder::new()
+            .name("prism-thumbs-trim".into())
+            .spawn(move || {
+                trim(&dir, MAX_FILES);
+            });
         Self::with_workers(cache_dir, waker, 2)
     }
 
@@ -183,16 +321,34 @@ impl Thumbnailer {
     /// Queues the texture at `src` under its content `hash`. A hash asked for before (done or on
     /// its way) is not queued again; use [`Thumbnailer::forget`] to ask again.
     pub fn request(&mut self, hash: &str, src: PathBuf) {
-        if self.seen.insert(hash.to_string(), ()).is_some() {
+        self.request_make(hash, src, Make::Image);
+    }
+
+    /// Queues `what` for the file at `src` under `key`.
+    pub fn request_make(&mut self, key: &str, src: PathBuf, what: Make) {
+        if self.seen.insert(key.to_string(), ()).is_some() {
             return;
         }
         let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-        if q.queued.insert(hash.to_string()) {
+        if q.queued.insert(key.to_string()) {
             q.jobs.push(Job {
-                hash: hash.to_string(),
+                hash: key.to_string(),
                 src,
+                make: what,
             });
         }
+        drop(q);
+        self.shared.wake_workers.notify_one();
+    }
+
+    /// Writes a picture the Studio rendered into the cache, on a worker.
+    pub fn store(&mut self, key: &str, t: Thumb) {
+        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        q.jobs.push(Job {
+            hash: format!("store:{key}"),
+            src: PathBuf::new(),
+            make: Make::Store(t),
+        });
         drop(q);
         self.shared.wake_workers.notify_one();
     }
@@ -204,7 +360,7 @@ impl Thumbnailer {
         let Queue { jobs, queued, .. } = &mut *q;
         let mut dropped = Vec::new();
         jobs.retain(|j| {
-            let keep = wanted.contains(&j.hash);
+            let keep = matches!(j.make, Make::Store(_)) || wanted.contains(&j.hash);
             if !keep {
                 queued.remove(&j.hash);
                 dropped.push(j.hash.clone());
@@ -276,23 +432,26 @@ fn work(shared: &Shared) {
                     .unwrap_or_else(|e| e.into_inner());
             }
         };
-        let result = render(&job.src, &shared.cache_dir, &job.hash);
-        let result = result.map(|(thumb, cached)| {
+        let silent = matches!(job.make, Make::Store(_));
+        let result = make(&job.make, &job.src, &shared.cache_dir, &job.hash);
+        let result = result.map(|(preview, cached)| {
             let counter = if cached {
                 &shared.from_cache
             } else {
                 &shared.decoded
             };
             counter.fetch_add(1, Ordering::Relaxed);
-            thumb
+            preview
         });
         {
             let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
             q.queued.remove(&job.hash);
-            q.done.push(Done {
-                hash: job.hash,
-                result,
-            });
+            if !silent {
+                q.done.push(Done {
+                    hash: job.hash,
+                    result: result.map(|p| p.expect("a request that is not a store has a preview")),
+                });
+            }
         }
         if let Some(w) = &shared.waker {
             w.wake();
@@ -335,7 +494,7 @@ mod tests {
         assert_eq!(&t.rgba[..4], &[200, 30, 30, 255]);
         let file = cache_path(&cache, "abc123");
         assert!(file.is_file(), "{file:?}");
-        assert!(file.to_string_lossy().contains("abc123-128-v1"));
+        assert!(file.to_string_lossy().ends_with("abc123.png"));
         // the second time it is read from the cache, even if the source is gone (the key is the
         // content hash, not the path: a moved or renamed file finds it)
         std::fs::remove_file(&src).unwrap();

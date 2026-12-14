@@ -215,7 +215,7 @@ impl Session {
         let _ = project.ensure_prism_dir();
         crate::ops::prune_trash(&project, 14);
         let library = spawn_library(&project, &registry, wake.clone());
-        let thumbs = Thumbnailer::new(project.cache_dir().join("thumbs"), wake.clone());
+        let thumbs = Thumbnailer::new(project.thumbs_dir(), wake.clone());
         let play = Play::new(
             project.root(),
             // script paths in logs are relative to the scripts root (`game.gobo:17`) or the project
@@ -1060,6 +1060,18 @@ impl Session {
     /// The thumbnail maker.
     pub fn thumbs(&mut self) -> &mut Thumbnailer {
         &mut self.thumbs
+    }
+
+    /// Where the previews are cached (`.prism/thumbs`).
+    pub fn thumbs_dir(&self) -> PathBuf {
+        self.project.thumbs_dir()
+    }
+
+    /// How an asset is previewed and under which key (the key follows its content and what it
+    /// depends on).
+    pub fn preview_plan(&self, path: &str) -> Option<crate::previews::Plan> {
+        self.with_library(|l| crate::previews::plan(l, path))
+            .flatten()
     }
 
     /// The absolute path of an asset or folder (the first root that has it).

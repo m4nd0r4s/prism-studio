@@ -62,6 +62,7 @@ pub mod manifest;
 pub mod matfields;
 pub mod ops;
 pub mod play;
+pub mod previews;
 pub mod project;
 pub mod reload;
 pub mod repair;
