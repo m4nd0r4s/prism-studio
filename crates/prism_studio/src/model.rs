@@ -196,7 +196,6 @@ pub struct Studio {
     /// The input editor (U3).
     pub input: crate::input_editor::model::InputEditor,
     /// The graph editor (I7).
-    pub graph_state: crate::graph_editor::model::GraphState,
     /// The analysis of the project's Gobo scripts: diagnostics, tokens, the type table (S11).
     pub scripts: crate::scripts::ScriptsView,
     /// The Console's filter and the Live page's folding (S7).
@@ -254,7 +253,6 @@ impl Studio {
             data: Default::default(),
             ui: Default::default(),
             input: Default::default(),
-            graph_state: Default::default(),
             scripts: Default::default(),
             viewport: Default::default(),
             play_view: Default::default(),

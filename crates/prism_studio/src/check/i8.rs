@@ -7,6 +7,10 @@
 
 use bevy::ui::ScrollPosition;
 use bevy_prism::inspector::widgets::kit::tooltip::screen_rect;
+use bevy_prism::inspector::widgets::node_canvas::NodeCanvas;
+use bevy_prism::inspector_core::{
+    GraphEditor, InspectorCommand, MaterialPreview, NodesPanelCommand, PreviewScene,
+};
 use prism_slp::Level;
 use prism_slp::profile::Analysis;
 use prism_studio_core::console::SourceRef;
@@ -14,6 +18,7 @@ use prism_studio_core::console::SourceRef;
 use super::*;
 use crate::console_ui::{ConsoleViewport, LINE_H, NewMessages};
 use crate::dock::DockCmd;
+use crate::graph_tab::support as gt;
 use crate::play_ui::ConsoleCmd;
 use crate::profiler_ui::support as prof;
 
@@ -76,6 +81,7 @@ fn list(w: &World) -> &crate::console_ui::ConsoleState {
 pub fn on_volley(p: &mut Prog, _shots: &Option<PathBuf>) {
     console(p);
     profiler(p);
+    graph(p);
 }
 
 // ---- the Console -----------------------------------------------------------------------------
@@ -432,5 +438,257 @@ pub fn profiler(p: &mut Prog) {
             && prof::game_config(w).is_some_and(|c| !c.active)
             && prof::studio_config(w).is_some_and(|c| !c.active)
             && prof::studio_marks(w) == 0
+    });
+}
+
+// ---- the graph tab ---------------------------------------------------------------------------
+
+const GRAPH: &str = "assets/demo/glow.pgraph";
+const ASSET: &str = "demo/glow.pgraph";
+
+/// The boxes of the tab's canvas.
+fn boxes(w: &World) -> usize {
+    gt::canvas(w)
+        .and_then(|c| w.get::<NodeCanvas>(c))
+        .map_or(0, |c| c.boxes.len())
+}
+
+fn applied(w: &World) -> usize {
+    session(w)
+        .docs()
+        .get(GRAPH)
+        .map_or(0, |d| d.history().applied)
+}
+
+fn dirty(w: &World) -> bool {
+    session(w).docs().get(GRAPH).is_some_and(|d| d.is_dirty())
+}
+
+fn plan_key(w: &World) -> Option<String> {
+    studio(w)
+        .session()
+        .and_then(|s| s.with_library(|l| prism_studio_core::previews::plan(l, ASSET)))
+        .flatten()
+        .map(|p| p.key)
+}
+
+#[derive(Resource)]
+struct Key0(Option<String>);
+
+#[derive(Resource)]
+struct Applied0(usize);
+
+pub fn graph(p: &mut Prog) {
+    p.act(2, "I8: a new graph in demo/", |w, _| {
+        w.write_message(StudioCommand::Dock(DockCmd::Reset));
+        w.write_message(bevy_prism::inspector::InspectorUiCommand::Show(
+            crate::pages::ASSETS,
+        ));
+    });
+    p.act(4, "I8: the new-graph prompt", |w, _| {
+        w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::GoTo(
+            "demo".into(),
+        )));
+        w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::NewGraph));
+    });
+    name_prompt(p, "glow");
+    p.keys(&[], KeyCode::Enter, 2);
+    p.until("I8: the new graph exists", 60, |w| plan_key(w).is_some());
+    p.act(2, "I8: open it", |w, _| {
+        w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::Open(
+            ASSET.into(),
+        )));
+        w.write_message(StudioCommand::Dock(DockCmd::Open("studio.console".into())));
+        // the OS window may be narrow: the centre keeps room for the canvas
+        for d in [
+            prism_studio_core::dock::Dock::Left,
+            prism_studio_core::dock::Dock::Right,
+        ] {
+            if w.resource::<crate::dock::DockState>().layout.shows(d) {
+                w.write_message(StudioCommand::Dock(DockCmd::Toggle(d)));
+            }
+        }
+    });
+    p.until(
+        "I8: the graph tab shows Prism's canvas with the output node",
+        120,
+        |w| studio(w).view.mode == crate::model::ViewMode::Graph && gt::shown(w) && boxes(w) == 1,
+    );
+    p.act(
+        2,
+        "I8: the tab is Prism's canvas, with a picture beside it",
+        |w, r| {
+            let canvas = gt::canvas(w);
+            r.ok(
+                canvas.is_some_and(|c| {
+                    w.get::<NodeCanvas>(c)
+                        .is_some_and(|n| n.active && !n.read_only)
+                }),
+                "the canvas is Prism's NodeCanvas, editable and active",
+            );
+            r.ok(
+                w.resource::<GraphEditor>().current_path() == Some(ASSET),
+                "it shows the document's session",
+            );
+            r.ok(
+                gt::has_picture(w),
+                "the final material's picture is docked beside it",
+            );
+            let key = plan_key(w);
+            w.insert_resource(Key0(key));
+            let a = applied(w);
+            w.insert_resource(Applied0(a));
+        },
+    );
+
+    // an edit on the canvas is the document's edit
+    p.act(2, "I8: an edit on the canvas (a Time node)", |w, _| {
+        w.write_message(NodesPanelCommand::AddNode {
+            key: "op:Time".into(),
+            at: (40.0, 200.0),
+            from: None,
+        });
+    });
+    p.until("I8: the canvas has two boxes", 40, |w| boxes(w) == 2);
+    p.until("I8: the document got it", 40, |w| {
+        doc_text(w, GRAPH).contains("Time") && dirty(w)
+    });
+    p.act(2, "I8: one step, dirty, compiled", |w, r| {
+        let a0 = w.resource::<Applied0>().0;
+        r.ok(
+            applied(w) == a0 + 1,
+            format!("one undo step ({a0} → {})", applied(w)),
+        );
+        r.ok(dirty(w), "the document is dirty (the tab's dot)");
+        r.ok(
+            gt::status(w).contains("nodes"),
+            format!("the status says it compiled ({:?})", gt::status(w)),
+        );
+    });
+
+    // Prism's workspace shows the same graph
+    p.act(2, "I8: Prism's Nodes page", |w, _| {
+        w.write_message(StudioCommand::Dock(DockCmd::Open("prism.Nodes".into())));
+    });
+    p.until("I8: Prism's Nodes page says 2 nodes", 60, |w| {
+        crate::play_ui::support::text_on_screen(w, "2 nodes \u{b7}")
+    });
+    p.act(2, "I8: one copy of the graph", |w, r| {
+        let session_nodes = w
+            .resource::<GraphEditor>()
+            .session(ASSET)
+            .map(|s| s.graph.nodes.len());
+        r.ok(
+            session_nodes == Some(2) && doc_text(w, GRAPH).contains("Time"),
+            "Prism's page, the session and the document agree (2 nodes)",
+        );
+        r.ok(
+            boxes(w) == 2 && gt::shown(w),
+            "and the tab keeps drawing it beside the page",
+        );
+        // an edit that comes in through Prism's command path reaches the document too
+        w.write_message(NodesPanelCommand::AddNode {
+            key: "op:Time".into(),
+            at: (40.0, 320.0),
+            from: None,
+        });
+    });
+    p.until(
+        "I8: Prism's edit is the document's, and the page follows",
+        40,
+        |w| {
+            doc_text(w, GRAPH).matches("Time").count() >= 2
+                && crate::play_ui::support::text_on_screen(w, "3 nodes \u{b7}")
+        },
+    );
+    p.act(2, "I8: back to the tab", |w, _| {
+        w.write_message(StudioCommand::Dock(DockCmd::Open("studio.console".into())));
+    });
+    p.until("I8: the tab shows all three boxes", 60, |w| {
+        gt::shown(w) && boxes(w) == 3
+    });
+
+    // undo is the document manager's
+    p.act(2, "I8: Cmd+Z on the canvas", |w, _| {
+        let a = applied(w);
+        w.insert_resource(Applied0(a));
+    });
+    p.keys(&[COMMAND], KeyCode::KeyZ, 3);
+    p.until(
+        "I8: the document undid one step and the canvas follows",
+        60,
+        |w| applied(w) < w.resource::<Applied0>().0 && boxes(w) == 2,
+    );
+    p.act(2, "I8: one undo, not two", |w, r| {
+        let a0 = w.resource::<Applied0>().0;
+        r.ok(
+            applied(w) + 1 == a0,
+            format!(
+                "Cmd+Z moved the document's history by one ({a0} → {})",
+                applied(w)
+            ),
+        );
+        r.ok(
+            doc_text(w, GRAPH).matches("Time").count() == 1,
+            "and the text is the earlier one",
+        );
+    });
+    p.keys(&[COMMAND, KeyCode::ShiftLeft], KeyCode::KeyZ, 3);
+    p.until("I8: redo brings the box back", 60, |w| boxes(w) == 3);
+
+    // save is the document's
+    p.act(2, "I8: a new edit, saved at once with Cmd+S", |w, _| {
+        w.write_message(NodesPanelCommand::AddNode {
+            key: "op:Time".into(),
+            at: (40.0, 440.0),
+            from: None,
+        });
+    });
+    p.until("I8: four boxes", 40, |w| boxes(w) == 4);
+    p.keys(&[COMMAND], KeyCode::KeyS, 1);
+    p.until(
+        "I8: the file on disk has it and nothing is dirty",
+        80,
+        |w| {
+            let root = studio(w)
+                .session()
+                .map(|s| s.project().root().to_path_buf());
+            let on_disk = root
+                .map(|r| std::fs::read_to_string(r.join(GRAPH)).unwrap_or_default())
+                .unwrap_or_default();
+            on_disk.matches("Time").count() >= 3 && !dirty(w)
+        },
+    );
+    p.until("I8: the thumbnail's key changed with the file", 60, |w| {
+        plan_key(w) != w.resource::<Key0>().0
+    });
+
+    // the final material, live
+    p.act(
+        2,
+        "I8: the mesh, the light and the background are the preview's",
+        |w, r| {
+            r.ok(gt::press(w, "mesh.cube"), "the Cube chip");
+            r.ok(gt::press(w, "light.sun"), "the Sun chip");
+            r.ok(gt::press(w, "bg.checker"), "the Checker chip");
+        },
+    );
+    p.until("I8: Prism's preview took them", 20, |w| {
+        w.resource::<MaterialPreview>().scene == PreviewScene::Cube
+    });
+    p.act(2, "I8: orbit", |w, _| {
+        w.write_message(InspectorCommand::PreviewOrbit {
+            yaw: 0.6,
+            pitch: 0.2,
+        });
+    });
+    p.until("I8: the camera orbited", 20, |w| {
+        w.resource::<MaterialPreview>().orbit.x > 0.5
+    });
+    p.act(2, "I8: Sphere again", |w, r| {
+        r.ok(gt::press(w, "mesh.sphere"), "the Sphere chip");
+    });
+    p.until("I8: Sphere", 20, |w| {
+        w.resource::<MaterialPreview>().scene == PreviewScene::Sphere
     });
 }

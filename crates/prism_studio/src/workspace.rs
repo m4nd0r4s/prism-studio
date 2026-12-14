@@ -533,7 +533,19 @@ pub fn build_doc(
         ViewMode::Ui => crate::ui_editor::view::build(c, theme, parent, studio),
         ViewMode::Style => crate::ui_editor::style::build(c, theme, parent, studio),
         ViewMode::Input => crate::input_editor::view::build(c, theme, parent, studio),
-        ViewMode::Graph => crate::graph_editor::view::build(c, theme, parent, studio),
+        ViewMode::Graph => {
+            // Prism's node canvas goes here (`graph_tab::attach`), so the canvas outlives this view
+            c.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    min_height: Val::Px(0.0),
+                    min_width: Val::Px(0.0),
+                    ..default()
+                },
+                crate::graph_tab::GraphSlot(doc.rel().to_string()),
+                ChildOf(parent),
+            ));
+        }
         ViewMode::Data => match data {
             Some(v) => crate::data_ui::build(c, theme, parent, v),
             None => crate::code::build(c, theme, parent, studio, doc.rel()),

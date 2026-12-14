@@ -425,7 +425,7 @@ fn build_region(world: &mut World, holder: Entity, which: HRegion) {
                     let scroll = ui::scroll_area(c, holder);
                     c.entity(scroll).insert(ui::tid("studio.details.scroll"));
                     if path.ends_with(".pgraph") {
-                        crate::graph_editor::view::properties(c, theme, scroll, &studio);
+                        crate::graph_tab::properties(c, theme, scroll, &studio);
                     } else {
                         crate::assets_ui::script_properties(c, theme, scroll, &studio, &path);
                     }

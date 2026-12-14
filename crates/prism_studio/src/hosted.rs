@@ -612,9 +612,7 @@ fn focus(world: &mut World, h: &mut Hosted, snap: &Snapshot) {
                 path: e.asset.clone(),
             });
             world.write_message(InspectorCommand::PreviewMaterial(Some(handle.id())));
-            world.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
-                "prism.Nodes".into(),
-            )));
+            // (the graph tab is the editor, I8: Prism's Nodes page opens from Window ▸ Prism)
         }
         HostKind::Vfx => {
             let player = match e.player {

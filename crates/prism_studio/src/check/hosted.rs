@@ -502,9 +502,9 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             && w.get_resource::<GraphEditor>()
                 .is_some_and(|g| g.session("materials/moss_stone.pgraph").is_some())
     });
-    p.until("the Nodes panel shows it", 60, |w| {
-        w.resource::<InspectorUi>().panel == Panel::Nodes
-            && w.resource::<GraphEditor>().current_path() == Some("materials/moss_stone.pgraph")
+    p.until("the graph tab's canvas shows it", 60, |w| {
+        w.resource::<GraphEditor>().current_path() == Some("materials/moss_stone.pgraph")
+            && crate::graph_tab::support::shown(w)
     });
     p.act(4, "the graph is hosted", |w, r| {
         r.ok(

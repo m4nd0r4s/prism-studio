@@ -2052,18 +2052,6 @@ fn build_large(c: &mut Commands, theme: &PrismTheme, parent: Entity, path: &str)
     build_large_inner(c, theme, parent, path, None);
 }
 
-/// A large preview of `path` drawn the way `how` says, whatever the library plans for its kind
-/// (the graph editor draws a `.pgraph` as the material it is).
-pub(crate) fn build_large_as(
-    c: &mut Commands,
-    theme: &PrismTheme,
-    parent: Entity,
-    path: &str,
-    how: How,
-) {
-    build_large_inner(c, theme, parent, path, Some(how));
-}
-
 /// The way a large preview is drawn, when it is not the library's plan.
 #[derive(Component)]
 struct LargeAs(How);

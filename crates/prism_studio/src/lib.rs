@@ -37,7 +37,7 @@ pub mod dock;
 pub mod drag;
 pub mod game_ui;
 pub mod game_view;
-pub mod graph_editor;
+pub mod graph_tab;
 pub mod hosted;
 pub mod hosted_ui;
 pub mod hub;
@@ -189,6 +189,13 @@ impl Plugin for StudioPlugin {
                 .chain()
                 .after(sync_regions),
         );
+        // The graph tab moves into the document view that was just built (I8).
+        app.add_systems(
+            Update,
+            (graph_tab::attach, graph_tab::tick, graph_tab::sync)
+                .chain()
+                .after(sync_regions),
+        );
         // After the frame's commands and regions, outside their chain: the Studio's problems go to
         // Prism's page once a frame at most (and only when the project or a data document changed).
         app.add_systems(
@@ -220,7 +227,7 @@ fn ui_plugin(app: &mut App) {
     viewport::plugin(app);
     ui_editor::plugin(app);
     input_editor::plugin(app);
-    graph_editor::plugin(app);
+    graph_tab::plugin(app);
     game_view::plugin(app);
     hosted::plugin(app);
     dock::plugin(app);
@@ -384,6 +391,9 @@ fn run_effects(fx: Vec<Effect>, commands: &mut Commands) {
             Effect::Ui(c) => commands.queue(move |w: &mut World| {
                 w.write_message(c);
             }),
+            Effect::GraphTab(c) => commands.queue(move |w: &mut World| {
+                graph_tab::run(w, c);
+            }),
             Effect::Copy(text) => commands.queue(move |w: &mut World| {
                 clip::write(w, &text);
             }),
@@ -539,6 +549,10 @@ fn sync_regions(world: &mut World) {
         // The prompt sits above everything: it has no size of its own.
         if built == rev {
             continue;
+        }
+        if region == Region::Doc {
+            // the graph tab outlives the view it is in (see `graph_tab`)
+            graph_tab::detach(world);
         }
         let kids: Vec<Entity> = world
             .get::<Children>(e)

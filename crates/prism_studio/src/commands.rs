@@ -98,8 +98,8 @@ pub enum StudioCommand {
     Ui(crate::ui_editor::model::UiCmd),
     /// Something in the input editor: actions, bindings, Listen (U3).
     Input(crate::input_editor::model::InputCmd),
-    /// The graph editor (I7).
-    Graph(crate::graph_editor::model::GraphCmd),
+    /// The graph tab's toolbar and chips (I8).
+    GraphTab(crate::graph_tab::GraphTabCmd),
     /// Build the game (debug, with the Studio link) and run it embedded in the Game tab (S7).
     Play,
     /// Build the game in release and run it in its own window, as it ships (I2).
@@ -151,6 +151,8 @@ pub enum Effect {
     Ui(InspectorUiCommand),
     /// Put text on the clipboard.
     Copy(String),
+    /// A command of the graph tab, which needs the world.
+    GraphTab(crate::graph_tab::GraphTabCmd),
     /// Leave the application.
     Exit,
 }
@@ -281,7 +283,7 @@ impl Studio {
             C::Data(c) => self.run_data(c, fx),
             C::Ui(c) => self.run_ui(c, fx),
             C::Input(c) => self.run_input(c, fx),
-            C::Graph(c) => self.run_graph(c, fx),
+            C::GraphTab(c) => fx.push(Effect::GraphTab(c)),
             C::Viewport(v) => {
                 if self.viewport.run(v) {
                     self.revs.doc += 1;
