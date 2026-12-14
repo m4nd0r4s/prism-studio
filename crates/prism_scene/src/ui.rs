@@ -944,7 +944,8 @@ fn emit(key: &str, v: &Value, out: &mut Vec<Part>) -> Result<(), String> {
         }
         "radius" => {
             let n = val_ron(v).ok_or_else(|| bad("a size"))?;
-            let r = format!("(top_left: {n}, top_right: {n}, bottom_right: {n}, bottom_left: {n})");
+            let c = format!("(x: {n}, y: {n})");
+            let r = format!("(top_left: {c}, top_right: {c}, bottom_right: {c}, bottom_left: {c})");
             out.push(("Node", "border_radius".into(), r));
         }
         "background" => {
@@ -1040,10 +1041,8 @@ fn merge(entity: &mut SceneEntity, ty: &str, field: &str, ron: &str) {
                 return; // the file's own value wins
             }
             match &mut c.value {
-                Value::Struct(_, fs) => {
-                    if !fs.iter().any(|(k, _)| k == field) {
-                        fs.push((field.to_string(), new));
-                    }
+                Value::Struct(_, fs) if !fs.iter().any(|(k, _)| k == field) => {
+                    fs.push((field.to_string(), new));
                 }
                 v @ Value::Unit => *v = Value::Struct(None, vec![(field.to_string(), new)]),
                 _ => {}

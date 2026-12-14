@@ -373,6 +373,8 @@ pub fn build(
             }
             let (name, payload): (&str, &Value) = match value {
                 Value::Ident(n) => (n, &Value::Unit),
+                // an enum with a variant called `None` (`Display::None`): RON reads the word as an empty Option
+                Value::Option(None) if e.variant("None").is_some() => ("None", &Value::Unit),
                 Value::Tuple(Some(n), _) | Value::Struct(Some(n), _) => (n, value),
                 other => {
                     return err(format!(
