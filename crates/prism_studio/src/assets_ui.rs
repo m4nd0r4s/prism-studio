@@ -3024,9 +3024,54 @@ fn fill_content(
         Some(why) => tip.body(why),
         None => tip,
     };
+    sync_package_badge(world, theme, cell, &r.path);
     world
         .entity_mut(cell)
         .insert((tip, ContextMenu::new(menu_for(r, selected, is_main))));
+}
+
+/// The small cube on the corner of a cell whose asset lives in an installed package (K1): the
+/// file is read-only, *Make local copy* is how it is edited. Cells are reused between rows, so the
+/// badge is added and removed to match.
+#[derive(Component)]
+struct PackageBadge;
+
+fn sync_package_badge(world: &mut World, theme: &PrismTheme, cell: Entity, path: &str) {
+    let existing: Option<Entity> = world
+        .get::<Children>(cell)
+        .and_then(|c| c.iter().find(|e| world.get::<PackageBadge>(*e).is_some()));
+    let want = prism_studio_core::project::is_package_path(path);
+    match (want, existing) {
+        (true, None) => {
+            let badge = world
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(2.0),
+                        right: Val::Px(2.0),
+                        padding: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Px(3.0)),
+                        ..default()
+                    },
+                    BackgroundColor(theme.color(token::SURFACE_HIGH)),
+                    PackageBadge,
+                    Pickable::IGNORE,
+                    crate::ui::tid("studio.assets.badge"),
+                    ChildOf(cell),
+                ))
+                .id();
+            world.spawn((
+                Text::new(Icon::Cube.glyph().to_string()),
+                theme.icon(11.0),
+                bevy_prism::inspector::fonts::ICON_LINE_HEIGHT,
+                TextColor(theme.color(token::ACCENT_TOOLS)),
+                inert(),
+                ChildOf(badge),
+            ));
+        }
+        (false, Some(e)) => world.entity_mut(e).despawn(),
+        _ => {}
+    }
 }
 
 fn folder_of(f: &str) -> &str {
@@ -3072,6 +3117,21 @@ fn menu_for(r: &Row, _selected: bool, is_main: bool) -> Vec<MenuItem> {
         MenuItem::Separator,
     ];
     items.extend(scene_items);
+    if prism_studio_core::project::is_package_path(&r.path) {
+        // read-only: copy it into the project to edit it (K1)
+        items.push(
+            MenuEntry::new("make_copy", "Make local copy")
+                .icon(Icon::Copy)
+                .into(),
+        );
+        items.push(MenuItem::Separator);
+        items.push(
+            MenuEntry::new("finder", "Show in Finder")
+                .icon(Icon::ExternalLink)
+                .into(),
+        );
+        return items;
+    }
     items.extend(menu_rest());
     items
 }
@@ -3256,6 +3316,7 @@ fn on_cell_menu(
         "new_variant" => AssetCmd::NewVariant(path),
         "set_main" => AssetCmd::SetMainScene(Some(path)),
         "new_child" => AssetCmd::NewDataChild(path),
+        "make_copy" => AssetCmd::MakeLocalCopy,
         "rename" => AssetCmd::Rename,
         "delete" => AssetCmd::Delete,
         "history" => AssetCmd::ShowHistory(path),

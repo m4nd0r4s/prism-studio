@@ -47,6 +47,8 @@ pub enum AssetCmd {
     ToggleKind(String),
     /// Turn every kind chip off.
     ClearKinds,
+    /// Copy the selected package files (read-only) into the project so they can be edited (K1).
+    MakeLocalCopy,
     /// Grid or list.
     SetMode(Mode),
     /// The size of the thumbnails of the grid, px (the slider of the toolbar).
@@ -1012,6 +1014,7 @@ impl Studio {
                 }
                 self.bump_assets();
             }
+            A::MakeLocalCopy => self.make_local_copy(fx),
             A::Rename => {
                 let Some(path) = self.browser.single().map(str::to_string) else {
                     return;
@@ -1219,6 +1222,49 @@ impl Studio {
                 }
             }
             Err(e) => fail(self, e.to_string()),
+        }
+    }
+
+    /// **Make local copy** of the selected package files into the folder that is open (the root
+    /// when that is a package folder). Cmd+Z takes the copy back.
+    fn make_local_copy(&mut self, fx: &mut Vec<Effect>) {
+        let paths: Vec<String> = self
+            .browser
+            .selection
+            .iter()
+            .filter(|p| prism_studio_core::project::is_package_path(p))
+            .cloned()
+            .collect();
+        if paths.is_empty() {
+            fx.push(toast_err(
+                "Nothing to copy",
+                "Select files of an installed package: the rest are already yours.",
+            ));
+            return;
+        }
+        let dest = {
+            let d = self.browser.dir.clone();
+            if prism_studio_core::project::is_package_path(&d) {
+                String::new()
+            } else {
+                d
+            }
+        };
+        let Some(s) = &mut self.session else { return };
+        match s.make_local_copy(&paths, &dest) {
+            Ok(applied) => {
+                self.undone += 1;
+                self.bump_assets();
+                self.hist.rev += 1;
+                fx.push(toast_ok(
+                    "Made a local copy",
+                    format!(
+                        "{}. They are yours to edit; Cmd+Z takes the copy back.",
+                        applied.label
+                    ),
+                ));
+            }
+            Err(e) => self.op_error(&e, None, fx),
         }
     }
 

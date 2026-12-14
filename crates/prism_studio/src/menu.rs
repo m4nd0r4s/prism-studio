@@ -339,6 +339,7 @@ pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 panel("window.properties", "Properties", "studio.properties"),
                 panel("window.document", "Document", "studio.document"),
                 panel("window.history", "History", "studio.history"),
+                panel("window.marketplace", "Marketplace", "studio.marketplace"),
                 Sep,
                 sub("Prism", prism_menu()),
             ],

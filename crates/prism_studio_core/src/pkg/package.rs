@@ -70,6 +70,11 @@ impl Kind {
         Kind::Runtime,
     ];
 
+    /// A kind whose code runs (K2/K3): not installable yet.
+    pub fn is_code(self) -> bool {
+        matches!(self, Kind::EditorTool | Kind::Runtime)
+    }
+
     /// The name in `package.toml`.
     pub fn id(self) -> &'static str {
         match self {

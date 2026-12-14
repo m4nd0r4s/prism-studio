@@ -46,6 +46,7 @@ pub mod hosted_ui;
 pub mod hub;
 pub mod input_editor;
 pub mod live_value;
+pub mod market_ui;
 pub mod menu;
 pub mod model;
 pub mod ownership;
@@ -199,6 +200,12 @@ impl Plugin for StudioPlugin {
                 .chain()
                 .after(sync_regions),
         );
+        // The Marketplace (K1): redraws what it shows; does the install it has shown it will do.
+        app.add_systems(
+            Update,
+            (market_ui::tick, market_ui::sync).after(sync_regions),
+        )
+        .add_observer(market_ui::on_search);
         // The graph tab moves into the document view that was just built (I8).
         app.add_systems(
             Update,

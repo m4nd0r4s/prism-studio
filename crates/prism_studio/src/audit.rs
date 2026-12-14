@@ -82,6 +82,7 @@ pub fn classify(c: &StudioCommand) -> Undo {
         C::Profiler(c) => profiler_table(c),
         C::Debug(c) => debug_table(c),
         C::Live(c) => live_table(c),
+        C::Market(c) => market_table(c),
         C::History(c) => match c {
             crate::history_ui::HistoryCmd::Recover(r) => recover_table(r),
             c => history_table(c),
@@ -101,6 +102,7 @@ use crate::graph_tab::GraphTabCmd;
 use crate::history_ui::HistoryCmd;
 use crate::history_ui::RecoverCmd;
 use crate::input_editor::model::InputCmd;
+use crate::market_ui::MarketCmd;
 use crate::play_ui::ConsoleCmd;
 use crate::play_ui::LiveCmd;
 use crate::profiler_ui::ProfilerCmd;
@@ -163,6 +165,7 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::Debug(..) => Undo::Delegates,
     StudioCommand::Live(..) => Undo::Delegates,
     StudioCommand::History(..) => Undo::Delegates,
+    StudioCommand::Market(..) => Undo::Delegates,
 });
 
 table!(scene_table, SCENE, crate::scene_model::SceneCmd, {
@@ -312,6 +315,7 @@ table!(asset_table, ASSET, crate::browser::AssetCmd, {
     AssetCmd::Search(..) => Undo::Not(VIEW),
     AssetCmd::ToggleKind(..) => Undo::Not(VIEW),
     AssetCmd::ClearKinds => Undo::Not(VIEW),
+    AssetCmd::MakeLocalCopy => Undo::Project,
     AssetCmd::SetMode(..) => Undo::Not(VIEW),
     AssetCmd::SetThumb(..) => Undo::Not(VIEW),
     AssetCmd::GoTo(..) => Undo::Not(VIEW),
@@ -469,6 +473,19 @@ table!(recover_table, RECOVER, crate::history_ui::RecoverCmd, {
     RecoverCmd::Later => Undo::Not(VIEW),
 });
 
+table!(market_table, MARKET, crate::market_ui::MarketCmd, {
+    MarketCmd::Tab(..) => Undo::Not(VIEW),
+    MarketCmd::Search(..) => Undo::Not(VIEW),
+    MarketCmd::Kind(..) => Undo::Not(VIEW),
+    MarketCmd::Tag(..) => Undo::Not(VIEW),
+    MarketCmd::Open(..) => Undo::Not(VIEW),
+    MarketCmd::Show(..) => Undo::Not(VIEW),
+    MarketCmd::Install { .. } => Undo::Not(ASKS),
+    MarketCmd::Update(..) => Undo::Not(ASKS),
+    MarketCmd::Remove(..) => Undo::Not(ASKS),
+    MarketCmd::Run => Undo::Project,
+});
+
 /// Every enum with its table: `(enum, rows)`.
 pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("StudioCommand", STUDIO),
@@ -489,4 +506,5 @@ pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("DebugCmd", DEBUG),
     ("HistoryCmd", HISTORY),
     ("RecoverCmd", RECOVER),
+    ("MarketCmd", MARKET),
 ];

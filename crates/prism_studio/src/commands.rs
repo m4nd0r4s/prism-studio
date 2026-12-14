@@ -147,6 +147,8 @@ pub enum StudioCommand {
     Live(crate::play_ui::LiveCmd),
     /// The History panel, *Undo (project)* and the recovery sheet (S10).
     History(crate::history_ui::HistoryCmd),
+    /// The Marketplace panel: browse, install, update, remove packages (K1).
+    Market(crate::market_ui::MarketCmd),
 }
 
 /// What a command needs from outside the model.
@@ -379,6 +381,7 @@ impl Studio {
             C::Debug(c) => self.run_debug(c, fx),
             C::Live(l) => self.run_live(l, fx),
             C::History(h) => self.run_history(h, fx),
+            C::Market(m) => self.run_market(m, fx),
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {
                     self.after = Some(After::Quit);

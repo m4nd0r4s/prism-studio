@@ -301,6 +301,7 @@ pub fn panel_info(id: &str) -> (String, Icon) {
         "studio.properties" => s("Properties", Icon::Sliders),
         "studio.document" => s("Document", Icon::File),
         "studio.history" => s("History", Icon::History),
+        "studio.marketplace" => s("Marketplace", Icon::Cube),
         "studio.hierarchy" => s("Hierarchy", Icon::Tree),
         "studio.assets" => s("Assets", Icon::Folder),
         "studio.console" => s("Console", Icon::Terminal),

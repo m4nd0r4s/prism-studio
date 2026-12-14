@@ -5173,6 +5173,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism_pkg_source"
+version = "0.0.0"
+dependencies = [
+ "bevy",
+ "tempfile",
+]
+
+[[package]]
 name = "prism_scene"
 version = "0.0.0"
 dependencies = [
@@ -5221,6 +5229,7 @@ dependencies = [
  "muda",
  "prism_doc",
  "prism_inspector",
+ "prism_pkg_source",
  "prism_scene",
  "prism_slp",
  "prism_studio_core",

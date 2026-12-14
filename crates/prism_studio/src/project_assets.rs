@@ -240,6 +240,8 @@ pub fn register(app: &mut App) -> ProjectFiles {
         AssetSourceId::Default,
         AssetSourceBuilder::new(move || Box::new(ProjectReader(f.clone()))),
     );
+    // `pkg://<id>/…`: the installed packages, read-only (K1); `hosted` points it at the project
+    prism_pkg_source::register(app);
     app.insert_resource(files.clone());
     files
 }

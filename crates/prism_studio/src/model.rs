@@ -220,6 +220,8 @@ pub struct Studio {
     pub undone: u64,
     /// The History panel and the recovery sheet (S10).
     pub hist: crate::history_ui::HistoryUi,
+    /// The Marketplace panel (K1).
+    pub market: crate::market_ui::MarketUi,
     /// A ping asked for: the lists play it (I9).
     pub ping: Option<crate::ping::PingReq>,
 }
@@ -272,6 +274,7 @@ impl Studio {
             reload_assets: Vec::new(),
             undone: 0,
             hist: Default::default(),
+            market: Default::default(),
             ping: None,
         }
     }

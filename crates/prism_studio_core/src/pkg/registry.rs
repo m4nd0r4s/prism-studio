@@ -204,6 +204,16 @@ impl Registry {
         write_atomic(&path, format!("{text}\n").as_bytes()).map_err(|e| PkgError::io(&path, e))
     }
 
+    /// How many versions the registry lists in all (a cheap change signal for a panel).
+    pub fn versions_count(&self) -> usize {
+        self.index.packages.values().map(Vec::len).sum()
+    }
+
+    /// Whether nothing was published.
+    pub fn is_empty(&self) -> bool {
+        self.index.packages.is_empty()
+    }
+
     /// Every version of `id`, oldest first.
     pub fn versions(&self, id: &str) -> &[IndexEntry] {
         self.index.packages.get(id).map_or(&[], Vec::as_slice)
@@ -413,6 +423,24 @@ impl Registry {
     pub fn is_cached(&self, entry: &IndexEntry) -> bool {
         let dir = self.cache_dir(&entry.id, &entry.version);
         dir.is_dir() && Package::load(&dir).is_ok_and(|p| p.hash == entry.hash)
+    }
+
+    /// A file of a package for the Marketplace (its thumbnail, a gallery picture): from the cache
+    /// when it is there, else out of the archive. `None` when the package has no such file or its
+    /// archive cannot be read. A server would answer the same from a URL.
+    pub fn media(&self, entry: &IndexEntry, rel: &str) -> Option<Vec<u8>> {
+        if !zip::safe_path(rel) {
+            return None;
+        }
+        let safe = rel.to_string();
+        if let Ok(b) = fs::read(self.cache_dir(&entry.id, &entry.version).join(&safe)) {
+            return Some(b);
+        }
+        let bytes = fs::read(self.home.join("registry").join(&entry.archive)).ok()?;
+        zip::read(&bytes)
+            .ok()?
+            .into_iter()
+            .find_map(|(p, data)| (p == safe).then_some(data))
     }
 
     /// Installs a package folder into the cache without publishing it (`install --path`): the
