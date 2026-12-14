@@ -927,6 +927,30 @@ fn link_row(
     ok: bool,
     target: &str,
 ) {
+    link_row_cmd(
+        c,
+        theme,
+        parent,
+        icon,
+        text,
+        note,
+        ok,
+        cmd(AssetCmd::Reveal(target.to_string())),
+    );
+}
+
+/// A row that runs `command` when clicked.
+#[allow(clippy::too_many_arguments)]
+fn link_row_cmd(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    icon: Icon,
+    text: &str,
+    note: Option<&str>,
+    ok: bool,
+    command: StudioCommand,
+) {
     let row = ui::clickable_row(
         c,
         theme,
@@ -940,7 +964,7 @@ fn link_row(
             flex_shrink: 0.0,
             ..default()
         },
-        cmd(AssetCmd::Reveal(target.to_string())),
+        command,
     );
     c.entity(row).insert(Link);
     ui::icon(
@@ -1319,16 +1343,182 @@ pub fn build_detail_body(
             format!("… and {} more", uses.len() - 8),
         );
     }
-    let col = section(c, theme, scroll, "Used by", Some(used_by.len()));
-    if used_by.is_empty() {
-        ui::label(
-            c,
-            theme,
-            col,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            "Nothing uses it: safe to delete.",
-        );
+    used_by_sections(
+        c,
+        theme,
+        scroll,
+        studio,
+        &path,
+        file.as_ref().map(|f| &f.kind),
+        &used_by,
+    );
+}
+
+/// Properties of an open script: its name, then [`used_by_sections`].
+pub fn script_properties(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    scroll: Entity,
+    studio: &Studio,
+    path: &str,
+) {
+    ui::label(
+        c,
+        theme,
+        scroll,
+        TextRole::BodyStrong,
+        token::TEXT_PRIMARY,
+        path.rsplit('/').next().unwrap_or(path),
+    );
+    ui::label(
+        c,
+        theme,
+        scroll,
+        TextRole::Caption,
+        token::TEXT_TERTIARY,
+        path,
+    );
+    let Some(session) = studio.session() else {
+        return;
+    };
+    let used_by = session
+        .with_library(|l| l.used_by(path))
+        .unwrap_or_default();
+    used_by_sections(
+        c,
+        theme,
+        scroll,
+        studio,
+        path,
+        Some(&kinds::SCRIPT),
+        &used_by,
+    );
+}
+
+/// "Attached to" (a script: every entity of every scene that attaches its behaviours), "Running
+/// now" (in Play), and "Used by": the assets that reference it, the Rust code that names it, and
+/// the promise that it is safe to delete only when the index could see everything.
+pub fn used_by_sections(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    scroll: Entity,
+    studio: &Studio,
+    path: &str,
+    kind: Option<&prism_studio_core::kind::KindId>,
+    used_by: &[prism_studio_core::library::UsedBy],
+) {
+    use prism_studio_core::links;
+    let Some(session) = studio.session() else {
+        return;
+    };
+    let is_script = kind == Some(&kinds::SCRIPT);
+    let (attached, gaps) = session
+        .with_library(|l| {
+            let attached = if is_script {
+                links::attachments(session.project(), session.registry(), l.scan(), path)
+            } else {
+                Vec::new()
+            };
+            (attached, links::index_gaps(l.index(), session.registry()))
+        })
+        .unwrap_or_default();
+    let mentions = if kind.is_some() {
+        links::code_mentions(session.project(), path)
+    } else {
+        Vec::new()
+    };
+    if is_script {
+        let col = section(c, theme, scroll, "Attached to", Some(attached.len()));
+        if attached.is_empty() {
+            ui::label(
+                c,
+                theme,
+                col,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                "No scene or prefab attaches a behaviour of this script.",
+            );
+        }
+        for a in attached.iter().take(12) {
+            link_row_cmd(
+                c,
+                theme,
+                col,
+                Icon::Cube,
+                &format!("{} · {}", a.scene_name, a.entity_name),
+                Some(&a.behaviour),
+                true,
+                cmd(AssetCmd::OpenEntity {
+                    path: a.scene.clone(),
+                    id: a.entity_id.clone(),
+                }),
+            );
+        }
+        if attached.len() > 12 {
+            ui::label(
+                c,
+                theme,
+                col,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                format!("… and {} more", attached.len() - 12),
+            );
+        }
+        let live = live_users(studio, path);
+        if let Some(live) = live {
+            let col = section(c, theme, scroll, "Running now", Some(live.len()));
+            if live.is_empty() {
+                ui::label(
+                    c,
+                    theme,
+                    col,
+                    TextRole::Caption,
+                    token::TEXT_TERTIARY,
+                    "No running entity has it.",
+                );
+            }
+            for (id, name) in live.iter().take(12) {
+                link_row_cmd(
+                    c,
+                    theme,
+                    col,
+                    Icon::Play,
+                    name,
+                    Some(&format!("entity {id}")),
+                    true,
+                    StudioCommand::Live(crate::play_ui::LiveCmd::Select(Some(*id))),
+                );
+            }
+            if live.len() > 12 {
+                ui::label(
+                    c,
+                    theme,
+                    col,
+                    TextRole::Caption,
+                    token::TEXT_TERTIARY,
+                    format!("… and {} more", live.len() - 12),
+                );
+            }
+        }
+    }
+    let total = used_by.len() + mentions.len();
+    let col = section(c, theme, scroll, "Used by", Some(total));
+    if total == 0 && attached.is_empty() {
+        let (text, colour) = if gaps.is_empty() {
+            (
+                "Nothing uses it: safe to delete.".to_string(),
+                token::TEXT_TERTIARY,
+            )
+        } else {
+            (
+                format!(
+                    "Nothing found that uses it, but the scan is incomplete: {}. Check before deleting.",
+                    gaps.join("; ")
+                ),
+                token::STATUS_WARNING,
+            )
+        };
+        ui::label(c, theme, col, TextRole::Caption, colour, text);
     }
     for u in used_by.iter().take(8) {
         let kind = session
@@ -1361,6 +1551,62 @@ pub fn build_detail_body(
             format!("… and {} more", used_by.len() - 8),
         );
     }
+    for m in mentions.iter().take(8) {
+        link_row_cmd(
+            c,
+            theme,
+            col,
+            Icon::File,
+            &m.rel,
+            Some(&format!("line {} · Rust code", m.line)),
+            true,
+            StudioCommand::OpenDocument {
+                rel: m.rel.clone(),
+                line: Some(m.line),
+            },
+        );
+    }
+    if mentions.len() > 8 {
+        ui::label(
+            c,
+            theme,
+            col,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            format!("… and {} more in Rust code", mentions.len() - 8),
+        );
+    }
+}
+
+/// The running entities that carry a behaviour of the script (id and name), while the game runs;
+/// `None` when no game is running.
+fn live_users(studio: &Studio, path: &str) -> Option<Vec<(u64, String)>> {
+    let s = studio.session()?;
+    let snap = s.play().snapshot()?;
+    let abs = s.project().resolve_asset(path)?;
+    let names: Vec<&prism_studio_core::script::Behaviour> = studio
+        .scripts
+        .table
+        .behaviours
+        .iter()
+        .filter(|b| b.file.as_deref() == Some(abs.as_path()))
+        .collect();
+    Some(
+        snap.rows
+            .iter()
+            .filter(|r| {
+                r.components
+                    .iter()
+                    .any(|k| names.iter().any(|b| *k == b.name || *k == b.short))
+            })
+            .map(|r| {
+                (
+                    r.id,
+                    r.name.clone().unwrap_or_else(|| format!("Entity {}", r.id)),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The body of asset Details that depends on the kind: a material's parameters, a scene's

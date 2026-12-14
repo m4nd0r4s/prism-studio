@@ -228,3 +228,23 @@ mod tests {
         assert_eq!(behaviour_file("scripts", "::X"), None);
     }
 }
+
+/// What the reference index cannot see: files it could not read, and kinds it does not scan yet.
+/// While this is not empty, "nothing uses it" is not a promise.
+pub fn index_gaps(index: &crate::index::Index, registry: &KindRegistry) -> Vec<String> {
+    let mut gaps: Vec<String> = index
+        .unreadable()
+        .iter()
+        .map(|(p, why)| format!("{p} could not be read ({why})"))
+        .collect();
+    for (kind, u) in index.unscanned(registry) {
+        gaps.push(format!(
+            "{} {} file{} not scanned yet ({})",
+            u.count,
+            kind.as_str(),
+            if u.count == 1 { " is" } else { "s are" },
+            u.reason
+        ));
+    }
+    gaps
+}

@@ -547,6 +547,9 @@ pub struct SceneState {
     pub cache: SceneCache,
     /// `(document, revision)` the scene was read at.
     pub(crate) read_at_: Option<(String, u64)>,
+    /// What Properties shows for an open script (its project path, the library revision, the
+    /// running world's revision): the page is built again when it moves.
+    pub props_script: Option<(String, u64, u64)>,
     /// The selected entity ids; the last one is the primary (the one Details shows).
     pub selection: Vec<String>,
     /// The selection each other open scene had when it was left (switching scene tabs gives it
@@ -677,6 +680,23 @@ impl Studio {
             }
             return false;
         };
+        let script = s
+            .docs()
+            .active_doc()
+            .map(|d| d.rel().to_string())
+            .filter(|r| r.ends_with(".gobo"))
+            .map(|r| (r, s.assets_revision(), s.play().world_revision()));
+        let mut changed = false;
+        if script != self.scene.props_script {
+            // opening a script is the last thing the user picked: Properties shows it, until an
+            // asset is clicked in the browser
+            if script.as_ref().map(|k| &k.0) != self.scene.props_script.as_ref().map(|k| &k.0) {
+                self.browser.focus = false;
+            }
+            self.scene.props_script = script;
+            self.scene.revs.details += 1;
+            changed = true;
+        }
         // The scene shown: the active document if it is a scene, else the last one shown while it
         // is still open (so opening a material does not empty the Hierarchy).
         let active_scene = s
@@ -690,7 +710,6 @@ impl Studio {
                 .clone()
                 .filter(|rel| s.docs().get(rel).is_some())
         });
-        let mut changed = false;
         if next != self.scene.current {
             let left = std::mem::take(&mut self.scene.selection);
             if let Some(old) = &self.scene.current {

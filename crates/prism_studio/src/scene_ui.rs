@@ -410,6 +410,25 @@ fn spawn_vlist(world: &mut World, parent: Entity) {
 
 fn build_region(world: &mut World, holder: Entity, which: HRegion) {
     if which == HRegion::Details {
+        // an open script: what attaches it and what uses it (I7)
+        let script = {
+            let s = world.resource::<Studio>();
+            s.scene
+                .props_script
+                .as_ref()
+                .and_then(|(rel, _, _)| crate::data_model::asset_of(s, rel))
+                .filter(|_| !(s.browser.focus && !s.browser.selection.is_empty()))
+        };
+        if let Some(path) = script {
+            world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
+                ui::build(world, |c, theme| {
+                    let scroll = ui::scroll_area(c, holder);
+                    c.entity(scroll).insert(ui::tid("studio.details.scroll"));
+                    crate::assets_ui::script_properties(c, theme, scroll, &studio, &path);
+                });
+            });
+            return;
+        }
         // asset Details: the browser made the last selection (D1)
         let asset_focus = {
             let s = world.resource::<Studio>();

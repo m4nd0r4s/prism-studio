@@ -748,5 +748,206 @@ pub fn tree(p: &mut Prog) {
 /// The scenario `PRISM_STUDIO_CHECK_ONLY=i7` runs on a copy of Volley.
 pub fn on_volley(p: &mut Prog, _shots: &Option<PathBuf>) {
     tree(p);
+    used(p);
     layout(p);
+}
+
+// ---- "Used by" and the reference index ------------------------------------------------------------
+
+/// The Properties regions (asset Details, or a script's page).
+fn props_regions(w: &mut World) -> Vec<Entity> {
+    w.query::<(Entity, &crate::scene_ui::HRegion)>()
+        .iter(w)
+        .filter(|(_, r)| **r == crate::scene_ui::HRegion::Details)
+        .map(|(e, _)| e)
+        .collect()
+}
+
+/// Every text of the Properties region.
+fn props_texts(w: &mut World) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = props_regions(w);
+    while let Some(n) = stack.pop() {
+        if let Some(t) = w.get::<Text>(n) {
+            out.push(t.0.clone());
+        }
+        if let Some(c) = w.get::<Children>(n) {
+            stack.extend(c.iter());
+        }
+    }
+    out
+}
+
+/// The text entity of Properties that reads `text`.
+fn props_text_entity(w: &mut World, text: &str) -> Option<Entity> {
+    let mut stack = props_regions(w);
+    while let Some(n) = stack.pop() {
+        if w.get::<Text>(n).is_some_and(|t| t.0 == text) {
+            return Some(n);
+        }
+        if let Some(c) = w.get::<Children>(n) {
+            stack.extend(c.iter());
+        }
+    }
+    None
+}
+
+fn has(w: &mut World, text: &str) -> bool {
+    props_texts(w).iter().any(|t| t == text)
+}
+
+fn reveal(w: &mut World, path: &str) {
+    w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::Reveal(
+        path.into(),
+    )));
+}
+
+const SAFE: &str = "Nothing uses it: safe to delete.";
+const SHIP_ROW: &str = "Ship \u{b7} Ship";
+
+pub fn used(p: &mut Prog) {
+    p.act(2, "I7: the Properties dock shows", |w, _| {
+        w.write_message(StudioCommand::Dock(DockCmd::Reset));
+        small_window(w, None);
+    });
+    // the input map: the scripts use its actions
+    p.act(4, "I7: select the input map", |w, _| {
+        reveal(w, "input/volley.input.ron");
+    });
+    p.until("I7: Properties lists what uses the input map", 80, |w| {
+        has(w, "Used by")
+    });
+    p.act(2, "I7: the input map is used by the scripts", |w, r| {
+        let t = props_texts(w);
+        for s in ["scripts/game.gobo", "scripts/ship.gobo"] {
+            r.ok(
+                t.iter().any(|x| x == s),
+                format!("the input map is used by {s}: {t:?}"),
+            );
+        }
+        r.ok(
+            !t.iter().any(|x| x == SAFE),
+            "the input map is never safe to delete",
+        );
+    });
+    // a HUD script: it controls UI nodes
+    p.act(2, "I7: select the HUD script", |w, _| {
+        reveal(w, "scripts/hud.gobo");
+    });
+    p.until("I7: the HUD script's Properties", 80, |w| {
+        has(w, "Attached to")
+    });
+    p.act(
+        2,
+        "I7: the HUD script uses its UI and the input map",
+        |w, r| {
+            let t = props_texts(w);
+            r.ok(
+                t.iter().any(|x| x == "ui/hud.ui.ron"),
+                format!("the HUD script uses ui/hud.ui.ron (controllers): {t:?}"),
+            );
+            r.ok(
+                t.iter().any(|x| x == "input/volley.input.ron"),
+                "the HUD script uses the input map (its actions)",
+            );
+        },
+    );
+    // a script that a prefab attaches: ship.gobo
+    p.act(2, "I7: open the ship script", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: "scripts/ship.gobo".into(),
+            line: None,
+        });
+    });
+    p.until(
+        "I7: Properties lists the entities that attach it",
+        80,
+        |w| has(w, "Attached to") && has(w, SHIP_ROW),
+    );
+    p.act(2, "I7: the scene's name and the entity's name", |w, r| {
+        let t = props_texts(w);
+        r.ok(
+            t.iter().any(|x| x == SHIP_ROW),
+            format!("the prefab Ship attaches it on its entity Ship: {t:?}"),
+        );
+        r.ok(
+            !t.iter().any(|x| x == SAFE),
+            "an attached script is not safe to delete",
+        );
+    });
+    p.act(3, "I7: click the row: the pointer on it", |w, _| {
+        if let Some(e) = props_text_entity(w, SHIP_ROW)
+            && let Some(at) = super::i3::center_of(w, e)
+        {
+            super::i3::mouse_to(w, at);
+        }
+    });
+    p.act(2, "I7: press", |w, _| {
+        super::i3::mouse(w, ButtonState::Pressed);
+    });
+    p.act(2, "I7: release", |w, _| {
+        super::i3::mouse(w, ButtonState::Released);
+    });
+    p.until("I7: the prefab opens with the entity selected", 80, |w| {
+        let s = studio(w);
+        s.scene.current.as_deref() == Some("assets/prefabs/ship.scene.ron")
+            && s.scene.selection == ["ship".to_string()]
+    });
+    // a scene uses what its reference fields name, and the script of its behaviours
+    p.act(2, "I7: select the prefab", |w, _| {
+        reveal(w, "prefabs/ship.scene.ron");
+    });
+    p.until("I7: the prefab's Properties", 80, |w| has(w, "Uses"));
+    p.act(
+        2,
+        "I7: the prefab uses its bullet and its script",
+        |w, r| {
+            let t = props_texts(w);
+            r.ok(
+                t.iter().any(|x| x == "prefabs/bullet_player.scene.ron"),
+                format!("a reference field is a use: {t:?}"),
+            );
+            r.ok(
+                t.iter().any(|x| x == "scripts/ship.gobo"),
+                "a behaviour is a use of its script",
+            );
+        },
+    );
+    // an asset nothing uses
+    p.act(2, "I7: an unused input map", |w, _| {
+        let root = studio(w)
+            .session()
+            .map(|x| x.project().root().to_path_buf());
+        if let Some(root) = root {
+            let _ = std::fs::write(root.join("assets/input/unused.input.ron"), "(actions: [])");
+        }
+    });
+    p.until("I7: the library has it", 200, |w| {
+        studio(w)
+            .session()
+            .and_then(|x| x.with_library(|l| l.get("input/unused.input.ron").is_some()))
+            .unwrap_or(false)
+    });
+    p.act(2, "I7: select it", |w, _| {
+        reveal(w, "input/unused.input.ron");
+    });
+    p.until("I7: it shows a verdict", 80, |w| {
+        props_texts(w)
+            .iter()
+            .any(|t| t == SAFE || t.starts_with("Nothing found that uses it"))
+    });
+    p.act(2, "I7: the verdict is honest", |w, r| {
+        let t = props_texts(w);
+        let gaps = studio(w)
+            .session()
+            .and_then(|s| {
+                s.with_library(|l| prism_studio_core::links::index_gaps(l.index(), s.registry()))
+            })
+            .unwrap_or_default();
+        let safe = t.iter().any(|x| x == SAFE);
+        r.ok(
+            safe == gaps.is_empty(),
+            format!("safe to delete only when the scan is complete (safe {safe}, gaps {gaps:?})"),
+        );
+    });
 }

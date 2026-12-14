@@ -68,6 +68,13 @@ pub enum AssetCmd {
     Reveal(String),
     /// Open an asset as a document, or go into a folder.
     Open(String),
+    /// Open a scene (or prefab) and select one of its entities (a "Used by" row of a script).
+    OpenEntity {
+        /// The scene's asset path.
+        path: String,
+        /// The entity's stable id.
+        id: String,
+    },
     /// Ask for the name of a new folder.
     NewFolder,
     /// Ask for the name of a new material.
@@ -824,6 +831,24 @@ impl Studio {
                 self.browser.select_one(&path);
             }
             A::Open(path) => self.open_asset(&path, fx),
+            A::OpenEntity { path, id } => {
+                if let Some(rel) = self.project_rel(&path) {
+                    // a scene that is not the one shown starts with this selection; the one shown
+                    // is told now
+                    self.scene.remembered.insert(rel.clone(), vec![id.clone()]);
+                    self.open_asset(&path, fx);
+                    if self.scene.current.as_deref() == Some(rel.as_str()) {
+                        self.run(
+                            StudioCommand::Scene(crate::scene_model::SceneCmd::Select {
+                                id,
+                                extend: false,
+                                range: false,
+                            }),
+                            fx,
+                        );
+                    }
+                }
+            }
             A::NewFolder => self.ask_name(
                 NameAction::NewFolder {
                     parent: self.browser.dir.clone(),
