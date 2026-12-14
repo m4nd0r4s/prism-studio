@@ -304,8 +304,7 @@ pub fn profiler(p: &mut Prog) {
         prof::studio_ring(w) > 5 && prof::rows(w, "breakdown") > 0
     });
     p.act(2, "I8: only the breakdown is on by default", |w, r| {
-        let c =
-            prof::studio_config(w).unwrap_or_else(|| prism_slp::profile::ProfileConfig::default());
+        let c = prof::studio_config(w).unwrap_or_default();
         r.ok(
             c.is_on(Analysis::Breakdown)
                 && Analysis::ALL
@@ -411,8 +410,7 @@ pub fn profiler(p: &mut Prog) {
         prof::game_config(w).is_some_and(|c| c.active && c.wants(Analysis::Breakdown))
     });
     p.act(2, "I8: the game's heavier analyses are off", |w, r| {
-        let c =
-            prof::game_config(w).unwrap_or_else(|| prism_slp::profile::ProfileConfig::default());
+        let c = prof::game_config(w).unwrap_or_default();
         r.ok(
             !c.is_on(Analysis::Flame) && !c.is_on(Analysis::Archetypes),
             "off by default",

@@ -139,6 +139,7 @@ impl Plugin for ProfilerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Profiler>();
         let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+        #[allow(clippy::needless_range_loop)] // `i` is the mark's number too
         for i in 0..MARKS {
             let label = Mark(i as u8).intern();
             if order.labels.contains(&label) {
@@ -262,6 +263,7 @@ fn mark(i: usize) -> impl FnMut(&mut World) {
                     start_us: 0,
                     dur_us: us(t0),
                 }];
+                #[allow(clippy::needless_range_loop)] // `k` indexes the stamps
                 for k in 0..PARTS.len() {
                     if let (Some(a), Some(b)) = (
                         p.stamps[k],
@@ -515,7 +517,7 @@ fn archetypes(world: &World) -> Vec<ArchetypeRow> {
             }
         })
         .collect();
-    rows.sort_by(|a, b| b.entities.cmp(&a.entities));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.entities));
     rows.truncate(60);
     rows
 }
