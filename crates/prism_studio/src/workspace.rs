@@ -957,6 +957,22 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
         Prompt::Name | Prompt::DeleteAssets | Prompt::SaveFirst => {
             (String::new(), String::new(), Vec::new())
         }
+        Prompt::Recover => {
+            let n = studio.hist.recover.len();
+            (
+                "Restore unsaved changes?".to_string(),
+                format!(
+                    "Studio stopped before {n} document{} {} saved. Their autosaves are below, with what they change.",
+                    if n == 1 { "" } else { "s" },
+                    if n == 1 { "was" } else { "were" },
+                ),
+                vec![
+                    ("Restore all", Answer::Save, ButtonKind::Primary),
+                    ("Discard all", Answer::Discard, ButtonKind::Secondary),
+                    ("Decide later", Answer::Later, ButtonKind::Ghost),
+                ],
+            )
+        }
         Prompt::KeepLive => {
             let n = studio.live_edits();
             (
@@ -1047,6 +1063,9 @@ pub fn build_prompt(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio
         TextColor(theme.color(token::TEXT_SECONDARY)),
         ChildOf(card),
     ));
+    if matches!(p, Prompt::Recover) {
+        crate::history_ui::recover_body(c, theme, card, studio);
+    }
     if matches!(p, Prompt::KeepLive)
         && let Some(sess) = studio.session()
     {

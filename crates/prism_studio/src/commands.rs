@@ -145,6 +145,8 @@ pub enum StudioCommand {
     Debug(crate::debug_ui::DebugCmd),
     /// Something in play mode: the running world's tree, Details' live values (S7, PM1).
     Live(crate::play_ui::LiveCmd),
+    /// The History panel, *Undo (project)* and the recovery sheet (S10).
+    History(crate::history_ui::HistoryCmd),
 }
 
 /// What a command needs from outside the model.
@@ -374,6 +376,7 @@ impl Studio {
             C::Profiler(c) => self.run_profiler(&c),
             C::Debug(c) => self.run_debug(c, fx),
             C::Live(l) => self.run_live(l, fx),
+            C::History(h) => self.run_history(h, fx),
             C::WindowCloseRequested | C::Quit => {
                 if self.any_unsaved() {
                     self.after = Some(After::Quit);
@@ -549,6 +552,7 @@ impl Studio {
         self.deferred.clear();
         self.remember(&root, &name);
         self.bump_all();
+        self.offer_recovery();
         fx.push(Effect::Ui(InspectorUiCommand::Open(true)));
         fx.push(Effect::Ui(InspectorUiCommand::Show(pages::ASSETS)));
         // the shell's hidden zone shows its empty page; the right dock is Properties
@@ -852,6 +856,16 @@ impl Studio {
                 self.revs.bar += 1;
                 self.revs.doc += 1;
             }
+            (Prompt::Recover, a) => {
+                use crate::history_ui::{HistoryCmd, RecoverCmd};
+                let r = match a {
+                    Answer::Save => RecoverCmd::RestoreAll,
+                    Answer::Discard => RecoverCmd::DiscardAll,
+                    _ => RecoverCmd::Later,
+                };
+                self.run_history(HistoryCmd::Recover(r), fx);
+                return;
+            }
             (_, Answer::Cancel) => {}
             (Prompt::KeepLive, a @ (Answer::Save | Answer::Discard)) => {
                 // Keep writes what can be kept into the scene; Discard just ends the game's copy
@@ -908,7 +922,12 @@ impl Studio {
                             self.finish_close_project(then, fx);
                             return;
                         }
-                        Some(After::Quit) | None => fx.push(Effect::Exit),
+                        Some(After::Quit) | None => {
+                            if let Some(s) = &mut self.session {
+                                s.docs_mut().clean_shutdown();
+                            }
+                            fx.push(Effect::Exit)
+                        }
                         Some(After::CloseDocument(_)) => {}
                     }
                 }

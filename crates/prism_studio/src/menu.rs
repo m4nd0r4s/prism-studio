@@ -18,6 +18,7 @@ use prism_studio_core::play::PlayState;
 use crate::browser::AssetCmd;
 use crate::commands::StudioCommand;
 use crate::dock::DockCmd;
+use crate::history_ui::HistoryCmd;
 use crate::model::Studio;
 use crate::scene_model::{Preset, SceneCmd};
 use crate::viewport::model::{FrameWhat, ViewportCmd};
@@ -151,6 +152,19 @@ pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
             items: vec![
                 item("edit.undo", "Undo", None, C::Undo),
                 item("edit.redo", "Redo", None, C::Redo),
+                item(
+                    "edit.undo_project",
+                    "Undo (project)",
+                    None,
+                    C::History(HistoryCmd::UndoProject),
+                ),
+                item(
+                    "edit.redo_project",
+                    "Redo (project)",
+                    None,
+                    C::History(HistoryCmd::RedoProject),
+                ),
+                panel("edit.history", "History", "studio.history"),
                 Sep,
                 item(
                     "edit.duplicate",
@@ -324,6 +338,7 @@ pub fn tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 panel("window.tests", "Tests", "studio.tests"),
                 panel("window.properties", "Properties", "studio.properties"),
                 panel("window.document", "Document", "studio.document"),
+                panel("window.history", "History", "studio.history"),
                 Sep,
                 sub("Prism", prism_menu()),
             ],

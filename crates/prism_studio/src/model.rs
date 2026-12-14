@@ -67,6 +67,8 @@ pub enum Prompt {
     SaveFirst,
     /// Stopping (or restarting) a game that has live edits: keep them or discard them (PM1).
     KeepLive,
+    /// Opening a project a crash left autosaves in: restore them per document (S10).
+    Recover,
 }
 
 /// What the user chose in a [`Prompt`].
@@ -216,6 +218,8 @@ pub struct Studio {
     /// How many undos and redos were done: a script editor that is built again after one puts its
     /// caret at the end of the text; after any other rebuild, where it was.
     pub undone: u64,
+    /// The History panel and the recovery sheet (S10).
+    pub hist: crate::history_ui::HistoryUi,
     /// A ping asked for: the lists play it (I9).
     pub ping: Option<crate::ping::PingReq>,
 }
@@ -267,6 +271,7 @@ impl Studio {
             hosted: Default::default(),
             reload_assets: Vec::new(),
             undone: 0,
+            hist: Default::default(),
             ping: None,
         }
     }

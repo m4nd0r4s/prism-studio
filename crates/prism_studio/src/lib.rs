@@ -39,6 +39,7 @@ pub mod drag;
 pub mod game_ui;
 pub mod game_view;
 pub mod graph_tab;
+pub mod history_ui;
 pub mod hosted;
 pub mod hosted_ui;
 pub mod hub;
@@ -188,6 +189,12 @@ impl Plugin for StudioPlugin {
                 code::sync,
                 code::apply_goto,
             )
+                .chain()
+                .after(sync_regions),
+        );
+        app.add_systems(
+            Update,
+            (history_ui::autosave_tick, history_ui::sync)
                 .chain()
                 .after(sync_regions),
         );

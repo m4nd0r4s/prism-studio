@@ -262,6 +262,24 @@ impl Document {
         self.content.text()
     }
 
+    /// The text as last read from, or written to, the disk.
+    pub fn saved_text(&self) -> &str {
+        &self.saved
+    }
+
+    /// Opens a batch: every edit until [`Document::end_batch`] is one undo step called `label`,
+    /// even when the edits come from several commands. (A [`Document::group`] inside it joins it.)
+    pub fn begin_batch(&mut self, label: &str) {
+        if !self.undo.group_open() {
+            self.undo.begin_group(label);
+        }
+    }
+
+    /// Closes the batch of [`Document::begin_batch`]; the step stays.
+    pub fn end_batch(&mut self) {
+        self.undo.end_group();
+    }
+
     /// The lossless document, for RON files.
     pub fn ron(&self) -> Option<&RonDoc> {
         match &self.content {
@@ -1521,6 +1539,14 @@ impl Documents {
                 .snapshot(&doc.rel, doc.text(), SnapKind::Discarded);
         }
         self.history.clear_recovery(&doc.rel);
+    }
+
+    /// Grows whenever any stack of any document, open or closed, changes: what the History panel
+    /// redraws on.
+    pub fn undo_generation(&self) -> u64 {
+        self.stacks()
+            .map(|(_, u)| u.generation)
+            .fold(self.docs.len() as u64, u64::wrapping_add)
     }
 
     /// Every undo stack of the project, open or kept: `(rel, stack)`.

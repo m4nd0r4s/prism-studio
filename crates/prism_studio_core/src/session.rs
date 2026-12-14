@@ -1087,6 +1087,15 @@ impl Session {
         })
     }
 
+    /// Changes whenever anything on the project timeline does (a step, an undo, a group, a closed
+    /// document's stack): the History panel redraws on it.
+    pub fn undo_signature(&self) -> u64 {
+        self.docs
+            .undo_generation()
+            .wrapping_mul(1_000_003)
+            .wrapping_add(self.project_undo.generation)
+    }
+
     /// The project stack (labels for the toolbar and the History).
     pub fn project_undo(&self) -> &ProjectUndo {
         &self.project_undo
@@ -1145,6 +1154,7 @@ impl Session {
     /// Stops what runs in the background (a build) before the session is dropped.
     pub fn shutdown(&mut self) {
         self.restart_after_stop = false;
+        self.docs.clean_shutdown();
         self.play.shutdown();
         self.cancel_build();
         *self.watcher.lock().unwrap_or_else(|e| e.into_inner()) = None;

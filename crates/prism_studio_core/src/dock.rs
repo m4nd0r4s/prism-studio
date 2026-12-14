@@ -36,6 +36,8 @@ pub const ZONE: &str = "studio.zone";
 pub const PROPERTIES: &str = "studio.properties";
 /// The id of the active document's panel (state, steps): it joins the right dock when opened.
 pub const DOCUMENT: &str = "studio.document";
+/// The History panel (S10): the project timeline, a file's saved versions, the play change set.
+pub const HISTORY: &str = "studio.history";
 /// A Prism tool's panel id is this followed by the page id (`prism.Materials`): it joins a dock
 /// when opened from *Window ▸ Prism* or the palette, and leaves it when closed.
 pub const TOOL_PREFIX: &str = "prism.";
@@ -47,7 +49,7 @@ pub fn is_tool(id: &str) -> bool {
 
 /// Whether a panel joins and leaves its dock on demand (Prism's tools, the Document panel).
 pub fn is_dynamic(id: &str) -> bool {
-    is_tool(id) || id == DOCUMENT
+    is_tool(id) || id == DOCUMENT || id == HISTORY
 }
 
 /// Prism's tools that are logs or timelines open in the bottom dock, the others in the right one.

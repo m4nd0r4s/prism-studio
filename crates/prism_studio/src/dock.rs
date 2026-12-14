@@ -300,6 +300,7 @@ pub fn panel_info(id: &str) -> (String, Icon) {
     match id {
         "studio.properties" => s("Properties", Icon::Sliders),
         "studio.document" => s("Document", Icon::File),
+        "studio.history" => s("History", Icon::History),
         "studio.hierarchy" => s("Hierarchy", Icon::Tree),
         "studio.assets" => s("Assets", Icon::Folder),
         "studio.console" => s("Console", Icon::Terminal),
@@ -514,6 +515,7 @@ fn keys(
             (KeyCode::KeyF, "studio.profiler"),
             (KeyCode::KeyI, "studio.properties"),
             (KeyCode::KeyD, "studio.document"),
+            (KeyCode::KeyY, "studio.history"),
         ] {
             if keys.just_pressed(key) {
                 cmd(DockCmd::Open(panel.into()));

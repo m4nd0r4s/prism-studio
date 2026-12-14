@@ -47,6 +47,9 @@ pub const DETAILS: Panel = PROPERTIES;
 /// The active document: its panel, state and steps (S6). Opened from *Window*, not always there.
 pub const DOCUMENT: Panel = Panel::new("studio.document");
 
+/// The History: the project timeline, a file's saved versions, the play change set (S10).
+pub const HISTORY: Panel = Panel::new("studio.history");
+
 /// The page the shell's hidden zone shows while no Prism tool is mounted (the shell always has a
 /// current page; this one is empty).
 pub const VOID: Panel = Panel::new("studio.void");
@@ -55,8 +58,9 @@ pub const VOID: Panel = Panel::new("studio.void");
 pub const ALL: [Panel; 1] = [VOID];
 
 /// The Studio's panels the dock tree draws: not pages of the shell.
-pub const DOCK_PANELS: [Panel; 10] = [
+pub const DOCK_PANELS: [Panel; 11] = [
     HIERARCHY, ASSETS, CONSOLE, BUILD, PROFILER, DEBUGGER, REPL, TESTS, PROPERTIES, DOCUMENT,
+    HISTORY,
 ];
 
 /// Whether the shell's own `Cmd+Z` takes the document's steps on this page (it names the host
@@ -121,6 +125,12 @@ pub fn register(app: &mut App) {
             "Document",
             "Ctrl+Shift+D",
             "file,history,undo,save,state,material,graph,vfx",
+        ),
+        (
+            HISTORY,
+            "History",
+            "Ctrl+Shift+Y",
+            "undo,redo,timeline,snapshots,recover,restore,versions",
         ),
         (ASSETS, "Assets", "Ctrl+Shift+A", "files,browser,project"),
         (
@@ -187,6 +197,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         HIERARCHY => crate::scene_ui::build_page(world, body),
         PROPERTIES => crate::scene_ui::build_details_page(world, body),
         DOCUMENT => crate::hosted_ui::build_page(world, body),
+        HISTORY => crate::history_ui::build_page(world, body),
         BUILD => crate::build_ui::build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
         PROFILER => crate::profiler_ui::build_page(world, body),
@@ -209,6 +220,7 @@ pub fn refresh(world: &mut World) {
                 && p.0 != HIERARCHY
                 && p.0 != PROPERTIES
                 && p.0 != DOCUMENT
+                && p.0 != HISTORY
                 && !crate::play_ui::own_regions(p.0)
                 && !crate::debug_ui::own_regions(p.0)
                 && built.0 != rev
