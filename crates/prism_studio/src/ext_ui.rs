@@ -1871,7 +1871,6 @@ pub fn asset_extras(
             trees.push(t);
         }
     }
-    drop(st);
     for c in follow.cmds {
         world.write_message(c);
     }

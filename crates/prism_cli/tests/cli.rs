@@ -721,16 +721,16 @@ fn pkg_errors_say_what_is_wrong() {
             "--id",
             "me.tool",
             "--kind",
-            "editor-tool",
+            "runtime",
         ])
         .assert()
         .code(2)
         .stderr(predicate::str::contains("not supported yet"));
-    fs::create_dir_all(tool.join("scripts")).unwrap();
-    fs::write(tool.join("scripts/t.gobo"), "//").unwrap();
+    fs::create_dir_all(tool.join("crate")).unwrap();
+    fs::write(tool.join("crate/lib.rs"), "//").unwrap();
     fs::write(
         tool.join("package.toml"),
-        "[package]\nid = \"me.tool\"\nversion = \"0.1.0\"\nkinds = [\"editor-tool\"]\n[contents]\nscripts = \"scripts/\"\n",
+        "[package]\nid = \"me.tool\"\nversion = \"0.1.0\"\nkinds = [\"runtime\"]\n[contents]\nrust = \"crate/\"\n",
     )
     .unwrap();
     for args in [vec!["pack"], vec!["publish", "--local"]] {

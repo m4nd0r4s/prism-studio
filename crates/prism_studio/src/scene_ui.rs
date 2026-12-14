@@ -446,7 +446,7 @@ fn build_region(world: &mut World, holder: Entity, which: HRegion) {
         if asset_focus {
             // a kind an editor extension added: its card and inspector under the summary (K2)
             let extra = world.resource_scope(|world: &mut World, mut studio: Mut<Studio>| {
-                let path = studio.browser.selection.iter().next().cloned()?;
+                let path = studio.browser.selection.first().cloned()?;
                 crate::ext_ui::asset_extras(world, &mut studio, &path)
             });
             world.resource_scope(|world: &mut World, studio: Mut<Studio>| {

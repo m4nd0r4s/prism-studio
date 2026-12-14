@@ -627,7 +627,7 @@ fn the_dungeon_generator_is_deterministic_and_one_undo_step() {
     assert_eq!(e.status, Status::Active, "{:?}", e.problems);
     let g = e.regs().unwrap().generators[0].clone();
     assert_eq!(g.params.len(), 7);
-    let mut run = |h: &mut ExtHost, s: &mut Session, seed: i64, name: &str| {
+    let run = |h: &mut ExtHost, s: &mut Session, seed: i64, name: &str| {
         let mut en = Env {
             session: s,
             selection: Vec::new(),
