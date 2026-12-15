@@ -1,0 +1,47 @@
+// The flow of the game: three screens, each a UI document spawned on `enter` and taken away on `exit`.
+//   Screen::Main -> Screen::Settings (and back), Screen::Main -> Screen::Playing (the pause overlay is part of it).
+// The stage behind them is a scene (assets/scenes/levels/main.scene.ron).
+use scene
+use ui
+use ecs::@on
+use state::@state
+
+@state enum Screen {
+    Main,
+    Settings,
+    Playing,
+}
+
+// Take a UI document away by the id of its root (a document that is not up is nothing to do).
+fn close(root: string) {
+    let e = ui::find(root)
+    if e.is_alive() { ui::despawn(e) }
+}
+
+@on(enter(Screen::Main))
+fn open_main() {
+    if scene::current() == "" { scene::change("scenes/levels/main.scene.ron") }
+    let _menu = ui::spawn("ui/menu.ui.ron")
+}
+
+@on(exit(Screen::Main))
+fn close_main() { close("menu") }
+
+@on(enter(Screen::Settings))
+fn open_settings() { let _page = ui::spawn("ui/settings.ui.ron") }
+
+@on(exit(Screen::Settings))
+fn close_settings() { close("settings") }
+
+@on(enter(Screen::Playing))
+fn open_play() {
+    let _screen = ui::spawn("ui/play.ui.ron")
+    let pause = ui::spawn("ui/pause.ui.ron")
+    ui::set_visible(pause, false)
+}
+
+@on(exit(Screen::Playing))
+fn close_play() {
+    close("play")
+    close("pause_overlay")
+}

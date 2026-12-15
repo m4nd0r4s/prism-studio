@@ -1,0 +1,1 @@
+# Marks this directory as a Gobo script root: every .gobo file here is a module (game.gobo is `game`).

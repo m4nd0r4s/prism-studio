@@ -1,0 +1,26 @@
+// The stage behind the menus: an orthographic camera (the UI is drawn on it) and a few flat shapes. Edit it like any scene.
+(
+    version: 1,
+    role: Level,
+    name: "Backdrop",
+    entities: [
+        ( id: "camera", name: "Camera", components: {
+            "Camera3d": (),
+            "Transform": ( translation: (0.0, 0.0, 20.0) ),
+            "Camera": ( clear_color: Custom(Srgba((red: 0.05, green: 0.07, blue: 0.14, alpha: 1.0))) ),
+            "Projection": Orthographic(( near: 0.0, far: 1000.0, viewport_origin: (0.5, 0.5), scaling_mode: AutoMin(min_width: 16.0, min_height: 9.0), scale: 1.0, area: (min: (-1.0, -1.0), max: (1.0, 1.0)) )),
+        } ),
+        ( id: "glow_a", name: "Glow A", components: {
+            "Transform": ( translation: (-4.5, 2.0, -2.0) ),
+            "PrimitiveMesh": ( shape: Quad(7.0, 7.0), color: (0.12, 0.2, 0.42) ),
+        } ),
+        ( id: "glow_b", name: "Glow B", components: {
+            "Transform": ( translation: (4.0, -2.0, -1.0) ),
+            "PrimitiveMesh": ( shape: Quad(5.0, 5.0), color: (0.26, 0.14, 0.4) ),
+        } ),
+        ( id: "bar", name: "Bar", components: {
+            "Transform": ( translation: (0.0, -4.2, 0.0) ),
+            "PrimitiveMesh": ( shape: Quad(16.0, 0.12), color: (0.5, 0.75, 1.0) ),
+        } ),
+    ],
+)

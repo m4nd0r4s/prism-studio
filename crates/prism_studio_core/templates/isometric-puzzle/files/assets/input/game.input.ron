@@ -1,0 +1,12 @@
+// The controls. Click selects a crate (a raycast finds it); the four arrow keys (or WASD) push the selected crate along one of the
+// room's four diagonals, as drawn on screen; R starts again. The names become the variants of `Action` in the scripts.
+(
+    actions: [
+        (name: "select", kind: Button, bindings: [Mouse("Left")]),
+        (name: "push_nw", kind: Button, bindings: [Key("ArrowUp"), Key("W")]),
+        (name: "push_ne", kind: Button, bindings: [Key("ArrowRight"), Key("D")]),
+        (name: "push_se", kind: Button, bindings: [Key("ArrowDown"), Key("S")]),
+        (name: "push_sw", kind: Button, bindings: [Key("ArrowLeft"), Key("A")]),
+        (name: "restart", kind: Button, bindings: [Key("R"), Pad("North")]),
+    ],
+)

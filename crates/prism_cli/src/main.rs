@@ -41,7 +41,17 @@ enum Command {
         /// Cargo.toml gets the `[patch.crates-io]` lines that runtime packages need.
         #[arg(long, value_name = "DIR")]
         gobo_path: Option<PathBuf>,
+        /// Start from a template (`prism templates` lists them) instead of an empty project. The
+        /// checkouts it depends on are `--prism-path` / `--gobo-path`, or the sibling `../prism` and `../gobo`.
+        #[arg(long, value_name = "ID")]
+        template: Option<String>,
         /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the project templates `prism new --template` knows.
+    Templates {
+        /// Print the list as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -75,8 +85,10 @@ fn main() -> ExitCode {
             name,
             prism_path,
             gobo_path,
+            template,
             json,
-        } => run_new(&dir, name, prism_path, gobo_path, json),
+        } => run_new(&dir, name, prism_path, gobo_path, template, json),
+        Command::Templates { json } => run_templates(json),
         Command::Check {
             path,
             json,
@@ -101,6 +113,7 @@ fn run_new(
     name: Option<String>,
     prism_path: Option<PathBuf>,
     gobo_path: Option<PathBuf>,
+    template: Option<String>,
     json: bool,
 ) -> ExitCode {
     let name = name.unwrap_or_else(|| {
@@ -109,6 +122,9 @@ fn run_new(
             .unwrap_or_else(|_| dir.to_path_buf());
         name_from_dir(&abs)
     });
+    if let Some(id) = template {
+        return run_new_template(dir, &name, &id, prism_path, gobo_path, json);
+    }
     let mut new = NewProject::new(&name).with_main_scene();
     if let Some(path) = gobo_path {
         match std::fs::canonicalize(&path) {
@@ -158,6 +174,78 @@ fn run_new(
         }
         Err(e) => fail(json, &e.to_string()),
     }
+}
+
+fn run_new_template(
+    dir: &Path,
+    name: &str,
+    id: &str,
+    prism_path: Option<PathBuf>,
+    gobo_path: Option<PathBuf>,
+    json: bool,
+) -> ExitCode {
+    use prism_studio_core::templates;
+    let Some(template) = templates::get(id) else {
+        let ids: Vec<_> = templates::all().iter().map(|t| t.id).collect();
+        return fail(
+            json,
+            &format!("no template `{id}` (the templates are: {})", ids.join(", ")),
+        );
+    };
+    // the flags win over the environment and the siblings
+    // SAFETY: nothing else runs yet (the CLI is single-threaded here).
+    unsafe {
+        if let Some(p) = &prism_path {
+            std::env::set_var("PRISM_STUDIO_PRISM_PATH", p);
+        }
+        if let Some(p) = &gobo_path {
+            std::env::set_var("PRISM_STUDIO_GOBO_PATH", p);
+        }
+    }
+    let Some(paths) = templates::Paths::detect() else {
+        return fail(
+            json,
+            "the checkouts of bevy_prism and Gobo are not here: pass --prism-path and --gobo-path",
+        );
+    };
+    match templates::create(dir, name, template, &paths, None) {
+        Ok(project) => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": true, "name": name, "template": id, "project": project.root() })
+                );
+            } else {
+                println!(
+                    "Created project `{name}` from the template `{id}` in {}\n\nNext: cd {} && cargo run",
+                    project.root().display(),
+                    dir.display()
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(json, &e),
+    }
+}
+
+fn run_templates(json: bool) -> ExitCode {
+    let all = prism_studio_core::templates::all();
+    if json {
+        let list: Vec<_> = all
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "id": t.id, "name": t.name, "tagline": t.tagline, "packages": t.packages, "tags": t.tags,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::json!({ "ok": true, "templates": list }));
+    } else {
+        for t in all {
+            println!("{:<18} {}  ({})", t.id, t.name, t.tagline);
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 #[derive(Serialize)]

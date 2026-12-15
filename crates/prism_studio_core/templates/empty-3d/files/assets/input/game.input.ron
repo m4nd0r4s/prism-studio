@@ -1,0 +1,12 @@
+// The controls: named actions and what drives them. The scripts read them as `input::vec2(Action::Move)`;
+// the names below become the variants of `Action`, so a misspelt action does not compile. Edit them in the
+// Studio's input editor (the Input tab of the code editor) or here.
+(
+    actions: [
+        (name: "move", kind: Vec2, bindings: [
+            Keys(up: ["W", "ArrowUp"], down: ["S", "ArrowDown"], left: ["A", "ArrowLeft"], right: ["D", "ArrowRight"]),
+            Stick("Left"),
+        ]),
+        (name: "accept", kind: Button, bindings: [Key("Enter"), Key("Space"), Pad("South")]),
+    ],
+)

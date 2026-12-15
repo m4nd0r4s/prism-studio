@@ -1,0 +1,46 @@
+// The pause overlay: a controller of assets/ui/pause.ui.ron. It is spawned hidden with the game screen (game.gobo); the pause key
+// shows and hides it.
+use state
+use ui
+use nav
+use game::Screen
+use input::Action
+use ecs::{@behaviour, @on}
+
+@behaviour
+struct Pause {
+    var open: bool = false
+    var sel: int = 0
+    var resume_l: string = "Resume"
+    var menu_l: string = "Main menu"
+}
+
+impl Pause {
+    @on(update)
+    fn update(var self, dt: float) {
+        if input::just_pressed(Action::Pause) {
+            if self.open { self.resume() } else { self.show() }
+        }
+        if not self.open { return }
+        self.sel = nav::moved(self.sel, 2)
+        self.resume_l = nav::mark("Resume", self.sel == 0)
+        self.menu_l = nav::mark("Main menu", self.sel == 1)
+        if input::just_pressed(Action::Accept) {
+            if self.sel == 0 { self.resume() } else { self.menu() }
+        }
+    }
+
+    fn show(var self) {
+        self.open = true
+        self.sel = 0
+        ui::set_visible(ui::find("pause_overlay"), true)
+    }
+
+    // The buttons' `on_click`.
+    fn resume(var self) {
+        self.open = false
+        ui::set_visible(ui::find("pause_overlay"), false)
+    }
+
+    fn menu(var self) { state::set(Screen::Main) }
+}

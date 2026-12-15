@@ -1,0 +1,51 @@
+// The player: it moves with WASD, aims and fires with the arrow keys. The numbers are `export`s: Details shows them and the
+// prefab (assets/scenes/prefabs/player.scene.ron) sets them.
+use math
+use scene
+use asset
+use input::Action
+use math::Vec3
+use ecs::{@behaviour, @on}
+use bevy::Transform
+use editor::{@range, @unit}
+use state::@in_state
+use game::Screen
+use tags::Hero
+use ecs::Entity
+
+@in_state(Screen::Playing)
+@behaviour(requires: [Transform])
+struct Player {
+    export @range(1, 15) @unit("m/s") speed: float = 7.0
+    export @range(0.05, 1) @unit("s") fire_gap: float = 0.18
+    export field_x: float = 10.5
+    export field_z: float = 6.5
+    var cooldown: float = 0.0
+}
+
+impl Player {
+    @on(start)
+    fn start(var self, e: Entity) {
+        e.insert(Hero { lives: 3 })
+    }
+
+    @on(update)
+    fn update(var self, dt: float, var t: Transform) {
+        let dir = input::vec2(Action::Move)
+        // the stick's up is the screen's up: -z (away from the camera)
+        let x = math::clamp(t.translation.x + dir.x * self.speed * dt, -self.field_x, self.field_x)
+        let z = math::clamp(t.translation.z - dir.y * self.speed * dt, -self.field_z, self.field_z)
+        t.translation = Vec3::new(x, t.translation.y, z)
+        self.cooldown = math::max(self.cooldown - dt, 0.0)
+        let aim = input::vec2(Action::Aim)
+        if aim.length() > 0.3 and self.cooldown <= 0.0 {
+            self.cooldown = self.fire_gap
+            let at = Vec3::new(x, t.translation.y, z)
+            // the shot's direction is an override of the `shot::Shot` component the prefab carries
+            let _s = scene::instantiate_with(asset::prefab("scenes/prefabs/shot.scene.ron"), at, {
+                "root:shot::Shot.dx": "{aim.x:0.000}",
+                "root:shot::Shot.dz": "{-aim.y:0.000}",
+            })
+        }
+    }
+}

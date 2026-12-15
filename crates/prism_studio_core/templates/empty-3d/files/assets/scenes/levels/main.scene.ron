@@ -1,0 +1,25 @@
+// The main scene: what the game loads at start (scripts/main.gobo). Open it in the Studio and edit it.
+(
+    version: 1,
+    role: Level,
+    name: "Main",
+    entities: [
+        ( id: "camera", name: "Camera", components: {
+            "Camera3d": (),
+            "Transform": ( translation: (0.0, 4.5, 7.0), rotation: Euler(-0.58, 0.0, 0.0) ),
+        } ),
+        ( id: "sun", name: "Sun", components: {
+            "DirectionalLight": ( illuminance: 12000.0, shadows: true ),
+            "Transform": ( rotation: Euler(-0.9, 0.5, 0.0) ),
+        } ),
+        ( id: "floor", name: "Floor", components: {
+            "Transform": ( translation: (0.0, -0.05, 0.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(12.0, 0.1, 12.0), color: (0.32, 0.36, 0.42) ),
+        } ),
+        ( id: "cube", name: "Cube", components: {
+            "Transform": ( translation: (0.0, 0.5, 0.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(1.0, 1.0, 1.0), color: (0.95, 0.55, 0.2) ),
+            "cube::Cube": ( speed: 4.0, spin: 1.2 ),
+        } ),
+    ],
+)

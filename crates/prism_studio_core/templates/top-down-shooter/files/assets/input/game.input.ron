@@ -1,0 +1,15 @@
+// The controls. WASD (or the left stick) moves, the arrow keys (or the right stick) aim and fire, R restarts.
+// The names become the variants of `Action` in the scripts: `input::vec2(Action::Move)`.
+(
+    actions: [
+        (name: "move", kind: Vec2, bindings: [
+            Keys(up: ["W"], down: ["S"], left: ["A"], right: ["D"]),
+            Stick("Left"),
+        ]),
+        (name: "aim", kind: Vec2, bindings: [
+            Keys(up: ["ArrowUp"], down: ["ArrowDown"], left: ["ArrowLeft"], right: ["ArrowRight"]),
+            Stick("Right"),
+        ]),
+        (name: "restart", kind: Button, bindings: [Key("R"), Pad("North")]),
+    ],
+)

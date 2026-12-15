@@ -1,0 +1,16 @@
+// The controls of the menus: up and down choose, accept chooses, back goes back, left and right (`move`) move a slider, pause
+// opens the overlay. The names become the variants of `Action` in the scripts.
+(
+    actions: [
+        (name: "move", kind: Axis, bindings: [
+            KeyAxis(neg: ["A", "ArrowLeft"], pos: ["D", "ArrowRight"]),
+            PadAxis("LeftStickX"),
+            Pad("DPadLeft"),
+        ]),
+        (name: "accept", kind: Button, bindings: [Key("Enter"), Key("Space"), Pad("South")]),
+        (name: "back", kind: Button, bindings: [Key("Escape"), Key("Backspace"), Pad("Select")]),
+        (name: "ui_up", kind: Button, bindings: [Key("ArrowUp"), Key("W"), Pad("DPadUp")]),
+        (name: "ui_down", kind: Button, bindings: [Key("ArrowDown"), Key("S"), Pad("DPadDown")]),
+        (name: "pause", kind: Button, bindings: [Key("P"), Key("Escape"), Pad("Start")]),
+    ],
+)

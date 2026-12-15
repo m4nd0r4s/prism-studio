@@ -1,0 +1,26 @@
+// A behaviour: logic that belongs to one entity. The scene puts `"cube::Cube": (speed: 4.0, spin: 1.2)` on the
+// cube; the `export` fields show in Details (and in the scene file), the `var` ones are runtime state.
+use math
+use input::Action
+use math::{Quat, Vec3}
+use ecs::{@behaviour, @on}
+use bevy::Transform
+use editor::{@range, @unit}
+
+@behaviour(requires: [Transform])
+struct Cube {
+    export @range(0, 12) @unit("m/s") speed: float = 4.0
+    export @range(0, 6) @unit("rad/s") spin: float = 1.2
+    var angle: float = 0.0
+}
+
+impl Cube {
+    @on(update)
+    fn update(var self, dt: float, var t: Transform) {
+        let dir = input::vec2(Action::Move)
+        // the keys move the cube over the floor (x right, z towards the camera)
+        t.translation = t.translation + Vec3::new(dir.x * self.speed * dt, 0.0, -dir.y * self.speed * dt)
+        self.angle += self.spin * dt
+        t.rotation = Quat::from_rotation_y(self.angle)
+    }
+}

@@ -1,0 +1,64 @@
+// The room: a fixed isometric camera (orthographic, turned 45 degrees and tilted 35.26), a sun, a floor, a wall round it and an
+// obstacle, two crates and two pads (prefabs). Every solid has a `Collider` from prism.physics-rapier: the Board
+// (scripts/board.gobo) casts a ray from the camera through the mouse to see what you point at, and again to see if a crate may slide.
+// The collider's `tag` says what a hit is: 1 a crate, 2 a wall, 0 the floor.
+(
+    version: 1,
+    role: Level,
+    name: "Room",
+    entities: [
+        ( id: "camera", name: "Camera", components: {
+            "Camera3d": (),
+            "Transform": ( translation: (10.0, 10.0, 10.0), rotation: Euler(-0.6155, 0.7854, 0.0) ),
+            "Camera": ( clear_color: Custom(Srgba((red: 0.1, green: 0.09, blue: 0.16, alpha: 1.0))) ),
+            "Projection": Orthographic(( near: 0.0, far: 1000.0, viewport_origin: (0.5, 0.5), scaling_mode: AutoMin(min_width: 12.0, min_height: 8.0), scale: 1.0, area: (min: (-1.0, -1.0), max: (1.0, 1.0)) )),
+        } ),
+        ( id: "sun", name: "Sun", components: {
+            "DirectionalLight": ( illuminance: 12000.0, shadows: true ),
+            "Transform": ( rotation: Euler(-0.9, 0.9, 0.0) ),
+        } ),
+        ( id: "floor", name: "Floor", components: {
+            "Transform": ( translation: (0.0, -0.1, 0.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(7.0, 0.2, 7.0), color: (0.42, 0.44, 0.56) ),
+            "RapierBody": ( kind: Fixed ),
+            "Collider": ( shape: Cuboid(half_extents: (3.5, 0.1, 3.5)) ),
+        } ),
+        ( id: "wall_n", name: "Wall N", components: {
+            "Transform": ( translation: (0.0, 0.5, -4.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(9.0, 1.0, 1.0), color: (0.3, 0.32, 0.44) ),
+            "RapierBody": ( kind: Fixed ),
+            "Collider": ( shape: Cuboid(half_extents: (4.5, 0.5, 0.5)), tag: 2 ),
+        } ),
+        ( id: "wall_s", name: "Wall S", components: {
+            "Transform": ( translation: (0.0, 0.5, 4.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(9.0, 1.0, 1.0), color: (0.3, 0.32, 0.44) ),
+            "RapierBody": ( kind: Fixed ),
+            "Collider": ( shape: Cuboid(half_extents: (4.5, 0.5, 0.5)), tag: 2 ),
+        } ),
+        ( id: "wall_w", name: "Wall W", components: {
+            "Transform": ( translation: (-4.0, 0.5, 0.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(1.0, 1.0, 7.0), color: (0.3, 0.32, 0.44) ),
+            "RapierBody": ( kind: Fixed ),
+            "Collider": ( shape: Cuboid(half_extents: (0.5, 0.5, 3.5)), tag: 2 ),
+        } ),
+        ( id: "wall_e", name: "Wall E", components: {
+            "Transform": ( translation: (4.0, 0.5, 0.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(1.0, 1.0, 7.0), color: (0.3, 0.32, 0.44) ),
+            "RapierBody": ( kind: Fixed ),
+            "Collider": ( shape: Cuboid(half_extents: (0.5, 0.5, 3.5)), tag: 2 ),
+        } ),
+        ( id: "block", name: "Block", components: {
+            "Transform": ( translation: (0.0, 0.5, 0.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(0.96, 1.0, 0.96), color: (0.3, 0.32, 0.44) ),
+            "RapierBody": ( kind: Fixed ),
+            "Collider": ( shape: Cuboid(half_extents: (0.48, 0.5, 0.48)), tag: 2 ),
+        } ),
+        ( id: "pad_a", name: "Pad A", of: "scenes/prefabs/pad.scene.ron", at: ( translation: (2.0, 0.03, -2.0) ) ),
+        ( id: "pad_b", name: "Pad B", of: "scenes/prefabs/pad.scene.ron", at: ( translation: (-2.0, 0.03, 2.0) ) ),
+        ( id: "crate_a", name: "Crate A", of: "scenes/prefabs/crate.scene.ron", at: ( translation: (-2.0, 0.45, -1.0) ) ),
+        ( id: "crate_b", name: "Crate B", of: "scenes/prefabs/crate.scene.ron", at: ( translation: (1.0, 0.45, 2.0) ) ),
+        ( id: "board", name: "Board", components: {
+            "board::Board": ( slide_speed: 7.0 ),
+        } ),
+    ],
+)

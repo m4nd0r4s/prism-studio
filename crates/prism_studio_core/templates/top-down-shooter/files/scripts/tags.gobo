@@ -1,0 +1,6 @@
+// Components the scripts query by: a behaviour is a component too, but a query finds things by a plain component. `Hero` is on the
+// player and `Foe` on every drone (the behaviours add them to their entity when they start: a scene file can only attach behaviours).
+use ecs::@component
+
+@component struct Hero { lives: int = 3 }
+@component struct Foe { points: int = 10 }

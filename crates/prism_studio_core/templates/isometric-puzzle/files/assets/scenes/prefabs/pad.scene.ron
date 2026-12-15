@@ -1,0 +1,13 @@
+// A pad: a flat tile with no collider (a ray passes through it). The Board lights it when a crate sits on it.
+(
+    version: 1,
+    role: Prefab,
+    name: "Pad",
+    entities: [
+        ( id: "pad", name: "Pad", components: {
+            "Transform": ( translation: (0.0, 0.03, 0.0) ),
+            "PrimitiveMesh": ( shape: Cuboid(0.9, 0.06, 0.9), color: (0.95, 0.82, 0.3) ),
+            "crate::Pad": (),
+        } ),
+    ],
+)

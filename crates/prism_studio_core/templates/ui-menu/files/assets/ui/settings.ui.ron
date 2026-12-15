@@ -1,0 +1,49 @@
+// The settings page: three volumes (sliders) and Back (scripts/settings.gobo, `settings::Settings`). What is changed is saved without
+// a line of script: `audio::set_volume` writes the preferences into the save file and the next run restores them.
+(
+    version: 1,
+    role: Level,
+    name: "Settings",
+    entities: [
+        ( id: "settings", name: "Settings", components: {
+            "settings::Settings": (),
+            "UiWidget": ( kind: Panel, class: "veil" ),
+        } ),
+        ( id: "settings_title", name: "Title", parent: "settings", components: {
+            "UiWidget": ( kind: Text, class: "title" ),
+            "Text": ( "SETTINGS" ),
+            "Node": (margin: (left: Px(0.0), right: Px(0.0), top: Px(0.0), bottom: Px(8.0))),
+        } ),
+        ( id: "master_label", name: "Master", parent: "settings", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{master_l}" ),
+        } ),
+        ( id: "master", name: "Master slider", parent: "settings", components: {
+            "UiWidget": ( kind: Slider, on_change: "master_changed" ),
+            "UiSlider": ( min: 0.0, max: 1.0, value: 1.0, step: 0.05 ),
+        } ),
+        ( id: "music_label", name: "Music", parent: "settings", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{music_l}" ),
+        } ),
+        ( id: "music", name: "Music slider", parent: "settings", components: {
+            "UiWidget": ( kind: Slider, on_change: "music_changed" ),
+            "UiSlider": ( min: 0.0, max: 1.0, value: 1.0, step: 0.05 ),
+        } ),
+        ( id: "sfx_label", name: "Effects", parent: "settings", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{sfx_l}" ),
+        } ),
+        ( id: "sfx", name: "Effects slider", parent: "settings", components: {
+            "UiWidget": ( kind: Slider, on_change: "sfx_changed" ),
+            "UiSlider": ( min: 0.0, max: 1.0, value: 1.0, step: 0.05 ),
+        } ),
+        ( id: "back", name: "Back", parent: "settings", components: {
+            "UiWidget": ( kind: Button, on_click: "back" ),
+        } ),
+        ( id: "back_label", name: "Label", parent: "back", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{back_l}" ),
+        } ),
+    ],
+)

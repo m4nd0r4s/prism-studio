@@ -1,0 +1,84 @@
+// The settings page: a controller of assets/ui/settings.ui.ron. Three audio buses as sliders (the move keys nudge the selected one)
+// and Back. Nothing is saved by hand: `audio::set_volume` writes `prefs.audio.*` into the save file (GoboSavePlugin) and the next
+// run restores it.
+use math
+use state
+use ui
+use ui::@node
+use nav
+use audio
+use audio::Bus
+use game::Screen
+use input::Action
+use ecs::{Entity, @behaviour, @on}
+
+fn percent(v: float) -> int { math::round(v * 100.0) as int }
+
+@behaviour
+struct Settings {
+    var @node("master") master: Entity
+    var @node("music") music: Entity
+    var @node("sfx") sfx: Entity
+    /// 0 master, 1 music, 2 effects, 3 back
+    var sel: int = 0
+    /// -1, 0, 1: the move keys as they were last frame (a slider moves once per press)
+    var dir: int = 0
+    var master_l: string = ""
+    var music_l: string = ""
+    var sfx_l: string = ""
+    var back_l: string = "Back"
+}
+
+impl Settings {
+    // The sliders show the buses as they are (the save file restored them at start).
+    @on(start)
+    fn start(var self) {
+        ui::set_value(self.master, audio::volume(Bus::Master))
+        ui::set_value(self.music, audio::volume(Bus::Music))
+        ui::set_value(self.sfx, audio::volume(Bus::Sfx))
+    }
+
+    @on(update)
+    fn update(var self, dt: float) {
+        self.sel = nav::moved(self.sel, 4)
+        let a = input::axis(Action::Move)
+        let d = if a > 0.5 { 1 } else if a < -0.5 { -1 } else { 0 }
+        if d != self.dir {
+            self.dir = d
+            if d != 0 and self.sel < 3 { self.nudge(0.1 * d as float) }
+        }
+        if input::just_pressed(Action::Accept) and self.sel == 3 { self.back() }
+        if input::just_pressed(Action::Back) { self.back() }
+        let m = percent(audio::volume(Bus::Master))
+        let u = percent(audio::volume(Bus::Music))
+        let s = percent(audio::volume(Bus::Sfx))
+        self.master_l = nav::mark("Master   {m}%", self.sel == 0)
+        self.music_l = nav::mark("Music    {u}%", self.sel == 1)
+        self.sfx_l = nav::mark("Effects  {s}%", self.sel == 2)
+        self.back_l = nav::mark("Back", self.sel == 3)
+    }
+
+    // left / right on a slider row.
+    fn nudge(var self, by: float) {
+        if self.sel == 0 {
+            let v = math::clamp(audio::volume(Bus::Master) + by, 0.0, 1.0)
+            audio::set_volume(Bus::Master, v)
+            ui::set_value(self.master, v)
+        } else if self.sel == 1 {
+            let v = math::clamp(audio::volume(Bus::Music) + by, 0.0, 1.0)
+            audio::set_volume(Bus::Music, v)
+            ui::set_value(self.music, v)
+        } else {
+            let v = math::clamp(audio::volume(Bus::Sfx) + by, 0.0, 1.0)
+            audio::set_volume(Bus::Sfx, v)
+            ui::set_value(self.sfx, v)
+        }
+    }
+
+    // The sliders' `on_change` (a drag): the bus follows the slider.
+    fn master_changed(var self) { audio::set_volume(Bus::Master, ui::value_of(self.master)) }
+    fn music_changed(var self) { audio::set_volume(Bus::Music, ui::value_of(self.music)) }
+    fn sfx_changed(var self) { audio::set_volume(Bus::Sfx, ui::value_of(self.sfx)) }
+
+    fn back(var self) { state::set(Screen::Main) }
+}

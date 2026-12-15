@@ -1,0 +1,39 @@
+// The main menu: Play, Settings and Quit (scripts/menu.gobo, `menu::Menu`). The labels are bound fields (`{play_l}`): the controller
+// puts marks round the selected one for the keyboard and the gamepad; the mouse clicks the buttons (`on_click` names a method).
+(
+    version: 1,
+    role: Level,
+    name: "Menu",
+    entities: [
+        ( id: "menu", name: "Menu", components: {
+            "menu::Menu": (),
+            "UiWidget": ( kind: Panel, class: "veil" ),
+        } ),
+        ( id: "menu_title", name: "Title", parent: "menu", components: {
+            "UiWidget": ( kind: Text, class: "title" ),
+            "Text": ( "MY GAME" ),
+            "Node": (margin: (left: Px(0.0), right: Px(0.0), top: Px(0.0), bottom: Px(16.0))),
+        } ),
+        ( id: "play", name: "Play", parent: "menu", components: {
+            "UiWidget": ( kind: Button, on_click: "play" ),
+        } ),
+        ( id: "play_label", name: "Label", parent: "play", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{play_l}" ),
+        } ),
+        ( id: "settings", name: "Settings", parent: "menu", components: {
+            "UiWidget": ( kind: Button, on_click: "settings" ),
+        } ),
+        ( id: "settings_label", name: "Label", parent: "settings", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{settings_l}" ),
+        } ),
+        ( id: "quit", name: "Quit", parent: "menu", components: {
+            "UiWidget": ( kind: Button, on_click: "quit" ),
+        } ),
+        ( id: "quit_label", name: "Label", parent: "quit", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{quit_l}" ),
+        } ),
+    ],
+)

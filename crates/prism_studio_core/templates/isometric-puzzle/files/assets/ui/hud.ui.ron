@@ -1,0 +1,17 @@
+// The HUD: one line of status, bound to the Board's `status` field (scripts/hud.gobo).
+(
+    version: 1,
+    role: Level,
+    name: "HUD",
+    entities: [
+        ( id: "hud", name: "HUD", components: { "hud::Hud": () } ),
+        ( id: "status", name: "Status", parent: "hud", components: {
+            "UiWidget": ( kind: Text, class: "hud-score" ),
+            "Text": ( "{status}" ),
+        } ),
+        ( id: "help", name: "Help", parent: "hud", components: {
+            "UiWidget": ( kind: Text, class: "hud-lives" ),
+            "Text": ( "click a crate, push it with the arrow keys. R: again" ),
+        } ),
+    ],
+)

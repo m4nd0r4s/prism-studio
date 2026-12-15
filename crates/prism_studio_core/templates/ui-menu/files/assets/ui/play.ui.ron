@@ -1,0 +1,17 @@
+// What "Play" shows: a placeholder for your game. P (or Start) pauses.
+(
+    version: 1,
+    role: Level,
+    name: "Play",
+    entities: [
+        ( id: "play", name: "Play", components: { "UiWidget": ( kind: Panel, class: "veil" ) } ),
+        ( id: "play_text", name: "Text", parent: "play", components: {
+            "UiWidget": ( kind: Text, class: "title" ),
+            "Text": ( "Your game goes here" ),
+        } ),
+        ( id: "play_hint", name: "Hint", parent: "play", components: {
+            "UiWidget": ( kind: Text, class: "small" ),
+            "Text": ( "P pauses" ),
+        } ),
+    ],
+)

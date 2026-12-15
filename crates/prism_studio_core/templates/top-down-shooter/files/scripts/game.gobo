@@ -1,0 +1,56 @@
+// The state of the game and its flow: `Screen::Playing` or `Screen::Over`. Gobo drives everything the Rust glue does not:
+// this file loads the arena, keeps the score and the lives and restarts.
+use log
+use scene
+use ui
+use input::Action
+use ecs::{res, @resource, @system, @on}
+use state::@state
+
+@state enum Screen {
+    Playing,
+    Over,
+}
+
+@resource struct Game {
+    score: int = 0,
+    lives: int = 3,
+}
+
+fn arena() -> string { "scenes/levels/main.scene.ron" }
+
+// The game starts in `Playing`: the arena and the HUD (a UI document) come up.
+@on(enter(Screen::Playing))
+fn begin() {
+    var g = res<mut Game>()
+    g.score = 0
+    g.lives = 3
+    scene::change(arena())
+    if not ui::find("hud").is_alive() {
+        let _hud = ui::spawn("ui/hud.ui.ron")
+    }
+}
+
+// What a drone does when it reaches the player.
+fn hurt() {
+    var g = res<mut Game>()
+    g.lives -= 1
+    if g.lives <= 0 {
+        g.lives = 0
+        log::info("game over: {g.score} points")
+        state::set(Screen::Over)
+    }
+}
+
+fn scored(points: int) {
+    var g = res<mut Game>()
+    g.score += points
+}
+
+// R starts again, in the middle of a round or after it is over.
+@system(Update)
+fn restart_key() {
+    if input::just_pressed(Action::Restart) {
+        if state::is(Screen::Over) { state::set(Screen::Playing) } else { begin() }
+    }
+}

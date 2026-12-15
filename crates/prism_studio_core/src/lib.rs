@@ -82,6 +82,7 @@ pub mod script;
 pub mod script_lsp;
 pub mod script_service;
 pub mod session;
+pub mod templates;
 pub mod testrun;
 pub mod text_lang;
 pub mod thumbs;

@@ -1,0 +1,6 @@
+// Components the scripts query by (a behaviour is a component too, but a query finds things by a plain component): `Pushable` is on
+// every crate and `Goal` on every pad; the behaviours of crate.gobo add them to their entity when they start.
+use ecs::@component
+
+@component struct Pushable { id: int = 0 }
+@component struct Goal { id: int = 0 }

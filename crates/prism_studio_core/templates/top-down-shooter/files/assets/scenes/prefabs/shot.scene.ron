@@ -1,0 +1,13 @@
+// A shot: a small bright sphere. The player gives it a direction (`Shot { dx, dz }`) when it fires.
+(
+    version: 1,
+    role: Prefab,
+    name: "Shot",
+    entities: [
+        ( id: "shot", name: "Shot", components: {
+            "Transform": ( translation: (0.0, 0.5, 0.0) ),
+            "PrimitiveMesh": ( shape: Sphere(0.16), color: (1.0, 0.92, 0.45) ),
+            "shot::Shot": ( speed: 18.0 ),
+        } ),
+    ],
+)

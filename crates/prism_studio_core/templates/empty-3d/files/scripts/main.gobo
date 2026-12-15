@@ -1,0 +1,15 @@
+// The start of the game: the main scene is loaded here. Gobo is the language of the game's logic
+// (docs: Help > Learn); every `.gobo` file in this folder is a module, `main.gobo` is `main`.
+use ecs::@on
+use scene
+use state::@state
+
+// The first variant of a state is where the game starts; `@on(enter(..))` runs on the frame it is entered.
+@state enum Screen {
+    Playing,
+}
+
+@on(enter(Screen::Playing))
+fn start() {
+    scene::change("scenes/levels/main.scene.ron")
+}

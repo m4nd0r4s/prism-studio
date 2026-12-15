@@ -1,0 +1,39 @@
+// A shot flies straight until it leaves the arena or reaches a drone (the drone and the shot both go, the score goes up).
+use math
+use game
+use ecs::{query, Entity, @behaviour, @on}
+use bevy::Transform
+use tags::Foe
+use editor::@range
+
+@behaviour(requires: [Transform])
+struct Shot {
+    export dx: float = 0.0
+    export dz: float = -1.0
+    export @range(5, 40) speed: float = 18.0
+    var age: float = 0.0
+}
+
+impl Shot {
+    @on(update)
+    fn update(var self, dt: float, e: Entity, var t: Transform) {
+        self.age += dt
+        let len = math::max(math::sqrt(self.dx * self.dx + self.dz * self.dz), 0.001)
+        t.translation.x += self.dx / len * self.speed * dt
+        t.translation.z += self.dz / len * self.speed * dt
+        if self.age > 1.5 {
+            e.despawn()
+            return
+        }
+        for (d, dt_) in query<Entity, Transform>(with: Foe) {
+            let ox = dt_.translation.x - t.translation.x
+            let oz = dt_.translation.z - t.translation.z
+            if ox * ox + oz * oz < 0.5 {
+                d.despawn()
+                e.despawn()
+                game::scored(10)
+                return
+            }
+        }
+    }
+}

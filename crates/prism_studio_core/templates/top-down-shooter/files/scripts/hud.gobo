@@ -1,0 +1,21 @@
+// The HUD: a controller of assets/ui/hud.ui.ron. It keeps the values the texts show (`{score:0000}` in the file is bound to `score`).
+use state
+use game::{Game, Screen}
+use ecs::{res, @behaviour, @on}
+
+@behaviour
+struct Hud {
+    var score: int = 0
+    var lives: int = 3
+    var banner: string = ""
+}
+
+impl Hud {
+    @on(update)
+    fn update(var self, dt: float) {
+        let g = res<Game>()
+        self.score = g.score
+        self.lives = g.lives
+        self.banner = if state::is(Screen::Over) { "GAME OVER  (R: again)" } else { "" }
+    }
+}

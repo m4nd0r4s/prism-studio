@@ -1,0 +1,46 @@
+// The look of the UI of this project: colours and sizes as tokens, and the classes the widgets name
+// (`class: "hud-score"`). Every UI document gets this sheet; save it while the game runs and the UI restyles.
+(
+    tokens: {
+        "ink": "#dff3ff",
+        "accent": "#7fd1ff",
+        "warm": "#ffc66b",
+        "shade": "#000000a8",
+        "button": "#16304f",
+        "button_hover": "#24508a",
+        "button_press": "#3b7bc4",
+        "button_off": "#0d1a30",
+        "text_size": 26.0,
+        "title_size": 54.0,
+        "small_size": 18.0,
+    },
+    classes: {
+        "hud-score": ( color: "$ink", font_size: "$text_size", position: "absolute", left: 28.0, top: 20.0 ),
+        "hud-lives": ( color: "$warm", font_size: "$text_size", position: "absolute", right: 28.0, top: 20.0 ),
+        "banner": (
+            color: "$ink",
+            font_size: "$title_size",
+            text_align: "center",
+            position: "absolute",
+            left: "0%",
+            width: "100%",
+            top: "38%",
+            justify: "center",
+        ),
+        "veil": ( background: "$shade", direction: "column", align: "center", justify: "center", gap: 24.0, z: 50 ),
+        "title": ( color: "$ink", font_size: "$title_size", text_align: "center" ),
+        "small": ( color: "$accent", font_size: "$small_size", text_align: "center" ),
+        "label": ( color: "$ink", font_size: "$text_size" ),
+        "button": (
+            background: "$button",
+            padding: [10.0, 36.0],
+            radius: 6.0,
+            hover: (background: "$button_hover"),
+            pressed: (background: "$button_press"),
+            disabled: (background: "$button_off"),
+            min_width: 240.0,
+            justify: "center",
+            align: "center",
+        ),
+    },
+)

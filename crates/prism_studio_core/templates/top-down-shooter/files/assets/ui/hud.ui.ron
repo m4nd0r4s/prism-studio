@@ -1,0 +1,22 @@
+// The HUD: the score, the lives and a banner. The root carries the controller (scripts/hud.gobo, `hud::Hud`); a `{name}` in
+// a text is bound to the controller's field and rewritten only when it changes. Looks are the classes of ui/theme.style.ron.
+(
+    version: 1,
+    role: Level,
+    name: "HUD",
+    entities: [
+        ( id: "hud", name: "HUD", components: { "hud::Hud": () } ),
+        ( id: "score", name: "Score", parent: "hud", components: {
+            "UiWidget": ( kind: Text, class: "hud-score" ),
+            "Text": ( "SCORE {score:0000}" ),
+        } ),
+        ( id: "lives", name: "Lives", parent: "hud", components: {
+            "UiWidget": ( kind: Text, class: "hud-lives" ),
+            "Text": ( "LIVES {lives}" ),
+        } ),
+        ( id: "banner", name: "Banner", parent: "hud", components: {
+            "UiWidget": ( kind: Text, class: "banner" ),
+            "Text": ( "{banner}" ),
+        } ),
+    ],
+)

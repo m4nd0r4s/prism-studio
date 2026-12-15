@@ -1,0 +1,13 @@
+// The player: a capsule with the `Player` behaviour (scripts/player.gobo). Its numbers show in Details.
+(
+    version: 1,
+    role: Prefab,
+    name: "Player",
+    entities: [
+        ( id: "ship", name: "Ship", components: {
+            "Transform": ( translation: (0.0, 0.5, 0.0) ),
+            "PrimitiveMesh": ( shape: Capsule(0.35, 0.5), color: (0.35, 0.85, 1.0) ),
+            "player::Player": ( speed: 7.0, fire_gap: 0.18, field_x: 10.5, field_z: 6.5 ),
+        } ),
+    ],
+)

@@ -1,0 +1,115 @@
+// The Board: the whole puzzle in one behaviour. Prism.physics-rapier is what it asks:
+//   * a click casts a ray from the isometric camera through the mouse (`rapier::raycast`) and a crate it hits (its collider's `tag` is 1)
+//     becomes the selected one;
+//   * a push key casts a ray from the selected crate along the diagonal: if nothing is within one step, the crate slides there.
+// The camera is orthographic, so the ray through a pixel is the line between the points of two planes under it (`camera::screen_to_plane`).
+use math
+use rapier
+use camera
+use input::Action
+use scene
+use game::Status
+use tags::{Pushable, Goal}
+use ecs::{query, res, Entity, @behaviour, @on}
+use bevy::Transform
+use math::Vec3
+use editor::{@range, @unit}
+
+// The tag the crates' colliders carry (assets/scenes/prefabs/crate.scene.ron).
+fn crate_tag() -> int { 1 }
+
+@behaviour
+struct Board {
+    export @range(1, 20) @unit("m/s") slide_speed: float = 7.0
+    var selected: Entity? = none
+    var target: Vec3 = Vec3::new(0.0, 0.0, 0.0)
+    var sliding: bool = false
+}
+
+// The corner of the room a key pushes towards, as a world step: up-left is -x, up-right -z, down-right +x, down-left +z.
+fn push_dir() -> Vec3 {
+    if input::just_pressed(Action::PushNw) { return Vec3::new(-1.0, 0.0, 0.0) }
+    if input::just_pressed(Action::PushNe) { return Vec3::new(0.0, 0.0, -1.0) }
+    if input::just_pressed(Action::PushSe) { return Vec3::new(1.0, 0.0, 0.0) }
+    if input::just_pressed(Action::PushSw) { return Vec3::new(0.0, 0.0, 1.0) }
+    Vec3::zero()
+}
+
+impl Board {
+    @on(update)
+    fn update(var self, dt: float) {
+        if input::just_pressed(Action::Restart) {
+            scene::change("scenes/levels/main.scene.ron")
+            return
+        }
+        if input::just_pressed(Action::Select) { self.pick() }
+        if self.sliding {
+            self.slide(dt)
+        } else {
+            let d = push_dir()
+            if d.length() > 0.5 { self.push(d) }
+        }
+        self.count()
+    }
+
+    // The ray under the mouse: from a point behind the camera to a point in front of the room.
+    fn pick(var self) {
+        let at = input::mouse_position()
+        let near = camera::screen_to_plane(at, 20.0)
+        let far = camera::screen_to_plane(at, -20.0)
+        let dir = (far - near).normalize()
+        let hit = rapier::raycast(near, dir, 80.0, rapier::Filter { groups: [], exclude: none, sensors: false, solid: false })
+        if let Some(h) = hit {
+            if h.tag as int == crate_tag() { self.selected = Some(h.entity) }
+        }
+    }
+
+    // A crate slides one step if a ray from its centre meets nothing within a step (a wall's face is half a step away).
+    fn push(var self, d: Vec3) {
+        let Some(e) = self.selected else { return }
+        for (c, t) in query<Entity, Transform>(with: Pushable) {
+            if c != e { continue }
+            let hit = rapier::raycast(t.translation, d, 1.0, rapier::Filter { groups: [], exclude: Some(c), sensors: false, solid: false })
+            if hit.is_none() {
+                self.target = t.translation + d
+                self.sliding = true
+            }
+        }
+    }
+
+    fn slide(var self, dt: float) {
+        let Some(e) = self.selected else {
+            self.sliding = false
+            return
+        }
+        for (c, t) in query<Entity, mut Transform>(with: Pushable) {
+            if c != e { continue }
+            let left = self.target - t.translation
+            let step = self.slide_speed * dt
+            if left.length() <= step {
+                t.translation = self.target
+                self.sliding = false
+            } else {
+                t.translation = t.translation + left.normalize() * step
+            }
+        }
+    }
+
+    // How many pads have a crate on them.
+    fn count(var self) {
+        var pads = 0
+        var lit = 0
+        for g in query<Transform>(with: Goal) {
+            pads += 1
+            for p in query<Transform>(with: Pushable) {
+                let dx = p.translation.x - g.translation.x
+                let dz = p.translation.z - g.translation.z
+                if dx * dx + dz * dz < 0.05 { lit += 1 }
+            }
+        }
+        var s = res<mut Status>()
+        s.pads = pads
+        s.pads_lit = lit
+        s.solved = pads > 0 and lit == pads and not self.sliding
+    }
+}

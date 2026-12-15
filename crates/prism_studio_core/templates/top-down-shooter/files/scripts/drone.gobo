@@ -1,0 +1,38 @@
+// A drone: it homes in on the player; touching the player costs a life (and the drone).
+use math
+use game
+use ecs::{query, Entity, @behaviour, @on}
+use bevy::Transform
+use tags::{Hero, Foe}
+use state::@in_state
+use game::Screen
+use editor::{@range, @unit}
+
+@in_state(Screen::Playing)
+@behaviour(requires: [Transform])
+struct Drone {
+    export @range(0.5, 8) @unit("m/s") speed: float = 2.6
+}
+
+impl Drone {
+    @on(start)
+    fn start(var self, e: Entity) {
+        e.insert(Foe { points: 10 })
+    }
+
+    @on(update)
+    fn update(var self, dt: float, e: Entity, var t: Transform) {
+        for p in query<Transform>(with: Hero) {
+            let ox = p.translation.x - t.translation.x
+            let oz = p.translation.z - t.translation.z
+            let d = math::max(math::sqrt(ox * ox + oz * oz), 0.001)
+            if d < 0.8 {
+                e.despawn()
+                game::hurt()
+                return
+            }
+            t.translation.x += ox / d * self.speed * dt
+            t.translation.z += oz / d * self.speed * dt
+        }
+    }
+}

@@ -1,0 +1,20 @@
+// The HUD controller of assets/ui/hud.ui.ron: `{status}` in the document is this field.
+use game::Status
+use ecs::{res, @behaviour, @on}
+
+@behaviour
+struct Hud {
+    var status: string = ""
+}
+
+impl Hud {
+    @on(update)
+    fn update(var self, dt: float) {
+        let s = res<Status>()
+        if s.solved {
+            self.status = "SOLVED!"
+        } else {
+            self.status = "PADS {s.pads_lit} / {s.pads}"
+        }
+    }
+}

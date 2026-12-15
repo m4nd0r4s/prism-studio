@@ -1,0 +1,27 @@
+// Loads the room and the HUD when the game starts. (`Screen` is a Bevy state: the first variant is where the game starts.)
+use scene
+use ui
+use ecs::{res, @resource, @on}
+use state::@state
+
+@state enum Screen {
+    Playing,
+}
+
+// What the HUD says: the Board writes it.
+@resource struct Status {
+    pads_lit: int = 0,
+    pads: int = 0,
+    selected: bool = false,
+    solved: bool = false,
+}
+
+fn room() -> string { "scenes/levels/main.scene.ron" }
+
+@on(enter(Screen::Playing))
+fn begin() {
+    scene::change(room())
+    if not ui::find("hud").is_alive() {
+        let _hud = ui::spawn("ui/hud.ui.ron")
+    }
+}

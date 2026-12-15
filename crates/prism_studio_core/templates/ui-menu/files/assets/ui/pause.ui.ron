@@ -1,0 +1,31 @@
+// The pause overlay: spawned hidden with the game screen and shown by its controller (scripts/pause.gobo): Resume and Main menu.
+(
+    version: 1,
+    role: Level,
+    name: "Pause",
+    entities: [
+        ( id: "pause_overlay", name: "Pause", components: {
+            "pause::Pause": (),
+            "UiWidget": ( kind: Panel, class: "veil" ),
+        } ),
+        ( id: "pause_title", name: "Title", parent: "pause_overlay", components: {
+            "UiWidget": ( kind: Text, class: "title" ),
+            "Text": ( "PAUSED" ),
+            "Node": (margin: (left: Px(0.0), right: Px(0.0), top: Px(0.0), bottom: Px(16.0))),
+        } ),
+        ( id: "resume", name: "Resume", parent: "pause_overlay", components: {
+            "UiWidget": ( kind: Button, on_click: "resume" ),
+        } ),
+        ( id: "resume_label", name: "Label", parent: "resume", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{resume_l}" ),
+        } ),
+        ( id: "menu", name: "Main menu", parent: "pause_overlay", components: {
+            "UiWidget": ( kind: Button, on_click: "menu" ),
+        } ),
+        ( id: "menu_label", name: "Label", parent: "menu", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{menu_l}" ),
+        } ),
+    ],
+)

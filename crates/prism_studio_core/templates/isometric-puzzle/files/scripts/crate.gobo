@@ -1,0 +1,22 @@
+// The two small behaviours of the room's things: a crate and a pad only mark themselves (tags.gobo); the Board does the rest.
+use ecs::{Entity, @behaviour, @on}
+use bevy::Transform
+use tags::{Pushable, Goal}
+
+@behaviour(requires: [Transform])
+struct Crate {
+}
+
+impl Crate {
+    @on(start)
+    fn start(var self, e: Entity) { e.insert(Pushable { id: 0 }) }
+}
+
+@behaviour(requires: [Transform])
+struct Pad {
+}
+
+impl Pad {
+    @on(start)
+    fn start(var self, e: Entity) { e.insert(Goal { id: 0 }) }
+}

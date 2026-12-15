@@ -1,0 +1,13 @@
+// A drone: a cone that homes in on the player (scripts/drone.gobo).
+(
+    version: 1,
+    role: Prefab,
+    name: "Drone",
+    entities: [
+        ( id: "drone", name: "Drone", components: {
+            "Transform": ( translation: (0.0, 0.5, 0.0) ),
+            "PrimitiveMesh": ( shape: Cone(0.4, 0.9), color: (1.0, 0.38, 0.55) ),
+            "drone::Drone": ( speed: 2.6 ),
+        } ),
+    ],
+)
