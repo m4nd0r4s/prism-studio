@@ -58,7 +58,7 @@ Physics is **not** a locked common interface. Each backend is its own package wi
   - Wraps bevy_rapier.
   - Exposes `rapier::` in Gobo: bodies, colliders, queries, events, character controller, joints, and the full feature set.
   - Its components are reflected, so the Studio's Properties and Add Component work through the generic path.
-  - Collider gizmos and tools come as the plugin's own editor extension, through the K2 API (three small generic additions made for it: `editor::overlay`, `editor::play_call`, `editor::file_exists`, and `[rust] category` in `package.toml` for the Add Component menu).
+  - Collider gizmos and tools come as the plugin's own editor extension, through the K2 API (three small generic additions made for it: `editor::layer`, `editor::play_call`, `editor::file_exists`, and `[rust] category` in `package.toml` for the Add Component menu).
 - **`prism.physics-avian` (later).** The same idea, with its own `avian::` API.
 - **The Studio stays generic.** Nothing in the Studio core is physics-specific; everything comes from the plugin.
 - **Why:**

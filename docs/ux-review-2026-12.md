@@ -78,3 +78,7 @@ Method: a release build (15 December, 16:37) was opened on a copy of Volley and 
 3. **UX3**: B4, P3, P4, Marketplace, conversion of Array, Dungeon, Tile map and Rapier.
 
 Each session takes pictures of every screen at 1728x985 and at 864x985 and looks at them. The scripted check also asserts that no text or panel overlaps or leaves its container.
+
+## UX1a status (2026-12-15)
+
+Done: P1 (the viewport bar, the axis gizmo, Show, the packs' tools), B10 (the Pixel card is off unless Show > Developer asks for it; the cause is Prism's click handler firing on any click that hits no widget, so the Studio keeps `PixelCardState.open` shut) and B11 (the Dungeon toggles read `on:`, the renderer now also reads `value:`; a tool's preview goes with its panel). Pictures in `docs/img/ux1a/`; scenario `vpbar`. B3, B5-B7 and B12 are UX1b.

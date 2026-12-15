@@ -3,6 +3,33 @@
 Prism Studio, newest first. The milestones are local tags (`studio-v0.4`), nothing is published. 0.3 was
 the *Script* milestone (S11 to S13: the code editor, the debugger and the test runner).
 
+## Unreleased
+
+### The viewport's controls (UX1a)
+
+* **One bar, one row.** Top left: Select, Move, Rotate and Scale as icons (name and key in the
+  tooltip), the tool of a package while it is relevant, World/Local, the snap magnet with a small
+  menu for the three steps. Top right: **Lit** (shading) and **Show**. Under 600 px the right group
+  is one **View** menu.
+* **Axis gizmo** (top right, under the bar): a click on an axis looks from that side; under it
+  Persp/Ortho (with the field of view and the fly speed) and Frame.
+* **Show** replaces Overlays: Grid, Icons, Cameras, Lights, Stats; one section per package with its
+  layers (Rapier: Colliders and Sensors; the tile map's tiles); Only selected; Hide all (`G`);
+  Developer > Pixel inspector. Kept per project in `.prism/show.ron`. A hidden layer is not drawn at
+  all (its `draw` is not called).
+* **Extension API**: `editor::layer(id, title, draw, default_on)` replaces `editor::overlay`;
+  `layer_visible`, `set_layer_visible`, `only_selected`, `tool_glyph`.
+* **Pack tools**: the floating Array/Dungeon/Tile map buttons are gone. Array and Dungeon are in the
+  Tools menu and the palette; the tile map's brush is in the bar while its panel is open. One tool
+  at a time, `Esc` leaves it, and its preview goes with its panel, another tool or its own switch.
+  The Dungeon panel's switches show their state (`B11`: the panel passed `value:`, the renderer read
+  `on:`; it reads both now).
+* **Hints**: the navigation hint shows while the camera buttons are held and for the first three
+  uses; the "Edit World" chip is gone (the count of entities is a Stats switch).
+* **Pixel card** (`B10`): Prism opened it on any click on no widget. The Studio keeps it shut unless
+  Show > Developer > Pixel inspector is on (off at every start).
+* New scenario `PRISM_STUDIO_CHECK_ONLY=vpbar` (101 checks).
+
 ## 0.4 (studio-v0.4, 2026-12-15)
 
 ### Prefabs are their own asset type (F2)
