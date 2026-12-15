@@ -7,10 +7,13 @@
 //!   back. The panel shows a preview over the viewport, Cancel leaves the scene alone, Apply makes
 //!   the copies as **one undo step**.
 //! * **Dungeon generator**: the form generates a scene file as one project step; Undo project
-//!   takes the file away.
-//! * **Material pack**: its twelve materials land in `assets/materials/prism_pack/` (one project
-//!   step), every one has a thumbnail that is a picture, a scene can use one with no problems and
-//!   `prism check` is clean; a file the person edited survives the removal, the rest goes.
+//!   takes the file away. Its *Prototype grid* look names the package's own shader materials, which
+//!   the install copied into `assets/packages/prism_dungeon_gen/materials/`; they are catalogued
+//!   with their origin and go with the package.
+//! * **Material pack**: its twelve materials land in `assets/packages/prism_material_pack/materials/`
+//!   (one project step), every one has a thumbnail that is a picture, a scene can use one with no
+//!   problems and `prism check` is clean; a file the person edited survives the removal, the rest
+//!   goes.
 //! * **Tile map** (a runtime package): the install asks before native code, then the Tile map
 //!   panel and tool paint, erase, fill and add a layer, each stroke one undo step; the package goes
 //!   cleanly (the game is not rebuilt here: the fixture does not wire the generated crate, which
@@ -160,7 +163,7 @@ fn cells(root: &Path) -> String {
 }
 
 fn mat_path(name: &str) -> String {
-    format!("materials/prism_pack/{name}.mat.ron")
+    format!("packages/prism_material_pack/materials/{name}.mat.ron")
 }
 
 fn slot_of(w: &World, name: &str) -> Option<Slot> {
@@ -442,6 +445,94 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             root.join("assets/scenes/k5dungeon.scene.ron").exists()
         });
     }
+    // the Prototype grid look: the package's own shader materials, copied into the project
+    {
+        let root = root.clone();
+        p.act(
+            4,
+            "K5/dungeon: its materials are files of the project, with an origin",
+            move |w, r| {
+                let dir = root.join("assets/packages/prism_dungeon_gen/materials");
+                for f in [
+                    "dungeon_grid.wesl",
+                    "grid.mat.ron",
+                    "grid_floor.mat.ron",
+                    "grid_wall.mat.ron",
+                    "grid_pillar.mat.ron",
+                ] {
+                    r.ok(dir.join(f).is_file(), format!("{f} is in the project"));
+                }
+                let cat = read(&root, "assets/catalog.ron");
+                r.ok(
+                    cat.contains("packages/prism_dungeon_gen/materials/grid_floor.mat.ron")
+                        && cat.contains("package: \"prism.dungeon-gen\""),
+                    "catalog.ron tracks them with their origin",
+                );
+                let wesl = read(
+                    &root,
+                    "assets/packages/prism_dungeon_gen/materials/grid.mat.ron",
+                );
+                r.ok(
+                    wesl.contains(
+                        "shader: \"packages/prism_dungeon_gen/materials/dungeon_grid.wesl\"",
+                    ),
+                    "the material names its shader by the project path (a valid WESL module path)",
+                );
+                w.write_message(StudioCommand::Ext(ExtCmd::Generate {
+                    ext: DUNGEON.into(),
+                    id: "dungeon".into(),
+                }));
+            },
+        );
+    }
+    p.act(6, "K5/dungeon: the grid look; Generate", |w, _| {
+        w.write_message(StudioCommand::Ext(ExtCmd::Gen(GenEvent::Set(
+            "look".into(),
+            Arg::Num(5.0),
+        ))));
+        w.write_message(StudioCommand::Ext(ExtCmd::Gen(GenEvent::Set(
+            "name".into(),
+            Arg::Text("scenes/k5grid".into()),
+        ))));
+        w.write_message(StudioCommand::Ext(ExtCmd::Gen(GenEvent::Run)));
+    });
+    {
+        let root = root.clone();
+        p.until("K5/dungeon: the grid scene exists", 30, move |_| {
+            root.join("assets/scenes/k5grid.scene.ron").exists()
+        });
+    }
+    {
+        let root = root.clone();
+        p.act(
+            8,
+            "K5/dungeon: the blocks name the package's materials",
+            move |_, r| {
+                let text = read(&root, "assets/scenes/k5grid.scene.ron");
+                r.ok(
+                    text.contains("DynamicMaterial3d")
+                        && text.contains("packages/prism_dungeon_gen/materials/grid_floor.mat.ron")
+                        && text.contains("packages/prism_dungeon_gen/materials/grid_wall.mat.ron")
+                        && !text.contains("pkg://"),
+                    "floor and walls carry the package's grid materials, by project path",
+                );
+                let report = prism_studio_core::check::check_path(
+                    &root,
+                    &prism_studio_core::kind::KindRegistry::builtin(),
+                );
+                let bad: Vec<&str> = report
+                    .problems
+                    .iter()
+                    .filter(|p| p.message.contains("k5grid") || p.message.contains("grid_"))
+                    .map(|p| p.message.as_str())
+                    .collect();
+                r.ok(
+                    bad.is_empty(),
+                    format!("`prism check` finds the materials and the shader ({bad:?})"),
+                );
+            },
+        );
+    }
     p.act(2, "K5/dungeon: uninstall", |w, _| {
         m(w, MarketCmd::Remove(DUNGEON.into()));
     });
@@ -457,7 +548,12 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
                 root.join("assets/scenes/k5dungeon.scene.ron").exists(),
                 "the generated scene is the person's file and stays",
             );
+            r.ok(
+                !root.join("assets/packages").exists(),
+                "the package's materials went with it, and the folder is gone",
+            );
             let _ = fs::remove_file(root.join("assets/scenes/k5dungeon.scene.ron"));
+            let _ = fs::remove_file(root.join("assets/scenes/k5grid.scene.ron"));
         });
     }
 
@@ -476,7 +572,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
                 let have = MATERIALS
                     .iter()
                     .filter(|n| {
-                        root.join(format!("assets/materials/prism_pack/{n}.mat.ron"))
+                        root.join(format!("assets/packages/prism_material_pack/materials/{n}.mat.ron"))
                             .is_file()
                     })
                     .count();
@@ -485,15 +581,15 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
                     format!("{have} of 12 materials are files of the project"),
                 );
                 r.ok(
-                    root.join("assets/materials/prism_pack/pack_pbr.wesl")
+                    root.join("assets/packages/prism_material_pack/materials/pack_pbr.wesl")
                         .is_file()
                         && root
-                            .join("assets/materials/prism_pack/pack_stone.wesl")
+                            .join("assets/packages/prism_material_pack/materials/pack_stone.wesl")
                             .is_file(),
-                    "the shaders are project files (the pkg:// shader path is not needed)",
+                    "the shaders are project files (in assets/packages/<id>/, a valid shader module path)",
                 );
                 r.ok(
-                    installed(w) == vec![format!("{PACK} 1.0.0")],
+                    installed(w) == vec![format!("{PACK} 1.1.0")],
                     format!("installed ({:?})", installed(w)),
                 );
             },
@@ -531,7 +627,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             move |_, r| {
                 let text = SCENE_TEXT.replace(
                     "\"Transform\": ( translation: (0.0, 0.0, 0.0) ) }",
-                    "\"Transform\": ( translation: (0.0, 0.0, 0.0) ), \"PrimitiveMesh\": ( shape: Sphere(radius: 0.5) ), \"MeshMaterial\": ( material: \"materials/prism_pack/gold.mat.ron\" ) }",
+                    "\"Transform\": ( translation: (0.0, 0.0, 0.0) ), \"PrimitiveMesh\": ( shape: Sphere(radius: 0.5) ), \"MeshMaterial\": ( material: \"packages/prism_material_pack/materials/gold.mat.ron\" ) }",
                 );
                 let _ = fs::write(root.join(SCENE), text);
                 let report = prism_studio_core::check::check_path(
@@ -541,7 +637,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
                 let bad: Vec<&str> = report
                     .problems
                     .iter()
-                    .filter(|p| p.message.contains("prism_pack"))
+                    .filter(|p| p.message.contains("prism_material_pack"))
                     .map(|p| p.message.as_str())
                     .collect();
                 r.ok(
@@ -561,14 +657,17 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
     {
         let root = root.clone();
         p.until("K5/materials: undone: no file, no entry", 30, move |w| {
-            !root.join("assets/materials/prism_pack").exists() && installed(w).is_empty()
+            !root
+                .join("assets/packages/prism_material_pack/materials")
+                .exists()
+                && installed(w).is_empty()
         });
     }
     p.act(2, "K5/materials: redo", |w, _| redo_project(w));
     {
         let root = root.clone();
         p.until("K5/materials: redone: the files are back", 30, move |w| {
-            root.join("assets/materials/prism_pack/gold.mat.ron")
+            root.join("assets/packages/prism_material_pack/materials/gold.mat.ron")
                 .is_file()
                 && installed(w).len() == 1
         });
@@ -576,7 +675,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
     {
         let root = root.clone();
         p.act(2, "K5/materials: edit one, then uninstall", move |w, _| {
-            let f = root.join("assets/materials/prism_pack/gold.mat.ron");
+            let f = root.join("assets/packages/prism_material_pack/materials/gold.mat.ron");
             let text = fs::read_to_string(&f).unwrap_or_default();
             let _ = fs::write(&f, format!("{text}// my own edit\n"));
             m(w, MarketCmd::Remove(PACK.into()));
@@ -589,19 +688,21 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             8,
             "K5/materials: only the edited file stays",
             move |w, r| {
-                let left: Vec<String> = fs::read_dir(root.join("assets/materials/prism_pack"))
-                    .map(|d| {
-                        d.flatten()
-                            .map(|e| e.file_name().to_string_lossy().to_string())
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let left: Vec<String> =
+                    fs::read_dir(root.join("assets/packages/prism_material_pack/materials"))
+                        .map(|d| {
+                            d.flatten()
+                                .map(|e| e.file_name().to_string_lossy().to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default();
                 r.ok(
                     left == vec!["gold.mat.ron".to_string()],
                     format!("the person's edit is kept, the rest is gone ({left:?})"),
                 );
                 r.ok(clean(w, &root, PACK), format!("clean ({:?})", installed(w)));
-                let _ = fs::remove_dir_all(root.join("assets/materials/prism_pack"));
+                let _ =
+                    fs::remove_dir_all(root.join("assets/packages/prism_material_pack/materials"));
             },
         );
     }

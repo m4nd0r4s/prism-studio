@@ -7,10 +7,10 @@
 //!   filter narrow them, a click opens the details page (versions, changelog, dependencies,
 //!   permissions);
 //! * **install** from the page: the panel says what it is doing, the project gets `[packages]`
-//!   and `prism.lock`, the package's files are in Assets (`pkg://<id>`, with the cube badge,
-//!   read-only), the reference pickers list them, a material can reference them and the project
+//!   and `prism.lock`, the package's files are copied into the project (`assets/packages/<id>/`,
+//!   under the Assets browser's collapsible **Packages** section, each tracked in the catalog with
+//!   its origin), the reference pickers list them, a material can reference them and the project
 //!   checks clean; the step is in the History and `Cmd+Z` / redo take it away and bring it back;
-//! * **make local copy** puts editable files in the project in one undoable step;
 //! * **update** when a newer version is published: the Installed tab shows the badge and the
 //!   button, the lock moves (and moves back on undo);
 //! * **remove** takes the package, its lock line and its manifest entry away;
@@ -65,7 +65,7 @@ pub(super) fn publish(dir: &Path) -> Result<(), String> {
 
 fn publish_mats(tmp: &Path, version: &str) {
     let grid = format!(
-        "// grid {version}\n( type: \"rock\", params: ( moss_amount: 0.1 ), textures: ( moss: \"pkg://{MATS}/textures/g.png\" ) )\n"
+        "// grid {version}\n( type: \"rock\", params: ( moss_amount: 0.1 ), textures: ( moss: \"packages/t_mats/textures/g.png\" ) )\n"
     );
     let log = format!("# Changelog\n\n## {version}\n\n- Notes of {version}.\n");
     let png = format!("png {version}");
@@ -342,50 +342,96 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             acmd(w, AssetCmd::GoTo(String::new()));
         });
     }
-    p.act(
-        10,
-        "Assets shows the package as a top-level folder",
-        |w, r| {
-            r.ok(
-                rows(w).iter().any(|p| p == "pkg://t.mats"),
-                format!("pkg://t.mats is a folder ({:?})", rows(w)),
-            );
-            acmd(w, AssetCmd::GoTo("pkg://t.mats/materials".into()));
-        },
-    );
-    p.act(
-        10,
-        "its files are listed, read-only, with a badge",
-        |w, r| {
-            r.ok(
-                rows(w)
+    {
+        let root = root.clone();
+        p.act(
+            10,
+            "the files are in the project, in the Packages section of Assets",
+            move |w, r| {
+                for f in ["materials/grid.mat.ron", "textures/g.png"] {
+                    r.ok(
+                        root.join("assets/packages/t_mats").join(f).is_file(),
+                        format!("assets/packages/t_mats/{f} is a file of the project"),
+                    );
+                }
+                let cat = fs::read_to_string(root.join("assets/catalog.ron")).unwrap_or_default();
+                r.ok(
+                    cat.contains("packages/t_mats/materials/grid.mat.ron")
+                        && cat.contains("package: \"t.mats\"")
+                        && cat.contains("version: \"1.0.0\""),
+                    "catalog.ron tracks the copy with its origin (t.mats 1.0.0)",
+                );
+                r.ok(
+                    !rows(w).iter().any(|p| p.starts_with("pkg://t.mats")),
+                    format!("there is no pkg:// folder for it ({:?})", rows(w)),
+                );
+                let tree: Vec<(String, usize)> = studio(w)
+                    .browser
+                    .tree
                     .iter()
-                    .any(|p| p == "pkg://t.mats/materials/grid.mat.ron"),
-                format!("the package's material is a row ({:?})", rows(w)),
-            );
-            let badges = w.query::<&crate::assets_ui::PackageBadge>().iter(w).count();
+                    .map(|t| (t.name.clone(), t.depth))
+                    .collect();
+                r.ok(
+                    tree.iter().any(|(n, d)| n == "Packages" && *d == 1),
+                    format!("the tree has a Packages section ({tree:?})"),
+                );
+                r.ok(
+                    !tree.iter().any(|(n, _)| n == "t.mats"),
+                    "and it is collapsed: the package is not listed yet",
+                );
+                acmd(w, AssetCmd::ToggleDir("packages".into()));
+            },
+        );
+    }
+    p.act(
+        6,
+        "the Packages section opens and names the package",
+        |w, r| {
+            let tree: Vec<String> = studio(w)
+                .browser
+                .tree
+                .iter()
+                .map(|t| t.name.clone())
+                .collect();
             r.ok(
-                badges >= 1,
-                format!("the rows carry the package badge ({badges})"),
+                tree.iter().any(|n| n == "t.mats"),
+                format!("the package is listed by its id ({tree:?})"),
             );
-            let renamed = w
-                .resource_mut::<Studio>()
-                .session
-                .as_mut()
-                .expect("a project")
-                .rename_asset("pkg://t.mats/materials/grid.mat.ron", "x.mat.ron");
-            r.ok(
-                matches!(renamed, Err(prism_studio_core::ops::OpError::ReadOnly(_))),
-                format!("renaming a package file is refused ({renamed:?})"),
-            );
-            let c = refs::candidates(studio(w), &RefKind::Asset("Material".into()), false);
-            r.ok(
-                c.iter()
-                    .any(|c| c.id == "pkg://t.mats/materials/grid.mat.ron"),
-                "the reference pickers list the package's materials (I6)",
-            );
+            acmd(w, AssetCmd::ToggleDir("packages".into()));
         },
     );
+    p.act(6, "and collapses again", |w, r| {
+        let tree: Vec<String> = studio(w)
+            .browser
+            .tree
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        r.ok(
+            !tree.iter().any(|n| n == "t.mats"),
+            format!("collapsed ({tree:?})"),
+        );
+        acmd(w, AssetCmd::GoTo("packages/t_mats/materials".into()));
+    });
+    p.act(10, "its files are listed, ordinary and editable", |w, r| {
+        r.ok(
+            rows(w)
+                .iter()
+                .any(|p| p == "packages/t_mats/materials/grid.mat.ron"),
+            format!("the package's material is a row ({:?})", rows(w)),
+        );
+        let badges = w.query::<&crate::assets_ui::PackageBadge>().iter(w).count();
+        r.ok(
+            badges == 0,
+            format!("no read-only package badge on a copy ({badges})"),
+        );
+        let c = refs::candidates(studio(w), &RefKind::Asset("Material".into()), false);
+        r.ok(
+            c.iter()
+                .any(|c| c.id == "packages/t_mats/materials/grid.mat.ron"),
+            "the reference pickers list the package's materials (I6)",
+        );
+    });
     {
         let root = root.clone();
         p.act(
@@ -394,7 +440,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             move |_, _| {
                 fs::write(
                     root.join("assets/materials/uses_pkg.mat.ron"),
-                    "( parent: \"pkg://t.mats/materials/grid.mat.ron\", textures: ( moss: \"pkg://t.mats/textures/g.png\" ) )\n",
+                    "( parent: \"packages/t_mats/materials/grid.mat.ron\", textures: ( moss: \"packages/t_mats/textures/g.png\" ) )\n",
                 )
                 .expect("a material");
             },
@@ -403,7 +449,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
     pause(p, "the watcher sees the new file", 2.0);
     p.act(
         6,
-        "the project checks clean with the package mounted",
+        "the project checks clean with the package copied in",
         |w, r| {
             let kinds = prism_studio_core::kind::KindRegistry::builtin();
             let report = prism_studio_core::check::check_project(session(w).project(), &kinds);
@@ -448,51 +494,27 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             );
             r.ok(!root.join("prism.lock").exists(), "prism.lock is gone");
             r.ok(
+                !root.join("assets/packages").exists(),
+                "the copies and their folders are gone",
+            );
+            r.ok(
                 !manifest(&root).contains("t.mats"),
                 "Prism.toml has no t.mats",
             );
             redo(w);
         });
     }
-    p.act(10, "and redone", |w, r| {
-        r.ok(
-            installed(w) == vec!["t.mats 1.0.0".to_string()],
-            format!("t.mats is back ({:?})", installed(w)),
-        );
-    });
-
-    // ---- make local copy -----------------------------------------------------------------------
-    p.act(2, "Make local copy of the package's material", |w, _| {
-        acmd(w, AssetCmd::GoTo("pkg://t.mats/materials".into()));
-    });
-    p.act(8, "select it and copy", |w, _| {
-        w.resource_mut::<Studio>()
-            .browser
-            .select_one("pkg://t.mats/materials/grid.mat.ron");
-        acmd(w, AssetCmd::MakeLocalCopy);
-    });
     {
         let root = root.clone();
-        p.act(12, "the copy is in the project, editable", move |w, r| {
-            r.ok(
-                last_label(w, "Make local copy"),
-                format!("the History has the step ({:?})", labels(w).last()),
-            );
-            let copy = root.join("assets/grid.mat.ron");
-            r.ok(copy.is_file(), format!("{} exists", copy.display()));
-            undo(w);
-        });
-    }
-    {
-        let root = root.clone();
-        p.act(10, "the copy is taken back", move |w, r| {
-            r.ok(
-                !root.join("assets/grid.mat.ron").exists(),
-                "Cmd+Z removed the copy",
-            );
+        p.act(10, "and redone", move |w, r| {
             r.ok(
                 installed(w) == vec!["t.mats 1.0.0".to_string()],
-                "the package is still installed",
+                format!("t.mats is back ({:?})", installed(w)),
+            );
+            r.ok(
+                root.join("assets/packages/t_mats/materials/grid.mat.ron")
+                    .is_file(),
+                "the copies are back",
             );
         });
     }
@@ -629,8 +651,8 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             let found = session(w)
                 .with_library(|l| {
                     (
-                        l.get("pkg://t.kit/ui/kit.style.ron").is_some(),
-                        l.get("pkg://t.kit/ui/widgets/chip.ui.ron").is_some(),
+                        l.get("packages/t_kit/ui/kit.style.ron").is_some(),
+                        l.get("packages/t_kit/ui/widgets/chip.ui.ron").is_some(),
                     )
                 })
                 .unwrap_or((false, false));

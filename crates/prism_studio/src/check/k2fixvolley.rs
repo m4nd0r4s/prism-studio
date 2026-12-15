@@ -1,8 +1,9 @@
 //! The second K2 bug of the hand test, on a copy of Volley as the user has it: the dungeon the
-//! generator wrote references `pkg://prism.prototype-materials/…`. The packages of the project are
-//! in Assets (`pkg://<id>` folders at the top), the scene's prefabs resolve, and the materials of
-//! the floor and the walls **load** in the viewport (not failed, not missing). The packages come
-//! from this repository's `packages/` (published in the check's own registry first).
+//! generator wrote references `packages/prism_prototype_materials/…`. The packages' files are
+//! project files in Assets (the **Packages** section, `assets/packages/<id>/`), the scene's prefabs
+//! resolve, the materials of the floor and the walls **load** in the viewport (not failed, not
+//! missing) and their shader, which lives in the project, draws with **no pipeline error**. The
+//! packages come from this repository's `packages/` (published in the check's own registry first).
 
 use std::fs;
 use std::path::PathBuf;
@@ -16,13 +17,14 @@ use super::*;
 const DUNGEON: &str = "assets/levels/dungeon.scene.ron";
 const MATS: &str = "prism.prototype-materials";
 
-fn pkg_rows(w: &World) -> Vec<String> {
+/// The names the Assets tree shows at the top level.
+fn tree_names(w: &World) -> Vec<String> {
     studio(w)
         .browser
-        .rows
+        .tree
         .iter()
-        .map(|r| r.path.clone())
-        .filter(|p| p.starts_with("pkg://"))
+        .filter(|t| t.depth == 1)
+        .map(|t| t.name.clone())
         .collect()
 }
 
@@ -62,7 +64,6 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         .unwrap_or_else(|| root.to_path_buf())
         .join("k2fixvolley");
     let pkgs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
-    let dir_for_check = dir.clone();
     p.act(
         2,
         "K2fix/Volley: publish the packages, copy Volley and open it",
@@ -111,13 +112,26 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         studio(w).is_open() && studio(w).session().is_some_and(|s| s.name() == "volley")
     });
     p.until("K2fix/Volley: the packages are in Assets", 30, |w| {
-        pkg_rows(w).iter().any(|r| r == &format!("pkg://{MATS}"))
+        tree_names(w).iter().any(|n| n == "Packages")
     });
-    p.act(2, "K2fix/Volley: the pkg roots", |w, r| {
-        let rows = pkg_rows(w);
+    p.act(2, "K2fix/Volley: the Packages section", |w, r| {
+        let names = tree_names(w);
         r.ok(
-            rows.iter().any(|p| p == &format!("pkg://{MATS}")),
-            format!("Assets lists the packages' roots ({rows:?})"),
+            names.iter().any(|n| n == "Packages") && !names.iter().any(|n| n.starts_with("pkg://")),
+            format!("Assets has a Packages section and no pkg:// folder ({names:?})"),
+        );
+        let have = studio(w)
+            .session()
+            .and_then(|s| {
+                s.with_library(|l| {
+                    l.get("packages/prism_prototype_materials/materials/grid.mat.ron")
+                        .is_some()
+                })
+            })
+            .unwrap_or(false);
+        r.ok(
+            have,
+            "the prototype grid is a file of the project, in assets/packages/",
         );
         w.write_message(StudioCommand::OpenDocument {
             rel: DUNGEON.into(),
@@ -162,40 +176,24 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         ));
     });
     p.act(30, "K2fix/Volley: framed", |_, _| {});
-    // The materials of the grid draw with a shader that lives in the package. Prism maps a
-    // shader's asset path to a WESL module path (`package::materials::rock`) and `pkg://id/…` is
-    // not one, so the pipeline fails (the screenshot shows no floor and a "Pipeline failed"
-    // toast): a Prism ask. What this Studio does about it: `prism check` says so, by name.
-    {
-        let dir = dir_for_check.clone();
-        p.act(2, "K2fix/Volley: the render pipeline and `prism check`", move |w, r| {
-            let bad: Vec<String> = w
-                .resource::<bevy_prism::inspector_core::ErrorLog>()
-                .entries()
-                .iter()
-                .filter(|e| e.message.contains("Pipeline") || e.message.contains("shader"))
-                .map(|e| e.message.clone())
-                .collect();
-            let report = prism_studio_core::check::check_path(
-                &dir,
-                &prism_studio_core::kind::KindRegistry::builtin(),
-            );
-            let named: Vec<&str> = report
-                .problems
-                .iter()
-                .filter(|p| p.code == "packages/shader")
-                .map(|p| p.message.as_str())
-                .collect();
-            r.ok(
-                bad.is_empty() || !named.is_empty(),
-                format!(
-                    "a pipeline that fails is named by `prism check` ({} pipeline error(s): {:?}; {} `packages/shader` warning(s))",
-                    bad.len(),
-                    bad.first(),
-                    named.len()
-                ),
-            );
-        });
-    }
+    // The materials of the grid draw with a shader that lives in the project (the package's copy),
+    // a valid WESL module path: the pipeline builds, with no error in the log.
+    p.act(2, "K2fix/Volley: the render pipeline", move |w, r| {
+        let bad: Vec<String> = w
+            .resource::<bevy_prism::inspector_core::ErrorLog>()
+            .entries()
+            .iter()
+            .filter(|e| e.message.contains("Pipeline") || e.message.contains("shader"))
+            .map(|e| e.message.clone())
+            .collect();
+        r.ok(
+            bad.is_empty(),
+            format!(
+                "no pipeline or shader error ({} of them: {:?})",
+                bad.len(),
+                bad.first()
+            ),
+        );
+    });
     p.shot(shots, "k2fix_dungeon");
 }

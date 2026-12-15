@@ -713,6 +713,22 @@ fn print_plan(plan: &PkgPlan, dry_run: bool, json: bool) {
             if c.linked { " [linked]" } else { "" }
         );
     }
+    // the files that go into (or leave) the project's assets/packages/<id>/
+    let wrote = plan
+        .files
+        .iter()
+        .filter(|f| f.path.to_string_lossy().contains("/packages/"))
+        .collect::<Vec<_>>();
+    let (put, took) = (
+        wrote.iter().filter(|f| f.after.is_some()).count(),
+        wrote.iter().filter(|f| f.after.is_none()).count(),
+    );
+    if put > 0 {
+        println!("  copies {put} file(s) into the project's assets/packages/");
+    }
+    if took > 0 {
+        println!("  removes {took} file(s) from the project's assets/packages/");
+    }
     for n in &plan.notes {
         println!("  note: {n}");
     }
