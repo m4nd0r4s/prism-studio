@@ -1,0 +1,31 @@
+# Templates, samples and the first run (S17)
+
+The Welcome screen (the hub, while no project is open) has four parts: **Recent projects**, **New from a template**, **Samples** and **Learn**. A first run also shows a banner that offers the tour.
+
+## Templates
+
+`prism_studio_core::templates` (files under `crates/prism_studio_core/templates/<id>/`, embedded by `build.rs`). Each has a picture (`picture.png`, made by `scripts/seed_template_pictures.py`), a tagline and a description, and uses Gobo scripts and Studio assets only.
+
+| id | what it is | packages |
+| --- | --- | --- |
+| `empty-3d` | a camera, a sun, a floor and a cube with one behaviour | none |
+| `top-down-shooter` | a small slice in the style of Volley: player, shots, drones, a director, HUD, game over and restart | `prism.tween-extras` |
+| `isometric-puzzle` | one room, a fixed isometric camera, click to select a crate, push it with the keys; blocked pushes are decided by a Rapier raycast | `prism.physics-rapier` |
+| `ui-menu` | menu, settings, play and pause UI documents with controllers, over an orthographic backdrop | none |
+
+Create one from the Welcome screen (**Create…** asks for the folder, like New project), or with `prism new <dir> --template <id>` (`prism templates` lists them). A template project depends on checkouts of Prism and Gobo by path (`PRISM_STUDIO_PRISM_PATH`, `PRISM_STUDIO_GOBO_PATH`, else the siblings `../prism` and `../gobo`).
+
+The tilemap package is not used by the isometric template (the room is built from entities with colliders); it stays an option for a later template.
+
+## Samples
+
+Volley (when it is next to the Studio) and the four templates. **Open** makes a fresh copy in the Studio's config folder (`samples/<id>`, made again each time), opens it and says so in the title (`· sample`) and in a toast: nothing done there is kept. **Copy…** asks for a folder and opens an editable copy. A true read-only mode does not exist in the Studio yet (follow-up).
+
+## The tour
+
+Seven steps (`prism_studio_core::onboarding::TOUR`): top bar, Hierarchy, Assets, the workspace, Details, Console and Problems, the command palette. A frame is drawn round the panel of the step and the card sits on the other side of the window. It starts by itself on the first project opened (or on **Take the tour** at the hub, which opens the Empty 3D sample), **Skip the tour** or **Done** saves `onboarding.ron` in the config folder and it does not come again by itself. **Help ▸ Take the tour** (and the command it is in) starts it again; **Help ▸ Learn** lists the guides.
+
+## Checks
+
+* `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=welcome`: the screen's parts, the tour (7 steps, back, dismiss, remembered, Help re-opens), a template through the dialog, a sample opened and copied (91 checks).
+* `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=templates`: each template is created through the Welcome screen, checked (`prism check` clean) and played (builds, starts, link answers, no error lines). Builds share `target/templates` (`PRISM_STUDIO_TEMPLATES_TARGET`); the first build of a game takes minutes and many GB. `PRISM_STUDIO_TEMPLATES=id,id` picks some.
