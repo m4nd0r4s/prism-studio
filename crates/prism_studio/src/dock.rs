@@ -54,6 +54,9 @@ use crate::{Region, StudioRoot};
 pub const TOPBAR_H: f32 = 42.0;
 /// A tab strip's height.
 pub const TAB_H: f32 = crate::theme::STRIP_H;
+/// Under this window width the top bar shows icons only (Layout, Commands): the labels came to
+/// `Co` and `Cor...` at 864 px.
+pub const COMPACT_BAR_W: f32 = 1100.0;
 /// How long a change waits before it is written.
 const DEBOUNCE: Duration = Duration::from_millis(500);
 
@@ -132,6 +135,8 @@ pub struct DockState {
     pub mounted: Option<String>,
     /// How the side docks are drawn in the room there is (UX1b); never written to `layout.ron`.
     pub squeeze: Squeeze,
+    /// The window is narrow enough that the top bar shows icons only (see [`COMPACT_BAR_W`]).
+    pub compact_bar: bool,
     applied: Squeeze,
     /// The side dock the user asked for last: it is the last to give way when space is short.
     prefer: Option<Dock>,
@@ -297,7 +302,9 @@ impl DockState {
 
     /// What the top bar's dock toggles depend on: which side docks the room folded away.
     pub fn squeeze_key(&self) -> u8 {
-        u8::from(self.auto_collapsed(Dock::Left)) | u8::from(self.auto_collapsed(Dock::Right)) << 1
+        u8::from(self.auto_collapsed(Dock::Left))
+            | u8::from(self.auto_collapsed(Dock::Right)) << 1
+            | u8::from(self.compact_bar) << 2
     }
 
     /// Whether `panel` is on screen: the shown tab of a shown dock (and the maximised one, if any).
@@ -569,6 +576,7 @@ pub fn setup(
         pending_folds: None,
         mounted: None,
         squeeze: Squeeze::default(),
+        compact_bar: false,
         applied: Squeeze::default(),
         prefer: None,
     });
@@ -798,7 +806,7 @@ fn responsive(world: &mut World) {
     if !world.resource::<Studio>().is_open() {
         return;
     }
-    let (root, plan) = {
+    let (root, plan, compact) = {
         let st = world.resource::<DockState>();
         let Some(c) = world.get::<ComputedNode>(st.root) else {
             return;
@@ -807,6 +815,7 @@ fn responsive(world: &mut World) {
         if width <= 1.0 || st.layout.maximised.is_some() {
             return;
         }
+        let compact = width < COMPACT_BAR_W;
         let sides: Vec<(Dock, f32)> = [Dock::Left, Dock::Right]
             .into_iter()
             .filter(|d| st.layout.shows(*d))
@@ -815,9 +824,12 @@ fn responsive(world: &mut World) {
                 _ => None,
             })
             .collect();
-        (st.root, fit_sides(width, &sides, st.prefer))
+        (st.root, fit_sides(width, &sides, st.prefer), compact)
     };
     let _ = root;
+    if world.resource::<DockState>().compact_bar != compact {
+        world.resource_mut::<DockState>().compact_bar = compact;
+    }
     let mut now = Squeeze::default();
     for (d, f) in plan {
         now.set(d, f);

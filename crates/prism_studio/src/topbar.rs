@@ -239,7 +239,7 @@ fn branch_of(root: &std::path::Path) -> Option<String> {
 
 /// Builds the groups into `bar` (which is empty).
 pub fn build(world: &mut World, bar: Entity) {
-    let (shows, preset) = {
+    let (shows, preset, compact) = {
         let st = world.resource::<DockState>();
         (
             [Dock::Left, Dock::Bottom, Dock::Right].map(|d| {
@@ -249,6 +249,7 @@ pub fn build(world: &mut World, bar: Entity) {
                 )
             }),
             st.layout.preset.clone(),
+            st.compact_bar,
         )
     };
     struct Facts {
@@ -434,13 +435,22 @@ pub fn build(world: &mut World, bar: Entity) {
                 ));
             }
         }
+        // a narrow window: icons, the words go to the tooltips (a cut `Commands` read `Co`)
         let l = ui::button(
             c,
             theme,
             right,
             "studio.topbar.layout",
-            &format!("Layout: {preset}"),
-            Some(Icon::ChevronDown),
+            &if compact {
+                String::new()
+            } else {
+                format!("Layout: {preset}")
+            },
+            Some(if compact {
+                Icon::Grid
+            } else {
+                Icon::ChevronDown
+            }),
             None,
             ButtonKind::Ghost,
             StudioCommand::Dock(DockCmd::Restore),
@@ -448,15 +458,16 @@ pub fn build(world: &mut World, bar: Entity) {
         );
         c.entity(l)
             .remove::<ui::StudioButton>()
-            .insert(LayoutButton);
+            .insert((LayoutButton, Tooltip::new(format!("Layout: {preset}"))));
+        let kbd_k = crate::commands::kbd("K");
         let k = ui::button(
             c,
             theme,
             right,
             "studio.top.palette",
-            "Commands",
+            if compact { "" } else { "Commands" },
             Some(Icon::Search),
-            Some(&crate::commands::kbd("K")),
+            if compact { None } else { Some(&kbd_k) },
             ButtonKind::Secondary,
             StudioCommand::OpenPalette,
             true,

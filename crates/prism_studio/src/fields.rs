@@ -36,7 +36,14 @@ use crate::theme;
 pub fn plugin(app: &mut App) {
     app.add_systems(
         Update,
-        (tune_numbers, tune_rows, auto_tips, search_hints).chain(),
+        (
+            tune_numbers,
+            tune_rows,
+            auto_tips,
+            search_hints,
+            slider_knobs,
+        )
+            .chain(),
     );
 }
 
@@ -329,6 +336,76 @@ fn search_hints(
             {
                 t.0 = want.to_string();
             }
+        }
+    }
+}
+
+// ---- sliders ----------------------------------------------------------------------------------
+
+/// A Feathers slider that shows a **visible track and a handle**: the track is the slider's own
+/// bar (the green fill on the field's colour) and [`slider_knobs`] adds a round handle that
+/// follows the value. Put it on the slider entity; the handle is its child.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct StudioSlider;
+
+/// The handle of a [`StudioSlider`].
+#[derive(Component, Clone, Copy, Debug)]
+pub struct SliderKnob(Entity);
+
+/// Width of the handle.
+const KNOB: f32 = 12.0;
+
+fn slider_knobs(
+    mut commands: Commands,
+    theme: Res<PrismTheme>,
+    sliders: Query<
+        (
+            Entity,
+            &bevy::ui_widgets::SliderValue,
+            Option<&bevy::ui_widgets::SliderRange>,
+            &ComputedNode,
+            Option<&SliderKnob>,
+        ),
+        With<StudioSlider>,
+    >,
+    mut knobs: Query<&mut Node, Without<StudioSlider>>,
+) {
+    for (e, value, range, node, knob) in &sliders {
+        let Some(knob) = knob else {
+            let k = commands
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Percent(50.0),
+                        margin: UiRect::top(Val::Px(-KNOB / 2.0)),
+                        left: Val::Px(0.0),
+                        width: Val::Px(KNOB),
+                        height: Val::Px(KNOB),
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::MAX,
+                        ..default()
+                    },
+                    BackgroundColor(theme.color(token::TEXT_PRIMARY)),
+                    BorderColor::all(theme.color(token::SURFACE_BASE)),
+                    bevy_prism::inspector::widgets::kit::common::inert(),
+                    ChildOf(e),
+                ))
+                .id();
+            commands.entity(e).try_insert(SliderKnob(k));
+            continue;
+        };
+        let (lo, hi) = range.map_or((0.0, 1.0), |r| (r.start(), r.end()));
+        let t = if hi > lo {
+            ((value.0 - lo) / (hi - lo)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let width = node.size().x * node.inverse_scale_factor();
+        let want = Val::Px(t * (width - KNOB).max(0.0));
+        if let Ok(mut n) = knobs.get_mut(knob.0)
+            && n.left != want
+        {
+            n.left = want;
         }
     }
 }

@@ -1,19 +1,20 @@
 //! How the Studio shows its toasts (the cards are Prism's: `ShowToast`, three at a time, 360 px).
 //!
 //! What real use showed (Volley, 2026-12): a save, an undo and a delete in a row stacked three
-//! cards over the Details panel at the bottom of the zone, each with a two-line detail.
+//! cards over the Details panel, and later over the bottom dock's toolbars.
 //!
 //! - **One routine card.** Information and success are news, not questions: a new one replaces the
 //!   one on screen (they share a key), so they never stack. Warnings replace each other the same way.
-//!   Errors keep Prism's rule (they stay until dismissed, and a repeat is counted).
+//!   Errors keep Prism's rule (they stay until dismissed, a repeat is counted, at most three show and
+//!   the rest wait for a free slot and stay in the bell's list).
 //! - **Short.** The title is cut at 44 characters and the detail is one line of 60.
-//! - **Away from Details.** The host sits at the bottom left of the *document area* (above the status
-//!   bar and the viewport's hint line), narrower than Prism's 360 px, and never over the zone.
-//!   Prism places the host from `ToastAnchor` and only when that changes; this system sets the host's
-//!   own node, so the two never fight.
+//! - **Bottom right, above the status bar.** The host sits at the window's bottom right, narrower
+//!   than Prism's 360 px, above the status bar. When the bottom dock is too short for three cards
+//!   and its toolbar (under [`DOCK_CLEAR`]), the host sits above the dock instead, so a card never
+//!   covers a dock's controls. Prism places the host from `ToastAnchor` and only when that
+//!   changes; this system sets the host's own node, so the two never fight.
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy_prism::inspector::shell::ShellMetrics;
 use bevy_prism::inspector::widgets::kit::toast::{Severity, ShowToast, Toasts, dismiss_key};
 
 /// The key information and success toasts share: the newest replaces the one that shows.
@@ -24,10 +25,14 @@ pub const WARNING: &str = "studio.warning";
 const TITLE_MAX: usize = 44;
 const DETAIL_MAX: usize = 60;
 /// The host's width: Prism's is 360.
-const WIDTH: f32 = 300.0;
+const WIDTH: f32 = 320.0;
 const MARGIN: f32 = 12.0;
-/// Above the status bar and the viewport's hint line.
-const BOTTOM: f32 = 36.0 + 52.0;
+/// The status bar's height, and the gap above it.
+const STATUS: f32 = 36.0;
+const GAP: f32 = 8.0;
+/// A bottom dock shorter than this (logical px) is not tall enough for the cards over its content
+/// without reaching its toolbar: the host goes above it.
+pub const DOCK_CLEAR: f32 = 250.0;
 
 /// `s` as one line of at most `max` characters, ending in `…` when it was cut.
 pub fn one_line(s: &str, max: usize) -> String {
@@ -65,26 +70,38 @@ pub fn show(world: &mut World, t: ShowToast) {
     world.trigger(t);
 }
 
-/// Keeps the toast host at the bottom left of the document area while toasts show.
+/// Where the host's bottom edge sits, logical px from the window's bottom: above the status bar,
+/// or above the bottom dock when that is shorter than [`DOCK_CLEAR`].
+pub fn host_bottom(bottom_dock_height: Option<f32>) -> f32 {
+    let base = STATUS + GAP;
+    match bottom_dock_height {
+        Some(h) if h > 0.0 && h < DOCK_CLEAR => base + h,
+        _ => base,
+    }
+}
+
+/// Keeps the toast host at the bottom right while toasts show.
 pub fn place_host(
     toasts: Res<Toasts>,
-    metrics: Res<ShellMetrics>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    docks: Query<(&crate::dock::DockSlot, &ComputedNode)>,
     mut hosts: Query<(&Name, &mut Node), With<GlobalZIndex>>,
 ) {
     if toasts.visible().is_empty() {
         return;
     }
     let Ok(window) = windows.single() else { return };
-    // The document area is what is left of the zone; a very narrow one still gets a card, but the
-    // card ends where the zone begins.
-    let area = (window.width() - metrics.zone_width).max(0.0);
-    let width = WIDTH.min((area - 2.0 * MARGIN).max(160.0));
+    let dock_h = docks
+        .iter()
+        .find(|(s, _)| s.0 == prism_studio_core::dock::Dock::Bottom)
+        .map(|(_, n)| n.size().y * n.inverse_scale_factor());
+    let width = WIDTH.min((window.width() - 2.0 * MARGIN).max(160.0));
+    let bottom = host_bottom(dock_h);
     for (name, mut node) in &mut hosts {
         if name.as_str() != "toast host" {
             continue;
         }
-        let want = (Val::Px(MARGIN), Val::Auto, Val::Px(BOTTOM), Val::Px(width));
+        let want = (Val::Auto, Val::Px(MARGIN), Val::Px(bottom), Val::Px(width));
         if (node.left, node.right, node.bottom, node.width) != want {
             (node.left, node.right, node.bottom, node.width) = want;
         }
@@ -94,6 +111,15 @@ pub fn place_host(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_clears_a_short_bottom_dock() {
+        // a tall dock or none: above the status bar
+        assert_eq!(host_bottom(None), 44.0);
+        assert_eq!(host_bottom(Some(400.0)), 44.0);
+        // a short one: above it
+        assert_eq!(host_bottom(Some(120.0)), 164.0);
+    }
 
     #[test]
     fn one_line_cuts_and_marks_the_cut() {

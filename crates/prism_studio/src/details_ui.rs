@@ -26,8 +26,8 @@ use bevy_prism::inspector::widgets::kit::notes::{NotesChanged, spawn_notes_field
 use bevy_prism::inspector::widgets::kit::tooltip::screen_rect;
 use bevy_prism::inspector::widgets::kit::{
     ButtonKind, EnumSpec, MenuEntry, MenuItem, MenuOrigin, MenuSpec, NumberSpec, RowInit, Tooltip,
-    ValueSource, open_menu, spawn_color_field, spawn_enum_field, spawn_number_field,
-    spawn_property_row, spawn_toggle_field, spawn_vector_field,
+    open_menu, spawn_color_field, spawn_enum_field, spawn_number_field, spawn_property_row,
+    spawn_toggle_field, spawn_vector_field,
 };
 use prism_scene::Value;
 use prism_scene::patch::{Address, ROOT};
@@ -1013,7 +1013,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             NameFocus(v.focus_name),
         ));
     }
-    let meta = ui::hbox(c, head, 8.0);
+    let meta = wrap_row(c, head, 8.0);
     if let Some(l) = &v.live {
         let pill = c
             .spawn((
@@ -1022,7 +1022,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
                     border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(PINK.with_alpha(0.2)),
+                BackgroundColor(theme.color_a(token::STATUS_SUCCESS, 0.18)),
                 ui::tid("studio.details.live"),
                 ChildOf(meta),
             ))
@@ -1030,10 +1030,14 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
         c.spawn((
             Text::new("LIVE"),
             theme.text(TextRole::SmallStrong),
-            TextColor(PINK),
+            TextColor(theme.color(token::STATUS_SUCCESS)),
+            Tooltip::new("Live values").body(
+                "These are the running game's values, read from it. An edit here changes the \
+                 running game only; Keep writes it into the scene, Discard drops it.",
+            ),
             ChildOf(pill),
         ));
-        ui::label(
+        ui::fit_label(
             c,
             theme,
             meta,
@@ -1073,7 +1077,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             theme,
             meta,
             TextRole::Caption,
-            token::ACCENT_TOOLS,
+            crate::theme::INSTANCE,
             format!("instance of {of}"),
         );
     }
@@ -1092,7 +1096,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
                         border_radius: BorderRadius::MAX,
                         ..default()
                     },
-                    BackgroundColor(theme.color(token::ACCENT_TOOLS).with_alpha(0.18)),
+                    BackgroundColor(theme.color(crate::theme::INSTANCE).with_alpha(0.18)),
                     ui::tid("studio.details.badge"),
                     ChildOf(meta),
                 ))
@@ -1100,7 +1104,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
             c.spawn((
                 Text::new(b),
                 theme.text(TextRole::SmallStrong),
-                TextColor(theme.color(token::ACCENT_TOOLS)),
+                TextColor(theme.color(crate::theme::INSTANCE)),
                 ChildOf(pill),
             ));
         }
@@ -1150,9 +1154,7 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsVi
         );
     }
     for p in &v.problems {
-        let row = ui::hbox(c, head, 6.0);
-        ui::icon(c, theme, row, Icon::Warning, 12.0, token::STATUS_WARNING);
-        ui::label(c, theme, row, TextRole::Caption, token::STATUS_WARNING, p);
+        warning_row(c, theme, head, p);
     }
     for comp in &v.comps {
         section(c, theme, parent, v, comp);
@@ -1281,7 +1283,7 @@ fn implied_section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &Det
             }
         }
     }
-    let note = ui::label(
+    let note = ui::note(
         c,
         theme,
         col,
@@ -1330,8 +1332,47 @@ fn multi_title(v: &DetailsView) -> String {
     format!("{} entities", v.selected)
 }
 
-/// The pink of live values and live edits.
-pub const PINK: Color = Color::srgb(0.93, 0.36, 0.66);
+/// A row that wraps: a header line whose parts go to the next line instead of leaving the panel.
+fn wrap_row(c: &mut Commands, parent: Entity, gap: f32) -> Entity {
+    let row = ui::hbox(c, parent, gap);
+    c.entity(row).insert(Node {
+        align_items: AlignItems::Center,
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: Val::Px(gap),
+        row_gap: Val::Px(4.0),
+        ..default()
+    });
+    row
+}
+
+/// A warning in a column: the icon and the text, which wraps.
+fn warning_row(c: &mut Commands, theme: &PrismTheme, parent: Entity, text: &str) {
+    let row = c
+        .spawn((
+            Node {
+                align_items: AlignItems::FlexStart,
+                column_gap: Val::Px(6.0),
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
+    ui::icon(c, theme, row, Icon::Warning, 12.0, token::STATUS_WARNING);
+    let t = ui::note(
+        c,
+        theme,
+        row,
+        TextRole::Caption,
+        token::STATUS_WARNING,
+        text,
+    );
+    c.entity(t).insert(Node {
+        flex_grow: 1.0,
+        flex_basis: Val::Px(0.0),
+        min_width: Val::Px(0.0),
+        ..default()
+    });
+}
 
 /// The strip under a running entity's sections: the change set, with Keep and Discard.
 fn change_set(c: &mut Commands, theme: &PrismTheme, parent: Entity, l: &LiveHead) {
@@ -1361,7 +1402,7 @@ fn change_set(c: &mut Commands, theme: &PrismTheme, parent: Entity, l: &LiveHead
             if l.edits.len() == 1 { "" } else { "s" }
         )),
         theme.text(TextRole::BodyStrong),
-        TextColor(PINK),
+        TextColor(theme.color(token::STATUS_SUCCESS)),
         ChildOf(head),
     ));
     c.spawn((
@@ -1462,8 +1503,8 @@ fn instance_header(
     i: &InstanceView,
 ) {
     let names: Vec<String> = i.chain.iter().rev().map(link_name).collect();
-    let line = ui::hbox(c, head, 6.0);
-    ui::icon(c, theme, line, Icon::Link, 12.0, token::ACCENT_TOOLS);
+    let line = wrap_row(c, head, 6.0);
+    ui::icon(c, theme, line, Icon::Link, 12.0, crate::theme::INSTANCE);
     let what = if i.is_root {
         format!("Instance of {}", names.join(" \u{2190} "))
     } else if i.host.is_empty() {
@@ -1471,7 +1512,14 @@ fn instance_header(
     } else {
         format!("Inside {} (a prefab: fields here are overrides)", i.host)
     };
-    ui::label(c, theme, line, TextRole::Caption, token::ACCENT_TOOLS, what);
+    ui::fit_label(
+        c,
+        theme,
+        line,
+        TextRole::Caption,
+        crate::theme::INSTANCE,
+        what,
+    );
     if i.overrides > 0 {
         let n = ui::label(
             c,
@@ -1488,11 +1536,9 @@ fn instance_header(
         c.entity(n).insert(ui::tid("studio.details.override_count"));
     }
     for p in &i.problems {
-        let row = ui::hbox(c, head, 6.0);
-        ui::icon(c, theme, row, Icon::Warning, 12.0, token::STATUS_WARNING);
-        ui::label(c, theme, row, TextRole::Caption, token::STATUS_WARNING, p);
+        warning_row(c, theme, head, p);
     }
-    let actions = ui::hbox(c, head, 6.0);
+    let actions = wrap_row(c, head, 6.0);
     if let Some(top) = i.chain.last() {
         ui::button(
             c,
@@ -1682,9 +1728,18 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
         BorderColor::all(theme.color(token::BORDER_SUBTLE)),
         ui::tid(id_of(&["studio.details.section", &comp.short])),
     ));
-    if let Some(d) = &comp.docs {
-        c.entity(head).insert(Tooltip::new(d.clone()));
-    }
+    let title = crate::fields::friendly_component(&comp.short);
+    // the friendly name is the title; the raw type is the line under it, then the docs
+    let raw = if comp.key.is_empty() || comp.key == comp.short {
+        comp.short.clone()
+    } else {
+        comp.key.clone()
+    };
+    c.entity(head)
+        .insert(Tooltip::new(title.clone()).body(match &comp.docs {
+            Some(d) => format!("{raw}\n{d}"),
+            None => raw,
+        }));
     ui::icon(
         c,
         theme,
@@ -1697,21 +1752,22 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
         12.0,
         token::TEXT_SECONDARY,
     );
-    ui::label(
+    let t = ui::fit_label(
         c,
         theme,
         head,
         TextRole::BodyStrong,
         token::TEXT_PRIMARY,
-        &comp.short,
+        &title,
     );
+    c.entity(t).remove::<crate::fields::AutoTip>();
     if comp.adapter {
         ui::label(
             c,
             theme,
             head,
             TextRole::Caption,
-            token::ACCENT_TOOLS,
+            token::TEXT_TERTIARY,
             "Studio adapter",
         );
     }
@@ -1736,17 +1792,17 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
             },
         );
         c.entity(chip).insert((
-            BackgroundColor(theme.color_a(token::ACCENT_TOOLS, 0.18)),
+            BackgroundColor(theme.color(token::SURFACE_HIGH)),
             ui::tid(id_of(&["studio.details.script", &comp.short])),
             Tooltip::new(format!("Open {} at line {}", site.rel, site.line)),
         ));
-        ui::icon(c, theme, chip, Icon::Code, 11.0, token::ACCENT_TOOLS);
+        ui::icon(c, theme, chip, Icon::Code, 11.0, token::TEXT_SECONDARY);
         ui::label(
             c,
             theme,
             chip,
             TextRole::Caption,
-            token::ACCENT_TOOLS,
+            token::TEXT_SECONDARY,
             format!("{file}:{}", site.line),
         );
     }
@@ -1770,7 +1826,7 @@ fn section(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &DetailsView
     }
     if comp.instance && comp.overridden() {
         // The instance changes something here: a dot, and a way back (and down the chain).
-        ui::icon(c, theme, head, Icon::Sliders, 11.0, token::ACCENT_TOOLS);
+        ui::icon(c, theme, head, Icon::Sliders, 11.0, crate::theme::INSTANCE);
         let rv = ui::clickable_row(
             c,
             theme,
@@ -1891,12 +1947,27 @@ pub(crate) fn component_rows(
     match &comp.ty {
         Err(why) if why.starts_with("Not reflected") => {
             // a component of the running game the Studio cannot read: a row, never a gap
-            let l = ui::label(c, theme, body, TextRole::Caption, token::TEXT_TERTIARY, why);
-            c.entity(l)
-                .insert(ui::tid(id_of(&["studio.details.unreflected", &comp.short])));
+            // the data is not reported: a quiet line, the reason in the tooltip
+            let l = ui::note(
+                c,
+                theme,
+                body,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                "Read-only: the game does not report this component's fields.",
+            );
+            c.entity(l).insert((
+                Node {
+                    width: Val::Percent(100.0),
+                    padding: UiRect::axes(Val::Px(crate::theme::PAD), Val::Px(2.0)),
+                    ..default()
+                },
+                Tooltip::new(why.clone()),
+                ui::tid(id_of(&["studio.details.unreflected", &comp.short])),
+            ));
         }
         Err(why) => {
-            ui::label(
+            let w = ui::note(
                 c,
                 theme,
                 body,
@@ -1904,6 +1975,11 @@ pub(crate) fn component_rows(
                 token::STATUS_WARNING,
                 format!("Kept as written: {why}"),
             );
+            c.entity(w).insert(Node {
+                width: Val::Percent(100.0),
+                padding: UiRect::axes(Val::Px(crate::theme::PAD), Val::Px(2.0)),
+                ..default()
+            });
             match &comp.value {
                 // a bare asset path (a type the Studio cannot read, `DynamicMaterial3d("..")`):
                 // the reference field, not the RON text with its quotes (I6)
@@ -2364,7 +2440,7 @@ fn field(
         _ => cur,
     };
     let eff = cur.effective();
-    let label = f.name.replace('_', " ");
+    let label = crate::fields::friendly_field(&f.name);
     let row_id = id_of(&[
         "studio.details",
         &cx.short,
@@ -2385,15 +2461,12 @@ fn field(
     let init = RowInit {
         disabled: sealed_by.map(|by| format!("sealed by {by}")),
         modified: Some(modified),
-        source: Some(match &inst_src {
-            Some(Source::Overridden) => ValueSource::Overridden,
-            Some(Source::Inherited(_)) => ValueSource::Inherited,
-            Some(Source::Default) => ValueSource::Default,
-            None if cur.file.is_some() => ValueSource::File,
-            None => ValueSource::Default,
-        }),
+        // No coloured dot: where a value comes from is said by the bar and the reset arrow (it
+        // differs from the default or from the prefab) and by the tooltip, not by a colour code.
+        source: None,
         path: Some(format!("{}/{}", cx.short, path.join("."))),
-        wide: matches!(f.ty, Ty::Color),
+        wide: matches!(f.ty, Ty::Color | Ty::Rotation)
+            || matches!(f.ty, Ty::Vector { n, .. } if n >= 3),
         ..default()
     };
     // Several entities selected: the field differs from the primary's on some of them.
@@ -2419,7 +2492,26 @@ fn field(
         (Some(m), None) => Some(format!("Mixed: {m}")),
         (None, d) => d.map(str::to_string),
     };
-    let docs = docs_text.as_deref();
+    // the tooltip: the field's docs, where it comes from, and the raw name
+    let raw = if path.is_empty() {
+        cx.short.clone()
+    } else {
+        format!("{}.{}", cx.short, path.join("."))
+    };
+    let mut tip = String::new();
+    if let Some(d) = docs_text.as_deref() {
+        tip.push_str(d);
+        tip.push('\n');
+    }
+    match &inst_src {
+        Some(Source::Overridden) => tip.push_str(
+            "Overridden in this instance: it differs from the prefab. The reset arrow goes back to the prefab's value.\n",
+        ),
+        Some(Source::Inherited(_)) => tip.push_str("Inherited from the prefab.\n"),
+        _ => {}
+    }
+    tip.push_str(&raw);
+    let docs = Some(tip.as_str());
     let make = |kind: FieldKind, base: Option<Value>| SceneField {
         id: cx.id.clone(),
         comp: cx.comp.clone(),
@@ -2633,7 +2725,7 @@ fn field(
                             name: if items.len() == 1 {
                                 format!("{} value", variant.name)
                             } else {
-                                format!("{} {i}", variant.name)
+                                format!("{} value {}", variant.name, i + 1)
                             },
                             ty: ty.clone(),
                             docs: None,

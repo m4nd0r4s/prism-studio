@@ -482,6 +482,7 @@ pub fn build_modes(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio:
     .id();
     c.entity(slider).insert((
         ThumbSlider,
+        crate::fields::StudioSlider,
         Tooltip::new("Thumbnail size"),
         ui::tid("studio.assets.thumb_size"),
         Name::new("studio.assets.thumb_size"),

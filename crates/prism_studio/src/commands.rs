@@ -579,7 +579,6 @@ impl Studio {
         fx.push(Effect::Ui(InspectorUiCommand::Show(pages::ASSETS)));
         // the shell's hidden zone shows its empty page; the right dock is Properties
         fx.push(Effect::Ui(InspectorUiCommand::Show(pages::VOID)));
-        fx.push(toast_ok("Project opened", name));
         if let Some(w) = warn {
             fx.push(Effect::Toast(ShowToast::warning("Bevy version differs", w)));
         }
