@@ -959,7 +959,7 @@ mod tests {
             panic!("{v:?}")
         };
         assert!(
-            l < 280.0 && l >= 200.0 && r < 372.0 && r >= 280.0,
+            (200.0..280.0).contains(&l) && (280.0..372.0).contains(&r),
             "{l} {r}"
         );
         assert!(1100.0 - l - r - 2.0 * HANDLE_W >= CENTRE_MIN - 1.0);
