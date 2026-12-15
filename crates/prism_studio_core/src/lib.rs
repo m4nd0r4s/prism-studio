@@ -69,6 +69,7 @@ pub mod library;
 pub mod links;
 pub mod manifest;
 pub mod matfields;
+pub mod migrate;
 pub mod onboarding;
 pub mod ops;
 pub mod pkg;

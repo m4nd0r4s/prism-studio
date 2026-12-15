@@ -122,6 +122,27 @@ enum Command {
         #[command(subcommand)]
         command: pkg::PkgCommand,
     },
+    /// Brings a project or package up to date with a newer Studio.
+    Migrate {
+        #[command(subcommand)]
+        command: MigrateCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum MigrateCommand {
+    /// Finds the `.scene.ron` files used as prefabs (role Prefab/Variant, instanced with `of:` or
+    /// `base:`, or asked for by `asset::prefab`), renames them to `.prefab.ron` and rewrites every
+    /// reference (scenes, data, scripts, Prism.toml, Rust sources) and the catalog.
+    Prefabs {
+        /// The project or package folder (default: here).
+        path: Option<PathBuf>,
+        /// Show what would change and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -173,6 +194,55 @@ fn main() -> ExitCode {
             json,
         }),
         Command::Pkg { command } => pkg::run(command),
+        Command::Migrate {
+            command:
+                MigrateCommand::Prefabs {
+                    path,
+                    dry_run,
+                    json,
+                },
+        } => run_migrate_prefabs(path.as_deref().unwrap_or(Path::new(".")), dry_run, json),
+    }
+}
+
+fn run_migrate_prefabs(dir: &Path, dry_run: bool, json: bool) -> ExitCode {
+    match prism_studio_core::migrate::prefabs(dir, !dry_run) {
+        Err(e) => fail(json, &e),
+        Ok(m) => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&m).unwrap_or_else(|_| "{}".into())
+                );
+            } else {
+                let verb = if dry_run { "would rename" } else { "renamed" };
+                for (old, new) in &m.renamed {
+                    println!("{verb} {old} -> {new}");
+                }
+                for r in &m.role_fixed {
+                    println!("role Level -> Prefab in {r}");
+                }
+                for (f, n) in &m.rewritten {
+                    println!("rewrote {n} reference(s) in {f}");
+                }
+                for w in &m.warnings {
+                    println!("warning: {w}");
+                }
+                if m.renamed.is_empty() && m.rewritten.is_empty() {
+                    println!("nothing to migrate: no scene is used as a prefab");
+                } else {
+                    println!(
+                        "{} prefab(s), {} file(s) rewritten, {} catalog entr{} updated{}",
+                        m.renamed.len(),
+                        m.rewritten.len(),
+                        m.catalog_updated,
+                        if m.catalog_updated == 1 { "y" } else { "ies" },
+                        if dry_run { " (dry run)" } else { "" }
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
     }
 }
 
