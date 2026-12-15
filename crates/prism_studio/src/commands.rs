@@ -458,6 +458,8 @@ impl Studio {
         let mut new = NewProject::new(name.clone()).with_main_scene();
         // `bevy_prism` is not published: a generated project depends on a local checkout.
         new.prism_path = std::env::var_os("PRISM_STUDIO_PRISM_PATH").map(PathBuf::from);
+        // runtime packages (K3) name `bevy_gobo` and `gobo` by version: a local Gobo checkout patches them
+        new.gobo_path = std::env::var_os("PRISM_STUDIO_GOBO_PATH").map(PathBuf::from);
         let (tx, rx) = std::sync::mpsc::channel();
         let (dir, wake) = (dir.to_path_buf(), self.wake.clone());
         let started = {

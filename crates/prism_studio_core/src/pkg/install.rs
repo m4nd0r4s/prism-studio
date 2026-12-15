@@ -11,8 +11,11 @@
 //!   package, dependencies included, with the exact version and the content hash.
 //! * One version per id ([`super::resolve`]). Installing never upgrades what is installed
 //!   ([`resolve`](super::resolve::resolve) prefers the locked versions); `update` does.
-//! * A package with a code kind is refused (K2/K3), and so is one that `requires` another Studio
-//!   or Prism than this one.
+//! * A package that `requires` another Studio, Prism, Bevy or Gobo than the project's is refused,
+//!   and says which side is which.
+//! * A **runtime** package (K3) also puts the generated `prism_packages` crate into the plan
+//!   (`.prism/gen/prism_packages/`, see [`super::native`]), and lists what the install must
+//!   confirm in [`PkgPlan::native`].
 //! * Removing a package also drops the dependencies nobody else needs. A package another one
 //!   depends on cannot be removed on its own.
 //! * A **linked** dev package (`{ path = "../dev" }`) is read in place, not cached, and is not
@@ -22,14 +25,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::lock::{Lock, LockedPackage, PackageDep};
+use super::lock::{Lock, LockedPackage, PackageDep, mounts};
+use super::native::{self, NativeNotice};
 use super::package::{Package, PkgError};
-use super::registry::{IndexEntry, Registry};
+use super::registry::Registry;
 use super::resolve::{Candidate, Source, resolve};
 use super::semver::{Version, VersionReq};
 use crate::project::Project;
 use crate::util::{normalize, write_atomic};
-use crate::versions::{PRISM_MINOR, STUDIO_VERSION};
+use crate::versions::{BEVY_MINOR, GOBO_VERSION, PRISM_MINOR, STUDIO_VERSION};
 
 /// What to do.
 #[derive(Clone, Debug)]
@@ -83,6 +87,12 @@ pub struct PkgPlan {
     pub files: Vec<FileEdit>,
     /// The package the operation was about.
     pub subject: Option<String>,
+    /// The runtime packages this operation brings or changes: what the install must **confirm**
+    /// (native code runs in the game). Empty for content and editor packages.
+    pub native: Vec<NativeNotice>,
+    /// Whether the game's Rust changes (a runtime package comes, goes or changes): the generated
+    /// crate is in `files` and the game needs a rebuild.
+    pub rebuild: bool,
 }
 
 impl PkgPlan {
@@ -96,7 +106,12 @@ impl PkgPlan {
 pub fn apply_files(files: &[FileEdit]) -> Result<(), PkgError> {
     for f in files {
         match &f.after {
-            Some(bytes) => write_atomic(&f.path, bytes).map_err(|e| PkgError::io(&f.path, e))?,
+            Some(bytes) => {
+                if let Some(dir) = f.path.parent() {
+                    fs::create_dir_all(dir).map_err(|e| PkgError::io(dir, e))?;
+                }
+                write_atomic(&f.path, bytes).map_err(|e| PkgError::io(&f.path, e))?
+            }
             None => match fs::remove_file(&f.path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -131,12 +146,24 @@ pub fn relative_path(from: &Path, target: &Path) -> PathBuf {
     out
 }
 
-/// Whether this Studio and Prism satisfy what a package requires.
+/// Whether this Studio, and the project's Prism, Bevy and Gobo, satisfy what a package requires.
+/// The project's `bevy` and `prism` pins (`Prism.toml`) are what is compared, not only what this
+/// Studio ships, so the message says which side is which.
 pub fn check_requires(
+    project: &Project,
     id: &str,
     version: &Version,
     r: &super::package::Requires,
 ) -> Result<(), PkgError> {
+    let minor = |v: &str| -> Version {
+        let v = v.trim();
+        let full = if v.matches('.').count() >= 2 {
+            v.to_string()
+        } else {
+            format!("{v}.0")
+        };
+        full.parse().unwrap_or_else(|_| Version::new(0, 0, 0))
+    };
     let studio: Version = STUDIO_VERSION.parse().expect("a version");
     if let Some(req) = &r.studio
         && !req.matches(&studio)
@@ -145,12 +172,29 @@ pub fn check_requires(
             "{id} {version} requires Prism Studio {req}, this is {studio}"
         )));
     }
-    let prism: Version = format!("{PRISM_MINOR}.0").parse().expect("a version");
+    let m = &project.manifest().project;
+    let prism = m.prism.as_deref().unwrap_or(PRISM_MINOR);
     if let Some(req) = &r.prism
-        && !req.matches(&prism)
+        && !req.matches(&minor(prism))
     {
         return Err(PkgError::Resolve(format!(
-            "{id} {version} requires Prism {req}, this Studio edits Prism {PRISM_MINOR}"
+            "{id} {version} requires Prism {req}, this project uses Prism {prism} (Prism.toml `prism`; this Studio edits Prism {PRISM_MINOR})"
+        )));
+    }
+    let bevy = m.bevy.as_deref().unwrap_or(BEVY_MINOR);
+    if let Some(req) = &r.bevy
+        && !req.matches(&minor(bevy))
+    {
+        return Err(PkgError::Resolve(format!(
+            "{id} {version} requires Bevy {req}, this project uses Bevy {bevy} (Prism.toml `bevy`): the package's crate is built for another Bevy"
+        )));
+    }
+    let gobo: Version = GOBO_VERSION.parse().expect("a version");
+    if let Some(req) = &r.gobo
+        && !req.matches(&gobo)
+    {
+        return Err(PkgError::Resolve(format!(
+            "{id} {version} requires Gobo {req}, this Studio has Gobo {gobo}"
         )));
     }
     Ok(())
@@ -229,6 +273,12 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
         Op::Link { dir } => {
             let pkg = Package::load(dir)?;
             pkg.manifest.check_supported()?;
+            check_requires(
+                project,
+                &pkg.manifest.id,
+                &pkg.manifest.version,
+                &pkg.manifest.requires,
+            )?;
             let id = pkg.manifest.id.clone();
             subject = Some(id.clone());
             let rel = relative_path(
@@ -299,6 +349,12 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
                 let dir = normalize(&project.root().join(path));
                 let pkg = Package::load(&dir)?;
                 pkg.manifest.check_supported()?;
+                check_requires(
+                    project,
+                    &pkg.manifest.id,
+                    &pkg.manifest.version,
+                    &pkg.manifest.requires,
+                )?;
                 if pkg.manifest.id != *id {
                     return Err(PkgError::Other(format!(
                         "{path}: the folder is package {}, but Prism.toml links it as {id}",
@@ -334,7 +390,7 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
         let entry = reg
             .entry(id, version)
             .ok_or_else(|| PkgError::NotFound(format!("{id} {version} is not in the registry")))?;
-        check_entry(entry)?;
+        check_requires(project, &entry.id, &entry.version, &entry.requires)?;
         reg.ensure_cached(entry)?;
         packages.push(LockedPackage {
             id: id.clone(),
@@ -404,27 +460,34 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
         });
     }
 
+    // K3: the generated crate that plugs the runtime packages in, from the new lock
+    let new_mounts = mounts(project.root(), Some(reg.home()), &new_lock);
+    let natives = native::native_packages(&new_mounts)?;
+    files.extend(native::edits(project.root(), &natives));
+    let was_native = |id: &str| {
+        project
+            .packages()
+            .iter()
+            .any(|m| m.id == id && m.manifest.as_ref().is_some_and(|x| x.is_native()))
+    };
+    let rebuild = changes
+        .iter()
+        .any(|c| was_native(&c.id) || natives.iter().any(|n| n.id == c.id));
+    let notices = natives
+        .iter()
+        .filter(|n| changes.iter().any(|c| c.id == n.id && c.to.is_some()))
+        .map(NativeNotice::of)
+        .collect();
+
     let label = label_of(op, &changes);
     Ok(PkgPlan {
         label,
         changes,
         files,
         subject,
+        native: notices,
+        rebuild,
     })
-}
-
-/// A registry version that can be installed here: content kinds only, and compatible.
-fn check_entry(e: &IndexEntry) -> Result<(), PkgError> {
-    for k in &e.kinds {
-        if let Some(why) = k.unsupported() {
-            return Err(PkgError::Unsupported {
-                package: format!("{} {}", e.id, e.version),
-                what: format!("kind `{}`", k.id()),
-                why: why.into(),
-            });
-        }
-    }
-    check_requires(&e.id, &e.version, &e.requires)
 }
 
 /// What an installed package says it depends on (read from the cache or its linked folder).

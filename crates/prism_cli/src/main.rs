@@ -37,6 +37,10 @@ enum Command {
         /// Depend on a local checkout of the `bevy_prism` crate instead of the published version.
         #[arg(long, value_name = "DIR")]
         prism_path: Option<PathBuf>,
+        /// A local checkout of Gobo (the folder with `bevy/bevy_gobo` and `crates/gobo`): the
+        /// Cargo.toml gets the `[patch.crates-io]` lines that runtime packages need.
+        #[arg(long, value_name = "DIR")]
+        gobo_path: Option<PathBuf>,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -70,8 +74,9 @@ fn main() -> ExitCode {
             dir,
             name,
             prism_path,
+            gobo_path,
             json,
-        } => run_new(&dir, name, prism_path, json),
+        } => run_new(&dir, name, prism_path, gobo_path, json),
         Command::Check {
             path,
             json,
@@ -91,7 +96,13 @@ fn fail(json: bool, message: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn run_new(dir: &Path, name: Option<String>, prism_path: Option<PathBuf>, json: bool) -> ExitCode {
+fn run_new(
+    dir: &Path,
+    name: Option<String>,
+    prism_path: Option<PathBuf>,
+    gobo_path: Option<PathBuf>,
+    json: bool,
+) -> ExitCode {
     let name = name.unwrap_or_else(|| {
         let abs = std::fs::canonicalize(dir)
             .or_else(|_| std::env::current_dir().map(|cwd| cwd.join(dir)))
@@ -99,6 +110,17 @@ fn run_new(dir: &Path, name: Option<String>, prism_path: Option<PathBuf>, json: 
         name_from_dir(&abs)
     });
     let mut new = NewProject::new(&name).with_main_scene();
+    if let Some(path) = gobo_path {
+        match std::fs::canonicalize(&path) {
+            Ok(abs) if abs.is_dir() => new.gobo_path = Some(abs),
+            _ => {
+                return fail(
+                    json,
+                    &format!("--gobo-path {}: not a directory", path.display()),
+                );
+            }
+        }
+    }
     if let Some(path) = prism_path {
         match std::fs::canonicalize(&path) {
             Ok(abs) if abs.is_dir() => new.prism_path = Some(abs),

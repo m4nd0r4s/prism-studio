@@ -47,6 +47,10 @@ pub(super) fn copy_dir(from: &Path, to: &Path) {
     let _ = fs::create_dir_all(to);
     for e in fs::read_dir(from).into_iter().flatten().flatten() {
         let (src, dst) = (e.path(), to.join(e.file_name()));
+        // (a symlink is generated: scripts/pkg links to the packages, the copy relinks its own)
+        if e.file_type().is_ok_and(|t| t.is_symlink()) {
+            continue;
+        }
         if src.is_dir() {
             copy_dir(&src, &dst);
         } else {
@@ -143,7 +147,17 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             );
             let report = check_path(&dir, &prism_studio_core::kind::KindRegistry::builtin());
             r.ok(
-                report.errors() == 0 && report.warnings() == 0 && report.problems.len() <= 1,
+                // (the copy has no code: no wiring, no generated crate; the pkg shader is a Prism ask)
+                report.errors() == 0
+                    && report.problems.iter().all(|p| {
+                        matches!(
+                            p.code.as_str(),
+                            "packages/runtime-wiring"
+                                | "packages/runtime-crate"
+                                | "packages/shader"
+                                | "refs/not-scanned"
+                        )
+                    }),
                 format!(
                     "`prism check` on Volley is clean ({:?})",
                     report

@@ -94,6 +94,7 @@ mod k1;
 mod k2;
 mod k2fix;
 mod k2fixvolley;
+mod k3;
 mod perf;
 mod play;
 mod s11;
@@ -1942,6 +1943,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=k3: runtime packages (K3), on a copy of Volley built for real.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k3") {
+        k3::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=k2: editor extensions (K2), on the fixture project with a registry of
     // its own.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k2") {
@@ -2656,6 +2664,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     k1::run(&mut p, &shots, &root);
     k2::run(&mut p, &shots, &root);
     k2fix::run(&mut p, &shots, &root);
+    k3::run(&mut p, &shots, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
     h1::run(&mut p, &root);

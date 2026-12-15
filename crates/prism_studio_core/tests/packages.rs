@@ -402,7 +402,7 @@ fn update_moves_to_the_newest_allowed_and_install_does_not() {
 }
 
 #[test]
-fn a_bad_package_and_a_code_kind_are_refused_with_the_reason() {
+fn a_bad_package_and_a_runtime_package_without_its_crate_are_refused_with_the_reason() {
     let e = env();
     let mut reg = Registry::open(&e.home).unwrap();
     // invalid: wrong id, missing contents
@@ -434,12 +434,12 @@ fn a_bad_package_and_a_code_kind_are_refused_with_the_reason() {
     .unwrap();
     let err = reg.publish_local(&tool).unwrap_err().to_string();
     assert!(
-        err.contains("not supported yet") && err.contains("runtime"),
-        "{err}"
+        err.contains("Cargo.toml") && err.contains("runtime"),
+        "a runtime package needs its crate: {err}"
     );
     let s = e.open();
     let err = s.pkg_plan(&Op::Link { dir: tool }).unwrap_err().to_string();
-    assert!(err.contains("not supported yet"), "{err}");
+    assert!(err.contains("Cargo.toml"), "{err}");
     // nothing is in the registry, so there is nothing to install
     let err = s
         .pkg_plan(&Op::Install {
@@ -651,4 +651,204 @@ fn a_fresh_checkout_restores_the_cache_from_the_lock() {
         .to_string();
     assert!(err.contains("prism.lock pins"), "{err}");
     let _ = VersionReq::any();
+}
+
+// ---- runtime packages (K3) ---------------------------------------------------------------------
+
+/// A runtime package `t.rt`: a crate `t_rt` with a dependency of its own, and a Gobo library file.
+fn runtime(root: &Path, version: &str, requires: &str) -> PathBuf {
+    let tag: u32 = requires.bytes().map(u32::from).sum();
+    let dir = root.join(format!("src-t.rt-{version}-{tag}"));
+    fs::create_dir_all(dir.join("crate/src")).unwrap();
+    fs::create_dir_all(dir.join("scripts")).unwrap();
+    fs::write(
+        dir.join("package.toml"),
+        format!(
+            "[package]\nid = \"t.rt\"\nversion = \"{version}\"\nname = \"rt\"\ndescription = \"test\"\ntags = [\"test\"]\nkinds = [\"runtime\"]\n{requires}\n[contents]\nscripts = \"scripts/\"\nrust = \"crate/\"\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("crate/Cargo.toml"),
+        "[package]\nname = \"t_rt\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nbevy = \"0.20\"\nserde = \"1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("crate/src/lib.rs"),
+        "#[derive(Default)]\npub struct PrismPackagePlugin;\n",
+    )
+    .unwrap();
+    fs::write(dir.join("scripts/lib.gobo"), "// t.rt\n").unwrap();
+    dir
+}
+
+#[test]
+fn a_runtime_package_regenerates_the_crate_is_confirmed_and_goes_cleanly() {
+    use prism_studio_core::pkg::native;
+    let e = env();
+    e.publish(&runtime(&e.root, "1.0.0", ""));
+    let mut s = e.open();
+    let gen_dir = e.proj.join(native::GEN_DIR);
+
+    // the plan says what runs natively, brings the generated crate and asks for a rebuild
+    let plan = s
+        .pkg_plan(&Op::Install {
+            id: "t.rt".into(),
+            req: None,
+        })
+        .unwrap();
+    assert!(plan.rebuild);
+    assert_eq!(plan.native.len(), 1);
+    let said = plan.native[0].lines().join("\n");
+    assert!(
+        said.contains("runs native code in your game")
+            && said.contains("t_rt")
+            && said.contains("serde 1"),
+        "{said}"
+    );
+    assert!(
+        plan.files
+            .iter()
+            .any(|f| f.path == gen_dir.join("Cargo.toml")),
+        "the generated crate is part of the plan (and so of the history step)"
+    );
+    // nothing was written by planning
+    assert!(!gen_dir.join("Cargo.toml").exists());
+
+    s.pkg_apply(&plan).unwrap();
+    let cargo = fs::read_to_string(gen_dir.join("Cargo.toml")).unwrap();
+    assert!(
+        cargo.contains("t_rt = { path = ") && cargo.contains("/crate\" }"),
+        "{cargo}"
+    );
+    let lib = fs::read_to_string(gen_dir.join("src/lib.rs")).unwrap();
+    assert!(
+        lib.contains("pub struct PrismPackagesPlugin") && lib.contains("t_rt::PrismPackagePlugin"),
+        "{lib}"
+    );
+    let ignore = fs::read_to_string(e.proj.join(".gitignore")).unwrap();
+    assert!(ignore.lines().any(|l| l == ".prism/gen/"), "{ignore}");
+    // the game has not opted in: the session says how
+    assert!(
+        s.native_notice()
+            .is_some_and(|n| n.contains("PrismPackagesPlugin")),
+        "{:?}",
+        s.native_notice()
+    );
+    assert!(!native::wiring(&e.proj).complete());
+    fs::write(
+        e.proj.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nprism_packages = { path = \".prism/gen/prism_packages\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        e.proj.join("src/main.rs"),
+        "fn main() { App::new().add_plugins(prism_packages::PrismPackagesPlugin); }\n",
+    )
+    .unwrap();
+    assert!(native::wiring(&e.proj).complete());
+
+    // the Gobo library is linked for `use pkg::t_rt::lib`
+    assert!(e.proj.join("assets/scripts/pkg/t_rt/lib.gobo").is_file());
+
+    // the lock's hash covers the Rust sources: a changed line is a mismatch `prism check` names
+    let lock = fs::read_to_string(e.proj.join("prism.lock")).unwrap();
+    assert!(lock.contains("id = \"t.rt\"") && lock.contains("hash = \"sha256:"));
+    let reg = Registry::open(&e.home).unwrap();
+    let cache = reg.cache_dir("t.rt", &"1.0.0".parse().unwrap());
+    let reg_kinds = prism_studio_core::kind::KindRegistry::builtin();
+    let check = |home: &Path| {
+        let mut p = prism_studio_core::project::Project::open(&e.proj).unwrap();
+        p.set_registry_home(Some(home.to_path_buf()));
+        p.reload_packages();
+        prism_studio_core::check::check_project(&p, &reg_kinds)
+    };
+    let clean = check(&e.home);
+    assert!(
+        !clean.problems.iter().any(|p| p.code == "packages/hash"),
+        "{:?}",
+        clean.problems
+    );
+    let src = cache.join("crate/src/lib.rs");
+    let was = fs::read_to_string(&src).unwrap();
+    // (the cache is read-only)
+    let mut perm = fs::metadata(&src).unwrap().permissions();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perm.set_mode(perm.mode() | 0o200);
+    }
+    fs::set_permissions(&src, perm).unwrap();
+    fs::write(&src, format!("{was}// edited\n")).unwrap();
+    let dirty = check(&e.home);
+    assert!(
+        dirty.problems.iter().any(|p| p.code == "packages/hash"),
+        "a changed Rust file is not what the lock pins: {:?}",
+        dirty.problems
+    );
+    fs::write(&src, was).unwrap();
+
+    // removing it regenerates an empty crate (the game still builds) and takes the link away
+    let plan = s.pkg_plan(&Op::Remove { id: "t.rt".into() }).unwrap();
+    assert!(plan.rebuild);
+    s.pkg_apply(&plan).unwrap();
+    let cargo = fs::read_to_string(gen_dir.join("Cargo.toml")).unwrap();
+    assert!(!cargo.contains("t_rt"), "{cargo}");
+    let lib = fs::read_to_string(gen_dir.join("src/lib.rs")).unwrap();
+    assert!(
+        lib.contains("pub struct PrismPackagesPlugin") && !lib.contains("t_rt"),
+        "{lib}"
+    );
+    assert!(!e.proj.join("assets/scripts/pkg/t_rt").exists());
+    // and one undo step brings the crate back, with the lock
+    s.undo_assets().unwrap();
+    let cargo = fs::read_to_string(gen_dir.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("t_rt = { path = "), "{cargo}");
+    assert!(
+        fs::read_to_string(e.proj.join("prism.lock"))
+            .unwrap()
+            .contains("t.rt")
+    );
+}
+
+#[test]
+fn a_runtime_package_for_another_bevy_gobo_or_prism_is_refused_with_the_versions() {
+    let e = env();
+    let mut s = e.open();
+    for (n, (requires, id, needle)) in [
+        (
+            "requires = { bevy = \"^0.19\" }",
+            "t.rt",
+            "requires Bevy ^0.19",
+        ),
+        (
+            "requires = { gobo = \"^9.0\" }",
+            "t.rt",
+            "requires Gobo ^9.0",
+        ),
+        (
+            "requires = { prism = \"^7.0\" }",
+            "t.rt",
+            "requires Prism ^7.0",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // a fresh registry per case: the same id and version with other requirements
+        let home = e.root.join(format!("home-{n}"));
+        Registry::open(&home)
+            .unwrap()
+            .publish_local(&runtime(&e.root, "1.0.0", requires))
+            .unwrap();
+        let other = Session::open_in(&e.proj, None, Some(home)).unwrap();
+        let err = other
+            .pkg_plan(&Op::Install {
+                id: id.into(),
+                req: None,
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(needle), "{needle} in {err}");
+    }
+    let _ = &mut s;
 }

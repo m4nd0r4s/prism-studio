@@ -23,8 +23,8 @@
 //! `(path, bytes)` of every file, so the same folder is the same hash on every machine and the
 //! lockfile can pin it.
 //!
-//! The code tiers of the plan (editor tools, native runtime code) parse but are **not
-//! installable yet**: [`PackageManifest::check_supported`] says "not supported yet".
+//! Both code tiers install: editor tools (K2, Gobo in the Studio) and runtime packages (K3, a Rust
+//! crate the game compiles in, see [`super::native`]).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -70,11 +70,6 @@ impl Kind {
         Kind::Runtime,
     ];
 
-    /// A kind that is not installable yet (K3).
-    pub fn is_code(self) -> bool {
-        matches!(self, Kind::Runtime)
-    }
-
     /// The name in `package.toml`.
     pub fn id(self) -> &'static str {
         match self {
@@ -106,14 +101,6 @@ impl Kind {
     /// Content only: nothing of the package runs.
     pub fn is_content(self) -> bool {
         !matches!(self, Kind::EditorTool | Kind::Runtime)
-    }
-
-    /// Why a code kind cannot be installed yet.
-    pub fn unsupported(self) -> Option<&'static str> {
-        match self {
-            Kind::Runtime => Some("runtime packages arrive with the K3 session"),
-            _ => None,
-        }
     }
 }
 
@@ -167,6 +154,9 @@ pub struct Requires {
     pub prism: Option<VersionReq>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gobo: Option<VersionReq>,
+    /// The Bevy minor the package's crate is built against (`"0.20"`): a runtime package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bevy: Option<VersionReq>,
 }
 
 /// Where the parts of a package are, as paths inside the package folder.
@@ -179,7 +169,7 @@ pub struct Contents {
     /// Gobo modules, mounted at `pkg://<id>/scripts/…` and importable with `use`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scripts: Option<String>,
-    /// A Rust crate (K3).
+    /// A Rust crate the game compiles in (K3, kind `runtime`): a folder with a `Cargo.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust: Option<String>,
     /// Gobo modules that run in the Studio (K2): `main.gobo` is the entry, with `fn activate()`.
@@ -207,6 +197,8 @@ pub struct PackageManifest {
     /// More pictures, for the details page.
     pub gallery: Vec<String>,
     pub contents: Contents,
+    /// `[rust]`: how the runtime crate is plugged in.
+    pub rust: RustSpec,
 }
 
 #[derive(Deserialize)]
@@ -215,6 +207,26 @@ struct RawFile {
     package: RawPackage,
     #[serde(default)]
     contents: Contents,
+    #[serde(default)]
+    rust: RustSpec,
+}
+
+/// The `[rust]` table of a runtime package: what the generated `prism_packages` crate adds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RustSpec {
+    /// The type the crate exports that implements Bevy's `Plugin` (default `PrismPackagePlugin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+}
+
+impl RustSpec {
+    pub const DEFAULT_PLUGIN: &'static str = "PrismPackagePlugin";
+
+    /// The plugin type's name.
+    pub fn plugin_name(&self) -> &str {
+        self.plugin.as_deref().unwrap_or(Self::DEFAULT_PLUGIN)
+    }
 }
 
 #[derive(Deserialize)]
@@ -286,6 +298,12 @@ impl PkgError {
     pub fn io(path: &Path, e: std::io::Error) -> PkgError {
         PkgError::Io(format!("{}: {e}", path.display()))
     }
+}
+
+/// A Rust type name: letters, digits, `_`, starting with a letter.
+fn is_rust_ident(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// A valid package id: `publisher.name`, lowercase, each part `[a-z][a-z0-9-]*`.
@@ -435,6 +453,14 @@ impl PackageManifest {
                 problems.push(format!("kind `{}` needs `[contents] {m} = \"…\"`", k.id()));
             }
         }
+        if c.rust.is_some() && !kinds.contains(&Kind::Runtime) {
+            problems.push("`[contents] rust` is for kind `runtime`: add it to `kinds`".into());
+        }
+        if let Some(p) = &raw.rust.plugin
+            && !is_rust_ident(p)
+        {
+            problems.push(format!("rust.plugin: `{p}` is not a Rust type name"));
+        }
         if !problems.is_empty() {
             return Err(PkgError::Invalid {
                 file: file.to_path_buf(),
@@ -460,27 +486,18 @@ impl PackageManifest {
             thumbnail: r.thumbnail,
             gallery: r.gallery,
             contents: raw.contents,
+            rust: raw.rust,
         })
     }
 
-    /// Refuses what this Studio cannot install yet: the code kinds and `contents.rust`.
+    /// Whether this package ships a Rust crate that the game compiles (kind `runtime`).
+    pub fn is_native(&self) -> bool {
+        self.kinds.contains(&Kind::Runtime)
+    }
+
+    /// Refuses what this Studio cannot install. Every kind installs since K3, so this only
+    /// checks the manifest is whole; it stays the one place a future kind would be refused.
     pub fn check_supported(&self) -> Result<(), PkgError> {
-        for k in &self.kinds {
-            if let Some(why) = k.unsupported() {
-                return Err(PkgError::Unsupported {
-                    package: format!("{} {}", self.id, self.version),
-                    what: format!("kind `{}`", k.id()),
-                    why: why.into(),
-                });
-            }
-        }
-        if self.contents.rust.is_some() {
-            return Err(PkgError::Unsupported {
-                package: format!("{} {}", self.id, self.version),
-                what: "`[contents] rust`".into(),
-                why: "runtime packages arrive with the K3 session".into(),
-            });
-        }
         Ok(())
     }
 
@@ -523,6 +540,7 @@ impl PackageManifest {
             ("studio", &self.requires.studio),
             ("prism", &self.requires.prism),
             ("gobo", &self.requires.gobo),
+            ("bevy", &self.requires.bevy),
         ] {
             if let Some(v) = v {
                 req.push(format!("{k} = {}", q(v.as_str())));
@@ -565,12 +583,16 @@ impl PackageManifest {
                 s += &format!("{k} = {}\n", q(v));
             }
         }
+        if let Some(p) = &self.rust.plugin {
+            s += &format!("\n[rust]\nplugin = {}\n", q(p));
+        }
         s
     }
 }
 
 /// The files of a package folder, `(path, bytes)` sorted by path: every file that is not hidden
-/// (a name starting with `.`). Links and paths that are not UTF-8 are refused.
+/// (a name starting with `.`) and is not a crate's `target/`. Links and paths that are not UTF-8
+/// are refused.
 pub fn collect_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, PkgError> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -580,6 +602,10 @@ pub fn collect_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, PkgError> {
             let entry = entry.map_err(|e| PkgError::io(&d, e))?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
+                continue;
+            }
+            // Cargo's output next to a crate is not part of the package
+            if name == "target" && d.join("Cargo.toml").is_file() {
                 continue;
             }
             let path = entry.path();
@@ -700,6 +726,16 @@ impl Package {
         for p in m.thumbnail.iter().chain(m.gallery.iter()) {
             if !has(p) {
                 problems.push(format!("picture `{p}` is not in the package"));
+            }
+        }
+        if let Some(d) = &m.contents.rust {
+            let d = d.trim_end_matches('/');
+            for need in ["Cargo.toml", "src/lib.rs"] {
+                if !has(&format!("{d}/{need}")) {
+                    problems.push(format!(
+                        "contents.rust = \"{d}/\": the crate has no {need} (a runtime package ships a library crate)"
+                    ));
+                }
             }
         }
         if !has(PACKAGE_FILE) {
@@ -839,7 +875,7 @@ depends = { "x" = "^1", "prism.ok" = "nope" }
     }
 
     #[test]
-    fn runtime_kinds_parse_but_are_not_supported_yet() {
+    fn runtime_kinds_parse_and_install() {
         let m = parse(
             "[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"editor-tool\"]\n[contents]\neditor = \"editor/\"\n",
         )
@@ -856,7 +892,23 @@ depends = { "x" = "^1", "prism.ok" = "nope" }
             "[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"runtime\"]\n[contents]\nrust = \"crate/\"\n",
         )
         .unwrap();
-        assert!(m.check_supported().unwrap_err().to_string().contains("K3"));
+        assert!(m.check_supported().is_ok(), "K3: runtime packages install");
+        assert!(m.is_native() && m.runs_code());
+        assert_eq!(m.rust.plugin_name(), "PrismPackagePlugin");
+        let m = parse(
+            "[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"runtime\"]\nrequires = { bevy = \"^0.20\" }\n[rust]\nplugin = \"MyPlugin\"\n[contents]\nrust = \"crate/\"\n",
+        )
+        .unwrap();
+        assert_eq!(m.rust.plugin_name(), "MyPlugin");
+        assert!(m.requires.bevy.is_some());
+        // it comes back through `to_toml`
+        assert_eq!(parse(&m.to_toml()).unwrap(), m);
+        assert!(
+            parse("[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"runtime\"]\n[rust]\nplugin = \"not a type\"\n[contents]\nrust = \"crate/\"\n")
+                .unwrap_err()
+                .to_string()
+                .contains("plugin")
+        );
     }
 
     #[test]

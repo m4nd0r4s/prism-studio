@@ -69,6 +69,9 @@ pub struct CargoOptions {
     pub cargo: Option<PathBuf>,
     /// Called from the reader threads after every event, so a UI that sleeps between frames wakes.
     pub wake: Option<Waker>,
+    /// Cargo package name → the Prism package that ships it (K3: runtime packages), so that a
+    /// compile error in `prism_tween_extras` is attributed to `prism.tween-extras`.
+    pub owners: Vec<(String, String)>,
 }
 
 impl CargoOptions {
@@ -86,6 +89,7 @@ impl CargoOptions {
             target_dir: None,
             cargo: None,
             wake: None,
+            owners: Vec::new(),
         }
     }
 
@@ -194,6 +198,9 @@ pub struct Diagnostic {
     pub package: Option<String>,
     /// The target (`bin`, `lib`…) name.
     pub target: Option<String>,
+    /// The Prism package (`prism.tween-extras`) whose crate this is, for a diagnostic in the Rust
+    /// of a runtime package (K3).
+    pub owner: Option<String>,
 }
 
 impl Diagnostic {
@@ -532,6 +539,7 @@ fn parse_message(line: &str) -> Option<Parsed> {
                 rendered: message.rendered,
                 package: Some(package_name(&package_id)),
                 target: Some(target.name),
+                owner: None,
             })
         }
         CargoMessage::CompilerArtifact {
@@ -799,7 +807,8 @@ impl BuildRunner {
         }
         let out_thread = {
             let (tx, shared) = (tx.clone(), shared.clone());
-            thread::spawn(move || read_stdout(stdout, &tx, &shared))
+            let owners = options.owners.clone();
+            thread::spawn(move || read_stdout(stdout, &tx, &shared, &owners))
         };
         let err_thread = {
             let (tx, shared) = (tx.clone(), shared.clone());
@@ -893,13 +902,19 @@ fn terminate(child: &mut std::process::Child, _hard: bool) {
     let _ = child.kill();
 }
 
-fn read_stdout(stdout: impl Read, tx: &Tx, shared: &Shared) {
+fn read_stdout(stdout: impl Read, tx: &Tx, shared: &Shared, owners: &[(String, String)]) {
     for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
         let line = String::from_utf8_lossy(&line)
             .trim_end_matches('\r')
             .to_string();
         match parse_message(&line) {
-            Some(Parsed::Diagnostic(d)) => {
+            Some(Parsed::Diagnostic(mut d)) => {
+                d.owner = d.package.as_ref().and_then(|p| {
+                    owners
+                        .iter()
+                        .find(|(krate, _)| krate == p)
+                        .map(|(_, id)| id.clone())
+                });
                 if !d.is_summary() {
                     match d.level {
                         Level::Error | Level::Ice => shared.errors.fetch_add(1, Ordering::SeqCst),
@@ -1054,6 +1069,7 @@ mod tests {
             rendered: None,
             package: None,
             target: None,
+            owner: None,
         };
         for d in [
             diag(Level::Error, "aborting due to 1 previous error"),

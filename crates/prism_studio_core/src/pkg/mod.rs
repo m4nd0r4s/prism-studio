@@ -9,12 +9,16 @@
 //! | [`zip`] | `.prismpkg`: a zip with stored entries, byte-for-byte reproducible |
 //! | [`registry`] | `~/.prism`: the cache, `registry/index.json`, publish |
 //! | [`lock`] | a project's `[packages]` and `prism.lock`, and what they mount |
+//! | [`native`] | runtime packages (K3): the generated `prism_packages` crate |
+//! | [`rebuild`] | the game rebuilt (and its schema dumped) after runtime packages changed |
 //! | [`install`] | install, remove, update and link as plans; the script links; restore |
 
 pub mod create;
 pub mod install;
 pub mod lock;
+pub mod native;
 pub mod package;
+pub mod rebuild;
 pub mod registry;
 pub mod resolve;
 pub mod semver;

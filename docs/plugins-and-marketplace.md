@@ -69,7 +69,7 @@ Physics is **not** a locked common interface. Each backend is its own package wi
 ## Phases
 1. **K1:** package format, local registry, content packs, Marketplace panel, lockfile.
 2. **K2:** Gobo editor extensions: commands, panels, tools, asset kinds, permissions.
-3. **K3:** runtime packages (Rust plus Gobo), the `prism_packages` crate, and interfaces with providers.
+3. **K3:** runtime packages (Rust plus Gobo) and the generated `prism_packages` crate (done; no provider interface, see `docs/runtime-packages.md`).
 4. **K4:** the Rapier physics plugin (`rapier::` Gobo API, editor gizmos), with Volley collisions moved onto it. Avian comes later as its own plugin.
 5. **K5:** first-party plugins as proofs of the API: Array/formation tool, Dungeon generator, Tilemap, a material pack.
 6. **Later:**
@@ -79,7 +79,7 @@ Physics is **not** a locked common interface. Each backend is its own package wi
 ## K1, as built (2026-12-14)
 
 Package foundation, content-only packages and the local marketplace. Code kinds (`editor-tool`,
-`runtime`) parse, and are refused everywhere with "not supported yet (K2/K3)".
+`runtime`) parsed but were refused in K1 (K2 and K3 lifted that).
 
 **Format.** A package is a folder or a `.prismpkg` with a `package.toml` (`id` as `publisher.name`,
 `version`, `kinds`, `requires`, `depends`, `provides`, `permissions`, `[contents]`). Parsing lists
@@ -134,7 +134,7 @@ package, K3). Volley installs `prism.prototype-materials` and uses it in `demo/p
 ## K2, as built (2026-12-14)
 
 Editor extensions: packages of kind `editor-tool` (the authoring guide is `docs/extensions.md`).
-`editor-tool` is no longer refused; only `runtime` is (K3).
+`editor-tool` is no longer refused (`runtime` came with K3).
 
 - **Host.** `prism_studio_core::ext`: one Gobo VM per enabled extension (`gobo-host`, a path
   dependency on the sibling `gobo` repo), `activate` registers, callbacks run by name
@@ -154,6 +154,25 @@ Editor extensions: packages of kind `editor-tool` (the authoring guide is `docs/
   `prism.dungeon-gen` (BSP rooms and corridors from the prefabs of `prism.prototype-materials`
   1.1.0). Checks: `PRISM_STUDIO_CHECK_ONLY=k2` (56) and `tests/extensions.rs`.
 - **Not built:** see the end of `docs/extensions.md`.
+
+## K3, as built (2026-12-15)
+
+Runtime packages: Rust Bevy plugins plus Gobo modules that run in the game. The authoring and
+user guide is `docs/runtime-packages.md`.
+
+- **Generated crate.** `.prism/gen/prism_packages` (git-ignored: it holds absolute cache paths),
+  one path dependency per runtime package into `~/.prism`, one `PrismPackagesPlugin`. The game
+  depends on it once and adds the plugin once; `prism new` does both.
+- **Lifecycle.** Install, remove and update regenerate it inside the same `PkgPlan` (one History
+  step) and ask for a rebuild; the schema dump is refreshed so components reach Add Component.
+  The lockfile hash covers the Rust sources (not `target/`).
+- **Install UX.** Compiled code needs a confirmation (Studio card, CLI `--yes`) listing the
+  crate's dependencies. `requires` is checked against the project's Studio, Prism, Bevy and Gobo
+  versions with the versions in the message. Build errors name the package.
+- **Proof.** `prism.tween-extras` (reflected `Bob`, Gobo module `tweenx`, `juice.gobo`), installed
+  in Volley. Check: `PRISM_STUDIO_CHECK_ONLY=k3` (56).
+- **Known limit.** A shader inside a package (`pkg://id/x.wesl`) cannot be a material's user
+  module (Prism codegen rejects the path); `prism check` warns `packages/shader`.
 
 ## Plugin ideas
 - **Procedural:** dungeon (BSP), WFC tilemaps, noise terrain, scatter painter, array/formation tool, splines.

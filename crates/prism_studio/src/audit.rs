@@ -486,6 +486,8 @@ table!(market_table, MARKET, crate::market_ui::MarketCmd, {
     MarketCmd::Update(..) => Undo::Not(ASKS),
     MarketCmd::Remove(..) => Undo::Not(ASKS),
     MarketCmd::Run => Undo::Project,
+    MarketCmd::Confirm => Undo::Not(ASKS),
+    MarketCmd::Decline => Undo::Not(VIEW),
 });
 
 /// Every enum with its table: `(enum, rows)`.

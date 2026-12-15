@@ -23,7 +23,7 @@ pub enum PkgCommand {
         /// The package id, `publisher.name`.
         #[arg(long)]
         id: String,
-        /// A kind: asset-pack, material-pack, ui-kit, script-library or editor-tool (repeat for several).
+        /// A kind: asset-pack, material-pack, ui-kit, script-library, editor-tool or runtime (repeat for several).
         #[arg(long = "kind", value_name = "KIND")]
         kinds: Vec<String>,
         /// The display name (default: the last part of the id).
@@ -64,6 +64,13 @@ pub enum PkgCommand {
         /// or `all`); an editor tool runs without the ones that are not approved.
         #[arg(long, value_name = "PERMISSION")]
         allow: Vec<String>,
+        /// Confirm that a runtime package runs native code in your game (otherwise it asks, and
+        /// without a terminal it refuses).
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Do not build the game after a runtime package changed (the generated crate is still written).
+        #[arg(long)]
+        no_build: bool,
         /// The project (default: the current directory).
         #[arg(long)]
         project: Option<PathBuf>,
@@ -73,6 +80,13 @@ pub enum PkgCommand {
     /// Link a package folder into the project, read in place (the same as `install --path DIR --link`).
     Link {
         dir: PathBuf,
+        /// Confirm that a runtime package runs native code in your game (otherwise it asks, and
+        /// without a terminal it refuses).
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Do not build the game after a runtime package changed (the generated crate is still written).
+        #[arg(long)]
+        no_build: bool,
         #[arg(long)]
         project: Option<PathBuf>,
         #[arg(long)]
@@ -83,6 +97,9 @@ pub enum PkgCommand {
         id: String,
         #[arg(long)]
         dry_run: bool,
+        /// Do not build the game after a runtime package was removed.
+        #[arg(long)]
+        no_build: bool,
         #[arg(long)]
         project: Option<PathBuf>,
         #[arg(long)]
@@ -94,6 +111,14 @@ pub enum PkgCommand {
         id: Option<String>,
         #[arg(long)]
         dry_run: bool,
+        /// Confirm that a runtime package runs native code in your game (otherwise it asks, and
+        /// without a terminal it refuses).
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Do not build the game after a runtime package changed (the generated crate is still written).
+        #[arg(long)]
+        no_build: bool,
+
         #[arg(long)]
         project: Option<PathBuf>,
         #[arg(long)]
@@ -118,6 +143,16 @@ pub enum PkgCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Take a version out of the local registry (`id@version`), to publish it again with other
+    /// content while a package is under development.
+    Unpublish {
+        /// `prism.thing@1.0.0`
+        spec: String,
+        #[arg(long)]
+        local: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Publish a package folder to the local registry.
     Publish {
         dir: PathBuf,
@@ -130,6 +165,15 @@ pub enum PkgCommand {
 }
 
 type Failure = (PkgError, bool);
+
+/// What the flags of an install, update or removal say beyond the operation.
+#[derive(Clone, Copy)]
+struct Opts {
+    /// `--yes`: a runtime package may run native code in the game.
+    yes: bool,
+    /// `--no-build`: leave the game's rebuild to the user.
+    no_build: bool,
+}
 
 fn fail(json: bool, message: &str) -> ExitCode {
     if json {
@@ -160,33 +204,79 @@ pub fn run(cmd: PkgCommand) -> ExitCode {
             link,
             dry_run,
             allow,
+            yes,
+            no_build,
             project,
             json,
         } => (
             json,
-            install(spec, path, link, dry_run, &allow, project.as_deref(), json),
+            install(
+                spec,
+                path,
+                link,
+                dry_run,
+                &allow,
+                Opts { yes, no_build },
+                project.as_deref(),
+                json,
+            ),
         ),
-        PkgCommand::Link { dir, project, json } => (
+        PkgCommand::Link {
+            dir,
+            yes,
+            no_build,
+            project,
             json,
-            install(None, Some(dir), true, false, &[], project.as_deref(), json),
+        } => (
+            json,
+            install(
+                None,
+                Some(dir),
+                true,
+                false,
+                &[],
+                Opts { yes, no_build },
+                project.as_deref(),
+                json,
+            ),
         ),
         PkgCommand::Remove {
             id,
             dry_run,
+            no_build,
             project,
             json,
         } => (
             json,
-            change(&Op::Remove { id }, dry_run, project.as_deref(), json).map(drop),
+            change(
+                &Op::Remove { id },
+                dry_run,
+                Opts {
+                    yes: true,
+                    no_build,
+                },
+                project.as_deref(),
+                json,
+            )
+            .map(drop),
         ),
         PkgCommand::Update {
             id,
             dry_run,
+            yes,
+            no_build,
             project,
             json,
         } => (
             json,
-            change(&Op::Update { id }, dry_run, project.as_deref(), json).map(drop),
+            change(
+                &Op::Update { id },
+                dry_run,
+                Opts { yes, no_build },
+                project.as_deref(),
+                json,
+            )
+            .map(drop),
         ),
         PkgCommand::List {
             available,
@@ -207,6 +297,7 @@ pub fn run(cmd: PkgCommand) -> ExitCode {
             ),
         ),
         PkgCommand::Publish { dir, local, json } => (json, publish(&dir, local, json)),
+        PkgCommand::Unpublish { spec, local, json } => (json, unpublish(&spec, local, json)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -312,6 +403,27 @@ fn publish(dir: &Path, local: bool, json: bool) -> Result<(), Failure> {
     Ok(())
 }
 
+fn unpublish(spec: &str, local: bool, json: bool) -> Result<(), Failure> {
+    if !local {
+        return Err(other("there is no remote registry: use `--local`"));
+    }
+    let (id, version) = spec
+        .split_once('@')
+        .ok_or_else(|| other("give `id@version`, like prism.thing@1.0.0"))?;
+    let version: Version = version.parse().map_err(|e| other(format!("{spec}: {e}")))?;
+    let mut reg = Registry::open_default().map_err(lift)?;
+    reg.unpublish_local(id, &version).map_err(lift)?;
+    if json {
+        println!(
+            "{}",
+            json!({ "ok": true, "id": id, "version": version.to_string() })
+        );
+    } else {
+        println!("Removed {id} {version} from {}", reg.home().display());
+    }
+    Ok(())
+}
+
 fn open_project(project: Option<&Path>) -> Result<Project, Failure> {
     Project::open(project.unwrap_or(Path::new("."))).map_err(|e| other(e.to_string()))
 }
@@ -330,18 +442,20 @@ fn parse_spec(spec: &str) -> Result<(String, Option<VersionReq>), Failure> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install(
     spec: Option<String>,
     path: Option<PathBuf>,
     link: bool,
     dry_run: bool,
     allow: &[String],
+    opts: Opts,
     project: Option<&Path>,
     json: bool,
 ) -> Result<(), Failure> {
     let proj = open_project(project)?;
     let op = match (spec, path) {
-        (None, None) => return restore(&proj, dry_run, json),
+        (None, None) => return restore(&proj, dry_run, opts.yes, json),
         (Some(_), Some(_)) => return Err(other("give an id or --path, not both")),
         (Some(spec), None) => {
             if link {
@@ -384,7 +498,7 @@ fn install(
             }
         }
     };
-    let plan = change(&op, dry_run, Some(proj.root()), json)?;
+    let plan = change(&op, dry_run, opts, Some(proj.root()), json)?;
     if !dry_run && !allow.is_empty() {
         approve(proj.root(), &plan, allow)?;
     }
@@ -429,19 +543,135 @@ fn approve(root: &Path, plan: &PkgPlan, allow: &[String]) -> Result<(), Failure>
     Ok(())
 }
 
-/// Plans, prints and (unless `--dry-run`) applies one operation.
-fn change(op: &Op, dry_run: bool, project: Option<&Path>, json: bool) -> Result<PkgPlan, Failure> {
+/// Plans, prints and (unless `--dry-run`) applies one operation. A runtime package must be
+/// confirmed first; once it is applied the game is rebuilt (`--no-build` leaves that to you).
+fn change(
+    op: &Op,
+    dry_run: bool,
+    opts: Opts,
+    project: Option<&Path>,
+    json: bool,
+) -> Result<PkgPlan, Failure> {
     let proj = open_project(project)?;
     let reg = Registry::open_default().map_err(lift)?;
     let plan = install::plan(&proj, &reg, op).map_err(lift)?;
     if !dry_run {
+        confirm_native(&plan, opts.yes, json)?;
         apply_files(&plan.files).map_err(lift)?;
         // link the Gobo modules (with the project as it is now)
         let after = Project::open(proj.root()).map_err(|e| other(e.to_string()))?;
         install::sync_script_links(&after).map_err(lift)?;
+    } else if !json {
+        for n in &plan.native {
+            for l in n.lines() {
+                println!("{l}");
+            }
+        }
     }
     print_plan(&plan, dry_run, json);
+    if !dry_run && plan.rebuild {
+        rebuild_game(proj.root(), opts.no_build, json)?;
+    }
     Ok(plan)
+}
+
+/// Runtime packages run native code in the game: say so, with the crate's dependencies, and ask.
+fn confirm_native(plan: &PkgPlan, yes: bool, json: bool) -> Result<(), Failure> {
+    use std::io::IsTerminal;
+    if plan.native.is_empty() {
+        return Ok(());
+    }
+    if !json {
+        for n in &plan.native {
+            for l in n.lines() {
+                println!("{l}");
+            }
+        }
+    }
+    if yes {
+        return Ok(());
+    }
+    if !json && std::io::stdin().is_terminal() {
+        use std::io::Write;
+        print!("Install it? [y/N] ");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        if matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
+            return Ok(());
+        }
+        return Err(other("not installed: you did not confirm native code"));
+    }
+    Err(other(format!(
+        "{} runs native code in your game: confirm with --yes",
+        plan.native
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )))
+}
+
+/// After a runtime package changed: the game must opt in (once), then it is built and its schema
+/// dumped, so the package's components show in the Studio's Add Component.
+fn rebuild_game(root: &Path, no_build: bool, json: bool) -> Result<(), Failure> {
+    use prism_studio_core::pkg::native;
+    let proj = Project::open(root).map_err(|e| other(e.to_string()))?;
+    let has_native = !native::native_packages(proj.packages())
+        .map_err(lift)?
+        .is_empty();
+    if has_native && !native::wiring(root).complete() {
+        let w = native::wiring(root);
+        if !json {
+            eprintln!(
+                "note: the game does not use the runtime packages yet ({}{}).",
+                if w.dependency {
+                    ""
+                } else {
+                    "no `prism_packages` dependency in Cargo.toml"
+                },
+                if !w.dependency && !w.plugin_added {
+                    "; "
+                } else {
+                    ""
+                },
+            );
+            eprintln!("{}", native::wiring_hint());
+        }
+        return Ok(());
+    }
+    if no_build {
+        return Ok(());
+    }
+    if !json {
+        println!("Building the game…");
+    }
+    let r = prism_studio_core::pkg::rebuild::rebuild(&proj, None)
+        .map_err(|e| other(format!("cargo did not start: {e}")))?;
+    if json {
+        println!(
+            "{}",
+            json!({ "ok": r.ok, "build": { "ok": r.ok, "errors": r.errors, "schema_types": r.schema_types } })
+        );
+    } else if r.ok {
+        match r.schema_types {
+            Some(n) => {
+                println!("Built. The game's schema has {n} types (Add Component is up to date).")
+            }
+            None => {
+                println!("Built (the schema was not dumped: the game has no Studio link feature).")
+            }
+        }
+    } else {
+        for e in &r.errors {
+            eprintln!("{e}");
+        }
+        return Err(other(format!(
+            "the game does not build with this change ({} errors; the first is above)",
+            r.errors.len()
+        )));
+    }
+    Ok(())
 }
 
 fn print_plan(plan: &PkgPlan, dry_run: bool, json: bool) {
@@ -479,7 +709,7 @@ fn print_plan(plan: &PkgPlan, dry_run: bool, json: bool) {
 
 /// `prism pkg install` with no argument: every `[packages]` entry is locked, every locked package
 /// is in the cache, the script links are made.
-fn restore(proj: &Project, dry_run: bool, json: bool) -> Result<(), Failure> {
+fn restore(proj: &Project, dry_run: bool, yes: bool, json: bool) -> Result<(), Failure> {
     let reg = Registry::open_default().map_err(lift)?;
     // what is asked for but not locked yet is installed first
     let lock = prism_studio_core::pkg::Lock::load(proj.root()).map_err(lift)?;
@@ -502,6 +732,7 @@ fn restore(proj: &Project, dry_run: bool, json: bool) -> Result<(), Failure> {
         )
         .map_err(lift)?;
         if !dry_run {
+            confirm_native(&plan, yes, json)?;
             apply_files(&plan.files).map_err(lift)?;
             proj = Project::open(proj.root()).map_err(|e| other(e.to_string()))?;
         }
@@ -515,6 +746,10 @@ fn restore(proj: &Project, dry_run: bool, json: bool) -> Result<(), Failure> {
     if !dry_run {
         let after = Project::open(proj.root()).map_err(|e| other(e.to_string()))?;
         install::sync_script_links(&after).map_err(lift)?;
+        // the generated crate of the runtime packages (it is git-ignored)
+        if prism_studio_core::pkg::native::sync(&after).map_err(lift)? && !json {
+            println!("Wrote {}", prism_studio_core::pkg::native::GEN_DIR);
+        }
     }
     if json {
         println!(

@@ -712,7 +712,7 @@ fn pkg_errors_say_what_is_wrong() {
                 .and(predicate::str::contains("version"))
                 .and(predicate::str::contains("toaster")),
         );
-    // a code kind is refused everywhere
+    // a runtime package is scaffolded with its crate; without the crate it is refused everywhere
     let tool = tmp.path().join("tool");
     pkg_in(&home)
         .args([
@@ -724,15 +724,9 @@ fn pkg_errors_say_what_is_wrong() {
             "runtime",
         ])
         .assert()
-        .code(2)
-        .stderr(predicate::str::contains("not supported yet"));
-    fs::create_dir_all(tool.join("crate")).unwrap();
-    fs::write(tool.join("crate/lib.rs"), "//").unwrap();
-    fs::write(
-        tool.join("package.toml"),
-        "[package]\nid = \"me.tool\"\nversion = \"0.1.0\"\nkinds = [\"runtime\"]\n[contents]\nrust = \"crate/\"\n",
-    )
-    .unwrap();
+        .success()
+        .stdout(predicate::str::contains("crate/src/lib.rs"));
+    fs::remove_file(tool.join("crate/Cargo.toml")).unwrap();
     for args in [vec!["pack"], vec!["publish", "--local"]] {
         let mut a = vec![args[0], tool.to_str().unwrap()];
         a.extend(&args[1..]);
@@ -740,7 +734,7 @@ fn pkg_errors_say_what_is_wrong() {
             .args(&a)
             .assert()
             .code(2)
-            .stderr(predicate::str::contains("not supported yet"));
+            .stderr(predicate::str::contains("Cargo.toml"));
     }
     pkg_in(&home)
         .args([
@@ -753,7 +747,7 @@ fn pkg_errors_say_what_is_wrong() {
         ])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("not supported yet"));
+        .stderr(predicate::str::contains("Cargo.toml"));
     // an unknown package; not a project; a bad requirement
     pkg_in(&home)
         .args(["install", "me.nothing", "--project", proj])
@@ -841,4 +835,75 @@ fn prism_check_reports_a_lock_that_does_not_match_the_machine() {
         .args(["check", proj, "--strict"])
         .assert()
         .success();
+}
+
+#[test]
+fn a_runtime_package_asks_for_confirmation_regenerates_the_crate_and_goes_cleanly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let p = new_project(tmp.path(), "game");
+    let proj = p.to_str().unwrap();
+    // `prism new` already has the (empty) generated crate and the game's opt-in
+    assert!(p.join(".prism/gen/prism_packages/src/lib.rs").is_file());
+    assert!(
+        fs::read_to_string(p.join("src/main.rs"))
+            .unwrap()
+            .contains("PrismPackagesPlugin")
+    );
+    let dir = tmp.path().join("rt");
+    pkg_in(&home)
+        .args([
+            "new",
+            dir.to_str().unwrap(),
+            "--id",
+            "me.spin",
+            "--kind",
+            "runtime",
+        ])
+        .assert()
+        .success();
+    // without --yes there is no tty to ask: native code is not installed unconfirmed
+    pkg_in(&home)
+        .args([
+            "install",
+            "--path",
+            dir.to_str().unwrap(),
+            "--project",
+            proj,
+            "--no-build",
+        ])
+        .assert()
+        .code(2)
+        .stderr(
+            predicate::str::contains("runs native code in your game")
+                .and(predicate::str::contains("--yes")),
+        );
+    assert!(
+        !fs::read_to_string(p.join("Prism.toml"))
+            .unwrap()
+            .contains("me.spin")
+    );
+    pkg_in(&home)
+        .args([
+            "install",
+            "--path",
+            dir.to_str().unwrap(),
+            "--project",
+            proj,
+            "--yes",
+            "--no-build",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("runs native code in your game"));
+    let cargo = fs::read_to_string(p.join(".prism/gen/prism_packages/Cargo.toml")).unwrap();
+    assert!(cargo.contains("me_spin = { path = "), "{cargo}");
+    let lib = fs::read_to_string(p.join(".prism/gen/prism_packages/src/lib.rs")).unwrap();
+    assert!(lib.contains("me_spin::PrismPackagePlugin"), "{lib}");
+    pkg_in(&home)
+        .args(["remove", "me.spin", "--project", proj, "--no-build"])
+        .assert()
+        .success();
+    let cargo = fs::read_to_string(p.join(".prism/gen/prism_packages/Cargo.toml")).unwrap();
+    assert!(!cargo.contains("me_spin"), "{cargo}");
 }

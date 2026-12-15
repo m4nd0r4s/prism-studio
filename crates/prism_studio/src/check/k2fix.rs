@@ -75,7 +75,7 @@ fn panel_open(w: &World) -> bool {
         .contains(&id)
 }
 
-fn sending(w: &mut World, want: impl Fn(&StudioCommand) -> bool) -> Option<Entity> {
+pub(super) fn sending(w: &mut World, want: impl Fn(&StudioCommand) -> bool) -> Option<Entity> {
     let a = w
         .query::<(Entity, &crate::ui::StudioButton)>()
         .iter(w)

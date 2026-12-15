@@ -657,7 +657,8 @@ pub(crate) mod tests {
     #[test]
     fn prism_dir_is_created_on_demand_and_ignores_itself() {
         let (_guard, project) = temp_project();
-        assert!(!project.prism_dir().exists());
+        // (a new project has `.prism/gen/` already, for the runtime packages' crate)
+        assert!(!project.prism_dir().join("cache").exists());
         project.ensure_prism_dir().unwrap();
         for dir in ["cache", "index", "history", "schema", "thumbs"] {
             assert!(project.prism_dir().join(dir).is_dir(), "{dir}");

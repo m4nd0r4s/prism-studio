@@ -201,6 +201,7 @@ pub fn check_project(project: &Project, registry: &KindRegistry) -> CheckReport 
     check_manifest(project, &mut report);
     check_layout(project, &mut report);
     check_packages(project, &mut report);
+    check_runtime_packages(project, &mut report);
 
     let scan = match Scan::run(project, registry, None) {
         Ok(scan) => scan,
@@ -401,6 +402,59 @@ fn package_materials_with_shader(dir: &Path) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+/// The runtime packages (K3): the generated crate is there and current, and the game opted in.
+fn check_runtime_packages(project: &Project, report: &mut CheckReport) {
+    use crate::pkg::native;
+    let Ok(natives) = native::native_packages(project.packages()) else {
+        return; // a crate that does not read is reported by `packages/missing`
+    };
+    if natives.is_empty() {
+        return;
+    }
+    let dir = project.root().join(native::GEN_DIR);
+    let stale = native::crate_files(&natives).iter().any(|(rel, text)| {
+        std::fs::read_to_string(dir.join(rel)).map_or(true, |have| have != *text)
+    });
+    if stale {
+        report.problems.push(
+            Problem::new(
+                Severity::Warning,
+                "packages/runtime-crate",
+                format!(
+                    "the generated crate `{}` is missing or out of date for the runtime packages in prism.lock ({}): run `prism pkg install`",
+                    native::GEN_DIR,
+                    natives
+                        .iter()
+                        .map(|n| n.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+            .at(crate::pkg::lock::LOCK_FILE, None, None),
+        );
+    }
+    let w = native::wiring(project.root());
+    if !w.dependency || !w.plugin_added {
+        report.problems.push(
+            Problem::new(
+                Severity::Warning,
+                "packages/runtime-wiring",
+                format!(
+                    "the game has not opted in to its runtime packages ({}).\n{}",
+                    match (w.dependency, w.plugin_added) {
+                        (false, false) =>
+                            "no `prism_packages` dependency and no `PrismPackagesPlugin`",
+                        (false, true) => "no `prism_packages` dependency in Cargo.toml",
+                        _ => "`PrismPackagesPlugin` is not added in src/",
+                    },
+                    native::wiring_hint()
+                ),
+            )
+            .at("Cargo.toml", None, None),
+        );
+    }
 }
 
 fn check_manifest(project: &Project, report: &mut CheckReport) {

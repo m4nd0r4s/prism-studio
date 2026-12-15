@@ -56,6 +56,19 @@ pub struct Pending {
     pub line: String,
     /// Frames the panel has shown it (the work starts after the panel had a chance to draw).
     age: u8,
+    /// The person said yes to what the plan runs natively (K3): the plan may be applied.
+    confirmed: bool,
+}
+
+/// A plan that runs native code in the game (a runtime package), waiting for a yes (K3).
+#[derive(Clone, Debug)]
+pub struct Confirm {
+    /// The change to make once confirmed.
+    pub op: Op,
+    /// What the panel said it was doing.
+    pub line: String,
+    /// What the person is told: one line per fact.
+    pub lines: Vec<String>,
 }
 
 /// What the Marketplace keeps.
@@ -71,6 +84,8 @@ pub struct MarketUi {
     pub shown: Option<Version>,
     /// Work in flight.
     pub pending: Option<Pending>,
+    /// A change that runs native code in the game, waiting for a yes.
+    pub confirm: Option<Confirm>,
     /// The last thing that went wrong, shown until the next command.
     pub error: Option<String>,
     /// Grows with every change the panel shows that the session does not know about.
@@ -105,6 +120,10 @@ pub enum MarketCmd {
     Remove(String),
     /// Do the work that was shown (sent by the panel itself).
     Run,
+    /// Yes to a change that runs native code in the game.
+    Confirm,
+    /// No to it.
+    Decline,
 }
 
 impl Studio {
@@ -148,11 +167,22 @@ impl Studio {
                 self.start(Op::Remove { id }, line, fx);
             }
             MarketCmd::Run => self.run_pending(fx),
+            MarketCmd::Confirm => {
+                if let Some(c) = self.market.confirm.take() {
+                    self.market.pending = Some(Pending {
+                        op: c.op,
+                        line: c.line,
+                        age: 0,
+                        confirmed: true,
+                    });
+                }
+            }
+            MarketCmd::Decline => self.market.confirm = None,
         }
     }
 
     fn start(&mut self, op: Op, line: String, fx: &mut Vec<Effect>) {
-        if self.market.pending.is_some() {
+        if self.market.pending.is_some() || self.market.confirm.is_some() {
             fx.push(toast_err(
                 "Busy",
                 "A package change is still running: wait for it to finish.",
@@ -166,10 +196,21 @@ impl Studio {
             ));
             return;
         }
-        self.market.pending = Some(Pending { op, line, age: 0 });
+        self.market.pending = Some(Pending {
+            op,
+            line,
+            age: 0,
+            confirmed: false,
+        });
     }
 
     fn run_pending(&mut self, fx: &mut Vec<Effect>) {
+        /// What the plan came to.
+        enum Done {
+            Nothing,
+            Ask(Vec<String>),
+            Applied(Box<prism_studio_core::pkg::install::PkgPlan>),
+        }
         let Some(p) = self.market.pending.take() else {
             return;
         };
@@ -179,13 +220,19 @@ impl Studio {
             .map_err(|e| e.to_string())
             .and_then(|plan| {
                 if plan.is_noop() {
-                    return Ok(None);
+                    return Ok(Done::Nothing);
+                }
+                // a package that runs native code in the game needs a yes first (K3)
+                if !plan.native.is_empty() && !p.confirmed {
+                    return Ok(Done::Ask(
+                        plan.native.iter().flat_map(|n| n.lines()).collect(),
+                    ));
                 }
                 s.pkg_apply(&plan)?;
-                Ok(Some(plan))
+                Ok(Done::Applied(Box::new(plan)))
             });
         match result {
-            Ok(Some(plan)) => {
+            Ok(Done::Applied(plan)) => {
                 self.undone += 1;
                 self.revs.bar += 1;
                 self.revs.doc += 1;
@@ -193,12 +240,23 @@ impl Studio {
                 self.hist.rev += 1;
                 self.bump_assets();
                 let what: Vec<String> = plan.changes.iter().map(|c| c.describe()).collect();
-                fx.push(toast_ok(
-                    &plan.label,
-                    format!("{}. Cmd+Z takes it back.", what.join(", ")),
-                ));
+                let mut text = format!("{}. Cmd+Z takes it back.", what.join(", "));
+                if plan.rebuild {
+                    match self.session().and_then(|s| s.native_notice()) {
+                        Some(hint) => text += &format!("\n{hint}"),
+                        None => text += "\nThe game is rebuilding with it (Build output).",
+                    }
+                }
+                fx.push(toast_ok(&plan.label, text));
             }
-            Ok(None) => fx.push(toast_ok(
+            Ok(Done::Ask(lines)) => {
+                self.market.confirm = Some(Confirm {
+                    op: p.op,
+                    line: p.line,
+                    lines,
+                });
+            }
+            Ok(Done::Nothing) => fx.push(toast_ok(
                 "Nothing to change",
                 "The project already has that.",
             )),
@@ -341,6 +399,9 @@ fn fill(world: &mut World, content: Entity) {
                 p.line.clone(),
             );
             c.entity(l).insert(ui::tid("studio.marketplace.busy"));
+        }
+        if let Some(q) = &studio.market.confirm {
+            confirm_card(c, theme, content, q);
         }
         if let Some(e) = &studio.market.error {
             let l = ui::label(
@@ -600,7 +661,7 @@ fn filters(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio
         studio.market.kind.is_none(),
         MarketCmd::Kind(None),
     );
-    for k in Kind::ALL.into_iter().filter(|k| !k.is_code()) {
+    for k in Kind::ALL {
         let on = studio.market.kind == Some(k);
         chip(
             c,
@@ -1381,6 +1442,84 @@ pub fn sync(world: &mut World) {
             build_page(world, body);
         }
     }
+}
+
+/// The question before a package runs native code in the game: what it is, what its crate depends
+/// on, and Install / Cancel (K3).
+fn confirm_card(c: &mut Commands, theme: &PrismTheme, parent: Entity, q: &Confirm) {
+    let card = c
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                margin: UiRect::vertical(Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(theme.color(token::SURFACE_RAISED)),
+            ui::tid("studio.marketplace.confirm"),
+        ))
+        .id();
+    c.entity(parent).add_child(card);
+    ui::label(
+        c,
+        theme,
+        card,
+        TextRole::Body,
+        token::TEXT_PRIMARY,
+        "This runs native code in your game".to_string(),
+    );
+    for (i, line) in q.lines.iter().enumerate() {
+        let l = ui::label(
+            c,
+            theme,
+            card,
+            TextRole::Small,
+            token::TEXT_SECONDARY,
+            line.clone(),
+        );
+        c.entity(l)
+            .insert(ui::tid(format!("studio.marketplace.confirm.line.{i}")));
+    }
+    ui::label(
+        c,
+        theme,
+        card,
+        TextRole::Small,
+        token::TEXT_TERTIARY,
+        "The game is rebuilt with it. Only install packages you trust.".to_string(),
+    );
+    let row = c
+        .spawn(Node {
+            column_gap: Val::Px(8.0),
+            ..default()
+        })
+        .id();
+    c.entity(card).add_child(row);
+    ui::button(
+        c,
+        theme,
+        row,
+        "studio.marketplace.confirm.yes",
+        "Install and rebuild",
+        None,
+        None,
+        ButtonKind::Primary,
+        StudioCommand::Market(MarketCmd::Confirm),
+        true,
+    );
+    ui::button(
+        c,
+        theme,
+        row,
+        "studio.marketplace.confirm.no",
+        "Cancel",
+        None,
+        None,
+        ButtonKind::Ghost,
+        StudioCommand::Market(MarketCmd::Decline),
+        true,
+    );
 }
 
 /// Lets the panel draw what it is about to do, then does it.

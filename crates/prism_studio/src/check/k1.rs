@@ -237,8 +237,13 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             format!("three cards ({c:?})"),
         );
         r.ok(
-            sends_market(w, |c| matches!(c, MarketCmd::Kind(Some(k)) if k.is_code())) == 0,
-            "the runtime kind is not offered as a filter (K3)",
+            sends_market(w, |c| {
+                matches!(
+                    c,
+                    MarketCmd::Kind(Some(prism_studio_core::pkg::Kind::Runtime))
+                )
+            }) == 1,
+            "the runtime kind is a filter chip since K3",
         );
         m(w, MarketCmd::Search("lib".into()));
     });
@@ -689,7 +694,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
         let tmp = tmp.clone();
         p.act(
             2,
-            "an invalid package and a runtime package are refused",
+            "an invalid package and a runtime package without its crate are refused",
             move |w, r| {
                 let bad = make(
                     &tmp.join("src-bad"),
@@ -710,13 +715,13 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
                 );
                 let e = publish(&tool).expect_err("a runtime package");
                 r.ok(
-                    e.contains("not supported yet"),
-                    format!("publish refuses a runtime package ({e})"),
+                    e.contains("the crate has no Cargo.toml"),
+                    format!("publish refuses a runtime package without its crate ({e})"),
                 );
                 let plan = session(w).pkg_plan(&Op::Link { dir: tool.clone() });
                 r.ok(
                     plan.as_ref()
-                        .is_err_and(|e| e.to_string().contains("not supported yet")),
+                        .is_err_and(|e| e.to_string().contains("the crate has no Cargo.toml")),
                     format!(
                         "linking one is refused too ({:?})",
                         plan.as_ref().err().map(|e| e.to_string())

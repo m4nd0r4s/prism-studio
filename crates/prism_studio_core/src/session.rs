@@ -125,6 +125,15 @@ pub struct Session {
     play: Play,
     /// The Cargo build that runs is Play's: when it ends the game starts.
     play_build: bool,
+    /// The Cargo build that runs was started by a change of runtime packages (K3): when it ends
+    /// the game's schema is dumped again.
+    pkg_build: bool,
+    /// The runtime packages the game was last built with: id, version, folder.
+    native_sig: Vec<(String, String, PathBuf)>,
+    /// A runtime package changed while a build was running: build again when it ends.
+    native_rebuild_pending: bool,
+    /// What the last runtime package change said the game still needs (`Wiring`), if anything.
+    native_notice: Option<String>,
     /// The game is built with the link feature (so it will say hello).
     play_linked: bool,
     /// The Play build is a release one ("Play optimized": the link and the embed, optimised code).
@@ -280,6 +289,10 @@ impl Session {
             assets_revision: 1,
             play,
             play_build: false,
+            pkg_build: false,
+            native_sig: Vec::new(),
+            native_rebuild_pending: false,
+            native_notice: None,
             play_linked: false,
             play_optimized: false,
             play_mode: PlayMode::Debug,
@@ -290,6 +303,11 @@ impl Session {
         // the Gobo modules of installed packages are linked into the scripts root
         if let Err(e) = crate::pkg::install::sync_script_links(&session.project) {
             tracing_note(&format!("package scripts not linked: {e}"));
+        }
+        // the generated crate of the runtime packages (a fresh checkout does not have it)
+        session.native_sig = session.native_signature();
+        if let Err(e) = crate::pkg::native::sync(&session.project) {
+            tracing_note(&format!("runtime packages: the crate was not written: {e}"));
         }
         Ok(session)
     }
@@ -503,6 +521,7 @@ impl Session {
         };
         self.built = true;
         self.play_build = for_play;
+        self.pkg_build = false;
         self.source_stale = false;
         self.build_started = Some(std::time::SystemTime::now());
         self.build_revision += 1;
@@ -666,30 +685,13 @@ impl Session {
     /// (`PRISM_DUMP_SCHEMA`, no window, a moment) to `.prism/schema/game.json`, which the picker and
     /// Properties read. It runs beside the game's launch and never blocks it.
     pub fn dump_schema(&self, exe: &Path) {
-        let dir = self.project.schema_dir();
-        if std::fs::create_dir_all(&dir).is_err() {
-            return;
-        }
         let (exe, root, file) = (
             exe.to_path_buf(),
             self.project.root().to_path_buf(),
-            dir.join("game.json"),
+            self.project.schema_dir().join("game.json"),
         );
         std::thread::spawn(move || {
-            let tmp = file.with_extension("json.tmp");
-            let ok = std::process::Command::new(&exe)
-                .current_dir(&root)
-                .env(prism_slp::ENV_DUMP_SCHEMA, &tmp)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            if ok {
-                let _ = std::fs::rename(&tmp, &file);
-            } else {
-                let _ = std::fs::remove_file(&tmp);
-            }
+            crate::pkg::rebuild::dump_schema(&root, &file, &exe);
         });
     }
 
@@ -1014,6 +1016,73 @@ impl Session {
         self.refresh_library();
         *self.files.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.assets_revision += 1;
+        self.on_native_changed();
+    }
+
+    /// The runtime packages as they are mounted: what, in the end, makes the game's Rust.
+    fn native_signature(&self) -> Vec<(String, String, PathBuf)> {
+        self.project
+            .packages()
+            .iter()
+            .filter(|m| m.manifest.as_ref().is_some_and(|x| x.is_native()))
+            .map(|m| (m.id.clone(), m.version.to_string(), m.dir.clone()))
+            .collect()
+    }
+
+    /// A runtime package came, went or changed (an install, a removal, an undo, a pull): write the
+    /// generated `prism_packages` crate (an undo already did; a checkout did not) and build the
+    /// game again, which also dumps its schema for Add Component.
+    fn on_native_changed(&mut self) {
+        let sig = self.native_signature();
+        if sig == self.native_sig {
+            return;
+        }
+        self.native_sig = sig;
+        if let Err(e) = crate::pkg::native::sync(&self.project) {
+            tracing_note(&format!("runtime packages: the crate was not written: {e}"));
+        }
+        let wiring = crate::pkg::native::wiring(self.project.root());
+        self.native_notice = (!self.native_sig.is_empty() && !wiring.complete())
+            .then(crate::pkg::native::wiring_hint);
+        if self.native_notice.is_some() {
+            return; // building would not use the packages: the notice says what to add
+        }
+        if self.build_running() {
+            self.native_rebuild_pending = true;
+        } else if let Err(e) = self.rebuild_for_packages() {
+            tracing_note(&format!("runtime packages: the build did not start: {e}"));
+        }
+    }
+
+    /// Builds the game now because its runtime packages changed (and dumps its schema when it
+    /// succeeds). The build shows in the Build panel; errors in a package's crate say which package.
+    pub fn rebuild_for_packages(&mut self) -> io::Result<()> {
+        if self.build_running() {
+            return Err(io::Error::other("a build is already running"));
+        }
+        let options = crate::pkg::rebuild::cargo_options(&self.project, self.target_dir.clone());
+        self.start_cargo(options, false)?;
+        self.pkg_build = true;
+        Ok(())
+    }
+
+    /// What the game still needs to use its runtime packages (the opt-in lines), if it has not
+    /// opted in.
+    pub fn native_notice(&self) -> Option<&str> {
+        self.native_notice.as_deref()
+    }
+
+    /// A package build ended: with a good one the game's schema is dumped again.
+    fn after_pkg_build(&mut self) {
+        use crate::build::Outcome;
+        if self.build_state.finished.as_ref().map(|f| f.outcome) == Some(Outcome::Success)
+            && let Some(exe) = crate::pkg::rebuild::executable(&self.project, &self.build_state)
+        {
+            self.dump_schema(&exe);
+        }
+        if std::mem::take(&mut self.native_rebuild_pending) {
+            let _ = self.rebuild_for_packages();
+        }
     }
 
     /// The local registry this project installs from.
@@ -1328,6 +1397,9 @@ impl Session {
         if done && self.play_build {
             self.play_build = false;
             self.after_play_build();
+        }
+        if done && std::mem::take(&mut self.pkg_build) {
+            self.after_pkg_build();
         }
         if changed {
             self.build_revision += 1;

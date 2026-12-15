@@ -3380,6 +3380,12 @@ pub fn game_types(world: &World) -> Vec<(String, String)> {
     if let Some(s) = studio.session()
         && let Ok(dir) = std::fs::read_dir(s.project().schema_dir())
     {
+        // the crates of the project's runtime packages (K3) are the game's, whatever they are
+        // called (`prism_tween_extras` starts like Prism's own)
+        let package_crates: Vec<String> =
+            prism_studio_core::pkg::native::native_packages(s.project().packages())
+                .map(|v| v.into_iter().map(|p| p.crate_name).collect())
+                .unwrap_or_default();
         for f in dir.flatten() {
             let path = f.path();
             if path.extension().is_none_or(|e| e != "json") {
@@ -3406,8 +3412,8 @@ pub fn game_types(world: &World) -> Vec<(String, String)> {
                     .unwrap_or_default();
                 if is_component
                     && !krate.is_empty()
-                    && !krate.starts_with("bevy_")
-                    && !krate.starts_with("prism_")
+                    && ((!krate.starts_with("bevy_") && !krate.starts_with("prism_"))
+                        || package_crates.iter().any(|c| c == krate))
                 {
                     let ty = def
                         .get("typePath")

@@ -18,6 +18,10 @@ pub struct NewProject {
     /// A local checkout of `bevy_prism` to depend on by path. Without it the generated
     /// `Cargo.toml` names the version this Studio targets (not published yet at the time of S1).
     pub prism_path: Option<PathBuf>,
+    /// A local checkout of Gobo (the folder with `bevy/bevy_gobo` and `crates/gobo`): the
+    /// generated `Cargo.toml` points `[patch.crates-io]` at it, which runtime packages need
+    /// (they name `bevy_gobo` and `gobo` by version; docs/runtime-packages.md).
+    pub gobo_path: Option<PathBuf>,
     /// Also write an empty main scene and name it as `project.startup_scene`. Off by default (the
     /// library's tests want an empty project); `prism new` and the Studio's New project turn it on.
     pub main_scene: bool,
@@ -28,6 +32,7 @@ impl NewProject {
         Self {
             name: name.into(),
             prism_path: None,
+            gobo_path: None,
             main_scene: false,
         }
     }
@@ -143,6 +148,14 @@ fn cargo_text(new: &NewProject) -> String {
         ),
         None => format!("bevy_prism = \"{}\"", versions::PRISM_MINOR),
     };
+    let patch = match &new.gobo_path {
+        Some(g) => format!(
+            "\n# Runtime packages name `bevy_gobo` and `gobo` by version; they are this copy.\n[patch.crates-io]\nbevy_gobo = {{ path = {} }}\ngobo = {{ path = {} }}\n",
+            toml_edit::Value::from(g.join("bevy/bevy_gobo").to_string_lossy().as_ref()),
+            toml_edit::Value::from(g.join("crates/gobo").to_string_lossy().as_ref()),
+        ),
+        None => String::new(),
+    };
     format!(
         r#"[package]
 name = "{name}"
@@ -152,18 +165,22 @@ edition = "2024"
 [dependencies]
 bevy = "{bevy}"
 {prism_dep}
-"#,
+# The runtime packages of prism.lock, plugged in (made by Prism Studio, git-ignored; docs/runtime-packages.md)
+prism_packages = {{ path = "{gen_dir}" }}
+{patch}"#,
         name = new.name,
         bevy = versions::BEVY_DEPENDENCY,
+        gen_dir = crate::pkg::native::GEN_DIR,
     )
 }
 
 const MAIN_RS: &str = r#"use bevy::prelude::*;
 use bevy_prism::PrismPlugins;
+use prism_packages::PrismPackagesPlugin;
 
 fn main() {
     App::new()
-        .add_plugins((DefaultPlugins, PrismPlugins))
+        .add_plugins((DefaultPlugins, PrismPlugins, PrismPackagesPlugin))
         .run();
 }
 "#;
@@ -194,6 +211,10 @@ pub fn create_project(dir: &Path, new: &NewProject) -> Result<Created> {
         ("assets/catalog.ron".to_string(), catalog.to_ron()),
     ];
     all.append(&mut files);
+    // the crate that plugs the installed runtime packages in: empty until one is installed
+    for (rel, text) in crate::pkg::native::crate_files(&[]) {
+        all.push((format!("{}/{rel}", crate::pkg::native::GEN_DIR), text));
+    }
     let files = all;
     for (rel, _) in &files {
         let path = dir.join(rel);
@@ -203,6 +224,8 @@ pub fn create_project(dir: &Path, new: &NewProject) -> Result<Created> {
     }
     fs::create_dir_all(dir.join("assets")).map_err(|e| Error::io(dir, e))?;
     fs::create_dir_all(dir.join("src")).map_err(|e| Error::io(dir, e))?;
+    let gen_src = dir.join(crate::pkg::native::GEN_DIR).join("src");
+    fs::create_dir_all(&gen_src).map_err(|e| Error::io(&gen_src, e))?;
     if new.main_scene {
         let levels = dir.join("assets/scenes/levels");
         fs::create_dir_all(&levels).map_err(|e| Error::io(&levels, e))?;
@@ -241,6 +264,8 @@ mod tests {
                 "Cargo.toml",
                 "src/main.rs",
                 "assets/catalog.ron",
+                ".prism/gen/prism_packages/Cargo.toml",
+                ".prism/gen/prism_packages/src/lib.rs",
                 ".gitignore"
             ]
         );
@@ -252,6 +277,13 @@ mod tests {
         let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
         assert!(cargo.contains("bevy = \"0.20.1\""), "{cargo}");
         assert!(cargo.contains("bevy_prism = \"0.9\""), "{cargo}");
+        assert!(
+            cargo.contains("prism_packages = { path = \".prism/gen/prism_packages\" }"),
+            "{cargo}"
+        );
+        let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        assert!(main.contains("PrismPackagesPlugin"), "{main}");
+        assert!(root.join(".prism/gen/prism_packages/src/lib.rs").is_file());
         assert!(root.join("assets").is_dir());
         assert!(
             Catalog::load(&project.catalog_path()).unwrap().is_empty(),
@@ -288,6 +320,22 @@ mod tests {
             "{cargo}"
         );
         // the generated Cargo.toml is valid TOML
+        cargo.parse::<toml_edit::DocumentMut>().unwrap();
+    }
+
+    #[test]
+    fn a_gobo_path_patches_crates_io() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut new = NewProject::new("g");
+        new.gobo_path = Some(PathBuf::from("/opt/gobo"));
+        create_project(dir.path(), &new).unwrap();
+        let cargo = fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+        assert!(
+            cargo.contains("[patch.crates-io]")
+                && cargo.contains("bevy_gobo = { path = \"/opt/gobo/bevy/bevy_gobo\" }")
+                && cargo.contains("gobo = { path = \"/opt/gobo/crates/gobo\" }"),
+            "{cargo}"
+        );
         cargo.parse::<toml_edit::DocumentMut>().unwrap();
     }
 

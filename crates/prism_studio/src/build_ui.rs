@@ -362,10 +362,8 @@ fn view(studio: &Studio) -> View {
                 rows.push(Row::Diag {
                     idx: i,
                     level: d.level,
-                    message: match &d.code {
-                        Some(c) => format!("{}[{c}]: {}", d.level_word(), d.message),
-                        None => format!("{}: {}", d.level_word(), d.message),
-                    },
+                    // (a runtime package's crate: `error[E0308] in package <id> (crate <name>): …`)
+                    message: prism_studio_core::pkg::rebuild::describe(d),
                     place: span
                         .map(|sp| format!("{}:{}:{}", sp.file, sp.line_start, sp.column_start)),
                     link,

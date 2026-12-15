@@ -387,6 +387,32 @@ impl Registry {
         Ok(entry)
     }
 
+    /// Takes a version out of the local registry (its index entry, its archive and its cache
+    /// folder): for a package still under development that must be published again with other
+    /// content under the same version. A project that locks the old content then fails its hash
+    /// check until it installs again.
+    pub fn unpublish_local(&mut self, id: &str, version: &Version) -> Result<(), PkgError> {
+        let Some(old) = self.entry(id, version).cloned() else {
+            return Err(PkgError::NotFound(format!(
+                "{id} {version} is not in the registry"
+            )));
+        };
+        if let Some(list) = self.index.packages.get_mut(id) {
+            list.retain(|e| e.version != *version);
+            if list.is_empty() {
+                self.index.packages.remove(id);
+            }
+        }
+        self.save()?;
+        let archive = self.home.join("registry").join(&old.archive);
+        let _ = fs::remove_file(&archive);
+        let dir = self.cache_dir(id, version);
+        if dir.is_dir() {
+            fs::remove_dir_all(&dir).map_err(|e| PkgError::io(&dir, e))?;
+        }
+        Ok(())
+    }
+
     /// The folder of a published version, unpacked and checked against the index's hash
     /// (unpacked from the archive if it is missing or does not match).
     pub fn ensure_cached(&self, entry: &IndexEntry) -> Result<PathBuf, PkgError> {
@@ -598,20 +624,32 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn code_kinds_are_not_published() {
+    fn a_runtime_package_is_published_with_its_crate_but_not_its_target_folder() {
         let t = temp();
         let mut reg = Registry::open(&t.path().join("h")).unwrap();
         let dir = t.path().join("tool");
-        fs::create_dir_all(dir.join("scripts")).unwrap();
-        fs::write(dir.join("scripts/t.gobo"), "x").unwrap();
+        fs::create_dir_all(dir.join("crate/src")).unwrap();
+        fs::create_dir_all(dir.join("crate/target/debug")).unwrap();
+        fs::write(dir.join("crate/src/lib.rs"), "//").unwrap();
         fs::write(
-            dir.join("package.toml"),
-            "[package]\nid = \"t.tool\"\nversion = \"0.1.0\"\nkinds = [\"runtime\"]\n[contents]\nscripts = \"scripts/\"\nrust = \"scripts/\"\n",
+            dir.join("crate/Cargo.toml"),
+            "[package]\nname = \"t_tool\"\nversion = \"0.1.0\"\n",
         )
         .unwrap();
+        fs::write(dir.join("crate/target/debug/big.o"), "build output").unwrap();
+        let manifest = "[package]\nid = \"t.tool\"\nversion = \"0.1.0\"\nkinds = [\"runtime\"]\n[contents]\nrust = \"crate/\"\n";
+        fs::write(dir.join("package.toml"), manifest).unwrap();
+        let e = reg.publish_local(&dir).unwrap();
+        let cache = reg.cache_dir("t.tool", &e.version);
+        assert!(cache.join("crate/src/lib.rs").is_file());
+        assert!(
+            !cache.join("crate/target").exists(),
+            "the build output is not part of the package"
+        );
+        // a crate without a Cargo.toml is refused, with the reason
+        fs::remove_file(dir.join("crate/Cargo.toml")).unwrap();
         let e = reg.publish_local(&dir).unwrap_err().to_string();
-        assert!(e.contains("not supported yet"), "{e}");
-        assert!(reg.index().packages.is_empty());
+        assert!(e.contains("Cargo.toml"), "{e}");
     }
 
     #[test]

@@ -86,6 +86,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                     let _ = fs::copy(&from, &to);
                 }
             }
+            // (`scripts/pkg/` is made by the install: links into the registry, not a folder to copy)
+            let _ = fs::remove_dir_all(dir.join("scripts/pkg"));
             // (the packages this check does not publish are not in its registry)
             for f in ["Prism.toml", "prism.lock"] {
                 let text = fs::read_to_string(dir.join(f)).unwrap_or_default();
