@@ -53,7 +53,7 @@ use crate::{Region, StudioRoot};
 /// The top bar's height.
 pub const TOPBAR_H: f32 = 42.0;
 /// A tab strip's height.
-pub const TAB_H: f32 = 31.0;
+pub const TAB_H: f32 = crate::theme::STRIP_H;
 /// How long a change waits before it is written.
 const DEBOUNCE: Duration = Duration::from_millis(500);
 

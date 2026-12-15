@@ -341,9 +341,10 @@ pub fn build_summary(s: &prism_studio_core::session::Session) -> String {
 /// The icon of a file in a list.
 pub fn file_icon(rel: &str) -> Icon {
     match rel.rsplit('.').next().unwrap_or("") {
-        "ron" => Icon::Sliders,
+        "ron" => Icon::File,
         "rs" | "gobo" => Icon::Code,
-        "wesl" | "wgsl" | "pgraph" => Icon::Nodes,
+        "wesl" | "wgsl" => Icon::Chip,
+        "pgraph" => Icon::Nodes,
         "toml" => Icon::Settings,
         _ => Icon::File,
     }

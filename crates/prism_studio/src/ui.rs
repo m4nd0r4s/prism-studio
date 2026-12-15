@@ -201,6 +201,67 @@ pub fn label(
     .id()
 }
 
+/// A one-line text that shrinks with `…` when its row is too narrow, and says the whole text in its
+/// tooltip. The box may shrink (`min_width: 0`) and clips. Use it for a name, a count or a path
+/// next to other things in a row.
+pub fn fit_label(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    role: TextRole,
+    color: bevy::feathers::theme::ThemeToken,
+    s: impl Into<String>,
+) -> Entity {
+    let s = s.into();
+    c.spawn((
+        Text::new(s.clone()),
+        theme.text(role),
+        TextColor(theme.color(color)),
+        TextLayout {
+            linebreak: LineBreak::NoWrap,
+            ..default()
+        },
+        Node {
+            flex_shrink: 1.0,
+            min_width: Val::Px(0.0),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        bevy_prism::inspector::widgets::kit::ellipsis::Ellipsis::new(s.clone()),
+        crate::fields::AutoTip,
+        inert(),
+        ChildOf(parent),
+    ))
+    .id()
+}
+
+/// A text that wraps to the width of its column (a warning, a note, a reason): never one long line
+/// that leaves the panel. The parent must give it a width (a column that stretches its children).
+pub fn note(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    role: TextRole,
+    color: bevy::feathers::theme::ThemeToken,
+    s: impl Into<String>,
+) -> Entity {
+    c.spawn((
+        Text::new(s),
+        theme.text(role),
+        TextColor(theme.color(color)),
+        TextLayout::linebreak(LineBreak::WordOrCharacter),
+        Node {
+            width: Val::Percent(100.0),
+            min_width: Val::Px(0.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        inert(),
+        ChildOf(parent),
+    ))
+    .id()
+}
+
 /// An icon glyph in a colour.
 pub fn icon(
     c: &mut Commands,

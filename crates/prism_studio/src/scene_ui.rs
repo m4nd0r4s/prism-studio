@@ -61,7 +61,7 @@ use crate::scene_model::{PRESET_GROUPS, Preset, SceneCmd, SceneRevs};
 use crate::ui;
 
 /// The height of a row, px.
-const ROW_H: f32 = 24.0;
+const ROW_H: f32 = crate::theme::LIST_ROW_H;
 /// The indent per depth, px.
 const INDENT: f32 = 14.0;
 
@@ -507,7 +507,10 @@ fn build_toolbar(c: &mut Commands, theme: &PrismTheme, parent: Entity) {
         ))
         .id();
     let search = spawn_search_field(c, theme, bar, "studio.hierarchy.search", "Search entities…");
-    c.entity(search).insert(HSearch);
+    c.entity(search).insert((
+        HSearch,
+        crate::fields::SearchHint::new("Search entities\u{2026}", "Search"),
+    ));
     let create = ui::button(
         c,
         theme,
@@ -568,6 +571,8 @@ fn build_live_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studi
                 column_gap: Val::Px(8.0),
                 align_items: AlignItems::Center,
                 flex_shrink: 0.0,
+                min_width: Val::Px(0.0),
+                overflow: Overflow::clip(),
                 ..default()
             },
             ui::tid("studio.hierarchy.header"),
@@ -590,6 +595,9 @@ fn build_live_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studi
             Node {
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
                 border_radius: BorderRadius::MAX,
+                min_width: Val::Px(0.0),
+                flex_shrink: 1.0,
+                overflow: Overflow::clip(),
                 ..default()
             },
             BackgroundColor(theme.color_a(tone.clone(), 0.18)),
@@ -601,7 +609,7 @@ fn build_live_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studi
             ChildOf(row),
         ))
         .id();
-    ui::label(c, theme, pill, TextRole::SmallStrong, tone, text);
+    ui::fit_label(c, theme, pill, TextRole::SmallStrong, tone, text);
     if bound {
         // what the list shows: the game's entities, and how many of the world's are hidden
         let n = studio.play_view.live_total;
@@ -614,7 +622,7 @@ fn build_live_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studi
         if hidden > 0 {
             text.push_str(&format!(" \u{b7} {hidden} hidden"));
         }
-        let count = ui::label(c, theme, row, TextRole::Caption, token::TEXT_TERTIARY, text);
+        let count = ui::fit_label(c, theme, row, TextRole::Caption, token::TEXT_TERTIARY, text);
         c.entity(count).insert(ui::tid("studio.hierarchy.count"));
     }
     c.spawn((
@@ -680,13 +688,15 @@ fn build_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
                 column_gap: Val::Px(8.0),
                 align_items: AlignItems::Center,
                 flex_shrink: 0.0,
+                min_width: Val::Px(0.0),
+                overflow: Overflow::clip(),
                 ..default()
             },
             ui::tid("studio.hierarchy.header"),
             ChildOf(parent),
         ))
         .id();
-    ui::label(
+    ui::fit_label(
         c,
         theme,
         row,
@@ -694,7 +704,7 @@ fn build_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
         token::TEXT_PRIMARY,
         &scene.name,
     );
-    ui::label(
+    ui::fit_label(
         c,
         theme,
         row,
@@ -751,7 +761,15 @@ fn build_header(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             )),
             ui::tid("studio.hierarchy.foreign"),
         ));
-        ui::label(
+        c.entity(w).insert(Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(4.0),
+            min_width: Val::Px(0.0),
+            flex_shrink: 1.0,
+            overflow: Overflow::clip(),
+            ..default()
+        });
+        ui::fit_label(
             c,
             theme,
             w,
@@ -1373,7 +1391,7 @@ fn fill_live_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize)
         if row.runtime {
             token::TEXT_TERTIARY
         } else {
-            token::ACCENT_TOOLS
+            token::TEXT_SECONDARY
         },
     );
     // where it came from, said after the name: a scene entity by its id and scene file, a
@@ -1398,13 +1416,14 @@ fn fill_live_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize)
     }
     if let Some(mut b) = world.get_mut::<BackgroundColor>(cell) {
         b.0 = if selected {
-            theme.color_a(token::ACCENT_TOOLS, 0.22)
+            crate::theme::selection()
         } else {
             Color::NONE
         };
     }
     world
         .entity_mut(cell)
+        .remove::<Tooltip>()
         .remove::<ContextMenu>()
         .insert(ui::tid(format!("studio.hierarchy.row.{i}")));
 }
@@ -1492,20 +1511,75 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
         row_icon(&entity),
         if dim {
             token::TEXT_DISABLED
+        } else if entity.instance.is_some() && !inside {
+            crate::theme::INSTANCE
         } else {
-            token::ACCENT_TOOLS
+            token::TEXT_SECONDARY
         },
     );
-    let mut label = entity.name.clone();
-    if entity.instance.is_some() && !inside {
-        if overrides > 0 {
-            label.push_str(&format!("   \u{25cf} {overrides}"));
-        }
-        if problems > 0 {
-            label.push_str("   \u{26a0}");
+    // What the row says about a prefab instance goes in the tag (right of the name), in words,
+    // and the tooltip explains it: `2 overrides` was a `\u{25cf} 2` after the name.
+    let instance = entity.instance.is_some() && !inside;
+    let tag_text = match (instance, overrides, problems) {
+        (true, 0, 0) | (false, _, _) => String::new(),
+        (true, n, 0) => format!("{n} override{}", if n == 1 { "" } else { "s" }),
+        (true, 0, _) => "\u{26a0} problem".to_string(),
+        (true, n, _) => format!(
+            "{n} override{} \u{b7} \u{26a0}",
+            if n == 1 { "" } else { "s" }
+        ),
+    };
+    set_text(world, parts.name, &entity.name);
+    set_text(world, parts.tag, &tag_text);
+    if let Some(mut n) = world.get_mut::<Node>(parts.tag) {
+        let want = if tag_text.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if n.display != want {
+            n.display = want;
         }
     }
-    set_text(world, parts.name, &label);
+    if let Some(mut c) = world.get_mut::<TextColor>(parts.tag) {
+        c.0 = theme.color(if problems > 0 {
+            token::STATUS_WARNING
+        } else {
+            token::TEXT_TERTIARY
+        });
+    }
+    if instance || inside {
+        let mut tip = Tooltip::new(if inside {
+            "Inside a prefab instance".to_string()
+        } else {
+            format!("Prefab instance: {}", entity.name)
+        });
+        let mut body = Vec::new();
+        if inside {
+            body.push(
+                "This entity comes from the prefab: an edit here is an override.".to_string(),
+            );
+        } else {
+            body.push(match overrides {
+                0 => "Nothing differs from the prefab.".to_string(),
+                n => format!(
+                    "{n} value{} differ{} from the prefab (overrides). Select it: Properties marks them and can revert or apply them.",
+                    if n == 1 { "" } else { "s" },
+                    if n == 1 { "s" } else { "" }
+                ),
+            });
+        }
+        if problems > 0 {
+            body.push(format!(
+                "{problems} problem{} with the prefab: see Problems.",
+                if problems == 1 { "" } else { "s" }
+            ));
+        }
+        tip = tip.body(body.join(" "));
+        world.entity_mut(cell).insert(tip);
+    } else {
+        world.entity_mut(cell).remove::<Tooltip>();
+    }
     sync_rename(world, theme, cell, parts.name, &entity);
     if let Some(mut c) = world.get_mut::<TextColor>(parts.name) {
         c.0 = theme.color(if dim {
@@ -1513,7 +1587,7 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
         } else if inside {
             token::TEXT_SECONDARY
         } else if entity.instance.is_some() {
-            token::ACCENT_TOOLS
+            crate::theme::INSTANCE
         } else {
             token::TEXT_PRIMARY
         });
@@ -1539,14 +1613,14 @@ fn fill_cell(world: &mut World, theme: &PrismTheme, cell: Entity, i: usize) {
             Icon::Unlock
         },
         if entity.locked {
-            token::ACCENT_TOOLS
+            token::TEXT_PRIMARY
         } else {
             token::TEXT_DISABLED
         },
     );
     if let Some(mut b) = world.get_mut::<BackgroundColor>(cell) {
         b.0 = if selected {
-            theme.color_a(token::ACCENT_TOOLS, 0.22)
+            crate::theme::selection()
         } else {
             Color::NONE
         };

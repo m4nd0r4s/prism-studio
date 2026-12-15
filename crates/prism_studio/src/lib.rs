@@ -39,6 +39,7 @@ pub mod dock;
 pub mod drag;
 pub mod export_ui;
 pub mod ext_ui;
+pub mod fields;
 pub mod game_preview;
 pub mod game_ui;
 pub mod game_view;
@@ -66,6 +67,7 @@ pub mod scene_ui;
 pub mod scripts;
 pub mod stats;
 pub mod tabs;
+pub mod theme;
 pub mod toasts;
 pub mod topbar;
 pub mod ui;
@@ -153,6 +155,8 @@ impl Plugin for StudioPlugin {
         app.insert_resource(Studio::new(self.0.config_dir.clone(), wake))
             .insert_resource(ClearColor(Color::srgb_u8(0x16, 0x18, 0x1d)))
             .add_message::<StudioCommand>()
+            .add_plugins(theme::plugin)
+            .add_plugins(fields::plugin)
             .add_plugins(ui_plugin)
             .add_observer(workspace::on_number)
             .add_observer(workspace::on_toggle)

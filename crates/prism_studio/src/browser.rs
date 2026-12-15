@@ -536,22 +536,25 @@ pub fn kind_name(k: &KindId) -> &'static str {
 /// The icon of a kind (a thumbnail stands in for it on textures once it is made).
 pub fn kind_icon(k: &KindId) -> Icon {
     match k.as_str() {
-        "Material" => Icon::Materials,
-        "ShaderGraph" | "Shader" => Icon::Nodes,
+        "Material" => Icon::Sphere,
+        "ShaderGraph" => Icon::Nodes,
+        "Shader" => Icon::Chip,
         "Vfx" => Icon::Vfx,
         "Scene" => Icon::Tree,
         "Prefab" => Icon::Group,
-        "Data" => Icon::Sliders,
+        "Data" => Icon::Table,
         "Script" => Icon::Code,
         "Texture" => Icon::Textures,
         "Model" => Icon::Cube,
         "Audio" => Icon::Activity,
         "Curve" => Icon::Curve,
         "Gradient" => Icon::Gradient,
-        "KernelPreset" | "Pipelines" => Icon::Compute,
-        "Ui" => Icon::Tree,
+        "KernelPreset" => Icon::Compute,
+        "Pipelines" => Icon::Gauge,
+        "Ui" => Icon::Layers,
         "Style" => Icon::Sliders,
         "InputMap" => Icon::Keyboard,
+        "Localization" => Icon::Book,
         _ => Icon::File,
     }
 }

@@ -63,6 +63,13 @@ pub enum FieldKind {
 
 // ---- the project bar, the tabs and the toolbar ------------------------------------------------
 
+/// The icon of a document's tab: its asset kind's (the same as in Assets, the Type menu and the
+/// reference fields), else the file's.
+fn doc_icon(d: &prism_studio_core::document::Document) -> Icon {
+    d.kind()
+        .map_or_else(|| pages::file_icon(d.rel()), crate::browser::kind_icon)
+}
+
 /// Builds the tabs and the toolbar into `parent` (the project bar moved to the top bar, SH2).
 pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
     let Some(s) = studio.session() else { return };
@@ -72,7 +79,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
     let tabs = c
         .spawn((
             Node {
-                min_height: Val::Px(34.0),
+                height: Val::Px(crate::theme::STRIP_H),
                 align_items: AlignItems::FlexEnd,
                 // One row, never stacked: the tabs that do not fit fold into the overflow menu, and
                 // the active one always shows (tabs.rs).
@@ -96,7 +103,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             theme,
             tabs,
             Node {
-                height: Val::Px(30.0),
+                height: Val::Px(crate::theme::STRIP_H),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(7.0),
@@ -118,7 +125,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
         c.entity(tab).insert((
             crate::tabs::StripTab::new(
                 d.title(),
-                Some(pages::file_icon(d.rel())),
+                Some(doc_icon(d)),
                 active,
                 StudioCommand::ActivateDocument(d.rel().to_string()),
             ),
@@ -135,14 +142,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             },
             ui::tid(format!("studio.tab.{}", d.rel())),
         ));
-        ui::icon(
-            c,
-            theme,
-            tab,
-            pages::file_icon(d.rel()),
-            13.0,
-            token::TEXT_SECONDARY,
-        );
+        ui::icon(c, theme, tab, doc_icon(d), 13.0, token::TEXT_SECONDARY);
         // The name sits in a box that may shrink and clips, and is cut in the middle when it does.
         let name_box = c
             .spawn((
@@ -403,7 +403,7 @@ fn game_tab(c: &mut Commands, theme: &PrismTheme, tabs: Entity, studio: &Studio)
         theme,
         tabs,
         Node {
-            height: Val::Px(30.0),
+            height: Val::Px(crate::theme::STRIP_H),
             padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
             align_items: AlignItems::Center,
             column_gap: Val::Px(7.0),
