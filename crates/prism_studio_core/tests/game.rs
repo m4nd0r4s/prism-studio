@@ -28,8 +28,18 @@ fn until(
         }
         assert!(
             t.elapsed() < Duration::from_secs(secs),
-            "timed out: {what}; play is {:?}; console tail: {:#?}",
+            "timed out: {what}; play is {:?}; script lines: {:#?}; console tail: {:#?}",
             s.play().state(),
+            s.play()
+                .console()
+                .iter()
+                .filter(|e| {
+                    (e.message.contains("script") || e.message.contains("reload"))
+                        && !e.message.contains(".glb")
+                        || e.source == Source::Studio
+                })
+                .map(|e| format!("{:?} {} {}", e.source, e.target, e.message))
+                .collect::<Vec<_>>(),
             s.play()
                 .console()
                 .iter()

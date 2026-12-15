@@ -927,8 +927,10 @@ impl Session {
                         FileClass::Cargo if !c.rel.ends_with("Cargo.lock") => {
                             Some(ChangeClass::Rust)
                         }
+                        // a script is a script even where the scripts folder is mounted as an asset
+                        // root: the game reloads it through Gobo, not through Bevy's asset server
+                        _ if c.rel.ends_with(".gobo") => Some(ChangeClass::Script),
                         FileClass::Asset { .. } => Some(ChangeClass::Asset),
-                        FileClass::Other if c.rel.ends_with(".gobo") => Some(ChangeClass::Script),
                         // a file of a kind the Studio does not know, in an asset root: the game's
                         // watcher still reloads it (a text file, a data file)
                         FileClass::Other if self.under_asset_root(&c.rel) => {

@@ -512,17 +512,17 @@ fn navigation(p: &mut Prog) {
     p.until("I4: ship.gobo is on screen", 10, |w| {
         ed::rel(w).as_deref() == Some(SHIP)
     });
-    p.act(2, "I4: Cmd+click on `Config`", |w, _| {
-        let at = off(w, SHIP, "= res<Config>()") + "= res<".len() + 2;
+    p.act(2, "I4: Cmd+click on `ArenaLimits`", |w, _| {
+        let at = off(w, SHIP, "= res<ArenaLimits>()") + "= res<".len() + 2;
         ed::click(w, SHIP, at, true, false, 1);
     });
     p.until("I4: Cmd+click opens game.gobo at the type", 20, |w| {
         ed::rel(w).as_deref() == Some(GAME)
     });
-    p.act(4, "I4: the caret is on `struct Config`", |w, r| {
+    p.act(4, "I4: the caret is on `struct ArenaLimits`", |w, r| {
         let l = caret_line(w, GAME);
         r.ok(
-            l.contains("Config"),
+            l.contains("ArenaLimits"),
             format!("Cmd+click lands on the definition ({l:?})"),
         );
     });

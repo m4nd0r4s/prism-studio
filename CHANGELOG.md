@@ -30,6 +30,10 @@ the *Script* milestone (S11 to S13: the code editor, the debugger and the test r
   a prefab. Scripts can read a scene or prefab file no document has open.
 * `gks`: the Gobo language server no longer reports a type or function defined twice when a package's
   `host.goboi` repeats what the game's generated `host.goboi` already declares (a Gobo change).
+* A saved `.gobo` file in a scripts folder the Studio mounts as an asset root was classed as an asset, so
+  Play never confirmed its hot reload ("saved but the game has not reloaded it"). It is a script now.
+* The Studio's Play test of a real game (`tests/game.rs`, `PRISM_STUDIO_GAME`) waits for the profiler and
+  the world, not for a Volley log line, and passes on Volley and Halflight (`nq1.24.15.11`).
 * The scripted check has a `prefabs` scenario.
 
 ### Release housekeeping
