@@ -154,6 +154,14 @@ struct PanelSeen {
     inputs: u64,
 }
 
+/// What drawing the overlays cost (see [`ExtState::overlay_cost`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OverlayCost {
+    pub last: Duration,
+    pub worst: Duration,
+    pub draws: u64,
+}
+
 /// The extension host and what the window knows of it. Not `Send` (a VM per extension).
 pub struct ExtState {
     pub host: ExtHost,
@@ -171,6 +179,10 @@ pub struct ExtState {
     pub overlay: Vec<Gizmo>,
     /// What the overlays were drawn for (documents, selection, the extensions' state).
     overlay_key: Option<u64>,
+    /// How long the overlays took the last time they were drawn, the longest so far, and how many
+    /// times they were drawn (the scripted checks read these; an overlay runs on every change of
+    /// a document, the selection or its state, so it has to stay cheap).
+    pub overlay_cost: OverlayCost,
     /// The generator form on screen.
     pub form: Option<GenDialog>,
     panels: HashMap<String, PanelSeen>,
@@ -218,6 +230,7 @@ impl ExtState {
             gizmos: Vec::new(),
             overlay: Vec::new(),
             overlay_key: None,
+            overlay_cost: OverlayCost::default(),
             form: None,
             panels: HashMap::new(),
             kinds: Vec::new(),
@@ -766,11 +779,18 @@ impl ExtState {
             .collect();
         let mut gizmos = Vec::new();
         let mut follow = Follow::default();
+        let started = Instant::now();
         for (e, o) in regs {
             if let Some(r) = self.invoke(studio, &e, &o.draw, &[], &o.title, &mut follow) {
                 gizmos.extend(r.out.gizmos);
             }
         }
+        let took = started.elapsed();
+        self.overlay_cost = OverlayCost {
+            last: took,
+            worst: self.overlay_cost.worst.max(took),
+            draws: self.overlay_cost.draws + 1,
+        };
         self.overlay = gizmos;
     }
 

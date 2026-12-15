@@ -190,6 +190,31 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
     p.until("K4: drawn again", 40, |w| overlay_len(w) > 0);
 
+    // ---- Volley's biggest level: the shapes are one cheap call ---------------------------------------
+    p.act(2, "K4: open Volley's dungeon", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: "assets/levels/dungeon.scene.ron".into(),
+            line: None,
+        });
+    });
+    p.until("K4: the dungeon is in the viewport", 600, |w| {
+        let r = super::viewport::rt(w);
+        r.surface
+            && r.built_for
+                .as_ref()
+                .is_some_and(|b| b.0 == "assets/levels/dungeon.scene.ron")
+    });
+    super::volley::no_ext_trap(p, "Volley's dungeon (K4)");
+    p.act(2, "K4: back to the scene with colliders", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: SCENE.into(),
+            line: None,
+        });
+    });
+    p.until("K4: its shapes are drawn again", 120, |w| {
+        overlay_len(w) > 0
+    });
+
     // ---- fit collider to mesh ----------------------------------------------------------------------
     p.act(
         2,

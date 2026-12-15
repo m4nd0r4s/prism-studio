@@ -26,6 +26,7 @@ use crate::scene_model::SceneCmd;
 use crate::viewport::model::{FrameWhat, ViewportCmd};
 
 const ARENA: &str = "assets/levels/arena.scene.ron";
+const DUNGEON: &str = "assets/levels/dungeon.scene.ron";
 const GALLERY: &str = "assets/demo/gallery.scene.ron";
 const AMBER: &str = "assets/prefabs/enemy_amber.scene.ron";
 const PRACTICE: &str = "assets/demo/practice.data.ron";
@@ -172,6 +173,47 @@ fn laid_out(w: &mut World, id: &str) -> Option<(Vec2, Vec2)> {
 struct Before(String);
 
 /// The steps. `tmp` is the check's temporary directory (removed at the end).
+/// No extension has trapped or failed while running, and the overlays (the Rapier collider shapes)
+/// were drawn and stayed far under the call budget. The cost is printed: the scenario's report
+/// carries it.
+pub fn no_ext_trap(p: &mut Prog, what: &'static str) {
+    p.until("an overlay was drawn", 200, |w| {
+        w.get_non_send::<crate::ext_ui::ExtState>()
+            .is_some_and(|s| s.overlay_cost.draws > 0)
+    });
+    p.act(6, "no extension trapped", move |w, r| {
+        let Some(st) = w.get_non_send::<crate::ext_ui::ExtState>() else {
+            r.ok(false, "the extension host is there");
+            return;
+        };
+        let runtime: Vec<String> = st
+            .host
+            .problems()
+            .iter()
+            .filter(|p| p.runtime)
+            .map(|p| format!("{}: {}", p.ext, p.message))
+            .collect();
+        r.ok(
+            runtime.is_empty(),
+            format!("with {what} open no extension failed while running ({runtime:?})"),
+        );
+        let c = st.overlay_cost;
+        eprintln!(
+            "[ext cost] {what}: overlays drawn {} times, last {:.1} ms, worst {:.1} ms",
+            c.draws,
+            c.last.as_secs_f64() * 1e3,
+            c.worst.as_secs_f64() * 1e3
+        );
+        r.ok(
+            c.worst.as_millis() < 150,
+            format!(
+                "the overlays cost {:.1} ms at worst (under 150 ms, budget 400)",
+                c.worst.as_secs_f64() * 1e3
+            ),
+        );
+    });
+}
+
 pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     let Some(src) = find() else {
         p.act(1, "no Volley next to the Studio", |_, r| {
@@ -510,6 +552,15 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.act(8, "the group in the viewport", |_, _| {});
     p.shot(shots, "volley_gallery");
     view_shot(p, shots, "volley_gallery");
+
+    // ---- the extensions on Volley's biggest level ------------------------------------------------
+    p.act(2, "open the dungeon (880 entities, 150 KB)", |w, _| {
+        open(w, DUNGEON)
+    });
+    p.until("the dungeon in the viewport", 600, |w| {
+        built(w, DUNGEON, "floor")
+    });
+    no_ext_trap(p, "Volley's dungeon");
 
     // ---- G3+U1: the UI kinds ------------------------------------------------------------------
     p.act(2, "open the HUD document", |w, _| open(w, HUD));
