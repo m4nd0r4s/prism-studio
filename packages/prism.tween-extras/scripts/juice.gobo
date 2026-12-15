@@ -1,0 +1,19 @@
+// prism.tween-extras: easing helpers in plain Gobo. A project writes
+//     use pkg::prism_tween_extras::juice
+// and calls `juice::float_in(e, 0.4, 0.2)`.
+use ecs::Entity
+use tweenx
+
+/// An ease-out with a little overshoot: 0 at `t = 0`, a bit over 1 near `t = 0.7`, exactly 1 at `t = 1`.
+fn ease_out_back(t: float) -> float {
+    let c1 = 1.70158
+    let c3 = c1 + 1.0
+    let u = t - 1.0
+    1.0 + c3 * u * u * u + c1 * u * u
+}
+
+/// A thing that appears: it pops in over `seconds` and then floats up and down by `height`.
+fn float_in(e: Entity, seconds: float, height: float) {
+    tweenx::pop(e, 0.0, seconds)
+    tweenx::bob(e, height, 0.5)
+}

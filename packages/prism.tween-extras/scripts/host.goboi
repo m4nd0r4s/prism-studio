@@ -1,0 +1,13 @@
+// The interface of prism.tween-extras (made by `cargo test` in crate/): the Bob component and the tweenx module.
+@component @module("prism_tween_extras") struct Bob {
+    height: float,
+    speed: float,
+    phase: float,
+}
+module tweenx
+/// Make `e` float up and down by `height` world units, `speed` full cycles per second (the same as adding a `Bob` component).
+fn bob(e: Entity, height: float, speed: float)
+/// Stop `e` bobbing and put it back at its resting height.
+fn stop_bob(e: Entity)
+/// Scale `e` from `from` up to its normal size over `seconds`, with a little overshoot.
+fn pop(e: Entity, from: float, seconds: float)

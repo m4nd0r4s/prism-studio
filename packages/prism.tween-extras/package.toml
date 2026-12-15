@@ -1,0 +1,17 @@
+[package]
+id = "prism.tween-extras"
+version = "1.0.0"
+name = "Tween extras"
+description = "Bob and pop: a reflected Bob component, the tweenx:: Gobo module (bob, stop_bob, pop) and a Gobo library of easing helpers."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["juice", "animation", "tween", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
