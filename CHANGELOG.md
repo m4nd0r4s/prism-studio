@@ -5,6 +5,33 @@ the *Script* milestone (S11 to S13: the code editor, the debugger and the test r
 
 ## Unreleased
 
+### The default layout, the Assets toolbar and short windows (UX1b)
+
+* **New default layout**: Hierarchy left, Scene/Game centre, Properties right, and **Assets across
+  the whole bottom** as the open tab of the bottom dock (Console, Build output, Problems... are the
+  tabs behind it). New projects, *Reset layout* and the Default preset give it; a project with a
+  saved layout keeps it (no migration). The old default is the preset **Assets left** (the preset
+  *Assets bottom* is gone: it is the default now).
+* **Assets toolbar, one row**: `New ▾` (every New action, with the folder it writes to; Data asset
+  opens the searchable type list), the path with undo/redo, search (the placeholder shortens to
+  `Search` when the field is narrow), `Type ▾` (a menu with a check per type and the count; stays
+  open to pick several, the button says which), Grid/List and the thumbnail slider (the number
+  `92.000` is not drawn). At a side the bar folds to two rows: `New`, search, a filter icon and a
+  `...` that holds Grid, List and the three thumbnail sizes.
+* **Short windows**: the side docks shrink (Hierarchy to 200 px, Properties to 280), then fold away,
+  before the centre goes under 480 px, and come back when there is room. This changes only what is
+  drawn: `layout.ron` keeps the sizes and the open state. A top-bar toggle on a folded dock brings
+  it back (the other side folds); its tooltip says why it was folded. The top bar's last controls
+  are cut first, not the toggles.
+* **Tab overflow** (`B7`): in every dock and in the document tabs, tabs that do not fit go into a
+  `...` menu; the active tab is always shown; the document tabs are one row (they used to wrap).
+  Panels clip their content.
+* `B12`: the tour text `Help > Take the tour` (the font has no `▸`). The viewport's right-side menus
+  (Show, View, Persp) end at their button's right edge. The snap magnet's poles are red and white.
+* Fixed: a prefab card drawn while the browser was updating panicked (`resource Studio does not
+  exist`); it showed in Volley as soon as a Type filter listed prefabs.
+* New scenario `PRISM_STUDIO_CHECK_ONLY=layout2` (520 checks; 1728, 1100, 864 and 520 px).
+
 ### The viewport's controls (UX1a)
 
 * **One bar, one row.** Top left: Select, Move, Rotate and Scale as icons (name and key in the

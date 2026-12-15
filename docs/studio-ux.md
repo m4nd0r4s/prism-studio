@@ -308,10 +308,10 @@ panel's `min`; a window smaller than the minimums collapses the bottom dock firs
 
 ### 3.4 Presets
 
-*Layout ▾* (and *Window ▸ Layout*): **Default**, **Tall viewport** (bottom collapsed, left 260), **Assets bottom**
-(Unity-style: Hierarchy full height on the left; Assets a tab of the bottom dock, a wide grid; [`16_assets-bottom.png`](img/layout/16_assets-bottom.png)),
+*Layout ▾* (and *Window ▸ Layout*): **Default** (UX1b: Hierarchy left, Scene/Game centre, Properties right and Assets across the whole bottom as the open tab of the bottom dock; [`ux1b_default_1728.png`](img/ux1b/ux1b_default_1728.png)), **Tall viewport** (bottom collapsed, left 260), **Assets left**
+(the old default: Hierarchy and Assets split on the left, Console at the bottom),
 **Debug** (bottom 420: Console, Debugger, REPL, Tests, Profiler), **Focus**, then *Save layout as…*
-(SH5), **Reset layout**. A preset is a `DockTree`; applying one is one undoable step ("Layout: Assets bottom").
+(SH5), **Reset layout**. A preset is a `DockTree`; applying one is one undoable step ("Layout: Assets left").
 [`20_layout-menu.png`](img/layout/20_layout-menu.png).
 
 ### 3.5 Where things open (the placement rule)
@@ -355,7 +355,7 @@ The right dock's width is no longer the shell's `ui.ron`: after stage 2 it is a 
 | Layout | **SH1 built**: dock tree (`prism_studio::dock`), left (Hierarchy over Assets), centre (project bar, tabs, viewport) over the bottom dock (Console, Build output, Problems and Profiler stubs), the shell's zone as the right dock (Details, Document, Prism's pages; the Live page left in PM1); thin top bar with the dock toggles and *Layout ▾* → **SH2: the full-width 42 px top bar** (project chip, branch, centred Play group, state chip, toggles, Layout, `⌘K` pill; the project bar left the centre) and the native macOS menu bar | in-window menus for Windows and Linux, Prism panels in docks (SH4); **SH3 built**: the Game tab (card), the viewport toolbar overlay with `Camera ▾` / `Lit ▾` / `Overlays ▾` |
 | Resize, hide, maximise | **SH1 built**: every splitter, hide/show (`⌥⌘1/2/3`), focus mode (`⌥⌘0`), bottom collapse, `Shift+Space` maximise, tab reorder by drag | redock by drag (SH5) |
 | Persistence | **SH1 built**: `layout.ron` (tree, preset, hidden, sizes; bad file → `.bad`) and `.prism/session.ron` (open documents, active, folded rows); camera per scene still not saved (`9td`) | per-project layout, window size |
-| Presets | **SH1 built**: Default, Tall viewport, Assets bottom, Debug, Focus, Reset | *Save layout as…* (SH5) |
+| Presets | **SH1 built** (UX1b: the default is Assets at the bottom): Default, Assets left, Tall viewport, Debug, Focus, Reset | *Save layout as…* (SH5) |
 
 **SH1 Deviations.** (1) The right dock is the shell's zone, **reparented and working** (`ShellEntities.row` into the right slot, `Node` overridden, `GlobalZIndex` removed; the fallback was not needed). Its tree leaf is the single panel `studio.zone`, not Details/Material/History tabs; Details, Document and Live are pages inside it. The zone's own splitter stays the right dock's splitter; its Maximize is disabled; width min is the shell's 360 (spec 300). (2) Problems and Profiler are stub panels (empty states) until SH4/SH2. (3) Hidden docks are `Display::None`, not unspawned. (4) The top bar is a thin Studio bar (toggles, Layout menu); the project bar stays in the centre until SH2. (5) `Shift+Space` maximises the last-pressed panel; window size/position and Live-tab removal are not in SH1. (6) Page keys `Ctrl+Shift+A/H/B/C/E/F` are focus keys; the Studio's own `Show(page)` effects become `dock.show` (no focus move); a raw shell `Show(<Studio panel>)` message is not intercepted. (8) ⌘Z: the shell takes it while the zone shows a Prism page or Details/Document; with Assets focused the project stack is asked too. (7) Toasts still use Prism's placement.
 
