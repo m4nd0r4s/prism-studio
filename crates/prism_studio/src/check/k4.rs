@@ -318,9 +318,15 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
     p.until("K4: `rapier::` completes the module's functions", 20, |w| {
         ed::completion(w).is_some_and(|c| {
-            ["raycast", "raycast_all", "shapecast", "overlap", "move_and_slide"]
-                .iter()
-                .all(|f| c.0.iter().any(|l| l == f))
+            [
+                "raycast",
+                "raycast_all",
+                "shapecast",
+                "overlap",
+                "move_and_slide",
+            ]
+            .iter()
+            .all(|f| c.0.iter().any(|l| l == f))
         })
     });
     p.keys(&[], KeyCode::Escape, 2);
@@ -329,7 +335,9 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let at = PROBE_TEXT.find("rapier::raycast").unwrap() + 10;
         ed::hover(w, PROBE, at);
     });
-    p.until("K4: hover shows the function's doc", 20, |w| ed::popups(w).1.is_some());
+    p.until("K4: hover shows the function's doc", 20, |w| {
+        ed::popups(w).1.is_some()
+    });
     p.act(2, "K4: the tooltip is the package's doc", |w, r| {
         let tip = ed::popups(w).1.unwrap_or_default();
         r.ok(
