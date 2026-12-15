@@ -894,6 +894,16 @@ fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
         ViewportInput::Press { pos, button, mods } => {
             rt.hover = true;
             rt.mouse = Some(pos);
+            // A press in the viewport takes the focus from a text field (as a click anywhere
+            // else does): the field keeps what was typed, and the fly and tool keys are the
+            // viewport's again instead of being typed into it.
+            let typing = world
+                .get_resource::<InputFocus>()
+                .and_then(InputFocus::get)
+                .is_some_and(|e| world.get::<EditableText>(e).is_some());
+            if typing {
+                world.resource_mut::<InputFocus>().clear();
+            }
             match button {
                 PointerButton::Primary if mods.alt => rt.nav = Some(Nav::Orbit),
                 PointerButton::Primary => {

@@ -105,6 +105,9 @@ fn stage_text(w: &World) -> String {
     doc_text(w, STAGE)
 }
 
+#[derive(Resource)]
+struct SearchInput(Entity);
+
 fn press(w: &mut World, pos: Vec2, button: PointerButton, mods: Mods) {
     w.write_message(ViewportInput::Press { pos, button, mods });
 }
@@ -774,6 +777,110 @@ pub fn s5(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
         chord(w, &[], KeyCode::KeyW, false);
         release(w, Vec2::new(300.0, 300.0));
+    });
+    // ---- a text field had the focus: the viewport's keys are still the viewport's ---------------
+    p.act(3, "the Hierarchy search has the focus", |w, r| {
+        set_cam(w, stage_cam());
+        let input = {
+            let mut q = w.query_filtered::<
+                &bevy_prism::inspector::widgets::kit::search::SearchField,
+                With<crate::scene_ui::HSearch>,
+            >();
+            q.iter(w).next().map(|f| f.input)
+        };
+        let Some(input) = input else {
+            r.ok(false, "the Hierarchy has a search field");
+            return;
+        };
+        if let Some(mut e) = w.get_mut::<EditableText>(input) {
+            e.editor_mut().set_text("pal");
+        }
+        w.resource_mut::<bevy::input_focus::InputFocus>()
+            .set(input, bevy::input_focus::FocusCause::Navigated);
+        w.insert_resource(SearchInput(input));
+    });
+    p.act(3, "the right button goes down in the viewport", |w, r| {
+        let input = w.resource::<SearchInput>().0;
+        r.ok(
+            w.resource::<bevy::input_focus::InputFocus>().get() == Some(input),
+            "the search field has the focus",
+        );
+        press(w, Vec2::new(300.0, 300.0), PointerButton::Secondary, NO);
+    });
+    p.act(2, "fly with W", |w, r| {
+        r.ok(
+            w.resource::<bevy::input_focus::InputFocus>()
+                .get()
+                .is_none(),
+            "a press in the viewport takes the focus from the field",
+        );
+        w.insert_resource(CamBefore(rt(w).cam));
+        chord(w, &[], KeyCode::KeyW, true);
+    });
+    p.act(20, "the camera flew, the field did not change", |w, r| {
+        let (c0, c1) = (w.resource::<CamBefore>().0, rt(w).cam);
+        r.ok(
+            c1.eye().distance(c0.eye()) > 0.5,
+            format!(
+                "W flies after the Hierarchy search had the focus ({:.1} units)",
+                c1.eye().distance(c0.eye())
+            ),
+        );
+        let input = w.resource::<SearchInput>().0;
+        let text = w.get::<EditableText>(input).map(|e| e.value().to_string());
+        r.ok(
+            text.as_deref() == Some("pal"),
+            format!("and the search text is as it was ({text:?})"),
+        );
+        chord(w, &[], KeyCode::KeyW, false);
+        release(w, Vec2::new(300.0, 300.0));
+    });
+    p.act(
+        3,
+        "the field again, then a left press in the viewport",
+        |w, _| {
+            let input = w.resource::<SearchInput>().0;
+            w.resource_mut::<bevy::input_focus::InputFocus>()
+                .set(input, bevy::input_focus::FocusCause::Navigated);
+            press(w, Vec2::new(300.0, 300.0), PointerButton::Primary, NO);
+            release(w, Vec2::new(300.0, 300.0));
+        },
+    );
+    for (key, tool) in [
+        (KeyCode::KeyE, Tool::Rotate),
+        (KeyCode::KeyR, Tool::Scale),
+        (KeyCode::KeyW, Tool::Translate),
+    ] {
+        p.act(2, "a tool key", move |w, _| chord(w, &[], key, true));
+        p.act(3, "the tool changed", move |w, r| {
+            chord(w, &[], key, false);
+            r.ok(
+                w.resource::<Studio>().viewport.tool == tool,
+                format!("{key:?} picks {tool:?} after a click in the viewport"),
+            );
+        });
+    }
+    p.act(2, "select the ball for F", |w, _| {
+        set_cam(w, stage_cam());
+        w.insert_resource(CamBefore(rt(w).cam));
+        select(w, "ball");
+    });
+    p.until("the ball is selected for F", 10, |w| sel_is(w, &["ball"]));
+    p.act(2, "press F", |w, _| chord(w, &[], KeyCode::KeyF, true));
+    p.act(20, "F framed it", |w, r| {
+        chord(w, &[], KeyCode::KeyF, false);
+        let (c0, c1) = (w.resource::<CamBefore>().0, rt(w).cam);
+        r.ok(
+            c1.focus != c0.focus || (c1.distance - c0.distance).abs() > 1e-3,
+            "F frames the selection after a click in the viewport",
+        );
+        let input = w.resource::<SearchInput>().0;
+        let text = w.get::<EditableText>(input).map(|e| e.value().to_string());
+        r.ok(
+            text.as_deref() == Some("pal"),
+            format!("none of those keys was typed into the field ({text:?})"),
+        );
+        set_cam(w, stage_cam());
     });
     p.act(4, "scroll to zoom", |w, _| {
         set_cam(w, stage_cam());

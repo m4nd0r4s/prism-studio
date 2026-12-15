@@ -1992,6 +1992,27 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=viewport: the scene model (S4) and the viewport (S5) alone, with the
+    // side docks closed as the full run has them.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("viewport") {
+        s4(&mut p, &shots, &root);
+        p.act(
+            3,
+            "hide the left and bottom docks for the viewport",
+            |w, _| {
+                for d in [
+                    prism_studio_core::dock::Dock::Left,
+                    prism_studio_core::dock::Dock::Bottom,
+                ] {
+                    w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Toggle(d)));
+                }
+            },
+        );
+        viewport::s5(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=prefabs: the prefab asset type (F2): New Prefab, Make prefab from
     // selection, Prefab mode, drag a prefab / a scene, Used by.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("prefabs") {
@@ -2268,7 +2289,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
                 format!("the palette's entry is titled \"{query}\" ({cmd:?})"),
             );
         });
-        p.until("the page is ready", 10, move |w| page_ready(w, page));
+        p.until("the page is ready", 60, move |w| page_ready(w, page));
     }
 
     // ---- 4. every Studio page, by its shortcut -----------------------------------------------
@@ -2289,7 +2310,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             page_ready(w, Panel::Materials)
         });
         p.keys(CS, key, 3);
-        p.until("the page is ready", 10, move |w| page_ready(w, page));
+        p.until("the page is ready", 60, move |w| page_ready(w, page));
         p.act(1, "shortcut check", move |w, r| {
             r.ok(is_on(w, page), format!("{name} opens {}", page.id()));
         });

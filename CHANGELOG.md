@@ -39,6 +39,10 @@ the *Script* milestone (S11 to S13: the code editor, the debugger and the test r
   page scrolls (wheel, trackpad, scrollbar). The `welcome` check scrolls a 420 px window to its last link;
   the `export` check does the same on the Export panel, which already scrolled. (New Project is the
   operating system's dialog.)
+* The viewport's fly (right button + WASD/QE) and tool keys (W/E/R, F) stopped working after a text field
+  had the focus (the Hierarchy search, say): a press in the viewport now takes the focus from the field,
+  which keeps what was typed. `PRISM_STUDIO_CHECK_ONLY=viewport` runs the scene model and viewport checks
+  alone and covers it.
 * The scripted check has a `prefabs` scenario, and the full run starts each scenario from the same project
   (`57d`); `i4` follows Volley's current `ship.gobo`.
 

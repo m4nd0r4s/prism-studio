@@ -149,7 +149,7 @@ struct HEye;
 #[derive(Component)]
 struct HLock;
 #[derive(Component)]
-struct HSearch;
+pub(crate) struct HSearch;
 
 /// The drag ghost.
 #[derive(Resource, Default)]
