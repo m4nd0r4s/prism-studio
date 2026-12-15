@@ -1,6 +1,6 @@
 // The prototype grid (proto_grid.wesl): the base the six colours inherit from.
 (
-    shader: "pkg://prism.prototype-materials/materials/proto_grid.wesl",
+    shader: "packages/prism_prototype_materials/materials/proto_grid.wesl",
     name: "proto_grid",
     model: Lit,
     params: (

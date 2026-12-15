@@ -1,6 +1,6 @@
 [package]
 id = "prism.prototype-materials"
-version = "1.1.0"
+version = "1.2.0"
 name = "Prototype materials"
 description = "A world-space grid in six colours for blocking out levels: checker, lines, lit. One shader, six material variants, and three block-out prefabs (floor, wall, pillar)."
 authors = ["Prism"]

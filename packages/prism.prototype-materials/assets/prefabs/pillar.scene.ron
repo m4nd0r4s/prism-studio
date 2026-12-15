@@ -8,7 +8,7 @@
           components: {
               "Transform": ( translation: (0.0, 1.0, 0.0) ),
               "PrimitiveMesh": ( shape: Cuboid(0.4, 2.0, 0.4) ),
-              "DynamicMaterial3d": "pkg://prism.prototype-materials/materials/grid_orange.mat.ron",
+              "DynamicMaterial3d": "packages/prism_prototype_materials/materials/grid_orange.mat.ron",
           } ),
     ],
 )

@@ -1,6 +1,6 @@
 // The base of the grain materials of the pack: the shader and its defaults (a grey stone).
 (
-    shader: "materials/prism_pack/pack_stone.wesl",
+    shader: "packages/prism_material_pack/materials/pack_stone.wesl",
     name: "pack_stone",
     model: Lit,
     params: (

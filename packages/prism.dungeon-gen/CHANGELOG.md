@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+* **The Prototype grid look is back** (a sixth look). The package ships its own shader and materials (`dungeon_grid.wesl`, `grid.mat.ron` and a floor, a wall and a pillar variant). The Studio copies them into the project, in `assets/packages/prism_dungeon_gen/materials/`, when the package is installed, so the shader path is the project's own and it loads. The blocks of this look carry a `DynamicMaterial3d` that names those files. The five colour looks are unchanged.
+* The materials are yours to edit; an update keeps a file you changed, and removing the package removes the ones you did not change. A dungeon you made with this look keeps working while the files are in the project.
+
 ## 1.1.0
 
 * **A panel** (*Tools > Dungeon…*): seed with *Next* and *Random*, width, depth, splits, smallest

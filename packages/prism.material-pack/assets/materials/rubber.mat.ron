@@ -1,0 +1,2 @@
+// Black rubber.
+( parent: "packages/prism_material_pack/materials/pack_pbr.mat.ron", params: ( base_color: Rgba(0.05, 0.05, 0.06, 1.0), metallic: 0.0, roughness: 0.92, reflectance: 0.3 ) )

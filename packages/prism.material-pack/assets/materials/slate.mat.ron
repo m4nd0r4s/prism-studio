@@ -1,0 +1,2 @@
+// Slate.
+( parent: "packages/prism_material_pack/materials/pack_stone.mat.ron", params: ( color_a: Rgba(0.16, 0.18, 0.22, 1.0), color_b: Rgba(0.34, 0.36, 0.42, 1.0), scale: 2.5, stretch: 1.0, contrast: 2.6, roughness: 0.72 ) )

@@ -27,19 +27,21 @@ file goes away. A name that exists is never overwritten; the next dungeon is `<n
 The scene has one `Dungeon` entity with the groups `Floor`, `Walls` and `Pillars` under it, and
 `Start` and `Exit` markers in the first and the last room (the rooms are joined in a chain).
 
-## Materials: how the Prism `pkg://` limit is worked around
+## Looks and materials
 
-Prism cannot load a shader that lives inside a package (`pkg://id/x.wesl`: bead
-`prism-studio-x42`, a Prism ask), which is how the grid of `prism.prototype-materials` is made. So
-the first version of this generator, which built from that package's prefabs, drew nothing.
+Five looks are **plain colours**: every block is a `PrimitiveMesh` with a colour (a lit StandardMaterial,
+no shader, no material file). They draw everywhere, whatever the project has.
 
-From 1.1.0 every block is a **`PrimitiveMesh` with a colour**: a plain lit StandardMaterial, with
-no shader, no material file and no other package. The result opens and draws in the Studio, in
-Play and in a built game. For a textured look, give the blocks a material of your own afterwards
-(select the `Floor` group, set a material), or install the material pack (`prism.material-pack`): its materials land in your
-project's `materials/prism_pack/` folder, ready to drop onto a mesh.
+The sixth, **Prototype grid**, is a world-space checker with lines (floor light, walls dark, pillars orange),
+made by this package's own shader. Installing the package **copies its assets into your project**, in
+`assets/packages/prism_dungeon_gen/materials/` (`dungeon_grid.wesl`, `grid.mat.ron` and the variants
+`grid_floor`, `grid_wall`, `grid_pillar`). The blocks of the dungeon name those project files, so the shader
+loads like any of yours. Edit a colour there and every dungeon with this look follows. An update keeps a file you
+changed; removing the package removes the ones you did not change.
 
-When the Prism ask is done, a *Prototype grid* look can come back.
+For a textured look, give the blocks a material of your own afterwards (select the `Floor` group, set a
+material), or install the material pack (`prism.material-pack`): its materials land in
+`assets/packages/prism_material_pack/materials/`, ready to drop onto a mesh.
 
 ## Permissions
 

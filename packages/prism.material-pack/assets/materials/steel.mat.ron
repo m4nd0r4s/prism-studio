@@ -1,0 +1,2 @@
+// Brushed steel.
+( parent: "packages/prism_material_pack/materials/pack_pbr.mat.ron", params: ( base_color: Rgba(0.74, 0.76, 0.78, 1.0), metallic: 1.0, roughness: 0.42, reflectance: 0.5 ) )

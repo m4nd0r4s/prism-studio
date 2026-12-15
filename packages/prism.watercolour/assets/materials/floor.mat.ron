@@ -1,1 +1,1 @@
-( parent: "pkg://prism.watercolour/materials/watercolour.mat.ron", params: ( color: Rgba(0.72, 0.55, 0.36, 1.0), scale: 0.22, variation: 0.3 ) )
+( parent: "packages/prism_watercolour/materials/watercolour.mat.ron", params: ( color: Rgba(0.72, 0.55, 0.36, 1.0), scale: 0.22, variation: 0.3 ) )

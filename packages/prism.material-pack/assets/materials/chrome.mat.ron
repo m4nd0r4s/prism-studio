@@ -1,0 +1,2 @@
+// Chrome.
+( parent: "packages/prism_material_pack/materials/pack_pbr.mat.ron", params: ( base_color: Rgba(0.9, 0.92, 0.95, 1.0), metallic: 1.0, roughness: 0.08, reflectance: 0.5 ) )

@@ -1,2 +1,0 @@
-// Gold.
-( parent: "materials/prism_pack/pack_pbr.mat.ron", params: ( base_color: Rgba(1.0, 0.77, 0.34, 1.0), metallic: 1.0, roughness: 0.25, reflectance: 0.5 ) )

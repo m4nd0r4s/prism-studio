@@ -1,6 +1,6 @@
 [package]
 id = "prism.watercolour"
-version = "1.0.0"
+version = "1.1.0"
 name = "Watercolour"
 description = "Halflight's painted look: a watercolour surface shader with three variants, and the painterly, edge and paper post-process shaders."
 authors = ["Prism"]

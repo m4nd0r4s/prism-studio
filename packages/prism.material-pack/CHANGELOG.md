@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0
+
+- The materials moved to `assets/packages/prism_material_pack/materials/` (they were in `materials/prism_pack/`), the same place every package's assets go. The package uses plain `[contents] assets` now; the manifest key `project` is gone from it. Scenes that named `materials/prism_pack/…` need the new path.
+
 ## 1.0.0
 
 - Twelve materials in `materials/prism_pack/`: `gold`, `copper`, `steel`, `chrome`, `plastic_red`, `rubber`,

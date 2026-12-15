@@ -1,6 +1,6 @@
 // Painted surface (watercolour.wesl): the base of every wall, floor and prop of the game; the variants change the pigment.
 (
-    shader: "pkg://prism.watercolour/materials/watercolour.wesl",
+    shader: "packages/prism_watercolour/materials/watercolour.wesl",
     name: "watercolour",
     model: Lit,
     params: (

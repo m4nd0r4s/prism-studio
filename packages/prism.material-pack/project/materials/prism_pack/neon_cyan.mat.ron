@@ -1,2 +1,0 @@
-// Neon cyan.
-( parent: "materials/prism_pack/pack_pbr.mat.ron", params: ( base_color: Rgba(0.05, 0.1, 0.12, 1.0), metallic: 0.0, roughness: 0.4, reflectance: 0.5, emissive: Rgba(0.1, 0.9, 1.0, 1.0), emissive_strength: 4.0 ) )

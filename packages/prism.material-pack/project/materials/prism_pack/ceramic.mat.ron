@@ -1,2 +1,0 @@
-// White ceramic.
-( parent: "materials/prism_pack/pack_pbr.mat.ron", params: ( base_color: Rgba(0.93, 0.93, 0.9, 1.0), metallic: 0.0, roughness: 0.12, reflectance: 0.6 ) )

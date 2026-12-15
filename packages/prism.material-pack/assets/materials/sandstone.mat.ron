@@ -1,0 +1,2 @@
+// Sandstone.
+( parent: "packages/prism_material_pack/materials/pack_stone.mat.ron", params: ( color_a: Rgba(0.68, 0.56, 0.38, 1.0), color_b: Rgba(0.85, 0.73, 0.52, 1.0), scale: 3.0, stretch: 1.0, contrast: 1.8, roughness: 0.86 ) )

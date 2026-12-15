@@ -1,2 +1,0 @@
-// Concrete.
-( parent: "materials/prism_pack/pack_stone.mat.ron", params: ( color_a: Rgba(0.42, 0.42, 0.43, 1.0), color_b: Rgba(0.62, 0.62, 0.62, 1.0), scale: 6.0, stretch: 1.0, contrast: 3.2, roughness: 0.92 ) )

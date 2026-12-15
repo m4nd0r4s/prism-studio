@@ -2,10 +2,10 @@
 // scene or as a prefab. Open it with Tools > Dungeon... (a panel with the numbers and a live
 // preview over the viewport) or the palette entry "Generate dungeon" (a form).
 //
-// The look is built in: every block is a `PrimitiveMesh` with a plain colour (a StandardMaterial),
-// so the result needs no shader, no material file and no other package. Prism cannot load a
-// shader that sits in a package yet (bead prism-studio-x42), which is what the prototype grid
-// needs; see the README.
+// The look: the first five are built in (every block is a `PrimitiveMesh` with a plain colour, a
+// StandardMaterial: no shader, no material file). The sixth, "Prototype grid", names the package's
+// own materials, which the Studio copied into the project (`assets/packages/prism_dungeon_gen/`)
+// when the package was installed: a world-space grid shader, loaded like any project shader.
 
 use editor
 use ui
@@ -18,10 +18,20 @@ struct Rect { x: int, y: int, w: int, h: int }
 struct Plan { seed: int, width: int, depth: int, splits: int, min_room: int, pillars: bool, merge: bool, look: int, prefab: bool, name: string }
 struct Layout { rooms: [Rect], floor: [bool], walls: [bool] }
 struct Run { x0: int, x1: int, y: int }
-// What a block is called, which group it goes in and its colour (a call takes few heap arguments).
-struct Style { name: string, parent: string, color: string }
+// What a block is called, which group it goes in, and its colour or (for the grid) its material (a
+// call takes few heap arguments).
+struct Style { name: string, parent: string, color: string, material: string }
 
-fn looks() -> [string] { ["Stone", "Moss", "Sand", "Ember", "Ice"] }
+fn looks() -> [string] { ["Stone", "Moss", "Sand", "Ember", "Ice", "Prototype grid"] }
+
+// The Prototype grid look: the materials this package copies into the project.
+fn grid_look() -> int { 5 }
+
+fn material_of(look: int, which: string) -> string {
+    var m = ""
+    if look == grid_look() { m = "packages/prism_dungeon_gen/materials/grid_{which}.mat.ron" }
+    m
+}
 fn outputs() -> [string] { ["Scene", "Prefab"] }
 
 fn activate() {
@@ -258,8 +268,15 @@ fn wall_height() -> float { 2.0 }
 fn block(h: int, st: Style, at: Vec3, size: Vec3) {
     let id = editor::scene_entity(h, st.name, st.parent, at)
     let shape = "Cuboid({num(size.x)}, {num(size.y)}, {num(size.z)})"
-    editor::scene_component(h, id, "PrimitiveMesh", "( shape: {shape}, color: {st.color} )")
+    if st.material.len() > 0 {
+        editor::scene_component(h, id, "PrimitiveMesh", "( shape: {shape} )")
+        editor::scene_component(h, id, "DynamicMaterial3d", quote() + st.material + quote())
+    } else {
+        editor::scene_component(h, id, "PrimitiveMesh", "( shape: {shape}, color: {st.color} )")
+    }
 }
+
+fn quote() -> string { "\"" }
 
 fn strips(h: int, flag: [bool], p: Plan, st: Style, height: float, y: float) -> int {
     var made = 0
@@ -296,8 +313,8 @@ fn write_dungeon(p: Plan) {
     let root = editor::scene_entity(scene, "Dungeon", "", Vec3::new(0.0, 0.0, 0.0))
     let floors = editor::scene_entity(scene, "Floor", root, Vec3::new(0.0, 0.0, 0.0))
     let walls = editor::scene_entity(scene, "Walls", root, Vec3::new(0.0, 0.0, 0.0))
-    var count = strips(scene, lay.floor, p, Style { name: "Floor", parent: floors, color: floor_color(p.look) }, 0.1, -0.05)
-    count += strips(scene, lay.walls, p, Style { name: "Wall", parent: walls, color: wall_color(p.look) }, wall_height(), wall_height() / 2.0)
+    var count = strips(scene, lay.floor, p, Style { name: "Floor", parent: floors, color: floor_color(p.look), material: material_of(p.look, "floor") }, 0.1, -0.05)
+    count += strips(scene, lay.walls, p, Style { name: "Wall", parent: walls, color: wall_color(p.look), material: material_of(p.look, "wall") }, wall_height(), wall_height() / 2.0)
     if p.pillars {
         let pillars = editor::scene_entity(scene, "Pillars", root, Vec3::new(0.0, 0.0, 0.0))
         for room in lay.rooms {
@@ -307,7 +324,7 @@ fn write_dungeon(p: Plan) {
                     if k % 2 == 1 { px = room.x + room.w - 2 }
                     var py = room.y + 1
                     if k >= 2 { py = room.y + room.h - 2 }
-                    block(scene, Style { name: "Pillar", parent: pillars, color: pillar_color(p.look) }, Vec3::new(px as float, wall_height() / 2.0, py as float), Vec3::new(0.4, wall_height(), 0.4))
+                    block(scene, Style { name: "Pillar", parent: pillars, color: pillar_color(p.look), material: material_of(p.look, "pillar") }, Vec3::new(px as float, wall_height() / 2.0, py as float), Vec3::new(0.4, wall_height(), 0.4))
                     count += 1
                 }
             }

@@ -1,6 +1,6 @@
 // The base of the plain PBR materials of the pack: the shader and its defaults (a grey plastic).
 (
-    shader: "materials/prism_pack/pack_pbr.wesl",
+    shader: "packages/prism_material_pack/materials/pack_pbr.wesl",
     name: "pack_pbr",
     model: Lit,
     params: (

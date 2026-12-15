@@ -13,26 +13,22 @@ Twelve ready materials for the Assets browser, each with a thumbnail:
 prism pkg install prism.material-pack --yes
 ```
 
-Pick a material in the Assets browser (`materials/prism_pack/`) and drop it on a mesh, or set `material` on a
-`PrimitiveMesh` / `ModelMesh`.
+Pick a material in the Assets browser (**Packages > prism.material-pack > materials**, the folder
+`packages/prism_material_pack/materials/`) and drop it on a mesh, or set `material` on a `PrimitiveMesh` /
+`ModelMesh`.
 
-## Why the files are in your project, not in the package
+## The files are in your project
 
-A material names its shader by a path, and Prism (0.9) cannot yet load a shader from a package (`pkg://...`:
-the path is not a valid shader module path; Prism bead `prism-studio-x42`). So this package uses the Studio's
-**`[contents] project`**: on install its files are copied into the project's asset folder, where the shader path
-(`materials/prism_pack/pack_pbr.wesl`) is the project's own and works. The effects:
+Installing copies the package's files into `assets/packages/prism_material_pack/`, like every package's assets,
+so the shader path (`packages/prism_material_pack/materials/pack_pbr.wesl`) is the project's own and works.
 
-* **They are yours.** Edit a variant, add one (`parent: "materials/prism_pack/pack_pbr.mat.ron"` plus
-  `params`), change a shader. Nothing in the package is read at run time.
+* **They are yours.** Edit a variant, add one (`parent: "packages/prism_material_pack/materials/pack_pbr.mat.ron"`
+  plus `params`), change a shader. Nothing in the package is read at run time.
 * **Update and remove are careful.** A file you did not change is updated or removed with the package; a file you
   changed stays, and the Studio says so. A file you deleted does not come back. Install, update and remove are
   each **one undo step** (Edit > Undo project).
 * **No other package is needed.** The materials use the Prism standard surface, so nothing else has to be
   installed.
-
-When Prism can load `pkg://` shaders, a later version of this package can ship its materials as package assets
-instead, with no change for scenes that name `materials/prism_pack/...`.
 
 ## The parameters
 

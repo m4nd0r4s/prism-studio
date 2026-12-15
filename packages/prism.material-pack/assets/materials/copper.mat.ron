@@ -1,0 +1,2 @@
+// Copper.
+( parent: "packages/prism_material_pack/materials/pack_pbr.mat.ron", params: ( base_color: Rgba(0.95, 0.53, 0.38, 1.0), metallic: 1.0, roughness: 0.35, reflectance: 0.5 ) )

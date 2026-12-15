@@ -1,6 +1,6 @@
 [package]
 id = "prism.ui-kit-dark"
-version = "1.0.0"
+version = "1.1.0"
 name = "Dark UI kit"
 description = "A dark, high-contrast look for game menus and HUDs: a style sheet with tokens and classes, and widget prefabs (button, card, dialog, stat)."
 authors = ["Prism"]
