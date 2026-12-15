@@ -1,0 +1,17 @@
+[package]
+id = "prism.material-pack"
+version = "1.0.0"
+name = "Material pack"
+description = "Twelve ready materials with thumbnails: gold, copper, steel, chrome, red plastic, rubber, ceramic, neon (PBR), and slate, sandstone, concrete, wood (procedural grain). Two shaders, twelve variants; they land in your project's assets and you can edit them."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["materials", "pbr", "metal", "stone", "wood"]
+thumbnail = "preview.png"
+gallery = ["gallery/materials.png"]
+kinds = ["material-pack"]
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+project = "project/"

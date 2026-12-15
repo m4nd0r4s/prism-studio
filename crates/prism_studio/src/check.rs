@@ -95,6 +95,7 @@ mod k2fix;
 mod k2fixvolley;
 mod k3;
 mod k4;
+mod k5;
 mod perf;
 mod play;
 mod s11;
@@ -1925,6 +1926,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=k5: the first-party packages (K5): array tool, dungeon, materials, tile map.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k5") {
+        k5::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=k4: the Rapier package's editor side (K4).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k4") {
         k4::run(&mut p, &shots, &root);
@@ -2655,6 +2663,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     k2fix::run(&mut p, &shots, &root);
     k3::run(&mut p, &shots, &root);
     k4::run(&mut p, &shots, &root);
+    k5::run(&mut p, &shots, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
     h1::run(&mut p, &root);
