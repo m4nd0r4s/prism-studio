@@ -16,7 +16,7 @@ use gobo_host::{Value, Vec3};
 use prism_scene::{Instance, Patch, SceneEntity, format};
 
 use super::ctx::{
-    CommandReg, Effect, ExtCtx, GeneratorReg, Gizmo, KindReg, PanelReg, Param, ParamTy,
+    CommandReg, Effect, ExtCtx, GeneratorReg, Gizmo, KindReg, OverlayReg, PanelReg, Param, ParamTy,
     SceneBuilder, Shape, ToolReg,
 };
 use super::perm::inside_project;
@@ -289,6 +289,47 @@ impl EditorApi {
             draw: callback(&draw),
             glyph: None,
         });
+        Ok(())
+    }
+
+    /// Registers an overlay: `draw` (`fn draw()`) draws gizmos over the viewport **all the time**, not only while a tool is active, and runs again when a document, the selection or the extension's state (`editor::set_state_*`) changes. Keep it cheap: it runs on every such change.
+    pub fn overlay(
+        ctx: &mut ExtCtx,
+        id: String,
+        title: String,
+        draw: String,
+    ) -> Result<(), String> {
+        ctx.registering("editor::overlay")?;
+        id_ok(&id, "overlay id")?;
+        if ctx.regs.overlays.iter().any(|o| o.id == id) {
+            return Err(format!("the overlay `{id}` is registered twice"));
+        }
+        ctx.regs.overlays.push(OverlayReg {
+            id,
+            title,
+            draw: callback(&draw),
+        });
+        Ok(())
+    }
+
+    /// Changes the running game, when one runs (Play): `method` is `world.mutate_resources`, `world.insert_resources` or `world.mutate_components` (Bevy's remote protocol), `params` its parameters as JSON text (`{"resource": "bevy_rapier3d::render::DebugRenderContext", "path": ".enabled", "value": true}`). It is sent when the command ends and does nothing without a game. Nothing comes back.
+    pub fn play_call(ctx: &mut ExtCtx, method: String, params: String) -> Result<(), String> {
+        const ALLOWED: [&str; 3] = [
+            "world.mutate_resources",
+            "world.insert_resources",
+            "world.mutate_components",
+        ];
+        if !ALLOWED.contains(&method.as_str()) {
+            return Err(format!(
+                "`editor::play_call` takes {}, not `{method}`",
+                ALLOWED.join(", ")
+            ));
+        }
+        serde_json::from_str::<serde_json::Value>(&params)
+            .map_err(|e| format!("`params` is not JSON: {e}"))?;
+        ctx.out
+            .effects
+            .push(crate::ext::Effect::PlayCall(method, params));
         Ok(())
     }
 
@@ -1241,6 +1282,13 @@ impl EditorApi {
         ctx.check_time()?;
         let abs = ctx.rel_path(&path, "read")?;
         std::fs::read_to_string(&abs).map_err(|e| format!("cannot read `{path}`: {e}"))
+    }
+
+    /// Whether a file exists. Inside the project it is always allowed; elsewhere it needs the permission `fs:outside-project`.
+    pub fn file_exists(ctx: &mut ExtCtx, path: String) -> Result<bool, String> {
+        ctx.check_time()?;
+        let abs = ctx.rel_path(&path, "read")?;
+        Ok(abs.is_file())
     }
 
     /// Writes a text file (replacing it). Inside the project it is allowed (prefer `create_asset`, which is undoable); elsewhere it needs `fs:outside-project`.

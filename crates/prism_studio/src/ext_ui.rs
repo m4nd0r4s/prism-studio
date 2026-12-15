@@ -167,6 +167,10 @@ pub struct ExtState {
     guard: ToolGuard,
     /// What the tool's `draw` drew last.
     pub gizmos: Vec<Gizmo>,
+    /// What the extensions' overlays drew last (`editor::overlay`): shown whatever the tool.
+    pub overlay: Vec<Gizmo>,
+    /// What the overlays were drawn for (documents, selection, the extensions' state).
+    overlay_key: Option<u64>,
     /// The generator form on screen.
     pub form: Option<GenDialog>,
     panels: HashMap<String, PanelSeen>,
@@ -212,6 +216,8 @@ impl ExtState {
             tool: None,
             guard: ToolGuard::default(),
             gizmos: Vec::new(),
+            overlay: Vec::new(),
+            overlay_key: None,
             form: None,
             panels: HashMap::new(),
             kinds: Vec::new(),
@@ -483,6 +489,14 @@ fn tick(
     if items != studio.ext_menu {
         studio.ext_menu = items;
     }
+    // 3b. the overlays: drawn again when what they draw from changed
+    {
+        let key = open.then(|| overlay_key(&studio, &st));
+        if key != st.overlay_key {
+            st.overlay_key = key;
+            st.refresh_overlays(&mut studio);
+        }
+    }
     // 4. problems
     let sig = problems_sig(&st);
     if sig != st.problems {
@@ -725,7 +739,41 @@ fn revision_sum(studio: &Studio) -> Option<u64> {
         .map(|s| s.docs().iter().map(|d| d.revision()).sum::<u64>())
 }
 
+/// What the overlays are drawn from: the documents' revisions, the selection, each extension's state.
+fn overlay_key(studio: &Studio, st: &ExtState) -> u64 {
+    let mut h = DefaultHasher::new();
+    revision_sum(studio).hash(&mut h);
+    studio
+        .session()
+        .map(|s| s.docs().active().map(str::to_string))
+        .hash(&mut h);
+    studio.scene.selection.hash(&mut h);
+    for (e, r) in st.host.all_regs() {
+        if !r.overlays.is_empty() {
+            (&e.id, e.state_rev(), r.overlays.len()).hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 impl ExtState {
+    /// Calls the `draw` of every overlay and keeps the gizmos they drew.
+    fn refresh_overlays(&mut self, studio: &mut Studio) {
+        let regs: Vec<(String, ext::ctx::OverlayReg)> = self
+            .host
+            .all_regs()
+            .flat_map(|(e, r)| r.overlays.iter().map(|o| (e.id.clone(), o.clone())))
+            .collect();
+        let mut gizmos = Vec::new();
+        let mut follow = Follow::default();
+        for (e, o) in regs {
+            if let Some(r) = self.invoke(studio, &e, &o.draw, &[], &o.title, &mut follow) {
+                gizmos.extend(r.out.gizmos);
+            }
+        }
+        self.overlay = gizmos;
+    }
+
     /// Runs one function of an extension as one undo step, lends it the session and the
     /// selection, and keeps the Studio in step with what it changed. Errors become a toast (and a
     /// Problems entry: the host noted it).
@@ -781,6 +829,15 @@ impl ExtState {
                             ExtCmd::SetTool(t.clone().map(|t| (ext.to_string(), t))),
                         )),
                         ExtEffect::Toast(t) => follow.fx.push(toast_ok(label, t.clone())),
+                        ExtEffect::PlayCall(method, params) => {
+                            // fire and forget; nothing runs when no game is linked
+                            if let Some(client) = studio.session().and_then(|s| s.play().client())
+                                && let Ok(p) = serde_json::from_str(params)
+                            {
+                                let _ =
+                                    client.call(method, p, std::time::Duration::from_millis(400));
+                            }
+                        }
                         ExtEffect::OpenDocument(rel) => {
                             follow.cmds.push(StudioCommand::OpenDocument {
                                 rel: rel.clone(),

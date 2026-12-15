@@ -3462,7 +3462,29 @@ pub fn picker_entries(world: &World) -> Vec<AddEntry> {
         });
     }
     let registry = world.resource::<AppTypeRegistry>().read();
-    for (path, krate) in game_types(world) {
+    // a runtime package may name the category of its crate's components (`[rust] category`)
+    let categories: Vec<(String, String)> = world
+        .resource::<Studio>()
+        .session()
+        .and_then(|s| prism_studio_core::pkg::native::native_packages(s.project().packages()).ok())
+        .map(|v| {
+            v.into_iter()
+                .filter_map(|p| p.category.map(|c| (p.crate_name, c)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let game = game_types(world);
+    // a component of a package that names its category is written without its path in the scenes
+    // that use it (the Studio does not know the type): the schema's entry is the one to list
+    let packaged: Vec<String> = game
+        .iter()
+        .filter(|(p, k)| p.contains("::") && categories.iter().any(|(c, _)| c == k))
+        .map(|(p, _)| p.rsplit("::").next().unwrap_or(p).to_string())
+        .collect();
+    for (path, krate) in game {
+        if !path.contains("::") && packaged.contains(&path) {
+            continue;
+        }
         if out
             .iter()
             .any(|e| prism_scene::sdm::same_type(&e.path, &path))
@@ -3472,7 +3494,10 @@ pub fn picker_entries(world: &World) -> Vec<AddEntry> {
         }
         out.push(AddEntry {
             short: path.rsplit("::").next().unwrap_or(&path).to_string(),
-            category: format!("Game ({krate})"),
+            category: categories
+                .iter()
+                .find(|(c, _)| *c == krate)
+                .map_or_else(|| format!("Game ({krate})"), |(_, c)| c.clone()),
             doc: None,
             value: Value::Struct(None, Vec::new()),
             path,

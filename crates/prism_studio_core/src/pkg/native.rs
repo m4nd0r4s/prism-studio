@@ -71,6 +71,8 @@ pub struct NativePackage {
     pub build_script: bool,
     /// The package ids it needs to be added after.
     pub after: Vec<String>,
+    /// The Add Component category of its components (`[rust] category`).
+    pub category: Option<String>,
 }
 
 /// A crate's `Cargo.toml`, as much as the Studio needs.
@@ -160,6 +162,7 @@ fn native_of(m: &PkgMount, man: &PackageManifest) -> Result<NativePackage, PkgEr
         plugin: man.rust.plugin_name().to_string(),
         deps: info.deps,
         after: man.depends.keys().cloned().collect(),
+        category: man.rust.category.clone(),
     })
 }
 
@@ -422,6 +425,7 @@ mod tests {
             }],
             build_script: false,
             after: after.iter().map(|s| s.to_string()).collect(),
+            category: None,
         }
     }
 

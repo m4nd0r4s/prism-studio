@@ -95,6 +95,7 @@ mod k2;
 mod k2fix;
 mod k2fixvolley;
 mod k3;
+mod k4;
 mod perf;
 mod play;
 mod s11;
@@ -1943,9 +1944,17 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=k4: the Rapier package's editor side (K4).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k4") {
+        k4::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=k3: runtime packages (K3), on a copy of Volley built for real.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k3") {
         k3::run(&mut p, &shots, &root);
+        k4::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

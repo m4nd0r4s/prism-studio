@@ -218,6 +218,10 @@ pub struct RustSpec {
     /// The type the crate exports that implements Bevy's `Plugin` (default `PrismPackagePlugin`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<String>,
+    /// The category the crate's components are listed under in the Add Component menu (default
+    /// `Game (<crate>)`): `Physics (Rapier)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 impl RustSpec {
@@ -583,8 +587,14 @@ impl PackageManifest {
                 s += &format!("{k} = {}\n", q(v));
             }
         }
-        if let Some(p) = &self.rust.plugin {
-            s += &format!("\n[rust]\nplugin = {}\n", q(p));
+        if self.rust.plugin.is_some() || self.rust.category.is_some() {
+            s += "\n[rust]\n";
+            if let Some(p) = &self.rust.plugin {
+                s += &format!("plugin = {}\n", q(p));
+            }
+            if let Some(c) = &self.rust.category {
+                s += &format!("category = {}\n", q(c));
+            }
         }
         s
     }

@@ -64,6 +64,16 @@ pub struct ToolReg {
     pub glyph: Option<String>,
 }
 
+/// A drawing the extension keeps in the viewport whatever the tool: it is drawn again when the scene,
+/// the selection or the extension's state changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlayReg {
+    pub id: String,
+    pub title: String,
+    /// `fn draw()`: calls `editor::gizmo_*`.
+    pub draw: String,
+}
+
 /// An asset kind the extension adds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KindReg {
@@ -114,6 +124,7 @@ pub struct Registrations {
     pub commands: Vec<CommandReg>,
     pub panels: Vec<PanelReg>,
     pub tools: Vec<ToolReg>,
+    pub overlays: Vec<OverlayReg>,
     pub kinds: Vec<KindReg>,
     pub generators: Vec<GeneratorReg>,
     pub on_save: Vec<String>,
@@ -162,6 +173,8 @@ pub enum Effect {
     ActivateTool(Option<String>),
     Toast(String),
     OpenDocument(String),
+    /// A call to the running game (BRP: `world.mutate_resources` ...): method and params as JSON text.
+    PlayCall(String, String),
 }
 
 /// What one call produced.

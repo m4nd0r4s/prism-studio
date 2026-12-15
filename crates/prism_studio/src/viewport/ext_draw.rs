@@ -15,11 +15,11 @@ fn colour(g: &Gizmo) -> Color {
 }
 
 pub(super) fn draw(mut over: Gizmos<OverlayGizmos>, rt: Res<Rt>, st: NonSend<ExtState>) {
-    if !rt.surface || rt.shown.is_none() || st.gizmos.is_empty() {
+    if !rt.surface || rt.shown.is_none() || (st.gizmos.is_empty() && st.overlay.is_empty()) {
         return;
     }
     let view = rt.view();
-    for g in &st.gizmos {
+    for g in st.overlay.iter().chain(&st.gizmos) {
         let col = colour(g);
         match &g.shape {
             Shape::Line { a, b } => {
