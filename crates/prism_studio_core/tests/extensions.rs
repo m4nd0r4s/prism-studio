@@ -554,7 +554,6 @@ fn array_parity(
 fn the_array_tool_extension_matches_the_builtin_grid() {
     use array_oracle::{Plane, Shape};
     use gobo_host::Value::{Float, Str};
-    let _ = Str(String::new());
     array_parity(
         Shape::Grid {
             rows: 2,
@@ -790,6 +789,134 @@ fn the_dungeon_generator_is_deterministic_needs_no_other_package_and_is_one_undo
     )
     .unwrap();
     assert_eq!(read("panel_2"), a);
+}
+
+#[test]
+fn the_tile_map_tool_paints_erases_fills_and_every_stroke_is_one_undo_step() {
+    use gobo_host::Value::{self, Float, Str};
+    use prism_studio_core::ext::api::pointer_value;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("demo");
+    project(&root);
+    fs::create_dir_all(root.join("assets/tiles")).unwrap();
+    fs::write(
+        root.join("assets/tiles/dungeon.tilepalette.ron"),
+        "(\n    name: \"Dungeon\",\n    tiles: [\n        ( name: \"Floor\", size: (1.0, 0.2, 1.0), color: (0.4, 0.4, 0.46) ),\n        ( name: \"Wall\", size: (1.0, 2.0, 1.0), color: (0.3, 0.3, 0.36), roughness: 0.9 ),\n        ( name: \"Torch\", size: (0.3, 0.5, 0.3), offset: (0.0, 2.0, 0.0), color: (1.0, 0.6, 0.2), emissive: Some((1.0, 0.5, 0.1)) ),\n    ],\n)\n",
+    )
+    .unwrap();
+    let mut s = open(&root);
+    let path = "assets/scenes/main.scene.ron";
+    s.docs_mut().open(path).unwrap();
+    let dir = seed("prism.tilemap");
+    let mut h = ExtHost::new();
+    h.sync(&root, &[mount(&dir)], &Settings::default());
+    let e = h.get("prism.tilemap").unwrap();
+    assert_eq!(e.status, Status::Active, "{:?}", e.problems);
+    let regs = e.regs().unwrap().clone();
+    assert_eq!(regs.kinds.len(), 1);
+    assert_eq!(regs.generators.len(), 1);
+    assert_eq!(regs.tools.len(), 1);
+    assert_eq!(regs.overlays.len(), 1);
+    let call = |h: &mut ExtHost, s: &mut Session, f: &str, args: &[Value]| {
+        let mut en = Env {
+            session: s,
+            selection: Vec::new(),
+            selection_changed: false,
+        };
+        h.call(&mut en, "prism.tilemap", f, args, "Tile map")
+            .unwrap_or_else(|e| panic!("{f}: {e}"))
+    };
+    let text = |s: &Session| s.docs().get(path).unwrap().text().to_string();
+    let cells = |s: &Session| -> String {
+        let tx = text(s);
+        let at = tx.find("cells: \"").map(|i| i + 8);
+        match at {
+            Some(i) => tx[i..].split('"').next().unwrap().to_string(),
+            None => String::new(),
+        }
+    };
+    let ptr = |h: &mut ExtHost, s: &mut Session, kind: &str, x: f32, z: f32, alt: bool| {
+        let p = pointer_value(kind, 0, [x, 0.0, z], true, "", false, false, alt);
+        call(h, s, "main::pointer", &[p]);
+    };
+    let stroke = |h: &mut ExtHost, s: &mut Session, a: (f32, f32), b: (f32, f32), alt: bool| {
+        ptr(h, s, "down", a.0, a.1, alt);
+        ptr(h, s, "move", b.0, b.1, alt);
+        ptr(h, s, "up", b.0, b.1, alt);
+    };
+
+    // a map with one layer
+    call(&mut h, &mut s, "main::add_map", &[]);
+    let tx = text(&s);
+    assert!(tx.contains("TileMap") && tx.contains("TileLayer"), "{tx}");
+    assert_eq!(cells(&s), "");
+    let after_add = tx;
+
+    // paint a row of walls: one stroke, one undo step
+    call(&mut h, &mut s, "main::set_tile", &[Float(1.0)]);
+    stroke(&mut h, &mut s, (0.5, 0.5), (3.5, 0.5), false);
+    assert_eq!(cells(&s), "0,0,1;1,0,1;2,0,1;3,0,1");
+    assert!(s.docs_mut().get_mut(path).unwrap().undo());
+    assert_eq!(text(&s), after_add, "one undo takes the whole stroke back");
+    assert!(s.docs_mut().get_mut(path).unwrap().redo());
+    assert_eq!(cells(&s), "0,0,1;1,0,1;2,0,1;3,0,1");
+
+    // erase two of them (the Erase tool), then Alt does the same while painting
+    call(&mut h, &mut s, "main::set_tool", &[Float(1.0)]);
+    stroke(&mut h, &mut s, (1.5, 0.5), (1.5, 0.5), false);
+    assert_eq!(cells(&s), "0,0,1;2,0,1;3,0,1");
+    call(&mut h, &mut s, "main::set_tool", &[Float(0.0)]);
+    stroke(&mut h, &mut s, (3.5, 0.5), (3.5, 0.5), true);
+    assert_eq!(cells(&s), "0,0,1;2,0,1");
+
+    // a rectangle of floor, below the row (negative cells too)
+    call(&mut h, &mut s, "main::set_tool", &[Float(2.0)]);
+    call(&mut h, &mut s, "main::set_tile", &[Float(0.0)]);
+    stroke(&mut h, &mut s, (-1.5, 1.5), (1.5, 2.5), false);
+    assert_eq!(
+        cells(&s),
+        "0,0,1;2,0,1;-2,1,0;-1,1,0;0,1,0;1,1,0;-2,2,0;-1,2,0;0,2,0;1,2,0"
+    );
+
+    // fill: the connected floor becomes torches; a click on a cell of another kind changes only that region
+    call(&mut h, &mut s, "main::set_tool", &[Float(3.0)]);
+    call(&mut h, &mut s, "main::set_tile", &[Float(2.0)]);
+    ptr(&mut h, &mut s, "down", -0.5, 1.5, false);
+    ptr(&mut h, &mut s, "up", -0.5, 1.5, false);
+    assert_eq!(
+        cells(&s),
+        "0,0,1;2,0,1;-2,1,2;-1,1,2;0,1,2;1,1,2;-2,2,2;-1,2,2;0,2,2;1,2,2"
+    );
+    // filling an empty cell is bounded to a window, not the whole plane
+    let before = cells(&s);
+    ptr(&mut h, &mut s, "down", 20.5, 20.5, false);
+    ptr(&mut h, &mut s, "up", 20.5, 20.5, false);
+    let filled = cells(&s);
+    assert_ne!(before, filled);
+    assert!(filled.split(';').count() < 5000, "bounded");
+    assert!(s.docs_mut().get_mut(path).unwrap().undo());
+    assert_eq!(cells(&s), before, "the fill is one undo step");
+
+    // a second layer, lifted, and the panel and the overlay build
+    call(&mut h, &mut s, "main::add_layer", &[]);
+    assert!(text(&s).contains("Layer 1"));
+    let panel = call(&mut h, &mut s, "main::build_panel", &[]);
+    assert!(panel.tree.is_some());
+    call(&mut h, &mut s, "main::draw_overlay", &[]);
+    call(&mut h, &mut s, "main::draw", &[]);
+
+    // the palette asset has a thumbnail and an inspector
+    let kind = regs.kinds[0].clone();
+    let th = call(
+        &mut h,
+        &mut s,
+        &kind.thumbnail.clone().unwrap(),
+        &[Str("tiles/dungeon.tilepalette.ron".into())],
+    );
+    assert!(
+        th.tree
+            .is_some_and(|t| t.text.contains("3 tiles") || format!("{t:?}").contains("3 tiles"))
+    );
 }
 
 #[test]

@@ -1,0 +1,21 @@
+[package]
+id = "prism.tilemap"
+version = "1.0.0"
+name = "Tile map"
+description = "A grid of 3D tiles: a tile palette asset, a TileMap component that draws one mesh per chunk and tile, and a Studio tool to paint, erase, fill and draw rectangles on layers."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["tilemap", "tiles", "grid", "level", "editor", "rust"]
+thumbnail = "preview.png"
+kinds = ["runtime", "editor-tool"]
+requires = { studio = "^0.1", prism = "^0.9", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+rust = "crate/"
+editor = "editor/"
+
+[rust]
+category = "Tile map"

@@ -1,0 +1,690 @@
+// The tile map editor: a tile palette asset (`.tilepalette.ron`), a panel, and a viewport tool that
+// paints, erases, fills and draws rectangles of tiles on the grid of a `TileMap` entity.
+//
+// The data is the scene: a map is an entity with `TileMap` and one child per layer with
+// `TileLayer { cells }`, the cells as text ("x,z,tile;x,z,tile", tile = index in the palette). A stroke
+// is gathered in the extension's state and written on release as ONE `set_field`, so every stroke is
+// one undo step. The viewport shows the tiles as gizmo boxes; the real meshes are drawn by the
+// `prism.tilemap` runtime package in Play and in a built game.
+
+use editor
+use ui
+use ui::Widget
+use math
+use math::Vec3
+
+struct Tile { name: string, w: float, h: float, d: float, ox: float, oy: float, oz: float, color: string }
+struct Target { doc: string, map: string, layer: string, palette: string, cell: float, ox: float, oy: float, oz: float }
+
+fn max_boxes() -> int { 3000 }
+fn window() -> int { 32 }
+fn max_rect() -> int { 128 }
+fn tools() -> [string] { ["Paint", "Erase", "Rect", "Fill"] }
+
+// ---- cells as numbers ----------------------------------------------------------------------------
+
+fn key(x: int, z: int) -> int { (z + 100000) * 1000000 + (x + 100000) }
+fn key_x(k: int) -> int { k % 1000000 - 100000 }
+fn key_z(k: int) -> int { k / 1000000 - 100000 }
+
+fn quote() -> string { "\"" }
+
+fn unquote(s: string) -> string { s.replace(quote(), "").trim() }
+
+fn read_cells(t: Target) -> Map<int, int> {
+    var m: Map<int, int> = {}
+    if t.layer.len() > 0 {
+        let text = unquote(editor::field(t.doc, t.layer, "TileLayer", "cells"))
+        for part in text.split(";") {
+            let f = part.split(",")
+            if f.len() == 3 {
+                let x = f[0].trim().parse_int() ?? -999999
+                let z = f[1].trim().parse_int() ?? -999999
+                let tile = f[2].trim().parse_int() ?? -1
+                if x > -99999 and z > -99999 and tile >= 0 { m[key(x, z)] = tile }
+            }
+        }
+    }
+    m
+}
+
+// Row by row, left to right, the same text the runtime writes.
+fn sorted_keys(m: Map<int, int>) -> [int] {
+    var keys: [int] = []
+    for (k, v) in m {
+        if v >= 0 { keys.push(k) }
+    }
+    keys.sort()
+    keys
+}
+
+fn cells_text(m: Map<int, int>) -> string {
+    var parts: [string] = []
+    for k in sorted_keys(m) { parts.push("{key_x(k)},{key_z(k)},{m[k]}") }
+    parts.join(";")
+}
+
+// The one edit of a stroke: nothing when nothing changed.
+fn commit(t: Target, before: Map<int, int>, after: Map<int, int>) {
+    let b = cells_text(before)
+    let a = cells_text(after)
+    if a != b {
+        let q = quote()
+        editor::set_field(t.doc, t.layer, "TileLayer.cells", q + a + q)
+    }
+}
+
+// ---- the palette ---------------------------------------------------------------------------------
+
+fn between(s: string, open: string, close: string) -> string {
+    let a = s.index_of(open)
+    if a < 0 {
+        ""
+    } else {
+        let rest = s.slice(a + open.len(), s.len())
+        let b = rest.index_of(close)
+        if b < 0 { "" } else { rest.slice(0, b) }
+    }
+}
+
+// "a, b, c" of a line after `key: (`, `n` numbers, `d` where there are none.
+fn numbers(line: string, key: string, d: float) -> [float] {
+    var out: [float] = []
+    let parts = between(line, "{key}: (", ")").split(",")
+    for p in parts { out.push(p.trim().parse_float() ?? d) }
+    while out.len() < 3 { out.push(d) }
+    out
+}
+
+fn h2(f: float) -> string {
+    let n = math::min(math::max((f * 255.0) as int, 0), 255)
+    let digits = "0123456789abcdef"
+    digits.slice(n / 16, n / 16 + 1) + digits.slice(n % 16, n % 16 + 1)
+}
+
+fn hex(c: [float]) -> string { "#" + h2(c[0]) + h2(c[1]) + h2(c[2]) }
+
+fn palette_file(path: string) -> string { "{editor::asset_root()}/{path}" }
+
+// One tile a line: `( name: "Floor", size: (1.0, 0.2, 1.0), color: (0.4, 0.4, 0.5) )`.
+fn tiles_of(path: string) -> [Tile] {
+    var out: [Tile] = []
+    if path.len() > 0 and editor::file_exists(palette_file(path)) {
+        for raw in editor::read_file(palette_file(path)).split("\n") {
+            let line = raw.trim()
+            if line.starts_with("(") and line.contains("name:") and not line.contains("tiles:") {
+                let size = numbers(line, "size", 1.0)
+                let off = numbers(line, "offset", 0.0)
+                let col = numbers(line, "color", 0.7)
+                out.push(Tile { name: between(line, "name: \"", "\""), w: size[0], h: size[1], d: size[2], ox: off[0], oy: off[1], oz: off[2], color: hex(col) })
+            }
+        }
+    }
+    out
+}
+
+fn tile_at(tiles: [Tile], i: int) -> Tile {
+    if i >= 0 and i < tiles.len() {
+        tiles[i]
+    } else {
+        Tile { name: "?", w: 1.0, h: 1.0, d: 1.0, ox: 0.0, oy: 0.0, oz: 0.0, color: "#ff00ff" }
+    }
+}
+
+fn tile_line(name: string, w: float, h: float, d: float, color: string, extra: string) -> string {
+    "        ( name: \"{name}\", size: ({w}, {h}, {d}), color: ({color}){extra} ),"
+}
+
+fn palette_text(set: string) -> string {
+    var lines: [string] = []
+    if set == "Garden" {
+        lines.push(tile_line("Grass", 1.0, 0.2, 1.0, "0.30, 0.55, 0.25", ", roughness: 0.95"))
+        lines.push(tile_line("Path", 1.0, 0.22, 1.0, "0.62, 0.52, 0.38", ", roughness: 0.9"))
+        lines.push(tile_line("Hedge", 1.0, 1.4, 1.0, "0.12, 0.38, 0.16", ", roughness: 1.0"))
+        lines.push(tile_line("Water", 1.0, 0.12, 1.0, "0.18, 0.42, 0.70", ", roughness: 0.1, metallic: 0.2"))
+        lines.push(tile_line("Flowers", 0.6, 0.4, 0.6, "0.85, 0.30, 0.45", ", roughness: 0.8"))
+    } else if set == "Blocks" {
+        lines.push(tile_line("Red", 1.0, 1.0, 1.0, "0.85, 0.20, 0.20", ""))
+        lines.push(tile_line("Green", 1.0, 1.0, 1.0, "0.25, 0.70, 0.30", ""))
+        lines.push(tile_line("Blue", 1.0, 1.0, 1.0, "0.22, 0.38, 0.85", ""))
+        lines.push(tile_line("Yellow", 1.0, 1.0, 1.0, "0.95, 0.80, 0.20", ""))
+        lines.push(tile_line("White", 1.0, 1.0, 1.0, "0.92, 0.92, 0.92", ""))
+        lines.push(tile_line("Black", 1.0, 1.0, 1.0, "0.08, 0.08, 0.09", ""))
+    } else {
+        lines.push(tile_line("Floor", 1.0, 0.2, 1.0, "0.42, 0.42, 0.46", ", roughness: 0.9"))
+        lines.push(tile_line("Wall", 1.0, 2.0, 1.0, "0.30, 0.31, 0.36", ", roughness: 0.9"))
+        lines.push(tile_line("Pillar", 0.6, 2.4, 0.6, "0.55, 0.52, 0.46", ", roughness: 0.8"))
+        lines.push(tile_line("Water", 1.0, 0.1, 1.0, "0.15, 0.35, 0.60", ", roughness: 0.1, metallic: 0.2"))
+        lines.push(tile_line("Torch", 0.3, 0.5, 0.3, "1.0, 0.65, 0.2", ", emissive: Some((1.0, 0.55, 0.1))"))
+    }
+    let body = lines.join("\n")
+    "(\n    name: \"{set}\",\n    tiles: [\n{body}\n    ],\n)\n"
+}
+
+// ---- which map ---------------------------------------------------------------------------------
+
+fn has(doc: string, id: string, component: string) -> bool {
+    editor::components(doc, id).contains(component)
+}
+
+fn layers_of(doc: string, map: string) -> [string] {
+    var out: [string] = []
+    if map.len() > 0 {
+        for id in editor::children(doc, map) {
+            if has(doc, id, "TileLayer") { out.push(id) }
+        }
+    }
+    out
+}
+
+fn entity_name(doc: string, id: string) -> string {
+    var name = id
+    if let Some(e) = editor::entity(doc, id) { name = e.name }
+    name
+}
+
+fn first_map(doc: string) -> string {
+    var found = ""
+    var seen = 0
+    for e in editor::entities(doc) {
+        if found == "" and seen < 4000 {
+            seen += 1
+            if has(doc, e.id, "TileMap") { found = e.id }
+        }
+    }
+    found
+}
+
+fn map_exists(doc: string, id: string) -> bool {
+    var ok = false
+    if id.len() > 0 {
+        if let Some(e) = editor::entity(doc, id) { ok = has(doc, id, "TileMap") }
+    }
+    ok
+}
+
+// The map and layer the tool works on: the selected map or layer, else the last one used, else the
+// first map of the scene; the layer is the selected one, else the panel's choice.
+fn find_target() -> Target {
+    let doc = editor::active_document()
+    var map = ""
+    var layer = ""
+    if doc.len() > 0 {
+        for id in editor::selection() {
+            if map == "" {
+                if has(doc, id, "TileMap") {
+                    map = id
+                } else if has(doc, id, "TileLayer") {
+                    if let Some(e) = editor::entity(doc, id) {
+                        map = e.parent
+                        layer = id
+                    }
+                }
+            }
+        }
+        if map == "" {
+            let last = editor::state_text("map", "")
+            if map_exists(doc, last) { map = last } else { map = first_map(doc) }
+        }
+        if map != "" and layer == "" {
+            let layers = layers_of(doc, map)
+            if layers.len() > 0 {
+                let i = math::min(editor::state_int("layer", 0), layers.len() - 1)
+                layer = layers[i]
+            }
+        }
+    }
+    var t = Target { doc: doc, map: map, layer: layer, palette: "", cell: 1.0, ox: 0.0, oy: 0.0, oz: 0.0 }
+    if map != "" {
+        t.palette = unquote(editor::field(doc, map, "TileMap", "palette"))
+        t.cell = math::max(editor::field_float(doc, map, "TileMap", "cell", 1.0), 0.05)
+        if let Some(m) = editor::entity(doc, map) {
+            t.ox = m.position.x
+            t.oy = m.position.y
+            t.oz = m.position.z
+        }
+    }
+    t
+}
+
+// Where the layer's floor is: the map's position plus the layer's.
+fn layer_origin(t: Target, layer: string) -> Vec3 {
+    var at = Vec3::new(t.ox, t.oy, t.oz)
+    if let Some(l) = editor::entity(t.doc, layer) { at = Vec3::new(t.ox + l.position.x, t.oy + l.position.y, t.oz + l.position.z) }
+    at
+}
+
+fn cell_x(t: Target, p: Vec3) -> int { math::floor((p.x - layer_origin(t, t.layer).x) / t.cell) as int }
+fn cell_z(t: Target, p: Vec3) -> int { math::floor((p.z - layer_origin(t, t.layer).z) / t.cell) as int }
+
+// ---- editing ---------------------------------------------------------------------------------
+
+fn paint_tile() -> int { editor::state_int("tile", 0) }
+
+fn is_erasing(e: Pointer) -> bool { editor::state_int("tool", 0) == 1 or e.alt }
+
+// The cells of a straight run between two cells (a fast drag leaves no gaps).
+fn line_cells(x0: int, z0: int, x1: int, z1: int) -> [int] {
+    var out: [int] = []
+    let steps = math::max(math::abs(x1 - x0), math::abs(z1 - z0))
+    for i in math::range(steps + 1) {
+        var f = 0.0
+        if steps > 0 { f = i as float / steps as float }
+        out.push(key(x0 + math::round((x1 - x0) as float * f) as int, z0 + math::round((z1 - z0) as float * f) as int))
+    }
+    out
+}
+
+fn rect_keys(x0: int, z0: int, x1: int, z1: int) -> [int] {
+    var out: [int] = []
+    let ax = math::min(x0, x1)
+    let bx = math::min(math::max(x0, x1), ax + max_rect() - 1)
+    let az = math::min(z0, z1)
+    let bz = math::min(math::max(z0, z1), az + max_rect() - 1)
+    for z in math::range(bz - az + 1) {
+        for x in math::range(bx - ax + 1) { out.push(key(ax + x, az + z)) }
+    }
+    out
+}
+
+fn apply_keys(t: Target, keys: [int], tile: int) {
+    let before = read_cells(t)
+    var after = before
+    for k in keys { after[k] = tile }
+    commit(t, before, after)
+}
+
+// A bounded flood fill: the connected cells that hold what the clicked one holds, inside a window
+// around the click (an empty plane has no edge).
+fn flood(t: Target, sx: int, sz: int, tile: int) {
+    let before = read_cells(t)
+    var after = before
+    let target = before.get(key(sx, sz)) ?? -1
+    if target != tile {
+        var queue: [int] = [key(sx, sz)]
+        var head = 0
+        let w = window()
+        while head < queue.len() {
+            let k = queue[head]
+            head += 1
+            if (after.get(k) ?? -1) == target {
+                after[k] = tile
+                let x = key_x(k)
+                let z = key_z(k)
+                if x - 1 >= sx - w { queue.push(key(x - 1, z)) }
+                if x + 1 <= sx + w { queue.push(key(x + 1, z)) }
+                if z - 1 >= sz - w { queue.push(key(x, z - 1)) }
+                if z + 1 <= sz + w { queue.push(key(x, z + 1)) }
+            }
+        }
+    }
+    commit(t, before, after)
+}
+
+fn stroke_keys() -> [int] {
+    var out: [int] = []
+    let text = editor::state_text("stroke", "")
+    if text.len() > 0 {
+        for p in text.split(";") {
+            let f = p.split(",")
+            if f.len() == 2 { out.push(key(f[0].parse_int() ?? 0, f[1].parse_int() ?? 0)) }
+        }
+    }
+    out
+}
+
+fn clear_stroke() {
+    editor::set_state_bool("stroking", false)
+    editor::set_state_text("stroke", "")
+    editor::set_state_text("rect", "")
+}
+
+fn pointer(e: Pointer) {
+    let t = find_target()
+    if t.layer == "" {
+        if e.kind == "down" { editor::toast("Select a tile map, or add one with Tools > Tile map > Add tile map") }
+    } else if e.hit {
+        let x = cell_x(t, e.at)
+        let z = cell_z(t, e.at)
+        let tool = editor::state_int("tool", 0)
+        var tile = paint_tile()
+        if is_erasing(e) { tile = -1 }
+        if e.kind == "down" {
+            editor::set_state_text("map", t.map)
+            if tool == 3 {
+                flood(t, x, z, tile)
+            } else if tool == 2 {
+                editor::set_state_bool("stroking", true)
+                editor::set_state_text("rect", "{x},{z},{x},{z}")
+            } else {
+                editor::set_state_bool("stroking", true)
+                editor::set_state_text("stroke", "{x},{z}")
+                editor::set_state_int("last_x", x)
+                editor::set_state_int("last_z", z)
+            }
+        } else if e.kind == "move" {
+            if editor::state_bool("stroking", false) {
+                if tool == 2 {
+                    let r = editor::state_text("rect", "").split(",")
+                    if r.len() == 4 { editor::set_state_text("rect", "{r[0]},{r[1]},{x},{z}") }
+                } else if x != editor::state_int("last_x", x) or z != editor::state_int("last_z", z) {
+                    var text = editor::state_text("stroke", "")
+                    for k in line_cells(editor::state_int("last_x", x), editor::state_int("last_z", z), x, z) {
+                        if text.len() < 20000 { text = text + ";{key_x(k)},{key_z(k)}" }
+                    }
+                    editor::set_state_text("stroke", text)
+                    editor::set_state_int("last_x", x)
+                    editor::set_state_int("last_z", z)
+                }
+            } else if x != editor::state_int("hover_x", x + 1) or z != editor::state_int("hover_z", z + 1) {
+                editor::set_state_int("hover_x", x)
+                editor::set_state_int("hover_z", z)
+            }
+        } else if e.kind == "up" {
+            if editor::state_bool("stroking", false) {
+                if tool == 2 {
+                    let r = editor::state_text("rect", "").split(",")
+                    if r.len() == 4 {
+                        apply_keys(t, rect_keys(r[0].parse_int() ?? 0, r[1].parse_int() ?? 0, x, z), tile)
+                    }
+                } else {
+                    apply_keys(t, stroke_keys(), tile)
+                }
+            }
+            clear_stroke()
+        }
+    } else if e.kind == "up" {
+        clear_stroke()
+    }
+}
+
+// ---- drawing ---------------------------------------------------------------------------------
+
+fn cell_centre(t: Target, tile: Tile, origin: Vec3, x: int, z: int) -> Vec3 {
+    Vec3::new(origin.x + (x as float + 0.5) * t.cell + tile.ox, origin.y + tile.oy + tile.h / 2.0, origin.z + (z as float + 0.5) * t.cell + tile.oz)
+}
+
+// The tiles of the map as gizmo boxes: a row of the same tile is one box. The layer the tool paints
+// on has the colours of the palette, the others are grey.
+fn draw_tiles(t: Target) {
+    let tiles = tiles_of(t.palette)
+    var drawn = 0
+    for layer in layers_of(t.doc, t.map) {
+        let m = read_cells(Target { doc: t.doc, map: t.map, layer: layer, palette: t.palette, cell: t.cell, ox: t.ox, oy: t.oy, oz: t.oz })
+        let origin = layer_origin(t, layer)
+        let keys = sorted_keys(m)
+        var i = 0
+        while i < keys.len() and drawn < max_boxes() {
+            let tile_id = m[keys[i]]
+            var j = i
+            while j + 1 < keys.len() and keys[j + 1] == keys[j] + 1 and m[keys[j + 1]] == tile_id { j += 1 }
+            let tile = tile_at(tiles, tile_id)
+            let n = j - i + 1
+            let first = cell_centre(t, tile, origin, key_x(keys[i]), key_z(keys[i]))
+            let centre = Vec3::new(first.x + (n - 1) as float * t.cell / 2.0, first.y, first.z)
+            var color = "#6b7280"
+            if layer == t.layer { color = tile.color }
+            editor::gizmo_box(centre, Vec3::new((n - 1) as float * t.cell + tile.w, tile.h, tile.d), color)
+            drawn += 1
+            i = j + 1
+        }
+    }
+}
+
+fn draw_overlay() {
+    let t = find_target()
+    if t.map != "" { draw_tiles(t) }
+}
+
+// What the tool is about to do: a grid round the pointer, the cell under it, the stroke or rectangle.
+fn draw() {
+    let t = find_target()
+    if t.layer != "" {
+        let tiles = tiles_of(t.palette)
+        let tile = tile_at(tiles, paint_tile())
+        let origin = layer_origin(t, t.layer)
+        let hx = editor::state_int("hover_x", 0)
+        let hz = editor::state_int("hover_z", 0)
+        for i in math::range(13) {
+            let a = (i - 6) as float
+            let x0 = origin.x + (hx as float + a) * t.cell
+            let z0 = origin.z + (hz as float + a) * t.cell
+            editor::gizmo_line(Vec3::new(x0, origin.y, origin.z + (hz - 6) as float * t.cell), Vec3::new(x0, origin.y, origin.z + (hz + 7) as float * t.cell), "#3b4252")
+            editor::gizmo_line(Vec3::new(origin.x + (hx - 6) as float * t.cell, origin.y, z0), Vec3::new(origin.x + (hx + 7) as float * t.cell, origin.y, z0), "#3b4252")
+        }
+        var shown = "cyan"
+        if editor::state_int("tool", 0) == 1 { shown = "red" }
+        if editor::state_bool("stroking", false) {
+            if editor::state_int("tool", 0) == 2 {
+                let r = editor::state_text("rect", "").split(",")
+                if r.len() == 4 {
+                    let bx = r[0].parse_int() ?? 0
+                    let bz = r[1].parse_int() ?? 0
+                    for k in rect_keys(bx, bz, r[2].parse_int() ?? 0, r[3].parse_int() ?? 0) {
+                        if key_z(k) == bz or key_x(k) == bx { editor::preview_box(cell_centre(t, tile, origin, key_x(k), key_z(k)), Vec3::new(tile.w, tile.h, tile.d), shown) }
+                    }
+                }
+            } else {
+                var n = 0
+                for k in stroke_keys() {
+                    if n < 500 {
+                        n += 1
+                        editor::preview_box(cell_centre(t, tile, origin, key_x(k), key_z(k)), Vec3::new(tile.w, tile.h, tile.d), shown)
+                    }
+                }
+            }
+        } else {
+            editor::preview_box(cell_centre(t, tile, origin, hx, hz), Vec3::new(tile.w, tile.h, tile.d), shown)
+        }
+    }
+}
+
+// ---- the panel ---------------------------------------------------------------------------------
+
+fn open_tilemap() {
+    editor::open_panel("tilemap")
+    editor::activate_tool("tilemap")
+}
+
+fn close_tilemap() {
+    editor::close_panel("tilemap")
+    editor::deactivate_tool()
+    clear_stroke()
+}
+
+fn set_tool(i: float) { editor::set_state_int("tool", i as int) }
+fn set_tile(i: float) { editor::set_state_int("tile", i as int) }
+
+fn select_layer(f: float) {
+    let i = f as int
+    editor::set_state_int("layer", i)
+    let t = find_target()
+    let layers = layers_of(t.doc, t.map)
+    if i >= 0 and i < layers.len() { editor::select([layers[i]]) }
+}
+
+fn tile_names(tiles: [Tile]) -> [string] {
+    var out: [string] = []
+    for i in math::range(tiles.len()) { out.push("{i}: {tiles[i].name}  ({tiles[i].w} x {tiles[i].h} x {tiles[i].d})") }
+    out
+}
+
+fn layer_names(t: Target) -> [string] {
+    var out: [string] = []
+    for l in layers_of(t.doc, t.map) { out.push("{entity_name(t.doc, l)}  (y {layer_origin(t, l).y})") }
+    out
+}
+
+fn free_asset(stem: string) -> string {
+    var path = "tiles/{stem}.tilepalette.ron"
+    var n = 2
+    while editor::file_exists(palette_file(path)) and n < 200 {
+        path = "tiles/{stem}_{n}.tilepalette.ron"
+        n += 1
+    }
+    path
+}
+
+fn new_palette() {
+    let t = find_target()
+    if t.map == "" {
+        editor::toast("Select a tile map first")
+    } else {
+        let path = free_asset("dungeon")
+        editor::create_asset(path, palette_text("Dungeon"))
+        let q = quote()
+        editor::set_field(t.doc, t.map, "TileMap.palette", q + path + q)
+    }
+}
+
+fn build_panel() -> Widget {
+    let t = find_target()
+    if t.map == "" {
+        ui::column("gap: 8; padding: 8", [
+            ui::text("Tile map", "font_size: 14"),
+            ui::text("Select a tile map in the Hierarchy, or add one to this scene.", "color: #9aa3b2"),
+            ui::button("Add tile map", "id: add_map; kind: primary; on_click: add_map"),
+            ui::button("Close", "id: close; on_click: close_tilemap")
+        ])
+    } else {
+        let tiles = tiles_of(t.palette)
+        let tool = editor::state_int("tool", 0)
+        let layers = layers_of(t.doc, t.map)
+        var layer_i = 0
+        for i in math::range(layers.len()) {
+            if layers[i] == t.layer { layer_i = i }
+        }
+        let tile_i = math::min(paint_tile(), math::max(tiles.len() - 1, 0))
+        var kids: [Widget] = []
+        kids.push(ui::text("{entity_name(t.doc, t.map)}  -  cells {t.cell} wide", "font_size: 14"))
+        kids.push(ui::text("Tool (hold Alt to erase while painting or drawing a rectangle)", "color: #9aa3b2"))
+        kids.push(ui::list(tools(), "id: tool; selected: {tool}; on_change: set_tool"))
+        if tiles.len() == 0 {
+            kids.push(ui::text("No palette: {t.palette}", "color: #d08770"))
+            kids.push(ui::button("Create a palette", "id: new_palette; on_click: new_palette"))
+        } else {
+            kids.push(ui::text("Tile  ({t.palette})", "color: #9aa3b2"))
+            kids.push(ui::list(tile_names(tiles), "id: tile; selected: {tile_i}; on_change: set_tile"))
+        }
+        kids.push(ui::text("Layer", "color: #9aa3b2"))
+        kids.push(ui::list(layer_names(t), "id: layers; selected: {layer_i}; on_change: select_layer"))
+        kids.push(ui::row("gap: 8", [
+            ui::button("Add layer", "id: add_layer; on_click: add_layer"),
+            ui::button("Clear layer", "id: clear_layer; on_click: clear_layer"),
+            ui::button("Remove layer", "id: remove_layer; on_click: remove_layer")
+        ]))
+        kids.push(ui::button("Close", "id: close; on_click: close_tilemap"))
+        ui::scroll("gap: 6; padding: 8", kids)
+    }
+}
+
+// ---- commands ----------------------------------------------------------------------------------
+
+fn add_map() {
+    let doc = editor::active_document()
+    if doc == "" {
+        editor::toast("Open a scene first")
+    } else {
+        let path = "tiles/dungeon.tilepalette.ron"
+        if not editor::file_exists(palette_file(path)) { editor::create_asset(path, palette_text("Dungeon")) }
+        let q = quote()
+        let map = editor::spawn(doc, "Tile map", "")
+        editor::add_component(doc, map, "TileMap", "(palette: {q}{path}{q}, cell: 1.0, chunk: 16)")
+        let layer = editor::spawn(doc, "Layer 0", map)
+        editor::add_component(doc, layer, "TileLayer", "(cells: {q}{q})")
+        editor::select([map])
+        editor::set_state_text("map", map)
+        editor::set_state_int("layer", 0)
+        open_tilemap()
+    }
+}
+
+fn add_layer() {
+    let t = find_target()
+    if t.map != "" {
+        let layers = layers_of(t.doc, t.map)
+        var top = 0.0 - 1.0
+        for l in layers { top = math::max(top, layer_origin(t, l).y - t.oy) }
+        let q = quote()
+        let layer = editor::spawn(t.doc, "Layer {layers.len()}", t.map)
+        editor::add_component(t.doc, layer, "TileLayer", "(cells: {q}{q})")
+        editor::set_position(t.doc, layer, Vec3::new(0.0, top + 1.0, 0.0))
+        editor::set_state_int("layer", layers.len())
+        editor::select([layer])
+    }
+}
+
+fn clear_layer() {
+    let t = find_target()
+    if t.layer != "" {
+        let q = quote()
+        editor::set_field(t.doc, t.layer, "TileLayer.cells", q + q)
+    }
+}
+
+fn remove_layer() {
+    let t = find_target()
+    if t.layer != "" {
+        if layers_of(t.doc, t.map).len() > 1 {
+            let _gone = editor::delete(t.doc, [t.layer])
+            editor::set_state_int("layer", 0)
+            editor::select([t.map])
+        } else {
+            editor::toast("A map keeps at least one layer; use Clear layer to empty it")
+        }
+    }
+}
+
+// ---- the palette asset -----------------------------------------------------------------------
+
+fn make_palette() {
+    let set = editor::param_text("set")
+    var stem = editor::param_text("name").trim()
+    if stem.len() == 0 { stem = "palette" }
+    editor::create_asset(free_asset(stem), palette_text(set))
+}
+
+fn thumb(path: string) -> Widget {
+    let tiles = tiles_of(path)
+    var names: [string] = []
+    for t in tiles { names.push(t.name) }
+    ui::column("gap: 2; padding: 4", [
+        ui::text("{tiles.len()} tiles", "font_size: 13"),
+        ui::text(names.join(", "), "color: #9aa3b2")
+    ])
+}
+
+fn inspect_palette(path: string) -> Widget {
+    let tiles = tiles_of(path)
+    var rows: [string] = []
+    for i in math::range(tiles.len()) {
+        let t = tiles[i]
+        rows.push("{i}: {t.name}  {t.w} x {t.h} x {t.d}  {t.color}")
+    }
+    ui::column("gap: 4; padding: 8", [
+        ui::text("Tile palette: {tiles.len()} tiles", ""),
+        ui::list(rows, "id: tiles"),
+        ui::text("One tile a line in the file; a cell of a map holds the number of its tile.", "color: #9aa3b2")
+    ])
+}
+
+// ---- registration ------------------------------------------------------------------------------
+
+fn activate() {
+    editor::command("tilemap", "Tile map: Paint tiles", "open_tilemap")
+    editor::command_menu("tilemap", "Tools/Tile map/Paint tiles")
+    editor::command_shortcut("tilemap", "cmd+alt+t")
+    editor::command("tilemap_add", "Tile map: Add tile map", "add_map")
+    editor::command_menu("tilemap_add", "Tools/Tile map/Add tile map")
+    editor::command("tilemap_layer", "Tile map: Add layer", "add_layer")
+    editor::command_menu("tilemap_layer", "Tools/Tile map/Add layer")
+    editor::panel("tilemap", "Tile map", "build_panel")
+    editor::tool("tilemap", "Tile map", "pointer", "draw")
+    editor::overlay("tilemap_view", "Tile maps", "draw_overlay")
+    editor::asset_kind("tilepalette", ".tilepalette.ron", "Tile palette")
+    editor::kind_thumbnail("tilepalette", "thumb")
+    editor::kind_inspector("tilepalette", "inspect_palette")
+    editor::generator("tile_palette", "New tile palette", "make_palette")
+    editor::generator_choice("tile_palette", "set", "Starter set", ["Dungeon", "Garden", "Blocks"])
+    editor::generator_text("tile_palette", "name", "Name (in tiles/)", "palette")
+}

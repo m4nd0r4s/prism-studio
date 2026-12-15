@@ -150,7 +150,99 @@ def array_tool():
     png(os.path.join(d, "preview.png"), w, h, pix)
 
 
+def dungeon():
+    d = os.path.join(ROOT, "prism.dungeon-gen")
+    w, h = 320, 200
+    pix, rect, disc = canvas(w, h, (16, 18, 28))
+    floor, wall, orange = (86, 100, 124), (56, 62, 82), (255, 168, 64)
+    rooms = [(24, 28, 96, 70), (150, 20, 150, 56), (60, 120, 100, 56), (200, 112, 96, 66)]
+    # corridors first, then the rooms over them, walls round everything
+    for (x0, y0, x1, y1) in [(96, 60, 150, 72), (200, 70, 212, 122), (100, 140, 200, 152), (70, 98, 82, 124)]:
+        rect(x0 - 3, y0 - 3, x1 + 3, y1 + 3, wall)
+    for (x, y, rw, rh) in rooms:
+        rect(x - 4, y - 4, x + rw + 4, y + rh + 4, wall)
+    for (x0, y0, x1, y1) in [(96, 60, 150, 72), (200, 70, 212, 122), (100, 140, 200, 152), (70, 98, 82, 124)]:
+        rect(x0, y0, x1, y1, floor)
+    for (x, y, rw, rh) in rooms:
+        rect(x, y, x + rw, y + rh, floor)
+    disc(48, 62, 8, orange)
+    rect(262, 134, 276, 148, (96, 200, 240))
+    png(os.path.join(d, "preview.png"), w, h, pix)
+
+
+def tilemap():
+    d = os.path.join(ROOT, "prism.tilemap")
+    w, h = 320, 200
+    pix, rect, disc = canvas(w, h, (18, 22, 36))
+    cell = 24
+    colours = {".": None, "f": (86, 100, 124), "w": (56, 62, 82), "t": (255, 168, 64), "o": (46, 120, 170)}
+    rows = [
+        "wwwwwwwwwwww",
+        "wffffffwffow",
+        "wffffffwffow",
+        "wfftffffffow",
+        "wffffffwffow",
+        "wwwwfwwwwwww",
+    ]
+    ox, oy = (w - 12 * cell) // 2, 28
+    for r, line in enumerate(rows):
+        for c, ch in enumerate(line):
+            col = colours[ch]
+            if col:
+                rect(ox + c * cell, oy + r * cell, ox + (c + 1) * cell - 2, oy + (r + 1) * cell - 2, col)
+    # the grid lines of the plane under the cells
+    for r in range(len(rows) + 1):
+        rect(ox, oy + r * cell - 1, ox + 12 * cell, oy + r * cell, (40, 48, 70))
+    for c in range(13):
+        rect(ox + c * cell - 1, oy, ox + c * cell, oy + len(rows) * cell, (40, 48, 70))
+    # the brush
+    rect(ox + 4 * cell, oy + 3 * cell, ox + 5 * cell - 2, oy + 4 * cell - 2, (96, 200, 240))
+    png(os.path.join(d, "preview.png"), w, h, pix)
+
+
+def sphere(pix, w, h, cx, cy, r, base, shine=0.5, light=(-0.5, -0.6, 0.62)):
+    for y in range(int(cy - r) - 1, int(cy + r) + 2):
+        for x in range(int(cx - r) - 1, int(cx + r) + 2):
+            dx, dy = (x - cx) / r, (y - cy) / r
+            q = dx * dx + dy * dy
+            if 0 <= x < w and 0 <= y < h and q <= 1:
+                nz = math.sqrt(1 - q)
+                lam = max(0.0, dx * light[0] + dy * light[1] + nz * light[2])
+                spec = max(0.0, lam) ** (8 + 60 * shine) * shine
+                c = tuple(max(0, min(255, int(base[i] * (0.28 + 0.8 * lam) + 255 * spec))) for i in range(3))
+                pix[y * w + x] = c
+
+
+MATERIALS = [
+    ("gold", (230, 180, 60), 0.9), ("copper", (200, 110, 70), 0.85), ("steel", (150, 156, 166), 0.8),
+    ("chrome", (210, 216, 226), 1.0), ("plastic", (210, 50, 50), 0.6), ("rubber", (40, 40, 44), 0.05),
+    ("ceramic", (235, 232, 224), 0.7), ("neon", (60, 230, 240), 0.4), ("slate", (84, 92, 104), 0.1),
+    ("sandstone", (205, 176, 120), 0.1), ("concrete", (150, 150, 146), 0.1), ("wood", (150, 100, 56), 0.15),
+]
+
+
+def material_pack():
+    d = os.path.join(ROOT, "prism.material-pack")
+    w, h = 320, 200
+    pix, rect, disc = canvas(w, h, (18, 22, 36))
+    for i, (_, col, shine) in enumerate(MATERIALS):
+        r, c = divmod(i, 4)
+        sphere(pix, w, h, 46 + c * 76, 42 + r * 56, 24, col, shine)
+    png(os.path.join(d, "preview.png"), w, h, pix)
+    # the gallery: bigger, with the names' colours
+    gw, gh = 640, 420
+    gp, grect, gdisc = canvas(gw, gh, (18, 22, 36))
+    for i, (_, col, shine) in enumerate(MATERIALS):
+        r, c = divmod(i, 4)
+        sphere(gp, gw, gh, 80 + c * 160, 72 + r * 120, 50, col, shine)
+    png(os.path.join(d, "gallery", "materials.png"), gw, gh, gp)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        for name in sys.argv[1:]:
+            globals()[name]()
+        sys.exit(0)
     prototype()
     ui_kit()
     watercolour()
