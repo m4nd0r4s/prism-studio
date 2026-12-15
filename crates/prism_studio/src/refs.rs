@@ -619,7 +619,13 @@ pub fn fill(world: &mut World, field: Entity, notice: Option<&str>) {
         return;
     };
     let theme = world.resource::<PrismTheme>().clone();
-    let shown = describe(world.resource::<Studio>(), &rf.kind, &rf.target);
+    // A builder that holds the Studio out of the world (`sync_regions`' data view) cannot read it:
+    // the field is drawn on the next frame.
+    let Some(studio) = world.get_resource::<Studio>() else {
+        world.entity_mut(field).insert(RefUnfilled);
+        return;
+    };
+    let shown = describe(studio, &rf.kind, &rf.target);
     let kids: Vec<Entity> = world
         .get::<Children>(rf.body)
         .map(|c| c.iter().collect())
@@ -987,6 +993,26 @@ fn picker_thumbs(world: &mut World) {
     world.resource_mut::<PickerWanted>().0 = wanted;
 }
 
+/// A field built while the Studio was out of the world: [`fill_unfilled`] draws it.
+#[derive(Component)]
+pub struct RefUnfilled;
+
+fn fill_unfilled(world: &mut World) {
+    if world.get_resource::<Studio>().is_none() {
+        return;
+    }
+    let fields: Vec<Entity> = world
+        .query_filtered::<Entity, With<RefUnfilled>>()
+        .iter(world)
+        .collect();
+    for f in fields {
+        if let Ok(mut e) = world.get_entity_mut(f) {
+            e.remove::<RefUnfilled>();
+            fill(world, f, None);
+        }
+    }
+}
+
 /// Registers the observers and the system.
 pub fn plugin(app: &mut App) {
     app.init_resource::<PickerWanted>()
@@ -995,7 +1021,7 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_drag_enter)
         .add_observer(on_drag_leave)
         .add_observer(on_drop)
-        .add_systems(Update, sync.after(crate::assets_ui::sync));
+        .add_systems(Update, (sync.after(crate::assets_ui::sync), fill_unfilled));
 }
 
 #[cfg(test)]

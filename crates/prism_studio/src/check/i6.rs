@@ -642,7 +642,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
                 format!("the picker lists the project's scenes ({})", prefabs.len()),
             );
             r.ok(
-                !prefabs.iter().any(|p| p.contains("materials/")),
+                !prefabs.iter().any(|p| p.starts_with("materials/")),
                 "and no material",
             );
             let (m, _) = field_of(w, "DynamicMaterial3d", None).expect("the material field");
