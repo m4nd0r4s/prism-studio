@@ -302,6 +302,7 @@ pub fn plugin(app: &mut App) {
             keys,
             frame_request,
             apply_shading,
+            sync_prefab_pill,
             apply_cameras,
             pick::sync_outline,
             draw,
@@ -1173,6 +1174,43 @@ pub fn bounds(world: &mut World, ids: &[String]) -> Option<(Vec3, f32)> {
 /// it gets a sun of the editor's own (never saved, never picked) and a plain backdrop.
 #[derive(Component)]
 struct PrefabEnvLight;
+
+/// The pill that says "Prefab mode" (built with the viewport region, shown by [`sync_prefab_pill`]).
+#[derive(Component)]
+pub struct PrefabPill;
+
+/// Its text.
+#[derive(Component)]
+pub struct PrefabPillText;
+
+/// Shows the pill and names the prefab while a `.prefab.ron` is the scene shown.
+fn sync_prefab_pill(
+    studio: Res<Studio>,
+    mut pills: Query<&mut Node, With<PrefabPill>>,
+    mut texts: Query<&mut Text, With<PrefabPillText>>,
+) {
+    let on = prefab_mode(&studio);
+    for mut n in &mut pills {
+        let want = if on { Display::Flex } else { Display::None };
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    if on {
+        let name = studio
+            .scene
+            .current
+            .as_deref()
+            .and_then(|r| r.rsplit('/').next())
+            .unwrap_or("prefab");
+        let want = format!("Prefab mode \u{b7} {name} \u{b7} shown alone");
+        for mut t in &mut texts {
+            if t.0 != want {
+                t.0 = want.clone();
+            }
+        }
+    }
+}
 
 /// The backdrop of a level and of a prefab.
 const LEVEL_CLEAR: Color = Color::srgb(0.16, 0.17, 0.2);

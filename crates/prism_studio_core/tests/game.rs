@@ -1,7 +1,9 @@
-//! Volley (a real Bevy + Prism + Gobo game) played the way the Studio plays it. Not part of the
-//! gate: it needs `../volley` next to this repository, a window, and several minutes of build time.
+//! A real Bevy + Prism + Gobo game (Volley, Halflight: any project with the link) played the way the
+//! Studio plays it. Not part of the gate: it needs the game's folder, a window, and several minutes of
+//! build time. It waits for what every game does (the hello, the profiler, the world), never for a
+//! log line of one game.
 //!
-//! `PRISM_STUDIO_VOLLEY=~/dev/.personal/volley cargo test -p prism_studio_core --test volley --release -- --ignored --nocapture`
+//! `PRISM_STUDIO_GAME=~/dev/.personal/halflight cargo test -p prism_studio_core --test game --release -- --ignored --nocapture`
 
 use std::fs;
 use std::path::PathBuf;
@@ -51,13 +53,13 @@ impl Drop for RemoveOnDrop {
 
 #[test]
 #[ignore]
-fn volley_opens_plays_streams_logs_reloads_and_stops() {
+fn a_game_opens_plays_streams_logs_reloads_and_stops() {
     let root = PathBuf::from(
-        std::env::var("PRISM_STUDIO_VOLLEY").expect("PRISM_STUDIO_VOLLEY=<path to volley>"),
+        std::env::var("PRISM_STUDIO_GAME").expect("PRISM_STUDIO_GAME=<path to a game project>"),
     );
-    let mut s = Session::open(&root, None).expect("Volley opens as a project");
+    let mut s = Session::open(&root, None).expect("the game opens as a project");
     println!(
-        "VOLLEY opened {} (prism {}, bevy {})",
+        "GAME opened {} (prism {}, bevy {})",
         s.name(),
         s.project()
             .manifest()
@@ -89,7 +91,7 @@ fn volley_opens_plays_streams_logs_reloads_and_stops() {
     );
     let t = *s.play().timings();
     println!(
-        "VOLLEY time to Play: press to hello {:.0} ms (build {:.0} ms, spawn to hello {:.0} ms); wall {:.0} ms",
+        "GAME time to Play: press to hello {:.0} ms (build {:.0} ms, spawn to hello {:.0} ms); wall {:.0} ms",
         t.total.unwrap().as_secs_f64() * 1000.0,
         t.build.unwrap().as_secs_f64() * 1000.0,
         t.spawn_to_hello.unwrap().as_secs_f64() * 1000.0,
@@ -97,30 +99,21 @@ fn volley_opens_plays_streams_logs_reloads_and_stops() {
     );
     let h = s.play().hello().unwrap().clone();
     println!(
-        "VOLLEY hello: game {} pid {} bevy {} prism {:?} caps {:?}",
+        "GAME hello: game {} pid {} bevy {} prism {:?} caps {:?}",
         h.game, h.pid, h.bevy, h.prism, h.capabilities
     );
     s.play().set_live_wanted(true);
-    until(
-        &mut s,
-        60,
-        "gameplay logs, the profiler and the world",
-        |s| {
-            let p = s.play();
-            p.profile().is_some()
-                && p.snapshot().is_some()
-                && p.console()
-                    .iter()
-                    .any(|e| e.source == Source::Game && e.target.starts_with("gobo"))
-        },
-    );
+    until(&mut s, 60, "the profiler and the world", |s| {
+        let p = s.play();
+        p.profile().is_some() && p.snapshot().is_some()
+    });
     let play = s.play();
     let f = Filter {
         levels: [true; 5],
         ..Filter::default()
     };
     let (rows, total) = play.console().visible(&f, 12);
-    println!("VOLLEY console: {total} lines; the last {}:", rows.len());
+    println!("GAME console: {total} lines; the last {}:", rows.len());
     for e in &rows {
         println!(
             "  {:?} {:?} {} | {} {}",
@@ -135,11 +128,11 @@ fn volley_opens_plays_streams_logs_reloads_and_stops() {
     }
     let p = play.profile().unwrap();
     println!(
-        "VOLLEY profiler: {:.0} fps, mean {:.1} ms, p95 {:.1}, max {:.1}, {} entities",
+        "GAME profiler: {:.0} fps, mean {:.1} ms, p95 {:.1}, max {:.1}, {} entities",
         p.fps, p.mean_ms, p.p95_ms, p.max_ms, p.entities
     );
     let snap = play.snapshot().unwrap();
-    println!("VOLLEY world: {} entities, first rows:", snap.total);
+    println!("GAME world: {} entities, first rows:", snap.total);
     for r in snap.rows.iter().take(8) {
         println!(
             "  {} {:?} parent {:?} {:?}",
@@ -150,17 +143,17 @@ fn volley_opens_plays_streams_logs_reloads_and_stops() {
         );
     }
     println!(
-        "VOLLEY log latency: mean {:?} ms, max {:?} ms over {}",
+        "GAME log latency: mean {:?} ms, max {:?} ms over {}",
         play.timings().log_latency_mean_ms,
         play.timings().log_latency_max_ms,
         play.timings().log_latency_count
     );
-    // hot reload: a new script file (a comment only), removed again afterwards; Volley's own
-    // scripts are not touched
+    // hot reload: a new script file (a comment only), removed again afterwards; the game's own
+    // scripts are not touched (the game has a `scripts` folder)
     let script = root.join("scripts/studio_probe.gobo");
     fs::write(
         &script,
-        "// written by the Studio's Volley test, removed at its end\n",
+        "// written by the Studio's game test, removed at its end\n",
     )
     .unwrap();
     let _cleanup = RemoveOnDrop(script.clone());
@@ -185,7 +178,7 @@ fn volley_opens_plays_streams_logs_reloads_and_stops() {
         .flatten()
         .collect();
     println!(
-        "VOLLEY hot reload notes: {notes:?} (saved to confirmed in {:.0} ms)",
+        "GAME hot reload notes: {notes:?} (saved to confirmed in {:.0} ms)",
         saved.elapsed().as_secs_f64() * 1000.0
     );
     assert!(
@@ -200,7 +193,7 @@ fn volley_opens_plays_streams_logs_reloads_and_stops() {
     s.stop_play();
     until(&mut s, 30, "stopped", |s| !s.play().state().is_active());
     println!(
-        "VOLLEY stop: {:?} in {:.0} ms",
+        "GAME stop: {:?} in {:.0} ms",
         s.play().state(),
         t.elapsed().as_secs_f64() * 1000.0
     );

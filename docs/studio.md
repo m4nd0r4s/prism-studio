@@ -22,7 +22,7 @@ cargo run --release -p prism_studio -- ~/dev/halflight   # open a project at sta
 | `PRISM_STUDIO_CHECK=1` | the scripted check (below) |
 | `PRISM_STUDIO_SHOTS=<dir>` | with the check: save the pictures of the report |
 | `PRISM_STUDIO_STATS=1` | print start-up, idle-frame and memory numbers and exit |
-| `PRISM_STUDIO_VOLLEY` | with `cargo test -p prism_studio_core --test volley -- --ignored`: the path of a game (Volley) to open, play, watch and stop |
+| `PRISM_STUDIO_GAME` | with `cargo test -p prism_studio_core --test game -- --ignored`: the path of a game (Volley, Halflight: any project with the link) to open, play, watch and stop |
 | `RUST_LOG` | passes through to the game Play launches (`RUST_LOG=debug` shows its debug events in the Console) |
 | `PRISM_STUDIO_BUDGET=1` | generate a project of 5,000 assets (`PRISM_STUDIO_BUDGET_ASSETS` changes it) and measure open, page, search and scroll, then exit |
 
@@ -897,8 +897,8 @@ no Volley is next to the Studio; `PRISM_STUDIO_VOLLEY` points elsewhere, `PRISM_
 alone) and by six tests in Volley (`cargo test`). Pictures: `docs/img/volley/` (`viewport_arena.png` and `viewport_gallery.png`, the viewport's own read-back with the gem
 look, the group's gizmo and the boss; `game_playing.png`, Volley itself).
 
-The same run without a window, for the record: `PRISM_STUDIO_VOLLEY=~/dev/.personal/volley cargo test -p
-prism_studio_core --test volley -- --ignored --nocapture` opens Volley as a `Session`, plays it, reads the
+The same run without a window, for the record: `PRISM_STUDIO_GAME=~/dev/.personal/volley cargo test -p
+prism_studio_core --test game -- --ignored --nocapture` opens Volley as a `Session`, plays it, reads the
 console, the profiler and the world, writes a probe script (and removes it), checks the confirmation and stops it.
 It is not in the gate (it needs the sibling repositories and a window).
 

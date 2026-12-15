@@ -514,39 +514,36 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         ViewportCmd::Frame(FrameWhat::Selection),
         Some(("Frame the selection (everything with none selected)", "F")),
     );
-    // Prefab mode (F2): the prefab is edited alone, in a neutral environment.
-    if super::prefab_mode(studio) {
-        let name = studio
-            .scene
-            .current
-            .as_deref()
-            .and_then(|r| r.rsplit('/').next())
-            .unwrap_or("prefab");
-        let pill = c
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Percent(50.0),
-                    top: Val::Px(8.0),
-                    padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)),
-                    border_radius: BorderRadius::all(Val::Px(8.0)),
-                    ..default()
-                },
-                BackgroundColor(theme.color(token::STATUS_INFO_DIM)),
-                ui::tid("studio.viewport.prefab_mode"),
-                Name::new("studio.viewport.prefab_mode"),
-                bevy_prism::inspector::widgets::kit::common::inert(),
-                ChildOf(stage),
-            ))
-            .id();
-        c.spawn((
-            Text::new(format!("Prefab mode \u{b7} {name} \u{b7} shown alone")),
-            theme.text(TextRole::Caption),
-            TextColor(theme.color(token::TEXT_PRIMARY)),
+    // Prefab mode (F2): the prefab is edited alone, in a neutral environment. The pill is always
+    // built and shown by `sync_prefab_pill`: the scene state follows the document a few frames
+    // after this region is built.
+    let pill = c
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(50.0),
+                top: Val::Px(8.0),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(theme.color(token::STATUS_INFO_DIM)),
+            super::PrefabPill,
+            ui::tid("studio.viewport.prefab_mode"),
+            Name::new("studio.viewport.prefab_mode"),
             bevy_prism::inspector::widgets::kit::common::inert(),
-            ChildOf(pill),
-        ));
-    }
+            ChildOf(stage),
+        ))
+        .id();
+    c.spawn((
+        Text::new(""),
+        theme.text(TextRole::Caption),
+        TextColor(theme.color(token::TEXT_PRIMARY)),
+        super::PrefabPillText,
+        bevy_prism::inspector::widgets::kit::common::inert(),
+        ChildOf(pill),
+    ));
     // While the game runs the Edit World is still the document (§5.5).
     if let Some(sess) = studio.session()
         && sess.play().state().has_process()

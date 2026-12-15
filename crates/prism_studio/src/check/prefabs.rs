@@ -37,10 +37,12 @@ const BASE_TEXT: &str = r#"(
 #[derive(Resource)]
 struct Memo(usize);
 
+/// The Prefab-mode pill is on screen (built always, shown in Prefab mode).
 fn pill(w: &mut World) -> bool {
-    let mut q = w.query::<&Name>();
-    q.iter(w)
-        .any(|n| n.as_str() == "studio.viewport.prefab_mode")
+    let mut q = w.query::<(&Name, &Node)>();
+    q.iter(w).any(|(n, node)| {
+        n.as_str() == "studio.viewport.prefab_mode" && node.display != Display::None
+    })
 }
 
 fn a(w: &mut World, c: AssetCmd) {
@@ -177,12 +179,13 @@ pub fn run(p: &mut Prog, root: &Path) {
                 s.entities.iter().all(|e| e.id != "lamp"),
                 "the Lamp is not a loose entity of the level any more",
             );
-            r.ok(
-                used_by(w, "prefabs/post.prefab.ron") == 1,
-                "Used by: the level, once",
-            );
+            // "Used by" reads the files: save the level first
+            w.write_message(StudioCommand::Save);
         },
     );
+    p.until("Used by: the level names the new prefab once", 60, |w| {
+        used_by(w, "prefabs/post.prefab.ron") == 1
+    });
 
     // ---- drag and drop ------------------------------------------------------------------------
     p.act(
@@ -207,10 +210,10 @@ pub fn run(p: &mut Prog, root: &Path) {
             scene_text(w).matches("of: \"").count() == before + 1,
             "one more instance in the level",
         );
-        r.ok(
-            used_by(w, BASE_ASSET) == 1,
-            "Used by: the base prefab, once",
-        );
+        w.write_message(StudioCommand::Save);
+    });
+    p.until("Used by: the base prefab is named once", 60, |w| {
+        used_by(w, BASE_ASSET) == 1
     });
     p.act(2, "PF: a scene dropped opens (not an instance)", |w, r| {
         let cmds = plan(w, LEVEL_ASSET, &Target::Viewport([0.0, 0.0, 0.0])).unwrap_or_default();
@@ -229,9 +232,20 @@ pub fn run(p: &mut Prog, root: &Path) {
         );
         open(w, "assets/prefabs/post.prefab.ron");
     });
-    p.until("Prefab mode: the pill is up", 40, |w| {
-        studio(w).scene.current.as_deref() == Some("assets/prefabs/post.prefab.ron") && pill(w)
+    p.until("the prefab is the current scene", 120, |w| {
+        studio(w).scene.current.as_deref() == Some("assets/prefabs/post.prefab.ron")
     });
+    p.act(4, "PF: the viewport shows it", |w, r| {
+        r.ok(
+            studio(w).view.mode == crate::model::ViewMode::Viewport,
+            format!("the view mode is the viewport ({:?})", studio(w).view.mode),
+        );
+        r.ok(
+            crate::viewport::prefab_mode(studio(w)),
+            "Prefab mode is on for a .prefab.ron",
+        );
+    });
+    p.until("Prefab mode: the pill is up", 120, pill);
     p.act(6, "PF: …alone, with the neutral light", |w, r| {
         r.ok(
             crate::viewport::prefab_light_count(w) == 1,
