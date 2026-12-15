@@ -553,7 +553,7 @@ fn array_parity(
 #[test]
 fn the_array_tool_extension_matches_the_builtin_grid() {
     use array_oracle::{Plane, Shape};
-    use gobo_host::Value::{Float, Str};
+    use gobo_host::Value::Float;
     array_parity(
         Shape::Grid {
             rows: 2,
