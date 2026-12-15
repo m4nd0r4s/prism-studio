@@ -174,13 +174,38 @@ prism_packages = {{ path = "{gen_dir}" }}
     )
 }
 
-const MAIN_RS: &str = r#"use bevy::prelude::*;
+const MAIN_RS: &str = r#"use std::path::PathBuf;
+
+use bevy::prelude::*;
 use bevy_prism::PrismPlugins;
 use prism_packages::PrismPackagesPlugin;
 
+/// Where the game's files are: `Resources/` of a macOS `.app` (Prism Studio's export puts `assets/`
+/// there), or the folder of the executable when it holds `assets/`; otherwise the project (`cargo run`).
+fn project_root() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let bundle = dir.parent().map(|contents| contents.join("Resources"));
+        for candidate in bundle.into_iter().chain([dir.to_path_buf()]) {
+            if candidate.join("assets").is_dir() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
 fn main() {
     App::new()
-        .add_plugins((DefaultPlugins, PrismPlugins, PrismPackagesPlugin))
+        .add_plugins((
+            DefaultPlugins.set(AssetPlugin {
+                file_path: project_root().join("assets").to_string_lossy().into_owned(),
+                ..default()
+            }),
+            PrismPlugins,
+            PrismPackagesPlugin,
+        ))
         .run();
 }
 "#;

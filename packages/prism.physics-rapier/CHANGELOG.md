@@ -10,3 +10,4 @@
 - Collision layers: `*.layers.ron` (names and an optional matrix) generates `rapier::Layer`.
 - Studio: collider shapes over the viewport, Fit collider to mesh, a layers editor, a debug-draw switch for Play.
 - On `bevy_rapier3d` 0.37 (Bevy 0.20).
+- The layers file is also found in an exported game: `assets/` next to the executable, or `Contents/Resources/assets` of a macOS `.app`.

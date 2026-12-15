@@ -218,12 +218,32 @@ gobo = {{ path = {gobo_core} }}
 
 const MAIN_RS: &str = r#"//! The glue of this game: the plugins of Prism and Gobo. What the game does is in `scripts/*.gobo`
 //! (Gobo) and `assets/` (scenes, prefabs, UI documents, the input map): the Studio edits those.
+use std::path::PathBuf;
+
 use bevy::prelude::*;
 use bevy_gobo::{GoboInputPlugin, GoboPlugin, GoboSavePlugin, GoboScriptsPlugin};
 use bevy_gobo_scene::GoboScenePlugin;
 use bevy_gobo_ui::GoboUiPlugin;
 use bevy_prism::asset::DynamicSurfaceMaterialPlugin;
 use bevy_prism::prelude::PrismPlugins;
+
+/// Where the game's files are, and whether this is a shipped game: `Resources/` of a macOS `.app`
+/// (Prism Studio's export puts `assets/` and `scripts/` there), or the folder of the executable
+/// when it holds `assets/`; otherwise the project (`cargo run`). A shipped game does not watch the
+/// scripts and does not write the editor's interface file.
+fn project_root() -> (PathBuf, bool) {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let bundle = dir.parent().map(|contents| contents.join("Resources"));
+        for candidate in bundle.into_iter().chain([dir.to_path_buf()]) {
+            if candidate.join("assets").is_dir() {
+                return (candidate, true);
+            }
+        }
+    }
+    (PathBuf::from(env!("CARGO_MANIFEST_DIR")), false)
+}
 
 /// The log plugin: with the `studio` feature the Studio gets the structured log stream (it does
 /// nothing unless the Studio launched the game).
@@ -236,12 +256,13 @@ fn log_plugin() -> bevy::log::LogPlugin {
 }
 
 fn main() -> AppExit {
+    let (root, shipped) = project_root();
     let mut app = App::new();
     app.add_plugins((
         DefaultPlugins
             .set(AssetPlugin {
                 // so that the game finds assets/ from any directory
-                file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/assets").into(),
+                file_path: root.join("assets").to_string_lossy().into_owned(),
                 ..default()
             })
             .set(log_plugin())
@@ -257,24 +278,24 @@ fn main() -> AppExit {
         // loads `.mat.ron` files and draws `DynamicMaterial3d`
         DynamicSurfaceMaterialPlugin,
     ));
+    // `ui::`: UI documents (`assets/ui/*.ui.ron`) styled by one sheet; the interface file lets the
+    // editor check a script's `@node("..")` against them. The scripts reload when they change.
+    let mut ui = GoboUiPlugin::new(root.join("assets")).style("ui/theme.style.ron");
+    let mut scripts = GoboScriptsPlugin::new(root.join("scripts"));
+    if !shipped {
+        let interface = root.join("scripts/host.goboi");
+        ui = ui.write_interface(&interface);
+        scripts = scripts.watch().write_interface(&interface);
+    }
     app.add_plugins((
         GoboPlugin,
         GoboSavePlugin::new("__NAME__"),
         // `scene::` and `asset::`: the Studio's scenes, prefabs and data assets
-        GoboScenePlugin::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")),
-        // `ui::`: UI documents (`assets/ui/*.ui.ron`) styled by one sheet; the interface file lets the
-        // editor check a script's `@node("..")` against them
-        GoboUiPlugin::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"))
-            .style("ui/theme.style.ron")
-            .write_interface(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/host.goboi")),
+        GoboScenePlugin::new(root.join("assets")),
+        ui,
         // the action map: named actions the scripts read (`input::pressed(Action::Fire)`)
-        GoboInputPlugin::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/input/game.input.ron"
-        )),
-        GoboScriptsPlugin::new(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts"))
-            .watch()
-            .write_interface(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/host.goboi")),
+        GoboInputPlugin::new(root.join("assets/input/game.input.ron")),
+        scripts,
         // the runtime packages (Prism.toml [packages]), after the Gobo plugins they build on
         prism_packages::PrismPackagesPlugin,
     ));

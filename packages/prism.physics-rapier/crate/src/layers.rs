@@ -194,7 +194,8 @@ fn find_in(dir: &Path, depth: usize) -> Option<PathBuf> {
 }
 
 /// The project's layers file: `RapierLayersFile`, else `PRISM_ASSETS_DIR`, else `assets/` of
-/// the working directory or of the cargo manifest directory.
+/// the working directory, of the cargo manifest directory, or of an exported game (`assets/` next
+/// to the executable, or `Contents/Resources/assets` of a macOS `.app`).
 pub fn locate(world: &World) -> Option<PathBuf> {
     if let Some(f) = world.get_resource::<RapierLayersFile>() {
         return Some(f.0.clone());
@@ -206,6 +207,14 @@ pub fn locate(world: &World) -> Option<PathBuf> {
     dirs.push(PathBuf::from("assets"));
     if let Ok(m) = std::env::var("CARGO_MANIFEST_DIR") {
         dirs.push(Path::new(&m).join("assets"));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        if let Some(contents) = dir.parent() {
+            dirs.push(contents.join("Resources/assets"));
+        }
+        dirs.push(dir.join("assets"));
     }
     dirs.iter().find_map(|d| find_in(d, 3))
 }
