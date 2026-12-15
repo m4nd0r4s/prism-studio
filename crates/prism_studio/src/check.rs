@@ -111,6 +111,7 @@ mod templates_check;
 mod ui;
 mod viewport;
 mod volley;
+mod vpbar;
 mod welcome;
 
 /// Publishes the seed packages (`packages/`) into the check's registry, so that a project that
@@ -192,6 +193,7 @@ impl Check {
         prism_studio_core::onboarding::Onboarding {
             tour_done: true,
             welcomed: true,
+            ..Default::default()
         }
         .save(&config)
         .expect("the onboarding state");
@@ -2046,6 +2048,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // the catalog; install, update (an edit survives), uninstall (the project is clean), undo.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("pkgassets") {
         pkgassets::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=vpbar: the viewport's controls (UX1a).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("vpbar") {
+        vpbar::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

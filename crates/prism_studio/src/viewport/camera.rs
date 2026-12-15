@@ -83,6 +83,16 @@ impl EditorCamera {
         2.0 * (self.fov_y * 0.5).tan() * self.distance / height.max(1.0)
     }
 
+    /// Looks at the focus from a side of the axis gizmo (`+X` is the view from the right).
+    pub fn look_from(&mut self, side: super::model::ViewDir) {
+        let f = -side.axis();
+        self.pitch = f.y.asin().clamp(-MAX_PITCH, MAX_PITCH);
+        // straight above or below keeps the turn it had
+        if f.x.abs() + f.z.abs() > 1e-4 {
+            self.yaw = (-f.x).atan2(-f.z);
+        }
+    }
+
     /// Alt + left drag: turns around the focus.
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx * TURN_PER_PX;
@@ -415,5 +425,22 @@ mod tests {
         let a = v.project(Vec3::ZERO).unwrap();
         let b = v.project(right * k * 80.0).unwrap();
         assert!(((b - a).length() - 80.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn an_axis_click_looks_at_the_scene_from_that_side() {
+        use super::super::model::ViewDir;
+        for d in ViewDir::ALL {
+            let mut c = default_cam();
+            c.look_from(d);
+            let eye_side = (c.eye() - c.focus).normalize();
+            let want = d.axis();
+            // straight above or below stops a hair short of the pole (the pitch is clamped)
+            assert!(
+                eye_side.dot(want) > 0.999,
+                "{}: the eye is at {eye_side:?}, want {want:?}",
+                d.label()
+            );
+        }
     }
 }

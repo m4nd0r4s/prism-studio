@@ -70,7 +70,7 @@ use crate::ownership::{EditorAssets, EditorOwned};
 use crate::scene_model::SceneCmd;
 use camera::{EditorCamera, View};
 use gizmo::{Frame, Handle as GHandle, Tool};
-use model::{FrameWhat, Shading, ViewportCmd};
+use model::{FrameWhat, Shading, ShowItem, ViewportCmd};
 use pick::HullMaterial;
 
 /// Editor-only things the edit camera must occlude correctly: the grid, the outline hulls.
@@ -292,7 +292,22 @@ pub fn plugin(app: &mut App) {
     .add_observer(ui::on_step)
     .add_observer(ui::on_menu_button)
     .add_observer(ui::on_menu_chosen)
+    .init_resource::<ui::ReopenMenu>()
+    .init_resource::<ui::NavHints>()
     .add_systems(Startup, setup)
+    .add_systems(
+        Update,
+        (
+            ui::responsive_bar,
+            ui::update_axis,
+            ui::sync_texts,
+            ui::dismiss_popover,
+            sync_show,
+            sync_nav_hints,
+            pixel_gate,
+        ),
+    )
+    .add_systems(Update, ui::reopen_menu.after(crate::apply_commands))
     .add_systems(
         Update,
         (
@@ -1095,6 +1110,9 @@ fn keys(world: &mut World) {
             world.write_message(StudioCommand::Viewport(ViewportCmd::SetTool(tool)));
         }
     }
+    if k.just_pressed(KeyCode::KeyG) {
+        world.write_message(StudioCommand::Viewport(ViewportCmd::ToggleHideAll));
+    }
     if k.just_pressed(KeyCode::KeyF) {
         let what = if m.shift {
             FrameWhat::All
@@ -1107,6 +1125,18 @@ fn keys(world: &mut World) {
 
 /// `F`: the camera goes to the selection (or the scene).
 fn frame_request(world: &mut World) {
+    // a click on the axis gizmo: look at the scene from that side
+    let side = world
+        .resource_mut::<Studio>()
+        .bypass_change_detection()
+        .viewport
+        .view_request
+        .take();
+    if let Some(side) = side {
+        let mut rt = world.resource_mut::<Rt>();
+        rt.cam.look_from(side);
+        rt.redraw = true;
+    }
     let mut what = world
         .resource_mut::<Studio>()
         .bypass_change_detection()
@@ -1338,6 +1368,83 @@ fn keep_running(world: &mut World) {
     world.resource_mut::<Rt>().redraw = false;
 }
 
+// ---- the Show menu's memory, the hint's, the Pixel card's gate -------------------------------------
+
+/// What `sync_show` knows between frames: the project the Show choices were read for, and what was
+/// last written.
+#[derive(Default)]
+struct ShowSync {
+    root: Option<std::path::PathBuf>,
+    saved: Option<prism_studio_core::show::ShowFile>,
+}
+
+/// Reads the Show choices when a project opens and writes them (`.prism/show.ron`) when they change.
+fn sync_show(studio: ResMut<Studio>, mut st: Local<ShowSync>) {
+    let s: &Studio = &studio;
+    let root = s.session().map(|x| x.project().root().to_path_buf());
+    if root != st.root {
+        st.root.clone_from(&root);
+        st.saved = None;
+        if let Some(root) = root {
+            let f = prism_studio_core::show::ShowFile::load(&root);
+            st.saved = Some(f.clone());
+            let mut studio = studio;
+            studio.viewport.apply_file(&f);
+            studio.viewport.pixel_inspector = false;
+        }
+        return;
+    }
+    let (Some(root), Some(saved)) = (&st.root, &st.saved) else {
+        return;
+    };
+    let now = s.viewport.to_file();
+    if &now != saved {
+        if let Err(e) = now.save(root) {
+            warn!("the Show choices were not saved: {e}");
+        }
+        st.saved = Some(now);
+    }
+}
+
+/// The navigation hint's use count: read from the person's file once, written when it grows.
+fn sync_nav_hints(
+    mut hints: ResMut<ui::NavHints>,
+    mut studio: ResMut<Studio>,
+    mut started: Local<bool>,
+) {
+    if !*started {
+        *started = true;
+        hints.uses = studio.welcome.onboarding.nav_hints;
+    }
+    if hints.dirty {
+        hints.dirty = false;
+        studio.welcome.onboarding.nav_hints = hints.uses;
+        studio.save_onboarding();
+    }
+}
+
+/// Prism's pixel inspector card opens on a click that lands on no control, which in the Studio is
+/// a click on a label or an empty corner: it opened by accident (UX review B10). It opens only
+/// while Show > Developer > Pixel inspector is on.
+fn pixel_gate(
+    studio: Res<Studio>,
+    state: Option<ResMut<bevy_prism::inspector::panels::pixel_card::PixelCardState>>,
+    cards: Query<Entity, With<bevy_prism::inspector::panels::pixel_card::PixelCard>>,
+    mut commands: Commands,
+) {
+    if studio.viewport.pixel_inspector {
+        return;
+    }
+    if let Some(mut st) = state
+        && st.open
+    {
+        st.open = false;
+    }
+    for e in &cards {
+        commands.entity(e).despawn();
+    }
+}
+
 // ---- drawing ------------------------------------------------------------------------------------
 
 const AXIS_COLORS: [Color; 3] = [
@@ -1387,13 +1494,24 @@ fn draw(
     let view = rt.view();
     let cam = &rt.cam;
     let s = &studio.viewport;
-    if s.grid {
+    if s.shows(ShowItem::Grid) {
         draw_grid(&mut grid, cam);
     }
     // Icons for what has no mesh: lights, cameras, empties.
     let selected: std::collections::HashSet<&str> =
         studio.scene.selection.iter().map(String::as_str).collect();
     for (e, gt, id, point, sun, spot, camera) in &icons {
+        // Show: lights, cameras and the other icons are three switches, and "Only selected" limits them
+        let item = if point.is_some() || spot.is_some() || sun.is_some() {
+            ShowItem::Lights
+        } else if camera.is_some() {
+            ShowItem::Cameras
+        } else {
+            ShowItem::Icons
+        };
+        if !s.shows(item) || (s.only_selected && !selected.contains(id.0.as_str())) {
+            continue;
+        }
         let p = gt.translation();
         let k = view.world_per_px(p) * view.dpi;
         let on = selected.contains(id.0.as_str());

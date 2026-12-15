@@ -41,7 +41,7 @@ use crate::commands::{Effect, StudioCommand, toast_err, toast_ok};
 use crate::dock::{DockCmd, DockState};
 use crate::model::Studio;
 use crate::ui;
-use crate::viewport::ViewportSurface;
+use crate::viewport::model::{PackButton, PackSection, ViewportCmd};
 
 /// How often the extensions' folders are looked at for edits.
 const POLL: Duration = Duration::from_millis(500);
@@ -103,6 +103,10 @@ pub enum ExtCmd {
     Gen(GenEvent),
     /// Choose the viewport tool (`None`: the Studio's own).
     SetTool(Option<(String, String)>),
+    /// Show or hide a layer of a package (`package id/layer id`), as the Show menu does.
+    SetLayer { key: String, on: bool },
+    /// Flip a layer of a package.
+    ToggleLayer { key: String },
     /// A pointer event of the active tool: where it landed on the ground plane, what it hit.
     Pointer {
         kind: String,
@@ -206,16 +210,14 @@ pub struct ExtState {
     pub ran: u64,
 }
 
-/// What ends an extension's viewport tool, whatever the extension does: the **panels** of its
-/// package closing (a tool lives with the panels it was started from), the person choosing one
-/// of the Studio's own tools, or **Esc** in the viewport. Ending it clears its gizmos and its
-/// preview layer.
+/// What ends an extension's viewport tool, whatever the extension does: its package's panels
+/// closing or going behind another tab (a tool lives with the panels it was started from), the
+/// person choosing one of the Studio's own tools (or another pack's tool replacing it), or **Esc**.
+/// Ending it clears its gizmos and its preview layer. One tool is active at a time.
 #[derive(Default)]
 struct ToolGuard {
-    /// A panel of the tool's package was open since the tool began.
+    /// A panel of the tool's package was on screen since the tool began.
     panel_seen: bool,
-    /// The Studio's own tool when the extension's began.
-    studio_tool: Option<crate::viewport::gizmo::Tool>,
 }
 
 impl ExtState {
@@ -289,7 +291,7 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_text)
         .add_systems(
             Update,
-            (tick, apply, sync_panels, sync_form, sync_toolbar)
+            (tick, apply, sync_panels, sync_form)
                 .chain()
                 .after(crate::apply_commands),
         )
@@ -403,26 +405,28 @@ fn tick(
     dock: Option<Res<DockState>>,
     mut out: MessageWriter<StudioCommand>,
 ) {
-    // 0. a tool ends with its panels, with the choice of another tool, and with Esc
+    // 0. a tool ends with its panels (closed, or behind another tab), and with Esc; the choice of
+    // another tool ends it in `apply`
     if let Some((ext, _)) = st.tool.clone() {
         let typing = focus
             .as_ref()
             .and_then(|f| f.get())
             .is_some_and(|e| editables.get(e).is_ok());
         let prefix = format!("{}{ext}.", PANEL_PREFIX);
-        let panels_open = dock
-            .as_ref()
-            .is_some_and(|d| d.layout.panels().iter().any(|p| p.starts_with(&prefix)));
-        if panels_open {
+        let panels_visible = dock.as_ref().is_some_and(|d| {
+            d.layout
+                .panels()
+                .iter()
+                .any(|p| p.starts_with(&prefix) && d.layout.visible(p))
+        });
+        if panels_visible {
             st.guard.panel_seen = true;
         }
-        let studio_tool = studio.viewport.tool;
-        let started = *st.guard.studio_tool.get_or_insert(studio_tool);
         let esc = !typing
             && keys
                 .as_ref()
                 .is_some_and(|k| k.just_pressed(KeyCode::Escape));
-        if (st.guard.panel_seen && !panels_open) || studio_tool != started || esc {
+        if (st.guard.panel_seen && !panels_visible) || esc {
             out.write(StudioCommand::Ext(ExtCmd::SetTool(None)));
         }
     }
@@ -502,7 +506,18 @@ fn tick(
     if items != studio.ext_menu {
         studio.ext_menu = items;
     }
-    // 3b. the overlays: drawn again when what they draw from changed
+    // 3a. what the Show menu and the viewport bar list: the packs' layers and tool buttons
+    {
+        let (sections, buttons) = pack_view(&st, open, dock.as_deref());
+        if studio.viewport.pack_sections != sections {
+            studio.viewport.pack_sections = sections;
+        }
+        if studio.viewport.pack_buttons != buttons {
+            studio.viewport.pack_buttons = buttons;
+            studio.revs.doc += 1;
+        }
+    }
+    // 3b. the layers: drawn again when what they draw from changed
     {
         let key = open.then(|| overlay_key(&studio, &st));
         if key != st.overlay_key {
@@ -752,7 +767,8 @@ fn revision_sum(studio: &Studio) -> Option<u64> {
         .map(|s| s.docs().iter().map(|d| d.revision()).sum::<u64>())
 }
 
-/// What the overlays are drawn from: the documents' revisions, the selection, each extension's state.
+/// What the layers are drawn from: the documents' revisions, the selection, each extension's
+/// state, and what the Show menu says.
 fn overlay_key(studio: &Studio, st: &ExtState) -> u64 {
     let mut h = DefaultHasher::new();
     revision_sum(studio).hash(&mut h);
@@ -761,21 +777,93 @@ fn overlay_key(studio: &Studio, st: &ExtState) -> u64 {
         .map(|s| s.docs().active().map(str::to_string))
         .hash(&mut h);
     studio.scene.selection.hash(&mut h);
+    let v = &studio.viewport;
+    (v.hide_all, v.only_selected).hash(&mut h);
     for (e, r) in st.host.all_regs() {
-        if !r.overlays.is_empty() {
-            (&e.id, e.state_rev(), r.overlays.len()).hash(&mut h);
+        if !r.layers.is_empty() {
+            (&e.id, e.state_rev(), r.layers.len()).hash(&mut h);
+            for l in &r.layers {
+                v.layer_shown(&format!("{}/{}", e.id, l.id)).hash(&mut h);
+            }
         }
     }
     h.finish()
 }
 
+/// The sections of the Show menu and the buttons of the viewport bar the packs ask for now.
+fn pack_view(
+    st: &ExtState,
+    open: bool,
+    dock: Option<&DockState>,
+) -> (Vec<PackSection>, Vec<PackButton>) {
+    let mut sections = Vec::new();
+    let mut buttons = Vec::new();
+    if !open {
+        return (sections, buttons);
+    }
+    for (e, regs) in st.host.all_regs() {
+        if !regs.layers.is_empty() {
+            sections.push(PackSection {
+                ext: e.id.clone(),
+                name: e.name.clone(),
+                layers: regs
+                    .layers
+                    .iter()
+                    .map(|l| (l.id.clone(), l.title.clone(), l.default_on))
+                    .collect(),
+            });
+        }
+        for cmd in regs.commands.iter().filter(|c| c.toolbar.is_some()) {
+            buttons.push(PackButton {
+                id: format!("ext.{}.{}", e.id, cmd.id),
+                title: cmd.title.clone(),
+                glyph: cmd.toolbar.clone(),
+                active: false,
+                cmd: ExtCmd::Run {
+                    ext: e.id.clone(),
+                    func: cmd.handler.clone(),
+                    title: cmd.title.clone(),
+                },
+            });
+        }
+        // a tool shows in the bar while it is the active one, and (when its package gave it a
+        // glyph) while a panel of its package is on screen
+        let prefix = format!("{PANEL_PREFIX}{}.", e.id);
+        let panel_on = dock.is_some_and(|d| {
+            d.layout
+                .panels()
+                .iter()
+                .any(|p| p.starts_with(&prefix) && d.layout.visible(p))
+        });
+        for t in &regs.tools {
+            let active = st.tool.as_ref() == Some(&(e.id.clone(), t.id.clone()));
+            if active || (t.glyph.is_some() && panel_on) {
+                buttons.push(PackButton {
+                    id: format!("ext.{}.tool.{}", e.id, t.id),
+                    title: t.title.clone(),
+                    glyph: t.glyph.clone(),
+                    active,
+                    cmd: ExtCmd::SetTool(if active {
+                        None
+                    } else {
+                        Some((e.id.clone(), t.id.clone()))
+                    }),
+                });
+            }
+        }
+    }
+    (sections, buttons)
+}
+
 impl ExtState {
-    /// Calls the `draw` of every overlay and keeps the gizmos they drew.
+    /// Calls the `draw` of every layer that is shown and keeps the gizmos they drew. A layer that
+    /// is switched off (or hidden by "Hide all") is not called at all.
     fn refresh_overlays(&mut self, studio: &mut Studio) {
-        let regs: Vec<(String, ext::ctx::OverlayReg)> = self
+        let regs: Vec<(String, ext::ctx::LayerReg)> = self
             .host
             .all_regs()
-            .flat_map(|(e, r)| r.overlays.iter().map(|o| (e.id.clone(), o.clone())))
+            .flat_map(|(e, r)| r.layers.iter().map(|o| (e.id.clone(), o.clone())))
+            .filter(|(e, l)| studio.viewport.layer_shown(&format!("{e}/{}", l.id)))
             .collect();
         let mut gizmos = Vec::new();
         let mut follow = Follow::default();
@@ -808,6 +896,27 @@ impl ExtState {
     ) -> Option<ext::CallResult> {
         let selection = studio.scene.selection.clone();
         let before = revision_sum(studio);
+        {
+            // what the Show menu says, for `editor::only_selected` and `editor::layer_visible`
+            let layers: BTreeMap<String, bool> = self
+                .host
+                .get(ext)
+                .and_then(|e| e.regs())
+                .map(|r| {
+                    r.layers
+                        .iter()
+                        .map(|l| {
+                            (
+                                l.id.clone(),
+                                studio.viewport.layer_on(&format!("{ext}/{}", l.id)),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.host
+                .set_view(ext, studio.viewport.only_selected, layers);
+        }
         let (result, selection_after, changed_sel) = {
             let session = studio.session.as_mut()?;
             let mut env = Env {
@@ -848,6 +957,12 @@ impl ExtState {
                         ExtEffect::ActivateTool(t) => follow.cmds.push(StudioCommand::Ext(
                             ExtCmd::SetTool(t.clone().map(|t| (ext.to_string(), t))),
                         )),
+                        ExtEffect::SetLayer(layer, on) => {
+                            follow.cmds.push(StudioCommand::Ext(ExtCmd::SetLayer {
+                                key: format!("{ext}/{layer}"),
+                                on: *on,
+                            }))
+                        }
                         ExtEffect::Toast(t) => follow.fx.push(toast_ok(label, t.clone())),
                         ExtEffect::PlayCall(method, params) => {
                             // fire and forget; nothing runs when no game is linked
@@ -930,6 +1045,15 @@ fn apply(
                 continue;
             }
             StudioCommand::Ext(c) => c,
+            StudioCommand::Viewport(ViewportCmd::SetTool(_)) => {
+                // one tool at a time: the Studio's own tool ends the pack's
+                if st.tool.is_some() {
+                    st.tool = None;
+                    st.guard = ToolGuard::default();
+                    st.gizmos.clear();
+                }
+                continue;
+            }
             StudioCommand::OpenDocument { rel, .. } => {
                 // a file of a kind an extension edits in its panel: the panel opens on it
                 let hit = studio
@@ -1070,6 +1194,15 @@ fn apply(
                 st.guard = ToolGuard::default();
                 st.gizmos.clear();
                 redraw = true;
+            }
+            ExtCmd::SetLayer { key, on } => {
+                if studio.viewport.layer_on(&key) != on {
+                    studio.viewport.layers.insert(key, on);
+                }
+            }
+            ExtCmd::ToggleLayer { key } => {
+                let on = studio.viewport.layer_on(&key);
+                studio.viewport.layers.insert(key, !on);
             }
             ExtCmd::Pointer {
                 kind,
@@ -1500,99 +1633,6 @@ fn sync_form(world: &mut World) {
     });
 }
 
-// ---- the toolbar -------------------------------------------------------------------------------
-
-/// The extensions' buttons on the viewport.
-#[derive(Component)]
-struct ToolbarRoot(u64);
-
-fn sync_toolbar(
-    mut c: Commands,
-    st: NonSend<ExtState>,
-    studio: Res<Studio>,
-    theme: Res<PrismTheme>,
-    surfaces: Query<&ChildOf, With<ViewportSurface>>,
-    bars: Query<(Entity, &ToolbarRoot)>,
-) {
-    let stage = surfaces.iter().next().map(|p| p.parent());
-    let mut buttons: Vec<(String, String, StudioCommand)> = Vec::new();
-    if studio.is_open() {
-        for (e, regs) in st.host.all_regs() {
-            for cmd in regs.commands.iter().filter(|c| c.toolbar.is_some()) {
-                buttons.push((
-                    format!("ext.{}.{}", e.id, cmd.id),
-                    cmd.title.clone(),
-                    StudioCommand::Ext(ExtCmd::Run {
-                        ext: e.id.clone(),
-                        func: cmd.handler.clone(),
-                        title: cmd.title.clone(),
-                    }),
-                ));
-            }
-            for t in &regs.tools {
-                let active = st.tool.as_ref() == Some(&(e.id.clone(), t.id.clone()));
-                buttons.push((
-                    format!("ext.{}.tool.{}", e.id, t.id),
-                    format!("{}{}", t.title, if active { " \u{2713}" } else { "" }),
-                    StudioCommand::Ext(ExtCmd::SetTool(if active {
-                        None
-                    } else {
-                        Some((e.id.clone(), t.id.clone()))
-                    })),
-                ));
-            }
-        }
-    }
-    let mut h = DefaultHasher::new();
-    stage.hash(&mut h);
-    for (id, title, _) in &buttons {
-        (id, title).hash(&mut h);
-    }
-    let key = h.finish();
-    let existing = bars.iter().next();
-    if existing.is_some_and(|(_, b)| b.0 == key) || (existing.is_none() && buttons.is_empty()) {
-        return;
-    }
-    for (e, _) in &bars {
-        c.entity(e).despawn();
-    }
-    let (Some(stage), false) = (stage, buttons.is_empty()) else {
-        return;
-    };
-    let bar = c
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(10.0),
-                bottom: Val::Px(10.0),
-                column_gap: Val::Px(4.0),
-                padding: UiRect::all(Val::Px(4.0)),
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                ..default()
-            },
-            BackgroundColor(theme.color(token::SURFACE_RAISED).with_alpha(0.95)),
-            ToolbarRoot(key),
-            ui::tid("ext.toolbar"),
-            Name::new("ext.toolbar"),
-            ChildOf(stage),
-        ))
-        .id();
-    for (id, title, cmd) in buttons {
-        ui::button(
-            &mut c,
-            &theme,
-            bar,
-            id,
-            &title,
-            None,
-            None,
-            ButtonKind::Ghost,
-            cmd,
-            true,
-        );
-    }
-}
-
 // ---- drawing a widget tree -------------------------------------------------------------------
 
 /// Numbers the widgets that have no `id`, so a tree gets stable test ids.
@@ -1785,7 +1825,7 @@ fn render(
                     }
                 }
                 WKind::Toggle => {
-                    let on = w.prop("on") == Some("true");
+                    let on = w.prop("on").or_else(|| w.prop("value")) == Some("true");
                     let f = spawn_toggle_field(c, theme, host, id, on, None, Pillar::Tools);
                     if let Some(h) = handler(ext, w.prop("on_change")) {
                         c.entity(f).insert(h);

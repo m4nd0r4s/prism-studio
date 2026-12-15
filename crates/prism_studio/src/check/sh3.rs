@@ -6,7 +6,7 @@ use super::*;
 use crate::scene_model::{Preset, SceneCmd};
 use crate::viewport::Rt;
 use crate::viewport::camera::EditorCamera;
-use crate::viewport::model::{Shading, ViewportCmd};
+use crate::viewport::model::{Shading, ShowItem, ViewportCmd};
 use crate::viewport::ui::{VpMenu, menu_command, menu_items};
 
 fn any_text(w: &mut World, needle: &str) -> bool {
@@ -32,12 +32,13 @@ pub fn run(p: &mut Prog) {
     });
     p.act(
         4,
-        "the toolbar floats over the stage with three menus",
+        "the toolbar floats over the stage with its menus",
         |w, r| {
+            // shading, Show, the narrow bar's one menu, and the camera menu of the axis gizmo
             let menus = w.query::<&VpMenu>().iter(w).count();
             r.ok(
-                menus == 3,
-                format!("Camera, Lit and Overlays are menu buttons ({menus})"),
+                menus == 4,
+                format!("Shading, Show, View and Camera are menu buttons ({menus})"),
             );
             let bar = name_exists(w, "studio.viewport.toolbar");
             r.ok(bar, "the toolbar overlay exists");
@@ -49,10 +50,16 @@ pub fn run(p: &mut Prog) {
             );
             r.ok(
                 menu_command(VpMenu::Shading, "shading:Unlit")
-                    == Some(ViewportCmd::SetShading(Shading::Unlit))
-                    && menu_command(VpMenu::Camera, "fov:90") == Some(ViewportCmd::SetFov(90.0))
-                    && menu_command(VpMenu::Overlays, "stats") == Some(ViewportCmd::ToggleStats)
-                    && menu_command(VpMenu::Overlays, "nope").is_none(),
+                    == Some(StudioCommand::Viewport(ViewportCmd::SetShading(
+                        Shading::Unlit,
+                    )))
+                    && menu_command(VpMenu::Camera, "fov:90")
+                        == Some(StudioCommand::Viewport(ViewportCmd::SetFov(90.0)))
+                    && menu_command(VpMenu::Show, "show:stats")
+                        == Some(StudioCommand::Viewport(ViewportCmd::ToggleShow(
+                            ShowItem::Stats,
+                        )))
+                    && menu_command(VpMenu::Show, "nope").is_none(),
                 "a menu choice is a viewport command",
             );
         },
@@ -62,35 +69,39 @@ pub fn run(p: &mut Prog) {
             ViewportCmd::SetFov(90.0),
             ViewportCmd::SetFlySpeed(12.0),
             ViewportCmd::SetShading(Shading::Unlit),
-            ViewportCmd::ToggleStats,
+            ViewportCmd::ToggleShow(ShowItem::Stats),
         ] {
             w.write_message(StudioCommand::Viewport(c));
         }
     });
-    p.act(6, "the camera follows, the chip says the mode", |w, r| {
-        let cam = rt(w).cam;
-        r.ok(
-            (cam.fov_y.to_degrees() - 90.0).abs() < 0.1 && (cam.fly_speed - 12.0).abs() < 0.01,
-            format!(
-                "the edit camera has the chosen field of view and speed ({:.0}°, {})",
-                cam.fov_y.to_degrees(),
-                cam.fly_speed
-            ),
-        );
-        r.ok(
-            any_text(w, "Edit World · Unlit"),
-            "the bottom-left chip reads Edit World · Unlit",
-        );
-        r.ok(any_text(w, " entities"), "Stats shows the entity count");
-        for c in [
-            ViewportCmd::SetFov(50.0),
-            ViewportCmd::SetFlySpeed(6.0),
-            ViewportCmd::SetShading(Shading::Lit),
-            ViewportCmd::ToggleStats,
-        ] {
-            w.write_message(StudioCommand::Viewport(c));
-        }
-    });
+    p.act(
+        6,
+        "the camera follows, the chip counts the entities",
+        |w, r| {
+            let cam = rt(w).cam;
+            r.ok(
+                (cam.fov_y.to_degrees() - 90.0).abs() < 0.1 && (cam.fly_speed - 12.0).abs() < 0.01,
+                format!(
+                    "the edit camera has the chosen field of view and speed ({:.0}°, {})",
+                    cam.fov_y.to_degrees(),
+                    cam.fly_speed
+                ),
+            );
+            r.ok(
+                !any_text(w, "Edit World"),
+                "the \"Edit World · Lit\" label is gone: the shading menu says the mode",
+            );
+            r.ok(any_text(w, " entities"), "Stats shows the entity count");
+            for c in [
+                ViewportCmd::SetFov(50.0),
+                ViewportCmd::SetFlySpeed(6.0),
+                ViewportCmd::SetShading(Shading::Lit),
+                ViewportCmd::ToggleShow(ShowItem::Stats),
+            ] {
+                w.write_message(StudioCommand::Viewport(c));
+            }
+        },
+    );
     // New entities spawn where the camera looks.
     p.act(
         4,
