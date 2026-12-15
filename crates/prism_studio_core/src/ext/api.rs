@@ -1022,9 +1022,26 @@ impl EditorApi {
         ctx.check_time()?;
         ctx.scenes.push(SceneBuilder {
             name,
+            role: prism_scene::Role::Level,
             entities: Vec::new(),
         });
         Ok(ctx.scenes.len() as i64 - 1)
+    }
+
+    /// Sets what a scene made in memory is when it is written: `"level"` (the default, loaded as the world) or `"prefab"` (designed to be instanced in other scenes).
+    pub fn scene_role(ctx: &mut ExtCtx, scene: i64, role: String) -> Result<(), String> {
+        ctx.check_time()?;
+        let r = match role.as_str() {
+            "level" | "scene" => prism_scene::Role::Level,
+            "prefab" => prism_scene::Role::Prefab,
+            other => {
+                return Err(format!(
+                    "`{other}` is not a scene role: use \"level\" or \"prefab\""
+                ));
+            }
+        };
+        ctx.builder(scene)?.role = r;
+        Ok(())
     }
 
     /// Adds an empty entity to a scene made in memory; returns its id (unique in the scene).
@@ -1177,7 +1194,7 @@ impl EditorApi {
                 if missing.len() == 1 { "it" } else { "them" },
             ));
         }
-        let mut text = format::template(prism_scene::Role::Level, &b.name);
+        let mut text = format::template(b.role, &b.name);
         let list: String = b
             .entities
             .iter()

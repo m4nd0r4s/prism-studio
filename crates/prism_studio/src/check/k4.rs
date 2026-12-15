@@ -84,14 +84,9 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         .map(Path::to_path_buf)
         .unwrap_or_else(|| root.to_path_buf());
     let dir = tmp.join("k4volley");
-    let pkg = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages")
-        .join(ID)
-        .canonicalize()
-        .unwrap_or_default();
 
     {
-        let (dir, src, pkg) = (dir.clone(), src.clone(), pkg.clone());
+        let (dir, src) = (dir.clone(), src.clone());
         p.act(
             2,
             "K4: copy Volley's content with the package linked",
@@ -103,11 +98,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 // the link is a path from the project: make it the real folder
                 for f in ["Prism.toml", "prism.lock"] {
                     let text = fs::read_to_string(src.join(f)).unwrap_or_default();
-                    let text = text.replace(
-                        "../prism-studio/packages/prism.physics-rapier",
-                        &pkg.display().to_string(),
-                    );
-                    let _ = fs::write(dir.join(f), text);
+                    let _ = fs::write(dir.join(f), super::volley::relink(&text));
                 }
                 let _ = fs::write(
                     dir.join("Cargo.toml"),

@@ -68,14 +68,42 @@ pub(super) fn copy_manifests(src: &Path, dir: &Path) {
     }
 }
 
-/// The path link to the rapier package made absolute.
+/// The path link to the rapier package made absolute, and the lock's pins of the seed packages
+/// moved to what this repository ships (Volley's lock pins the versions it last installed).
 pub(super) fn relink(text: &str) -> String {
     let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/prism.physics-rapier");
     let pkg = pkg.canonicalize().unwrap_or(pkg);
-    text.replace(
+    repin(&text.replace(
         "../prism-studio/packages/prism.physics-rapier",
         &pkg.display().to_string(),
-    )
+    ))
+}
+
+/// A lock text with the version and hash of the packages of `packages/` that it pins set to the
+/// ones in this repository (a copy of Volley is opened against a registry of these).
+fn repin(lock: &str) -> String {
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+    let mut out = String::new();
+    let mut now: Option<(String, String)> = None;
+    for line in lock.lines() {
+        let t = line.trim();
+        if t == "[[package]]" {
+            now = None;
+        }
+        if let Some(id) = t.strip_prefix("id = \"").and_then(|r| r.strip_suffix('"')) {
+            now = prism_studio_core::pkg::Package::load(&packages.join(id))
+                .ok()
+                .map(|p| (p.manifest.version.to_string(), p.hash.clone()));
+        }
+        let line = match (&now, t.split_once(" = ")) {
+            (Some((v, _)), Some(("version", _))) => format!("version = \"{v}\""),
+            (Some((_, h)), Some(("hash", _))) => format!("hash = \"{h}\""),
+            _ => line.to_string(),
+        };
+        out += &line;
+        out.push('\n');
+    }
+    out
 }
 
 fn path(p: &str) -> Vec<String> {

@@ -1,13 +1,14 @@
 [package]
 id = "prism.dungeon-gen"
-version = "1.0.0"
+version = "1.1.0"
 name = "Dungeon generator"
-description = "Generate dungeon: rooms and corridors from a seed (binary space partition), written as a scene built from the prototype-materials floor, wall and pillar prefabs. A form for the size, the seed and the room sizes."
+description = "Rooms and corridors from a seed (binary space partition), written as a level scene or a prefab. A panel with the numbers, a live preview over the viewport, five looks, one undo step. Plain-colour blocks: needs no shader and no other package."
 authors = ["Prism"]
 license = "MIT OR Apache-2.0"
 tags = ["dungeon", "generator", "level", "procedural", "editor"]
+thumbnail = "preview.png"
 kinds = ["editor-tool"]
-depends = { "prism.prototype-materials" = "^1.1.0" }
+depends = {  }
 provides = []
 permissions = []
 

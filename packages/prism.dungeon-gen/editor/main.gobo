@@ -1,17 +1,34 @@
-// Generate dungeon: BSP rooms and corridors written as a scene of prototype-materials prefabs.
+// Dungeon generator: rooms and corridors from a seed (binary space partition), written as a level
+// scene or as a prefab. Open it with Tools > Dungeon... (a panel with the numbers and a live
+// preview over the viewport) or the palette entry "Generate dungeon" (a form).
+//
+// The look is built in: every block is a `PrimitiveMesh` with a plain colour (a StandardMaterial),
+// so the result needs no shader, no material file and no other package. Prism cannot load a
+// shader that sits in a package yet (bead prism-studio-x42), which is what the prototype grid
+// needs; see the README.
 
 use editor
+use ui
+use ui::Widget
 use math
 use math::Vec3
 use rand
 
 struct Rect { x: int, y: int, w: int, h: int }
+struct Plan { seed: int, width: int, depth: int, splits: int, min_room: int, pillars: bool, merge: bool, look: int, prefab: bool, name: string }
+struct Layout { rooms: [Rect], floor: [bool], walls: [bool] }
+struct Run { x0: int, x1: int, y: int }
+// What a block is called, which group it goes in and its colour (a call takes few heap arguments).
+struct Style { name: string, parent: string, color: string }
 
-fn floor_prefab() -> string { "pkg://prism.prototype-materials/prefabs/floor.scene.ron" }
-fn wall_prefab() -> string { "pkg://prism.prototype-materials/prefabs/wall.scene.ron" }
-fn pillar_prefab() -> string { "pkg://prism.prototype-materials/prefabs/pillar.scene.ron" }
+fn looks() -> [string] { ["Stone", "Moss", "Sand", "Ember", "Ice"] }
+fn outputs() -> [string] { ["Scene", "Prefab"] }
 
 fn activate() {
+    editor::command("dungeon", "Dungeon...", "open_dungeon")
+    editor::command_menu("dungeon", "Tools/Dungeon...")
+    editor::panel("dungeon", "Dungeon", "build_panel")
+    editor::tool("dungeon", "Dungeon", "pointer", "draw")
     editor::generator("dungeon", "Generate dungeon", "run")
     editor::generator_int("dungeon", "seed", "Seed", 7, 0, 99999)
     editor::generator_int("dungeon", "width", "Width", 48, 16, 120)
@@ -19,8 +36,53 @@ fn activate() {
     editor::generator_int("dungeon", "splits", "Splits", 4, 1, 6)
     editor::generator_int("dungeon", "min_room", "Smallest room", 4, 3, 10)
     editor::generator_bool("dungeon", "pillars", "Pillars in big rooms", true)
-    editor::generator_text("dungeon", "name", "Scene", "levels/dungeon")
+    editor::generator_bool("dungeon", "merge", "Merge tiles into strips", true)
+    editor::generator_choice("dungeon", "look", "Look", looks())
+    editor::generator_choice("dungeon", "output", "Output", outputs())
+    editor::generator_text("dungeon", "name", "Name", "dungeon")
 }
+
+// ---- the numbers ---------------------------------------------------------------------------------
+
+fn index_of(list: [string], what: string) -> int {
+    var found = 0
+    for i in math::range(list.len()) {
+        if list[i] == what { found = i }
+    }
+    found
+}
+
+fn from_params() -> Plan {
+    Plan {
+        seed: editor::param_int("seed"),
+        width: editor::param_int("width"),
+        depth: editor::param_int("depth"),
+        splits: editor::param_int("splits"),
+        min_room: editor::param_int("min_room"),
+        pillars: editor::param_bool("pillars"),
+        merge: editor::param_bool("merge"),
+        look: index_of(looks(), editor::param_text("look")),
+        prefab: editor::param_text("output") == "Prefab",
+        name: editor::param_text("name")
+    }
+}
+
+fn from_state() -> Plan {
+    Plan {
+        seed: editor::state_int("seed", 7),
+        width: editor::state_int("width", 48),
+        depth: editor::state_int("depth", 36),
+        splits: editor::state_int("splits", 4),
+        min_room: editor::state_int("min_room", 4),
+        pillars: editor::state_bool("pillars", true),
+        merge: editor::state_bool("merge", true),
+        look: editor::state_int("look", 0),
+        prefab: editor::state_int("output", 0) == 1,
+        name: editor::state_text("name", "dungeon")
+    }
+}
+
+// ---- the layout (the same seed always gives the same dungeon) ---------------------------------------
 
 // Cut the map in two along its longer side, `depth` times over.
 fn split_all(w: int, h: int, depth: int, min_leaf: int) -> [Rect] {
@@ -101,61 +163,262 @@ fn touches_floor(flag: [bool], w: int, h: int, x: int, y: int) -> bool {
     found
 }
 
-fn tile(h: int, prefab: string, name: string, parent: string, x: int, y: int) {
-    let at = Vec3::new(x as float, 0.0, y as float)
-    let _id = editor::scene_instance(h, prefab, name, parent, at)
-}
-
-fn run() {
-    let w = editor::param_int("width")
-    let d = editor::param_int("depth")
-    let min_room = editor::param_int("min_room")
-    rand::seed(editor::param_int("seed"))
-    let leaves = split_all(w, d, editor::param_int("splits"), min_room + 2)
+fn layout(p: Plan) -> Layout {
+    let w = p.width
+    let d = p.depth
+    rand::seed(p.seed)
+    let leaves = split_all(w, d, p.splits, p.min_room + 2)
     var rooms: [Rect] = []
-    for leaf in leaves { rooms.push(room_in(leaf, min_room)) }
-
-    // floor: the rooms, and a corridor from each room to the next
-    var flag: [bool] = []
-    for i in math::range(w * d) { flag.push(false) }
+    for leaf in leaves { rooms.push(room_in(leaf, p.min_room)) }
+    var floor: [bool] = []
+    for i in math::range(w * d) { floor.push(false) }
     for room in rooms {
         for y in math::range(room.h) {
-            for x in math::range(room.w) { flag[(room.y + y) * w + room.x + x] = true }
+            for x in math::range(room.w) { floor[(room.y + y) * w + room.x + x] = true }
         }
     }
     for i in math::range(rooms.len() - 1) {
-        for c in corridor(rooms[i], rooms[i + 1], w) { flag[c] = true }
+        for c in corridor(rooms[i], rooms[i + 1], w) { floor[c] = true }
     }
-
-    // the scene: floor tiles, wall blocks and pillars, each under a group
-    let name = editor::param_text("name")
-    let scene = editor::new_scene("Dungeon")
-    let floors = editor::scene_entity(scene, "Floor", "", Vec3::new(0.0, 0.0, 0.0))
-    let walls = editor::scene_entity(scene, "Walls", "", Vec3::new(0.0, 0.0, 0.0))
+    var walls: [bool] = []
     for y in math::range(d) {
         for x in math::range(w) {
-            if flag[y * w + x] {
-                tile(scene, floor_prefab(), "Floor", floors, x, y)
-            } else if touches_floor(flag, w, d, x, y) {
-                tile(scene, wall_prefab(), "Wall", walls, x, y)
+            walls.push(not floor[y * w + x] and touches_floor(floor, w, d, x, y))
+        }
+    }
+    Layout { rooms: rooms, floor: floor, walls: walls }
+}
+
+// The cells of `flag` as runs along x (one run is one block when tiles are merged), or one run
+// per cell when they are not.
+fn runs_of(flag: [bool], w: int, h: int, merge: bool) -> [Run] {
+    var out: [Run] = []
+    for y in math::range(h) {
+        var start = -1
+        for x in math::range(w + 1) {
+            var on = false
+            if x < w { on = flag[y * w + x] }
+            if on {
+                if start < 0 { start = x }
+                if not merge {
+                    out.push(Run { x0: x, x1: x, y: y })
+                    start = -1
+                }
+            } else if start >= 0 {
+                out.push(Run { x0: start, x1: x - 1, y: y })
+                start = -1
             }
         }
     }
-    if editor::param_bool("pillars") {
-        let pillars = editor::scene_entity(scene, "Pillars", "", Vec3::new(0.0, 0.0, 0.0))
-        for room in rooms {
-            if room.w >= 8 and room.h >= 8 {
-                tile(scene, pillar_prefab(), "Pillar", pillars, room.x + 1, room.y + 1)
-                tile(scene, pillar_prefab(), "Pillar", pillars, room.x + room.w - 2, room.y + 1)
-                tile(scene, pillar_prefab(), "Pillar", pillars, room.x + 1, room.y + room.h - 2)
-                tile(scene, pillar_prefab(), "Pillar", pillars, room.x + room.w - 2, room.y + room.h - 2)
+    out
+}
+
+fn big_enough(r: Rect) -> bool { r.w >= 8 and r.h >= 8 }
+
+// ---- the look ----------------------------------------------------------------------------------------
+
+fn floor_color(look: int) -> string {
+    var c = "(0.42, 0.42, 0.46)"
+    if look == 1 { c = "(0.28, 0.38, 0.27)" }
+    if look == 2 { c = "(0.76, 0.68, 0.5)" }
+    if look == 3 { c = "(0.3, 0.2, 0.2)" }
+    if look == 4 { c = "(0.7, 0.82, 0.9)" }
+    c
+}
+
+fn wall_color(look: int) -> string {
+    var c = "(0.3, 0.31, 0.36)"
+    if look == 1 { c = "(0.2, 0.27, 0.2)" }
+    if look == 2 { c = "(0.6, 0.5, 0.35)" }
+    if look == 3 { c = "(0.2, 0.12, 0.12)" }
+    if look == 4 { c = "(0.45, 0.6, 0.75)" }
+    c
+}
+
+fn pillar_color(look: int) -> string {
+    var c = "(0.52, 0.5, 0.46)"
+    if look == 1 { c = "(0.4, 0.45, 0.3)" }
+    if look == 2 { c = "(0.82, 0.75, 0.6)" }
+    if look == 3 { c = "(0.7, 0.3, 0.15)" }
+    if look == 4 { c = "(0.85, 0.92, 0.97)" }
+    c
+}
+
+// A number written so that a scene file reads it as a float.
+fn num(x: float) -> string {
+    var s = "{x}"
+    if not s.contains(".") { s = s + ".0" }
+    s
+}
+
+fn wall_height() -> float { 2.0 }
+
+// ---- the scene ---------------------------------------------------------------------------------------
+
+fn block(h: int, st: Style, at: Vec3, size: Vec3) {
+    let id = editor::scene_entity(h, st.name, st.parent, at)
+    let shape = "Cuboid({num(size.x)}, {num(size.y)}, {num(size.z)})"
+    editor::scene_component(h, id, "PrimitiveMesh", "( shape: {shape}, color: {st.color} )")
+}
+
+fn strips(h: int, flag: [bool], p: Plan, st: Style, height: float, y: float) -> int {
+    var made = 0
+    for r in runs_of(flag, p.width, p.depth, p.merge) {
+        let len = (r.x1 - r.x0 + 1) as float
+        let cx = (r.x0 + r.x1) as float / 2.0
+        block(h, st, Vec3::new(cx, y, r.y as float), Vec3::new(len, height, 1.0))
+        made += 1
+    }
+    made
+}
+
+// A file that does not exist yet: `levels/dungeon`, then `levels/dungeon_2` ... A new dungeon never
+// overwrites the one before it (undo takes the new one away).
+fn free_path(stem: string) -> string {
+    let root = editor::asset_root()
+    var path = "{stem}.scene.ron"
+    var n = 2
+    while editor::file_exists("{root}/{path}") and n < 1000 {
+        path = "{stem}_{n}.scene.ron"
+        n += 1
+    }
+    path
+}
+
+fn write_dungeon(p: Plan) {
+    let lay = layout(p)
+    let scene = editor::new_scene("Dungeon")
+    var folder = "levels"
+    if p.prefab {
+        editor::scene_role(scene, "prefab")
+        folder = "prefabs"
+    }
+    let root = editor::scene_entity(scene, "Dungeon", "", Vec3::new(0.0, 0.0, 0.0))
+    let floors = editor::scene_entity(scene, "Floor", root, Vec3::new(0.0, 0.0, 0.0))
+    let walls = editor::scene_entity(scene, "Walls", root, Vec3::new(0.0, 0.0, 0.0))
+    var count = strips(scene, lay.floor, p, Style { name: "Floor", parent: floors, color: floor_color(p.look) }, 0.1, -0.05)
+    count += strips(scene, lay.walls, p, Style { name: "Wall", parent: walls, color: wall_color(p.look) }, wall_height(), wall_height() / 2.0)
+    if p.pillars {
+        let pillars = editor::scene_entity(scene, "Pillars", root, Vec3::new(0.0, 0.0, 0.0))
+        for room in lay.rooms {
+            if big_enough(room) {
+                for k in math::range(4) {
+                    var px = room.x + 1
+                    if k % 2 == 1 { px = room.x + room.w - 2 }
+                    var py = room.y + 1
+                    if k >= 2 { py = room.y + room.h - 2 }
+                    block(scene, Style { name: "Pillar", parent: pillars, color: pillar_color(p.look) }, Vec3::new(px as float, wall_height() / 2.0, py as float), Vec3::new(0.4, wall_height(), 0.4))
+                    count += 1
+                }
             }
         }
     }
-    let first = rooms[0]
-    let last = rooms[rooms.len() - 1]
-    let _start = editor::scene_entity(scene, "Start", "", Vec3::new(mid_x(first) as float, 0.0, mid_y(first) as float))
-    let _exit = editor::scene_entity(scene, "Exit", "", Vec3::new(mid_x(last) as float, 0.0, mid_y(last) as float))
-    editor::scene_write(scene, "{name}.scene.ron", true)
-    editor::toast("{rooms.len()} rooms, {w} x {d}")
+    let first = lay.rooms[0]
+    let last = lay.rooms[lay.rooms.len() - 1]
+    let _start = editor::scene_entity(scene, "Start", root, Vec3::new(mid_x(first) as float, 0.0, mid_y(first) as float))
+    let _exit = editor::scene_entity(scene, "Exit", root, Vec3::new(mid_x(last) as float, 0.0, mid_y(last) as float))
+    var name = p.name.trim()
+    if name.len() == 0 { name = "dungeon" }
+    var stem = "{folder}/{name}"
+    if name.contains("/") { stem = name }
+    let path = free_path(stem)
+    editor::scene_write(scene, path, true)
+    editor::toast("{lay.rooms.len()} rooms, {count} blocks, {p.width} x {p.depth}")
+}
+
+fn run() { write_dungeon(from_params()) }
+fn generate() { write_dungeon(from_state()) }
+
+// ---- the panel ---------------------------------------------------------------------------------------
+
+fn open_dungeon() {
+    editor::open_panel("dungeon")
+    editor::activate_tool("dungeon")
+}
+
+fn close_dungeon() {
+    editor::close_panel("dungeon")
+    editor::deactivate_tool()
+}
+
+fn set_seed(v: float) { editor::set_state_int("seed", v as int) }
+fn set_width(v: float) { editor::set_state_int("width", v as int) }
+fn set_depth(v: float) { editor::set_state_int("depth", v as int) }
+fn set_splits(v: float) { editor::set_state_int("splits", v as int) }
+fn set_min_room(v: float) { editor::set_state_int("min_room", v as int) }
+fn set_pillars(on: bool) { editor::set_state_bool("pillars", on) }
+fn set_merge(on: bool) { editor::set_state_bool("merge", on) }
+fn set_preview(on: bool) { editor::set_state_bool("preview", on) }
+fn set_look(i: float) { editor::set_state_int("look", i as int) }
+fn set_output(i: float) { editor::set_state_int("output", i as int) }
+fn set_name(t: string) { editor::set_state_text("name", t) }
+
+fn next_seed() { editor::set_state_int("seed", (editor::state_int("seed", 7) + 1) % 100000) }
+
+fn random_seed() {
+    rand::seed(editor::state_int("seed", 7) * 7919 + 13)
+    editor::set_state_int("seed", rand::int(0, 99999))
+}
+
+// Rooms and blocks of the plan, for the panel's one-line summary.
+fn summary(p: Plan) -> string {
+    let lay = layout(p)
+    let floors = runs_of(lay.floor, p.width, p.depth, p.merge).len()
+    let walls = runs_of(lay.walls, p.width, p.depth, p.merge).len()
+    "{lay.rooms.len()} rooms, about {floors + walls} blocks"
+}
+
+fn build_panel() -> Widget {
+    let p = from_state()
+    let output = editor::state_int("output", 0)
+    let preview = editor::state_bool("preview", true)
+    var kids: [Widget] = []
+    kids.push(ui::text("Dungeon from a seed", "font_size: 14"))
+    kids.push(ui::row("gap: 6", [
+        ui::slider("id: seed; label: Seed; min: 0; max: 99999; step: 1; precision: 0; value: {p.seed}; on_change: set_seed; grow: 1"),
+        ui::button("Next", "id: next_seed; on_click: next_seed"),
+        ui::button("Random", "id: random_seed; on_click: random_seed")
+    ]))
+    kids.push(ui::slider("id: width; label: Width; min: 16; max: 120; step: 1; precision: 0; value: {p.width}; on_change: set_width"))
+    kids.push(ui::slider("id: depth; label: Depth; min: 16; max: 120; step: 1; precision: 0; value: {p.depth}; on_change: set_depth"))
+    kids.push(ui::slider("id: splits; label: Splits; min: 1; max: 6; step: 1; precision: 0; value: {p.splits}; on_change: set_splits"))
+    kids.push(ui::slider("id: min_room; label: Smallest room; min: 3; max: 10; step: 1; precision: 0; value: {p.min_room}; on_change: set_min_room"))
+    kids.push(ui::toggle("Pillars in big rooms", "id: pillars; value: {p.pillars}; on_change: set_pillars"))
+    kids.push(ui::toggle("Merge tiles into strips", "id: merge; value: {p.merge}; on_change: set_merge"))
+    kids.push(ui::text("Look", "color: #9aa3b2"))
+    kids.push(ui::list(looks(), "id: look; selected: {p.look}; on_change: set_look"))
+    kids.push(ui::text("Output", "color: #9aa3b2"))
+    kids.push(ui::list(outputs(), "id: output; selected: {output}; on_change: set_output"))
+    kids.push(ui::text("Name (in levels/ or prefabs/)", "color: #9aa3b2"))
+    kids.push(ui::text_input("id: name; value: {p.name}; on_change: set_name"))
+    kids.push(ui::toggle("Preview in the viewport", "id: preview; value: {preview}; on_change: set_preview"))
+    kids.push(ui::text(summary(p), "id: summary"))
+    kids.push(ui::row("gap: 8", [
+        ui::button("Close", "id: close; on_click: close_dungeon"),
+        ui::button("Generate", "id: generate; kind: primary; on_click: generate")
+    ]))
+    ui::column("gap: 6", kids)
+}
+
+// ---- the viewport preview ------------------------------------------------------------------------------
+
+fn pointer(e: Pointer) {
+}
+
+// The floor as cyan strips, the walls as dim ones, the first room orange (where Start is).
+fn draw() {
+    if editor::state_bool("preview", true) {
+        let p = from_state()
+        let lay = layout(p)
+        for r in runs_of(lay.floor, p.width, p.depth, p.merge) {
+            let len = (r.x1 - r.x0 + 1) as float
+            editor::preview_box(Vec3::new((r.x0 + r.x1) as float / 2.0, 0.0, r.y as float), Vec3::new(len, 0.1, 0.9), "cyan")
+        }
+        for r in runs_of(lay.walls, p.width, p.depth, p.merge) {
+            let len = (r.x1 - r.x0 + 1) as float
+            editor::preview_box(Vec3::new((r.x0 + r.x1) as float / 2.0, 0.5, r.y as float), Vec3::new(len, 1.0, 0.9), "#6a7a99")
+        }
+        let first = lay.rooms[0]
+        editor::gizmo_box(Vec3::new(mid_x(first) as float, 0.5, mid_y(first) as float), Vec3::new(0.8, 1.0, 0.8), "orange")
+    }
 }

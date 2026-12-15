@@ -1,15 +1,52 @@
 # Dungeon generator
 
-**Generate: Generate dungeon** in the command palette opens a form (seed, size, how many splits,
-the smallest room, pillars, the scene's name) and writes a new scene: rooms and corridors from a
-binary space partition, as floor tiles, wall blocks and pillars. The same seed gives the same
-dungeon. The scene is one step of the project history: undo takes the file away.
+Rooms and corridors from a seed, written as a level scene or as a prefab.
 
-It builds with the prefabs of `prism.prototype-materials` (>= 1.1): `floor`, `wall` and `pillar`,
-so every tile is an instance you can open, restyle or replace in one place.
+## Use
 
-Permissions: none. It writes inside the project, through the document manager's file operations.
+* **Tools > Dungeon…** (or the palette, *Dungeon…*) opens the panel and the preview. Move the
+  sliders: the viewport shows the floor (cyan strips), the walls (dim strips) and the first room
+  in orange, where the *Start* marker will be. **Generate** writes the file.
+* **Generate dungeon** in the command palette opens the same numbers as a form, for a quick one.
 
-How it works (the source is `editor/main.gobo`, about 200 lines): split the map in halves `splits`
-times along its longer side, put a room in each part, join the rooms one after the other with
-L-shaped corridors, then put a wall block on every cell that touches a floor cell.
+| Setting | What it does |
+|---|---|
+| Seed | the same seed always gives the same dungeon. *Next* adds one, *Random* picks one |
+| Width, Depth | the size of the map in cells (1 cell = 1 world unit) |
+| Splits | how many times the map is cut in two: more splits, more and smaller rooms |
+| Smallest room | the least width or depth of a room, in cells |
+| Pillars | four pillars in each room that is 8 x 8 or bigger |
+| Merge tiles into strips | one block per run of cells (about 5x fewer entities); off: one block per cell, easier to edit one by one |
+| Look | Stone, Moss, Sand, Ember or Ice: the colours of floor, wall and pillar |
+| Output | **Scene**: a level in `levels/`. **Prefab**: `prefabs/`, with the role Prefab, to instance in other scenes |
+| Name | the file name (a name with a folder, `scenes/d1`, is used as it is) |
+
+A generation is **one undo step** of the project (*Edit > Undo project*, the History panel): the
+file goes away. A name that exists is never overwritten; the next dungeon is `<name>_2`.
+
+The scene has one `Dungeon` entity with the groups `Floor`, `Walls` and `Pillars` under it, and
+`Start` and `Exit` markers in the first and the last room (the rooms are joined in a chain).
+
+## Materials: how the Prism `pkg://` limit is worked around
+
+Prism cannot load a shader that lives inside a package (`pkg://id/x.wesl`: bead
+`prism-studio-x42`, a Prism ask), which is how the grid of `prism.prototype-materials` is made. So
+the first version of this generator, which built from that package's prefabs, drew nothing.
+
+From 1.1.0 every block is a **`PrimitiveMesh` with a colour**: a plain lit StandardMaterial, with
+no shader, no material file and no other package. The result opens and draws in the Studio, in
+Play and in a built game. For a textured look, give the blocks a material of your own afterwards
+(select the `Floor` group, set a material), or install the material pack (`prism.material-pack`): its materials land in your
+project's `materials/prism_pack/` folder, ready to drop onto a mesh.
+
+When the Prism ask is done, a *Prototype grid* look can come back.
+
+## Permissions
+
+None. It writes inside the project.
+
+## How it works
+
+The source is `editor/main.gobo`: split the map in halves `splits` times along its longer side,
+put a room in each part, join the rooms one after the other with L-shaped corridors, put a wall
+block on every cell that touches a floor cell, then merge the cells along x into strips.

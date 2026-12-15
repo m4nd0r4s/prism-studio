@@ -208,6 +208,8 @@ impl Store {
 #[derive(Clone, Debug, Default)]
 pub struct SceneBuilder {
     pub name: String,
+    /// What the file is: a level (the default) or a prefab.
+    pub role: prism_scene::Role,
     pub entities: Vec<prism_scene::SceneEntity>,
 }
 

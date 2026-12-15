@@ -441,28 +441,6 @@ fn seed(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Links the seed package `name` into the project at `root` (its folder, by path).
-fn link_seed(root: &Path, name: &str) {
-    let dir = fs::canonicalize(seed(name)).unwrap();
-    let man = Package::load(&dir).unwrap();
-    let mut toml = fs::read_to_string(root.join("Prism.toml")).unwrap();
-    if !toml.contains("[packages]") {
-        toml.push_str("\n[packages]\n");
-    }
-    toml.push_str(&format!(
-        "\"{name}\" = {{ path = \"{}\" }}\n",
-        dir.display()
-    ));
-    fs::write(root.join("Prism.toml"), toml).unwrap();
-    let mut lock = fs::read_to_string(root.join("prism.lock")).unwrap_or("version = 1\n".into());
-    lock.push_str(&format!(
-        "\n[[package]]\nid = \"{name}\"\nversion = \"{}\"\npath = \"{}\"\n",
-        man.manifest.version,
-        dir.display()
-    ));
-    fs::write(root.join("prism.lock"), lock).unwrap();
-}
-
 const LEVEL: &str = r#"(
     entities: [
         ( id: "formation", name: "Formation" ),
@@ -662,12 +640,11 @@ fn the_array_tool_extension_matches_the_builtin_path() {
 }
 
 #[test]
-fn the_dungeon_generator_is_deterministic_and_one_undo_step() {
+fn the_dungeon_generator_is_deterministic_needs_no_other_package_and_is_one_undo_step() {
     use gobo_host::Value;
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("demo");
     project(&root);
-    link_seed(&root, "prism.prototype-materials");
     let mut s = open(&root);
     let dir = seed("prism.dungeon-gen");
     let mut h = ExtHost::new();
@@ -675,27 +652,31 @@ fn the_dungeon_generator_is_deterministic_and_one_undo_step() {
     let e = h.get("prism.dungeon-gen").unwrap();
     assert_eq!(e.status, Status::Active, "{:?}", e.problems);
     let g = e.regs().unwrap().generators[0].clone();
-    assert_eq!(g.params.len(), 7);
-    let run = |h: &mut ExtHost, s: &mut Session, seed: i64, name: &str| {
+    assert_eq!(g.params.len(), 10);
+    let run = |h: &mut ExtHost, s: &mut Session, extra: &[(&str, Value)]| {
         let mut en = Env {
             session: s,
             selection: Vec::new(),
             selection_changed: false,
         };
-        let values = [
-            ("seed".to_string(), Value::Int(seed)),
-            ("name".to_string(), Value::Str(name.into())),
-        ]
-        .into_iter()
-        .collect();
+        let values = extra
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
         let t0 = Instant::now();
         h.run_generator(&mut en, "prism.dungeon-gen", "dungeon", &values)
             .unwrap_or_else(|e| panic!("generate: {e}"));
         eprintln!("dungeon: {:?}", t0.elapsed());
     };
-    run(&mut h, &mut s, 7, "scenes/d7a");
-    run(&mut h, &mut s, 7, "scenes/d7b");
-    run(&mut h, &mut s, 8, "scenes/d8");
+    let seeded = |seed: i64, name: &str| {
+        vec![
+            ("seed", Value::Int(seed)),
+            ("name", Value::Str(name.into())),
+        ]
+    };
+    run(&mut h, &mut s, &seeded(7, "scenes/d7a"));
+    run(&mut h, &mut s, &seeded(7, "scenes/d7b"));
+    run(&mut h, &mut s, &seeded(8, "scenes/d8"));
     let read =
         |n: &str| fs::read_to_string(root.join(format!("assets/scenes/{n}.scene.ron"))).unwrap();
     let (a, b, c) = (read("d7a"), read("d7b"), read("d8"));
@@ -703,31 +684,112 @@ fn the_dungeon_generator_is_deterministic_and_one_undo_step() {
     assert_eq!(a, b);
     assert_ne!(a, c);
     let scene = prism_scene::format::read(&a).unwrap();
-    let floors = scene
-        .entities
-        .iter()
-        .filter(|e| {
-            e.instance
-                .as_ref()
-                .is_some_and(|i| i.of.ends_with("floor.scene.ron"))
-        })
-        .count();
-    let walls = scene
-        .entities
-        .iter()
-        .filter(|e| {
-            e.instance
-                .as_ref()
-                .is_some_and(|i| i.of.ends_with("wall.scene.ron"))
-        })
-        .count();
-    assert!(floors > 100 && walls > 50, "{floors} floors, {walls} walls");
+    let blocks = |name: &str| {
+        scene
+            .entities
+            .iter()
+            .filter(|e| e.name == name && e.component("PrimitiveMesh").is_some())
+            .count()
+    };
+    let (floors, walls) = (blocks("Floor"), blocks("Wall"));
+    assert!(floors > 20 && walls > 20, "{floors} floors, {walls} walls");
+    // a plain colour on every block: no prefab and no material of a package
+    assert!(scene.entities.iter().all(|e| e.instance.is_none()));
+    assert!(!a.contains("pkg://") && !a.contains(".mat.ron"));
     assert!(scene.entities.iter().any(|e| e.name == "Start"));
+    assert!(scene.entities.iter().any(|e| e.name == "Exit"));
     // each generation is one step of the project history
     assert_eq!(s.project_undo().undo_label(), Some("Generate dungeon"));
     s.undo_assets().unwrap();
     assert!(!root.join("assets/scenes/d8.scene.ron").exists());
     assert!(root.join("assets/scenes/d7b.scene.ron").exists());
+
+    // one entity per tile gives many more entities than strips
+    let mut loose = seeded(7, "scenes/d7loose");
+    loose.push(("merge", Value::Bool(false)));
+    run(&mut h, &mut s, &loose);
+    let many = prism_scene::format::read(&read("d7loose")).unwrap();
+    assert!(
+        many.entities.len() > scene.entities.len() * 2,
+        "{} loose against {} strips",
+        many.entities.len(),
+        scene.entities.len()
+    );
+
+    // a prefab goes to prefabs/ with the role Prefab, and can be turned into a different look
+    let mut pre = seeded(7, "keep");
+    pre.push(("output", Value::Str("Prefab".into())));
+    pre.push(("look", Value::Str("Moss".into())));
+    run(&mut h, &mut s, &pre);
+    let prefab = fs::read_to_string(root.join("assets/prefabs/keep.scene.ron")).unwrap();
+    assert!(prefab.contains("role: Prefab"), "{}", &prefab[..200]);
+    assert!(prefab.contains("0.28, 0.38, 0.27"), "the Moss floor colour");
+    assert_eq!(
+        prism_scene::format::read(&prefab).unwrap().role,
+        prism_scene::Role::Prefab
+    );
+
+    // the panel shows the seed and a summary; its generate button writes the same file
+    let mut en = Env {
+        session: &mut s,
+        selection: Vec::new(),
+        selection_changed: false,
+    };
+    h.call(
+        &mut en,
+        "prism.dungeon-gen",
+        "main::set_seed",
+        &[Value::Float(7.0)],
+        "Dungeon",
+    )
+    .unwrap();
+    h.call(
+        &mut en,
+        "prism.dungeon-gen",
+        "main::set_name",
+        &[Value::Str("scenes/panel".into())],
+        "Dungeon",
+    )
+    .unwrap();
+    let r = h
+        .call(
+            &mut en,
+            "prism.dungeon-gen",
+            "main::build_panel",
+            &[],
+            "Dungeon",
+        )
+        .unwrap();
+    let tree = r.tree.expect("a panel");
+    assert!(
+        tree.find("summary")
+            .is_some_and(|w| w.text.contains("rooms")),
+        "{:?}",
+        tree.find("summary")
+    );
+    h.call(
+        &mut en,
+        "prism.dungeon-gen",
+        "main::generate",
+        &[],
+        "Dungeon",
+    )
+    .unwrap();
+    assert_eq!(
+        read("panel"),
+        a,
+        "the panel and the form make the same dungeon"
+    );
+    // an existing name is never overwritten: the next dungeon gets a number
+    h.call(
+        &mut en,
+        "prism.dungeon-gen",
+        "main::generate",
+        &[],
+        "Dungeon",
+    )
+    .unwrap();
+    assert_eq!(read("panel_2"), a);
 }
 
 #[test]
@@ -769,28 +831,35 @@ fn the_new_package_template_loads_and_its_command_and_panel_work() {
 
 #[test]
 fn a_generator_whose_package_is_missing_says_which_one() {
-    use gobo_host::Value;
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("demo");
     project(&root);
+    let main = r#"
+use editor
+use math::Vec3
+
+fn activate() {
+    editor::generator("g", "Make", "make")
+}
+
+fn make() {
+    let h = editor::new_scene("G")
+    let _i = editor::scene_instance(h, "pkg://prism.absent/prefabs/x.scene.ron", "X", "", Vec3::new(0.0, 0.0, 0.0))
+    editor::scene_write(h, "scenes/d.scene.ron", false)
+}
+"#;
+    let pkg = package(&t.path().join("pkg"), "", main);
     let mut s = open(&root);
-    let dir = seed("prism.dungeon-gen");
-    let mut h = ExtHost::new();
-    h.sync(&root, &[mount(&dir)], &Settings::default());
-    let mut en = Env {
-        session: &mut s,
-        selection: Vec::new(),
-        selection_changed: false,
-    };
-    let values = [("name".to_string(), Value::Str("scenes/d".into()))]
-        .into_iter()
-        .collect();
+    let mut h = host(&pkg, &root, &[]);
+    active(&h);
+    let mut en = env(&mut s);
+    let values = std::collections::HashMap::new();
     let err = h
-        .run_generator(&mut en, "prism.dungeon-gen", "dungeon", &values)
-        .expect_err("the prototype-materials prefabs are not installed");
+        .run_generator(&mut en, "t.ext", "g", &values.into_iter().collect())
+        .expect_err("the package of the prefab is not installed");
     let err = err.to_string();
     assert!(
-        err.contains("prism.prototype-materials") && err.contains("not installed"),
+        err.contains("prism.absent") && err.contains("not installed"),
         "{err}"
     );
     assert!(
