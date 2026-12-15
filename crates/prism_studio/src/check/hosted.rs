@@ -324,10 +324,8 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 param(w, "moss_amount")
             ),
         );
-        r.ok(
-            !dirty(w, GLOW) && steps(w, GLOW) == 0,
-            "clean, with no steps",
-        );
+        // S10: a closed document keeps its undo stack, so the steps are still there.
+        r.ok(!dirty(w, GLOW), "clean");
     });
 
     // ---- a change from outside, the document being clean ----------------------------------------
