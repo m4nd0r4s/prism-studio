@@ -984,7 +984,7 @@ impl Studio {
     /// Takes in what the session's threads produced (file changes, build events) and updates the
     /// regions. Returns whether anything changed (the caller marks the resource changed).
     pub fn poll(&mut self, fx: &mut Vec<Effect>) -> bool {
-        let hub = self.poll_hub(fx) | self.build_tick();
+        let hub = self.poll_hub(fx) | self.build_tick() | self.export_poll(fx);
         let Some(s) = &mut self.session else {
             return hub;
         };

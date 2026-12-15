@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use prism_studio_core::export::{ExportOutcome, Stage};
 
+use super::export_form::{self, Measured};
 use super::welcome::answer_with;
 use super::*;
 use crate::export_ui::{ExportCmd, Opened};
@@ -22,7 +23,7 @@ fn outcome(w: &World) -> Option<ExportOutcome> {
     session(w).export_state().outcome.clone()
 }
 
-pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
+pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     let tmp = root
         .parent()
         .map(Path::to_path_buf)
@@ -34,6 +35,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
     let dir = tmp.join("export_game");
     let copy = tmp.join("export_copy");
     let child: Arc<Mutex<Option<Child>>> = Arc::default();
+    let sizes: Measured = Arc::default();
 
     {
         let (dir, target, id) = (dir.clone(), target.clone(), id.clone());
@@ -47,8 +49,12 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             }));
         });
     }
-    p.until("the project opens", 180, |w| {
-        studio(w).is_open() && page_ready(w, pages::ASSETS)
+    p.until("the template project opens", 180, |w| {
+        // not the fixture project the check started from: the template's folder
+        studio(w)
+            .session()
+            .is_some_and(|s| s.root().to_string_lossy().contains("export_game"))
+            && page_ready(w, pages::ASSETS)
     });
     p.act(4, "the Export panel: profiles, nothing run yet", |w, r| {
         w.write_message(StudioCommand::Export(ExportCmd::Show));
@@ -68,6 +74,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
         w.write_message(StudioCommand::Export(ExportCmd::Zip(true)));
         w.write_message(StudioCommand::Export(ExportCmd::Bump(true)));
     });
+    export_form::form(p, shots, &tmp);
     {
         let target = target.clone();
         p.act(4, "Export", move |w, _| {
@@ -77,13 +84,14 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
     }
     p.until("the export finishes", 1800, |w| outcome(w).is_some());
     {
-        let (copy, child, dir) = (copy.clone(), child.clone(), dir.clone());
+        let (copy, child, dir, sizes) = (copy.clone(), child.clone(), dir.clone(), sizes.clone());
         p.act(6, "the bundle", move |w, r| {
             let Some(ExportOutcome::Success(out)) = outcome(w) else {
                 r.ok(false, format!("export: succeeded ({:?})", outcome(w)));
                 return;
             };
             r.ok(true, "export: succeeded");
+            export_form::bundle(w, r, &out, &sizes);
             r.ok(
                 out.app.join("Contents/Info.plist").is_file(),
                 "export: Info.plist",
@@ -219,6 +227,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
             r.ok(!partial, "export: no partial bundle is left");
         });
     }
+    export_form::unstripped(p, shots, &tmp, sizes.clone());
     p.act(2, "close", |w, _| {
         w.write_message(StudioCommand::CloseProject);
     });

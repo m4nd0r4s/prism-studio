@@ -103,7 +103,7 @@ impl Field {
             Field::Strip => "Strip symbols",
             Field::Zip => "Also a zip",
             Field::Prune => "Drop unreferenced assets",
-            Field::AutoBump => "Bump the build after an export",
+            Field::AutoBump => "Auto-bump build",
         }
     }
 

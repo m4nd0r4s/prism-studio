@@ -49,8 +49,17 @@ title      = "Halflight"           # the app's name (default: the Cargo name, ti
 identifier = "com.example.halflight"
 version    = "0.3.0"               # default: the Cargo package version
 build      = 12                    # the build number; `--bump` / the panel's "Bump" adds one
-icon       = "branding/icon.png"   # a square PNG, 512 px or more
+icon       = "branding/icon.png"   # a square PNG (512 px or more) or a ready .icns
 category   = "public.app-category.games"
+author     = "Studio Name"         # makes the default copyright line
+copyright  = "© 2026 Studio Name"
+description = "One or two sentences."
+min_macos  = "12.0"                # LSMinimumSystemVersion
+strip      = true                  # strip symbols from the bundled binary (default on)
+zip        = false                 # also write the zip (the CLI's --zip wins)
+prune      = true                  # ship only what is reached (default on)
+auto_bump  = false                 # add one to `build` after every successful export
+out        = "dist/mac"            # the output folder (default dist/<profile>)
 target     = "release"             # the profile exported by default
 include    = ["levels/*.scene.ron"]   # always ship (paths built at run time)
 exclude    = ["**/*.psd"]             # never ship (beats a reference)
@@ -65,6 +74,15 @@ features = ["fast-audio"]
 shipped feature**: it is stripped from Cargo's default features (`--no-default-features` with the
 rest), naming it in a profile is an error (`export/studio-feature`), and the finished binary is
 searched for `prism_studio_link` (the export fails if it is there).
+
+**Stripping.** The bundled copy of the binary is stripped (`strip`) before the ad-hoc signature, so
+Cargo's own build is left alone. Volley's release binary goes from 249 MB to 154 MB; a template's from
+211.6 MB to 130.0 MB (bundle 211.6 MB → 130.1 MB). Backtraces lose their symbol names. Turn it off with
+`strip = false`, the switch in the panel, or `prism export --no-strip`. The report says
+"stripped from X".
+
+**Builds log.** Every successful export appends to `<out>/.prism-builds.json` (the last 60); the panel
+lists it, plus any `.app` or `.zip` in the folder that it does not know.
 
 ## What ships (pruning)
 
@@ -104,22 +122,41 @@ Only the host (macOS aarch64) is built. Asking for another one is refused with t
 
 ## In the Studio
 
-The Export panel picks the profile, "Prune unreferenced", "Zip" and "Bump build number", and runs the
-export in the background with stage chips, a progress bar (Cargo's `N/M`), the check's problems, the
-report and the log tail. **Cancel** stops Cargo and removes the partial bundle. When it finishes, a
-toast and the panel offer **Reveal in Finder** (the zip if there is one) and **Run build** (`open -n`).
-`PRISM_STUDIO_CHECK` makes both only record what they would have opened.
+The Export panel is a settings form in the style of Properties, in sections:
+
+- **Identity**: name, bundle id, version, build number (with **Bump build** and *Auto-bump*), author,
+  copyright.
+- **Icon**: a preview, **Choose…** (a PNG or an ICNS; one from outside the project is copied into
+  `branding/`), **Generate .icns** from a PNG, **Clear**.
+- **Metadata**: description, category, minimum macOS.
+- **Build**: profile, its Cargo features, **strip symbols**, zip.
+- **Assets**: "Prune unreferenced", a summary (files and bytes that ship, what was dropped, by kind),
+  expandable to the list of dropped assets with the reason.
+- **Output**: the folder (**Choose…**, **Open folder**) and the builds made so far, with sizes.
+
+Everything edited is written to `[export]` in Prism.toml and is one step of **Undo (project)**: text
+is written when the field loses the focus or on Enter, switches and pickers at once; the reset arrow
+removes the key (the default shows). Each field is checked while you type with the same rules as the
+CLI (reverse-DNS bundle id, `1.2.3` version, build 0..999999, an existing square icon, minimum macOS
+10.13..30, an output that is a folder); a refused text shows its error under the field and is **not
+written**, and **Export** is disabled while one is refused.
+
+A footer stays at the bottom of the panel: the status line, the progress bar (Cargo's `N/M`), the stage
+chips, **Cancel**, **Reveal in Finder** (the zip if there is one), **Run build** (`open -n`) and
+**Export**. **Cancel** stops Cargo and removes the partial bundle. The check's problems, the report and
+the log tail are under the form. `PRISM_STUDIO_CHECK` makes Reveal and Run only record what they would
+have opened.
 
 ## Checked by
 
 `cargo test -p prism_studio_core export` (planner units, integration: a real bundle, dry run, blocks,
 studio feature stripped), `cargo test -p prism_cli --test cli export`, and the scenario
 `PRISM_STUDIO_CHECK_ONLY=export` (a template exported from the panel, copied away and launched, a
-cancelled export). The standalone proof of Volley, Halflight and a template is in
+cancelled export, the form: editing, inline errors, persistence, undo, the icon, the assets summary, the
+builds list, stripped against unstripped sizes). The standalone proof of Volley, Halflight and a template is in
 `docs/studio-s14-results.md`.
 
 ## Not yet
 
 Windows/Linux/Intel exports, notarisation and a Developer ID signature, an installer (`.dmg`),
-Gobo bytecode, stripping the binary (a release binary carries symbols: Volley's is 226 MB), a settings
-form for `[export]` in the Studio (edit Prism.toml: the panel has *Edit Prism.toml*).
+Gobo bytecode.

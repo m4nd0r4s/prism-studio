@@ -23,6 +23,6 @@ In every export the Studio's link is not in the binary (the export searches it f
 
 ## Left
 
-The binary is the size: a release binary carries symbols (strip: follow-up). Scripts ship as source
+The binary is stripped in the bundle (polish round: Volley 249 MB → 154 MB, a template 211.6 MB → 130.0 MB; `strip = false` / `--no-strip` keeps the symbols). Scripts ship as source
 (Gobo has no bytecode format). Windows, Linux and Intel macOS are in the "not yet" list with notes
 (`docs/export.md`). See the beads filed with this session.

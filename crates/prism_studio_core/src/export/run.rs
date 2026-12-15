@@ -899,7 +899,17 @@ fn package(
     let mut icon = false;
     if let Some(png) = &s.icon {
         let scratch = tmp.join("icon-scratch");
-        match bundle::make_icns(png, &resources.join("AppIcon.icns"), &scratch) {
+        let to = resources.join("AppIcon.icns");
+        // a ready .icns is used as it is; a PNG is turned into one
+        let made = if png
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("icns"))
+        {
+            fs::copy(png, &to).map(|_| ()).map_err(|e| e.to_string())
+        } else {
+            bundle::make_icns(png, &to, &scratch)
+        };
+        match made {
             Ok(()) => icon = true,
             Err(e) => ctx.log(LogLevel::Warn, format!("no icon: {e}")),
         }
