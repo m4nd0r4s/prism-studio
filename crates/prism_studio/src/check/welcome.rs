@@ -135,6 +135,41 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         r.ok(opens >= 2, format!("the recent projects are listed ({opens})"));
     });
     p.shot(shots, "welcome");
+    p.act(2, "Welcome: a dialog is open", |w, _| {
+        w.resource_mut::<Studio>().dialogs = DialogBackend::new(|_| {
+            Box::pin(async {
+                std::thread::sleep(Duration::from_millis(1500));
+                None
+            })
+        });
+        w.write_message(StudioCommand::NewProjectDialog);
+    });
+    p.act(
+        10,
+        "Welcome: everything that starts a project is off meanwhile",
+        |w, r| {
+            let off = w
+                .query_filtered::<&crate::ui::StudioButton, With<bevy::ui::InteractionDisabled>>()
+                .iter(w)
+                .filter(|b| {
+                    matches!(
+                        b.0,
+                        StudioCommand::OpenProjectDialog
+                            | StudioCommand::NewProjectDialog
+                            | StudioCommand::Welcome(WelcomeCmd::NewFromTemplate { .. })
+                            | StudioCommand::Welcome(WelcomeCmd::OpenSample(_))
+                            | StudioCommand::Welcome(WelcomeCmd::CopySample { .. })
+                    )
+                })
+                .count();
+            let want = 2 + templates::all().len() + 2 * prism_studio_core::samples::all().len();
+            r.ok(
+                off == want,
+                format!("{off} of {want} buttons are off while a dialog waits"),
+            );
+        },
+    );
+    p.until("the dialog is answered", 10, |w| !studio(w).busy());
     p.act(2, "Welcome: a Learn link records the file", |w, _| {
         welcome(w, WelcomeCmd::Learn("gobo".into()));
     });
