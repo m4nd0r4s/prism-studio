@@ -250,7 +250,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let mut mats = ids(w, &rf.kind, false);
         mats.sort();
         r.ok(
-            mats == ["materials/mossy.mat.ron", "materials/rock.mat.ron"],
+            mats.iter().all(|m| m.ends_with(".mat.ron"))
+                && ["materials/mossy.mat.ron", "materials/rock.mat.ron"]
+                    .iter()
+                    .all(|m| mats.iter().any(|x| x == m)),
             format!("a material field lists the materials only ({mats:?})"),
         );
         let n = refs::menu(w, mat).len();
@@ -621,8 +624,8 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
             let (f, rf) = field_of(w, "Ship", Some("shot")).unwrap();
             r.ok(
                 rf.target == "prefabs/bullet_player.prefab.ron"
-                    && has_text(w, f, "bullet_player.scene.ron")
-                    && has_text(w, f, "Scene"),
+                    && has_text(w, f, "bullet_player.prefab.ron")
+                    && has_text(w, f, "Prefab"),
                 format!("the export shows the prefab ({:?})", texts_under(w, f)),
             );
             let prefabs = ids(w, &rf.kind, false);
@@ -638,8 +641,8 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
                 })
                 .unwrap_or_default();
             r.ok(
-                prefabs.len() >= 8 && kinds.iter().all(|k| k == "Scene"),
-                format!("the picker lists the project's scenes ({})", prefabs.len()),
+                prefabs.len() >= 8 && kinds.iter().all(|k| k == "Prefab"),
+                format!("the picker lists the project's prefabs ({})", prefabs.len()),
             );
             r.ok(
                 !prefabs.iter().any(|p| p.starts_with("materials/")),

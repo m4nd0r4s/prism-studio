@@ -246,13 +246,17 @@ pub fn s8(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                     .is_some_and(|sc| sc.get("pedestal_a").is_some_and(|e| e.instance.is_some())),
                 "the instance keeps its badge (an `of:`) in the resolved scene",
             );
-            let spawned = w
-                .query::<&prism_scene::spawn::SceneInstance>()
+            // (the hall's own entities: a preview or another scene's spawn is not the hall)
+            let hall: Vec<Entity> = rt(w).by_id.values().copied().collect();
+            let marked: Vec<String> = w
+                .query::<(Entity, Option<&Name>, &prism_scene::spawn::SceneInstance)>()
                 .iter(w)
-                .count();
+                .filter(|(e, ..)| hall.contains(e))
+                .map(|(_, n, i)| format!("{:?} of {}", n.map(|n| n.as_str()), i.of))
+                .collect();
             r.ok(
-                spawned == 3,
-                format!("three entities carry the instance marker ({spawned})"),
+                marked.len() == 3,
+                format!("three entities carry the instance marker ({marked:?})"),
             );
             r.ok(
                 color_of(w, "pedestal_a.crystal") == Some("(0.9, 0.2, 0.25)".into())

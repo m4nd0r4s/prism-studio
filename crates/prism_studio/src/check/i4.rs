@@ -154,6 +154,10 @@ fn open_ship(p: &mut Prog) {
     p.until("I4: the editor shows ship.gobo, analysed", 30, |w| {
         ed::rel(w).as_deref() == Some(SHIP) && ed::analysed(w, SHIP) && !ed::spans(w).is_empty()
     });
+    // (the outline is the analysis' second answer: it comes a moment after the first)
+    p.until("I4: the outline is computed", 30, |w| {
+        ed::symbols(w, SHIP).len() >= 4
+    });
     p.act(4, "I4: the editor has the focus", |w, r| {
         ed::focus(w);
         r.ok(ed::view(w).is_some(), "the code view exists");
@@ -176,32 +180,12 @@ fn doc_text_or_disk(w: &World, rel: &str) -> String {
     }
 }
 
+/// The colour of each token class, in `ship.gobo`. The layer holds the rows on screen only: the
+/// cases are walked in three places of the file (its top, `update`, `reload`), a wheel scroll apart.
 fn colours(p: &mut Prog, shots: &Option<PathBuf>) {
-    p.act(6, "I4: every token class has its own colour", |w, r| {
+    type Case = (&'static str, &'static str, TokenClass);
+    fn walk(w: &mut World, r: &mut Report, cases: &[Case]) {
         let t = doc_text(w, SHIP);
-        let shown = ed::layer_text(w);
-        r.ok(
-            shown.len() > 600 && t.starts_with(&shown[..200.min(shown.len())]),
-            format!(
-                "the layer shows the text ({} of {} bytes)",
-                shown.len(),
-                t.len()
-            ),
-        );
-        let cases: &[(&str, &str, TokenClass)] = &[
-            ("struct Ship {", "struct", TokenClass::KeywordDecl),
-            ("if res<Game>()", "if", TokenClass::KeywordControl),
-            ("var cd: float", "var", TokenClass::KeywordStorage),
-            ("@behaviour(requires", "@behaviour", TokenClass::Decorator),
-            ("fire_player(x", "fire_player", TokenClass::Function),
-            ("self.speed * dt", "speed", TokenClass::Property),
-            ("dt: float, var t", "dt", TokenClass::Parameter),
-            ("var t: Transform", "Transform", TokenClass::Type),
-            ("let config", "config", TokenClass::Variable),
-            ("Phase::Playing", "Playing", TokenClass::EnumMember),
-            ("9.0", "9.0", TokenClass::Number),
-            ("// The ship", "// The ship", TokenClass::Comment),
-        ];
         for (anchor, needle, class) in cases {
             let Some(a) = t.find(anchor) else {
                 r.ok(false, format!("{anchor:?} is in ship.gobo"));
@@ -215,29 +199,62 @@ fn colours(p: &mut Prog, shots: &Option<PathBuf>) {
                 format!("{needle:?} is a {class:?} (colour {got:?}, wanted {want:?})"),
             );
         }
+    }
+    p.act(6, "I4: every token class has its own colour", |w, r| {
+        let t = doc_text(w, SHIP);
+        let shown = ed::layer_text(w);
+        r.ok(
+            shown.len() > 600 && t.starts_with(&shown[..200.min(shown.len())]),
+            format!(
+                "the layer shows the text ({} of {} bytes)",
+                shown.len(),
+                t.len()
+            ),
+        );
+        walk(
+            w,
+            r,
+            &[
+                ("struct Ship {", "struct", TokenClass::KeywordDecl),
+                ("var cd: float", "var", TokenClass::KeywordStorage),
+                ("@behaviour(requires", "@behaviour", TokenClass::Decorator),
+                ("Play::Running)", "Running", TokenClass::EnumMember),
+                ("9.0", "9.0", TokenClass::Number),
+                ("// The ship", "// The ship", TokenClass::Comment),
+                ("@unit(\"s\") cooldown", "\"s\"", TokenClass::String),
+            ],
+        );
+    });
+    p.act(2, "I4: scroll to `update`", |w, _| {
+        ed::scroll_by(w, SHIP, -34.0 * 17.0)
+    });
+    p.act(8, "I4: the colours in `update`", |w, r| {
+        walk(
+            w,
+            r,
+            &[
+                ("if input::pressed", "if", TokenClass::KeywordControl),
+                ("fire_player(x", "fire_player", TokenClass::Function),
+                ("self.speed * dt", "speed", TokenClass::Property),
+                ("dt: float, var t", "dt", TokenClass::Parameter),
+                ("var t: Transform", "Transform", TokenClass::Type),
+                ("let config", "config", TokenClass::Variable),
+            ],
+        );
     });
     p.act(2, "I4: scroll to the strings", |w, _| {
-        ed::scroll_by(w, SHIP, -330.0)
+        ed::scroll_by(w, SHIP, -30.0 * 17.0)
     });
     p.act(8, "I4: strings and interpolation are coloured", |w, r| {
-        let t = doc_text(w, SHIP);
-        let cases: &[(&str, &str, TokenClass)] = &[
-            ("\"out of lives", "\"out of lives", TokenClass::String),
-            ("{g.score}", "{", TokenClass::Interpolation),
-            ("{g.score}", "g", TokenClass::Variable),
-            ("@unit(\"s\") cooldown", "\"s\"", TokenClass::String),
-        ];
-        for (anchor, needle, class) in cases {
-            let a = t.find(anchor).unwrap_or(0);
-            let o = a + anchor.find(needle).unwrap_or(0);
-            let got = ed::colour_at(w, o);
-            let want = crate::code::rgb(highlight::color(*class));
-            r.ok(
-                got.is_some_and(|c| close(c, want)),
-                format!("{needle:?} is a {class:?} (colour {got:?}, wanted {want:?})"),
-            );
-        }
-        ed::scroll_by(w, SHIP, 1000.0);
+        walk(
+            w,
+            r,
+            &[
+                ("\"ship reloaded", "\"ship reloaded", TokenClass::String),
+                ("{self.speed", "{", TokenClass::Interpolation),
+            ],
+        );
+        ed::scroll_by(w, SHIP, 3000.0);
     });
     p.shot(shots, "i4-ship-gobo");
 }
@@ -527,7 +544,7 @@ fn navigation(p: &mut Prog) {
         );
     });
     // references
-    p.act(2, "I4: back, the caret on `Phase`", |w, _| {
+    p.act(2, "I4: back, the caret on `ArenaLimits`", |w, _| {
         w.write_message(StudioCommand::OpenDocument {
             rel: SHIP.into(),
             line: None,
@@ -536,9 +553,9 @@ fn navigation(p: &mut Prog) {
     p.until("I4: ship.gobo again", 10, |w| {
         ed::rel(w).as_deref() == Some(SHIP)
     });
-    p.act(2, "I4: Shift+F12 on `Phase`", |w, _| {
+    p.act(2, "I4: Shift+F12 on `ArenaLimits`", |w, _| {
         ed::focus(w);
-        place(w, SHIP, "Phase::Playing", 2);
+        place(w, SHIP, "res<ArenaLimits>()", 6);
     });
     key(p, &[SHIFT], KeyCode::F12);
     p.until("I4: the references list is shown", 20, |w| {
@@ -1494,7 +1511,7 @@ fn file_types(p: &mut Prog, shots: &Option<PathBuf>) {
     });
     p.shot(shots, "i4-ron");
     p.act(2, "I4: scroll down to the prefab reference", |w, _| {
-        ed::scroll_by(w, ARENA, -1000.0);
+        ed::scroll_by(w, ARENA, -30.0 * 17.0);
     });
     p.until("I4: the prefab reference is on screen", 10, |w| {
         let at = off(w, ARENA, "prefabs/ship.prefab.ron");

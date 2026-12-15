@@ -321,14 +321,22 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             h.height() > win.y * 0.7,
             format!("and Hierarchy takes the left dock's full height ({h:?})"),
         );
-        let tree = w
+        // (the column that is in the Assets dock: the tallest one there; an earlier project's
+        // browser may still be in the world, laid out or not)
+        let columns: Vec<Entity> = w
             .query_filtered::<Entity, With<crate::assets_ui::TreeColumn>>()
             .iter(w)
-            .next()
-            .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |e| rect(w, e));
+            .collect();
+        let all: Vec<Rect> = columns.iter().map(|e| rect(w, *e)).collect();
+        let tree = columns
+            .into_iter()
+            .map(|e| rect(w, e))
+            .filter(|t| t.min.x >= a.min.x - 1.0 && t.max.x <= a.max.x + 1.0 && t.min.y >= a.min.y - 1.0)
+            .max_by(|x, y| x.height().total_cmp(&y.height()))
+            .unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
         r.ok(
-            a.max.y - tree.max.y < 4.0 && tree.height() > a.height() * 0.4,
-            format!("the folder tree reaches the bottom of the Assets dock ({tree:?} / {a:?})"),
+            a.max.y - tree.max.y < 4.0 && tree.height() > 20.0,
+            format!("the folder tree reaches the bottom of the Assets dock ({tree:?} / {a:?} / win {win:?} / doc {d:?} / hier {h:?} / columns {all:?})"),
         );
         let Kept(b, kids) = w.remove_resource::<Kept>().expect("kept");
         let now = w

@@ -615,6 +615,56 @@ fn is_on(w: &World, p: Panel) -> bool {
     w.resource::<InspectorUi>().panel == p
 }
 
+/// The fixture project as it is, copied beside it: `fresh` goes back to it between scenarios, so a
+/// scenario that leaves files, documents or panels behind cannot fail the next (57d).
+fn snapshot(p: &mut Prog, root: &Path) {
+    let (root, snap) = (root.to_path_buf(), snapshot_dir(root));
+    p.act(0, "snapshot the fixture project", move |_, _| {
+        let _ = fs::remove_dir_all(&snap);
+        volley::copy_dir(&root, &snap);
+    });
+}
+
+fn snapshot_dir(root: &Path) -> PathBuf {
+    root.with_file_name("demo_snapshot")
+}
+
+/// Close the project, put the snapshot's files back, open it again: every scenario starts on the
+/// same disk and the same session.
+fn fresh(p: &mut Prog, root: &Path) {
+    let (root, snap) = (root.to_path_buf(), snapshot_dir(root));
+    p.act(0, "isolate: close the project", |w, _| {
+        w.write_message(StudioCommand::CloseProject);
+    });
+    // (a dirty document asks first: the next scenario does not want what this one left)
+    p.act(2, "isolate: discard what is unsaved", |w, _| {
+        w.write_message(StudioCommand::Answer(Answer::Discard));
+    });
+    p.until("isolate: back at the hub", 30, |w| !studio(w).is_open());
+    {
+        let root = root.clone();
+        p.act(
+            0,
+            "isolate: restore the files, open the project",
+            move |w, _| {
+                let _ = fs::remove_dir_all(&root);
+                volley::copy_dir(&snap, &root);
+                w.write_message(StudioCommand::OpenProject(root.clone()));
+            },
+        );
+    }
+    p.until("isolate: the project and the Assets page", 60, |w| {
+        studio(w).is_open() && page_ready(w, pages::ASSETS)
+    });
+    // the layout is the user's, not the project's: it outlives the close, so put it back too
+    p.act(2, "isolate: the default layout", |w, _| {
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Reset));
+    });
+    p.until("isolate: the Assets page again", 30, |w| {
+        page_ready(w, pages::ASSETS)
+    });
+}
+
 /// A Studio panel of the dock tree is on screen with its body built; a page of the shell's zone is
 /// the one the zone shows.
 fn page_ready(w: &World, p: Panel) -> bool {
@@ -2689,41 +2739,64 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     });
 
     // ---- 9e. Prism's panels hosted as documents (S6) -------------------------------------------
+    // From the next one on, each scenario starts from the same project (57d): the one this left.
     hosted::s6(&mut p, &shots, &root);
+    snapshot(&mut p, &root);
 
     // ---- 9f. Instances, variants and Apply to prefab (S8): the Studio 0.2 gate scenario ----------
+    fresh(&mut p, &root);
     instances::s8(&mut p, &shots, &root);
 
     // ---- 9f2. Data assets (S9) ----------------------------------------------------------------
+    fresh(&mut p, &root);
     data::s9(&mut p, &shots, &root);
 
     // ---- 9g. Play and the link (S7) -----------------------------------------------------------
+    fresh(&mut p, &root);
     play::s7(&mut p, &shots, &root);
 
     // ---- 9h. the shell frame (SH1) ------------------------------------------------------------
+    fresh(&mut p, &root);
     dock::sh1(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     i2::tools(&mut p, &shots, &root);
 
     // ---- 9i. the stage: viewport toolbar, Game tab (SH3) ---------------------------------------
+    fresh(&mut p, &root);
     sh3::run(&mut p);
 
     // ---- 9j. Details II: Enabled, multi-edit, the component menu (D1) ----------------------------
+    fresh(&mut p, &root);
     d1::run(&mut p, &root);
+    fresh(&mut p, &root);
     i5::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     i6::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     k1::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     k2::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     k2fix::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     k3::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     k4::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     k5::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     pkgassets::run(&mut p, &shots, &root);
+    fresh(&mut p, &root);
     prefabs::run(&mut p, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
+    fresh(&mut p, &root);
     h1::run(&mut p, &root);
+    fresh(&mut p, &root);
     s11::run(&mut p, &root);
+    fresh(&mut p, &root);
     s12::run(&mut p, &root);
+    fresh(&mut p, &root);
     i3::run(&mut p, &root);
 
     // ---- 10. back to the hub -----------------------------------------------------------------
@@ -2736,9 +2809,26 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     {
         let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
         volley::run(&mut p, &shots, &tmp);
-        i3::on_volley(&mut p);
+        // (`volley::run` closes its project: the editor checks open a copy of Volley each, as their
+        // own scenarios do, and leave through the hub, discarding what they typed)
+        let to_hub = |p: &mut Prog| {
+            p.act(0, "close Volley", |w, _| {
+                w.write_message(StudioCommand::CloseProject);
+            });
+            p.act(2, "discard what is unsaved", |w, _| {
+                w.write_message(StudioCommand::Answer(Answer::Discard));
+            });
+            p.until("back at the hub", 30, |w| !studio(w).is_open());
+        };
+        i3::open_volley(&mut p, &tmp);
         i4::on_volley(&mut p, &shots);
+        to_hub(&mut p);
+        i3::open_volley(&mut p, &tmp);
+        i3::on_volley(&mut p);
+        to_hub(&mut p);
+        i3::open_volley(&mut p, &tmp);
         i6::on_volley(&mut p, &shots);
+        to_hub(&mut p);
         // ---- 12. The embedded Game view (S13): the built Volley, in the Game tab ---------------
         s13::run(&mut p, &shots, &tmp);
         i1::run(&mut p, &shots, &tmp);
