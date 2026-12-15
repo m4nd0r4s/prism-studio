@@ -1,0 +1,18 @@
+[package]
+name = "prism_physics_rapier"
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.physics-rapier: Rapier physics components, the rapier Gobo module and its plugin"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its copy with
+# `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+# bevy_rapier3d 0.37 is the release for Bevy 0.20 (rapier3d 0.36).
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["bevy_asset", "bevy_mesh", "bevy_log"] }
+bevy_gobo = "0.0"
+gobo = "0.0"
+bevy_rapier3d = { version = "0.37", default-features = false, features = ["dim3", "debug-render-3d"] }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }

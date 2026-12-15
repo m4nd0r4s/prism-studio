@@ -1,0 +1,18 @@
+[package]
+id = "prism.physics-rapier"
+version = "1.0.0"
+name = "Physics (Rapier)"
+description = "Rapier physics for the game: rigid bodies, colliders, sensors, joints and a character controller as reflected components, the rapier:: Gobo API (raycast, shapecast, overlap, events, forces, move_and_slide) and Studio collider gizmos, a layers editor and fit-to-mesh."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["physics", "rapier", "collision", "raycast", "rust"]
+kinds = ["runtime", "editor-tool"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+editor = "editor/"

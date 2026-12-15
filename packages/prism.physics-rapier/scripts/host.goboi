@@ -1,0 +1,69 @@
+// The interface of prism.physics-rapier (made by `cargo test` in crate/): the rapier module.
+@module("rapier") enum Layer {
+    Default,
+}
+@module("rapier") struct Hit {
+    entity: Entity,
+    point: Vec3,
+    normal: Vec3,
+    dist: float,
+    front: bool,
+    tag: int,
+}
+@module("rapier") struct Filter {
+    groups: [Layer] = [],
+    exclude: Entity? = none,
+    sensors: bool = false,
+    solid: bool = false,
+}
+@module("rapier") struct Move {
+    moved: Vec3,
+    grounded: bool,
+    hit: Entity?,
+}
+@module("rapier") enum Shape {
+    Ball(float),
+    Cuboid(Vec3),
+    Capsule(float, float),
+}
+@event @module("rapier") struct EnterSensor { other: Entity }
+@event @module("rapier") struct ExitSensor { other: Entity }
+@event @module("rapier") struct CollisionStarted { other: Entity }
+@event @module("rapier") struct CollisionEnded { other: Entity }
+module rapier
+/// The nearest collider the ray meets within `max_dist`, or none. `filter.groups` lists the layers the ray sees (empty: all), `filter.exclude` skips one entity, `filter.sensors` lets sensors stop it, and `filter.solid` makes a ray that starts inside a collider hit it at distance 0. The normal always faces the ray; `front` is false when the ray came from inside.
+fn raycast(origin: Vec3, dir: Vec3, max_dist: float, filter: Filter) -> Hit?
+/// Every collider along the ray, nearest first, at most `limit` of them (a beam that passes through glass; a lit query).
+fn raycast_all(origin: Vec3, dir: Vec3, max_dist: float, filter: Filter, limit: int) -> [Hit]
+/// Sweeps `shape` from `origin` along `dir` and returns the first collider it touches within `max_dist`: `dist` is how far the shape travelled, `point` and `normal` are on the thing hit.
+fn shapecast(shape: Shape, origin: Vec3, dir: Vec3, max_dist: float, filter: Filter) -> Hit?
+/// The entities whose colliders touch `shape` placed at `at` (no rotation).
+fn overlap(shape: Shape, at: Vec3, filter: Filter) -> [Entity]
+/// The entities that are inside the sensor right now.
+fn sensed(sensor: Entity) -> [Entity]
+/// The linear velocity of a body, in units per second.
+fn velocity(e: Entity) -> Vec3
+/// Sets the linear velocity of a body.
+fn set_velocity(e: Entity, v: Vec3)
+/// Sets the angular velocity of a body, radians per second around each axis.
+fn set_angular_velocity(e: Entity, w: Vec3)
+/// A push, once: the velocity of the body changes by `impulse / mass`.
+fn apply_impulse(e: Entity, impulse: Vec3)
+/// A twist, once.
+fn apply_torque_impulse(e: Entity, impulse: Vec3)
+/// A force that keeps pushing every step until you set another (a thruster); `Vec3::zero()` stops it.
+fn set_force(e: Entity, force: Vec3)
+/// Moves a kinematic character by `desired` (a velocity, units per second) for `dt` seconds, sliding along what it meets and stopping at walls, and puts the entity there. `moved` is the displacement made, `grounded` says it stands on something, `hit` is what it ran into first. Uses the entity's `KinematicCharacterController` settings (defaults without one) and its `Collider`.
+fn move_and_slide(e: Entity, desired: Vec3, dt: float) -> Move
+/// The gravity of the world, units per second squared.
+fn gravity() -> Vec3
+/// Sets the gravity of the world (a shooter in a plane: `Vec3::zero()`).
+fn set_gravity(g: Vec3)
+/// Steps the simulation by a fixed `dt` seconds per frame (`0.0` goes back to the frame time, at most 1/60 s).
+fn set_timestep(dt: float)
+/// Runs the simulation (`true`) or freezes it (`false`): queries and events still work while it is frozen.
+fn set_active(on: bool)
+/// Draws the colliders, joints and contacts over the game (`true`), or stops (`false`).
+fn debug_draw(on: bool)
+/// Is the debug draw on?
+fn debug_draw_on() -> bool
