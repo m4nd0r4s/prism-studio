@@ -6,7 +6,8 @@
 //! hot-reloaded, and the Marketplace turns an extension on and off and approves its permissions.
 //!
 //! The extensions that ship with the registry (`prism.array-tool`, `prism.dungeon-gen`) are proved
-//! against the built-in I9 tool and the dungeon's rules in `prism_studio_core/tests/extensions.rs`.
+//! against the reference array maths and the dungeon's rules in `prism_studio_core/tests/extensions.rs`,
+//! and used from the Marketplace in `check/k5.rs`.
 
 use std::fs;
 use std::path::PathBuf;

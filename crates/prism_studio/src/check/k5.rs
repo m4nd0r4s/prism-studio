@@ -312,11 +312,40 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, root: &Path) {
         r.ok(st(w).tool.is_none(), "Apply puts the tool away");
         w.write_message(StudioCommand::Undo);
     });
-    p.act(8, "K5/array: undo takes them all back", |w, r| {
-        r.ok(
-            names(w) == vec!["Gem".to_string()],
-            format!("one Cmd+Z restores the scene ({:?})", names(w)),
+    {
+        let root = root.clone();
+        p.act(
+            8,
+            "K5/array: undo takes them all back; publish 1.1.1",
+            move |w, r| {
+                r.ok(
+                    names(w) == vec!["Gem".to_string()],
+                    format!("one Cmd+Z restores the scene ({:?})", names(w)),
+                );
+                // a newer version in the registry: a copy of the package with a bumped version
+                let tmp = root.parent().map(Path::to_path_buf).unwrap_or(root.clone());
+                let copy = tmp.join("src-array-bumped");
+                let _ = fs::remove_dir_all(&copy);
+                super::volley::copy_dir(&pkgs().join(ARRAY), &copy);
+                let toml = read(&copy, "package.toml")
+                    .replace("version = \"1.1.0\"", "version = \"1.1.1\"");
+                let _ = fs::write(copy.join("package.toml"), toml);
+                let _ = fs::write(
+                    copy.join("CHANGELOG.md"),
+                    "# Changelog\n\n## 1.1.1\n\n- A fix.\n\n## 1.1.0\n\n- Parity.\n",
+                );
+                r.ok(publish(&copy).is_ok(), "1.1.1 is published");
+                m(w, MarketCmd::Update(Some(ARRAY.into())));
+            },
         );
+    }
+    idle(p, "K5/array: updated");
+    p.act(8, "K5/array: the update moved the lock; remove", |w, r| {
+        r.ok(
+            installed(w) == vec![format!("{ARRAY} 1.1.1")],
+            format!("updated to 1.1.1 ({:?})", installed(w)),
+        );
+        r.ok(active(w, ARRAY), "the extension runs the new version");
         m(w, MarketCmd::Remove(ARRAY.into()));
     });
     idle(p, "K5/array: removed");

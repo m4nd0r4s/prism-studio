@@ -71,7 +71,7 @@ Physics is **not** a locked common interface. Each backend is its own package wi
 2. **K2:** Gobo editor extensions: commands, panels, tools, asset kinds, permissions.
 3. **K3:** runtime packages (Rust plus Gobo) and the generated `prism_packages` crate (done; no provider interface, see `docs/runtime-packages.md`).
 4. **K4:** the Rapier physics plugin (`rapier::` Gobo API, editor gizmos), with Volley collisions moved onto it. Avian comes later as its own plugin. **Done 2026-12-15**: `packages/prism.physics-rapier` (README: API, components, layers, "Choosing a physics backend"); Volley's hits are sensors and events, Halflight's beam solver casts with `rapier::raycast`. Events reach Gobo as `@on(event)` with an `EnterSensor`-style argument; the `@on(enter_sensor)` hook form needs a Gobo hook kind.
-5. **K5:** first-party plugins as proofs of the API: Array/formation tool, Dungeon generator, Tilemap, a material pack.
+5. **K5:** first-party plugins as proofs of the API: Array/formation tool, Dungeon generator, Tilemap, a material pack. **Done 2026-12-15** (see "K5, as built").
 6. **Later:**
    - out-of-process native extensions;
    - a remote marketplace with signing, publishers and ratings.
@@ -150,9 +150,8 @@ Editor extensions: packages of kind `editor-tool` (the authoring guide is `docs/
 - **Permissions.** Declared in `package.toml`, approved per project and machine in
   `.prism/extensions.toml` (CLI `prism pkg install --allow`, the Marketplace's Installed tab).
   Without approval the call fails naming the permission. `net` is gated but has no client yet.
-- **Proof.** `prism.array-tool` (parity with the I9 tool, the built-in stays as the fallback),
-  `prism.dungeon-gen` (BSP rooms and corridors from the prefabs of `prism.prototype-materials`
-  1.1.0). Checks: `PRISM_STUDIO_CHECK_ONLY=k2` (56) and `tests/extensions.rs`.
+- **Proof.** `prism.array-tool` (parity with the I9 tool; **K5 removed the built-in**),
+  `prism.dungeon-gen` (BSP rooms and corridors; since K5 plain coloured blocks). Checks: `PRISM_STUDIO_CHECK_ONLY=k2` (56) and `tests/extensions.rs`.
 - **Not built:** see the end of `docs/extensions.md`.
 
 ## K3, as built (2026-12-15)
@@ -173,6 +172,64 @@ user guide is `docs/runtime-packages.md`.
   in Volley. Check: `PRISM_STUDIO_CHECK_ONLY=k3` (56).
 - **Known limit.** A shader inside a package (`pkg://id/x.wesl`) cannot be a material's user
   module (Prism codegen rejects the path); `prism check` warns `packages/shader`.
+
+## K5, as built (2026-12-15)
+
+Four first-party packages, polished, all in the local registry (`scripts/seed-packages.sh`), each with a
+description, README, `CHANGELOG.md` section for its version and a card picture (`thumbnail`, drawn by
+`scripts/seed_images.py`; there is no separate icon field, the thumbnail is the card's face).
+`prism_studio_core/tests/first_party.rs` asserts that for every package in `packages/`.
+
+- **`prism.array-tool` 1.1.0, and the built-in Array tool is gone.** The extension has parity (the same
+  scene text as the removed code, proved by `tests/extensions.rs` against the reference maths, now
+  `tests/support/array_oracle.rs`): the defaults of the old tool, a panel titled with the entity, **Cancel**
+  and **Apply**, a Path "Click to add / Done" toggle with a first point, guides over the viewport and error
+  toasts. **Migration note:** *Edit > Array…*, the viewport toolbar button and the Hierarchy row-menu
+  entry are gone from the Studio; install the package (`prism pkg install prism.array-tool`) and use
+  *Tools > Array…* (**Cmd+Alt+A**). Projects that never used it lose nothing; the scenes it made are plain
+  scenes. Not carried over: the Hierarchy row-menu entry (extensions have no row-menu API yet).
+- **`prism.dungeon-gen` 1.1.0.** A panel (seed with Next / Random, size, splits, smallest room, pillars,
+  *merge tiles into strips*, five **looks**: Stone, Moss, Sand, Ember, Ice), a live preview, one undo step,
+  output as a **scene** (`levels/`) or a **prefab** (`prefabs/`, role Prefab); an existing name gets `_2`,
+  never overwritten. Needs no other package. New core API for it: `editor::scene_role(scene, "level"|"prefab")`.
+  **Workaround for the `pkg://` shader limit (bead `prism-studio-x42`):** the blocks are `PrimitiveMesh`
+  with a `color`, which is a plain lit StandardMaterial (no shader, no material file), so the dungeon
+  opens and draws in the Studio, in Play and in a built game. The old output used the prefabs of
+  `prism.prototype-materials`, whose grid shader the pipeline cannot load from a package (still true:
+  that package is untouched, its hash is pinned by Volley). A *Prototype grid* look can come back when Prism fixes the path.
+- **`prism.material-pack` 1.0.0** (content only): twelve materials with thumbnails (gold, copper, steel,
+  chrome, plastic_red, rubber, ceramic, neon_cyan on `pack_pbr`; slate, sandstone, concrete, wood on a
+  procedural world-space grain, `pack_stone`). **Workaround:** a package cannot ship a shader that a
+  material can name (x42, and Prism has no built-in surface shader that a `.mat.ron` can select), so
+  the package uses the new manifest key **`[contents] project = "project/"`**: its files are copied into
+  the project's primary asset root on install, where the shader path is the project's own. Rules (tests
+  in `tests/packages.rs`): one project-history step for install, update and removal (Undo project takes it
+  all back); a file you edited is kept on update and removal with a note; a file that already exists is not
+  replaced; a file you deleted does not come back; empty folders the package made are pruned; the files
+  are **tracked in the catalog** (so `prism check` has no "not in the catalog" warning) and leave it on
+  removal, in the Studio and in the CLI. A package may have `project` instead of `assets`
+  (kinds `asset-pack`, `material-pack`, `ui-kit`).
+- **`prism.tilemap` 1.0.0** (runtime + editor tool). Runtime crate `prism_tilemap`: `TileMap { palette, cell,
+  chunk }`, `TileLayer { cells }` (text `"x,z,tile;..."`, children of the map, the layer's height is its
+  Transform), the asset `*.tilepalette.ron` (one box tile a line: size, offset, colour, metallic,
+  roughness, emissive) and a system that builds **one merged mesh per chunk and tile kind** and rebuilds
+  only the layer that changed (tests in the throwaway workspace: cells, mesh counts, a headless app).
+  Editor part: panel and viewport tool (Paint, Erase, Rect, Fill, Alt erases, layers), the tiles over the
+  viewport as gizmo boxes, *Add tile map* / *Add layer* commands, the *Tile palette* asset kind with card
+  and inspector, a *New tile palette* generator (Dungeon, Garden, Blocks). A stroke is accumulated in the
+  extension state and written on release as one `set_field`: **one undo step per stroke**. Limits are in
+  the package README (the Studio viewport shows gizmos, the meshes are drawn in Play; painting is on the
+  ground plane; no Gobo API; no glTF tiles or auto-tiling; the overlay stops at 3 000 boxes).
+  Halflight's iso rooms may use it later (a tile is a box today; the next step is mesh tiles).
+- **Checks.** `PRISM_STUDIO_CHECK_ONLY=k5` (68): per package install, use, undo, **update** (the array
+  tool published as 1.1.1 and updated from the Marketplace) and uninstall leaving the project clean; the
+  material pack's twelve thumbnails render (no blank render); the tile map's install asks before native
+  code. `tests/extensions.rs` covers the array parity, the dungeon and the tile map tool without a window.
+  k1, k2, k3, k4, `volleydocs` and `history` were re-run (see the session report).
+- **Follow-ups (beads):** `volley` lock pins the 1.0.0 array-tool and dungeon-gen (needs
+  `prism pkg update`, Volley is out of scope here); a *Prototype grid* look for the dungeon once x42 is
+  fixed; a row-menu API for extensions; tile maps: mesh tiles, auto-tiling, painting at the layer's height, a Gobo
+  API; the array preview under a rotated parent; the material pack's update flow when the files were moved.
 
 ## Plugin ideas
 - **Procedural:** dungeon (BSP), WFC tilemaps, noise terrain, scatter painter, array/formation tool, splines.
