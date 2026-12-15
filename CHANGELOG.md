@@ -1,0 +1,60 @@
+# Changelog
+
+Prism Studio, newest first. The milestones are local tags (`studio-v0.4`), nothing is published. 0.3 was
+the *Script* milestone (S11 to S13: the code editor, the debugger and the test runner).
+
+## 0.4 (studio-v0.4, 2026-12-15)
+
+### Prefabs are their own asset type (F2)
+
+* **`.prefab.ron`** with exactly one root entity, distinct from `.scene.ron`. Own icon, own *Prefabs*
+  section in Assets, `· Used by N` on every row. `prism check` reports a prefab with the wrong role
+  (`prefab/role`) or the wrong number of roots (`prefab/roots`).
+* **Prefab mode**: opening a prefab shows it alone in a neutral environment (an editor-only sun, a plain
+  backdrop, a pill at the top of the viewport).
+* **Drag and drop**: a prefab dropped on the Scene view or the Hierarchy is an instance; a scene dropped
+  there opens.
+* **New Prefab**, and **Make prefab from selection** (`nq1.90`) in the Hierarchy and the entity menu.
+* **New from the browser** for every kind (`nq1.57`): Prefab, VFX, UI document, Style sheet, besides the
+  ones that were there.
+* Gobo: `scene::instantiate`, `asset::prefab` and `asset::preload` read `.prefab.ron`.
+* Volley, Halflight, the templates and the first-party packages were converted by renaming the files
+  (`prism.prototype-materials` 1.3.0, `prism.dungeon-gen` 1.3.0). There is no migration tool and no
+  support for the old `.scene.ron` prefabs.
+
+### Bugs and checks
+
+* `nq1.159`: a component with a field its type does not have is a `scene/unknown-field` warning in
+  `prism check`, with the nearest field names (it reads `.prism/schema/game.json`).
+* `0mv`: the Rapier collider overlay draws the colliders an instance gets from its prefab, and works inside
+  a prefab. Scripts can read a scene or prefab file no document has open.
+* `gks`: the Gobo language server no longer reports a type or function defined twice when a package's
+  `host.goboi` repeats what the game's generated `host.goboi` already declares (a Gobo change).
+* The scripted check has a `prefabs` scenario.
+
+### Release housekeeping
+
+* README feature list, this changelog, the docs (`studio.md`, `templates.md`, `extensions.md`, `halflight.md`).
+
+## Since 0.3, by session
+
+* **S10 History and recovery**: project-wide undo and history, a recovery view, the audit that says what
+  each command's undo does.
+* **I4 Code editor**: syntax colours, completion and diagnostics for Gobo, RON and WESL, 5 ms per key.
+* **I5 Previews and input contexts**: thumbnails and previews for more kinds; input contexts.
+* **I6 Reference fields**: typed asset reference fields in Details (`refs.rs`), drag from Assets, Used by.
+* **I7**: layout, an input tree, *Used by*, the graph editor.
+* **U2 UI editor**: a visual editor for `.ui.ron` with its own render target, presets, zoom and pan.
+* **U3 Input editor**: input maps and a new-map flow.
+* **G2 and G4 (Gobo)**: scene, asset, audio, camera and save APIs; states (multi, data, substates,
+  computed) used by Volley.
+* **K1 Packages and the local Marketplace**: `pkg://` roots, a registry in `~/.prism`, `prism pkg`.
+* **K2 Editor extensions**: an extension host scripted in Gobo (panels, tools, generators, commands).
+* **K3 Runtime packages**: a package can carry a Rust crate and Gobo modules (`prism.tween-extras`).
+* **K4 `prism.physics-rapier`**: Rapier components, a `rapier::` Gobo API, collision events and layers,
+  and the collider overlay.
+* **K5 First-party packages**: the array tool became a package, the dungeon generator 1.1, a material pack
+  and a tile map.
+* **S17 Templates, samples, Welcome and the tour**: four templates, samples, a first-run tour.
+* **S14 Build and Export**: `prism export`, the Export panel, three projects exported standalone.
+* **F1 Triage**: about 240 open beads in the Studio and 110 in Gobo were closed, merged or re-prioritised.

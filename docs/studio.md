@@ -539,6 +539,36 @@ Release, Apple M4 Pro, `cargo test -p prism_studio_core --test scene_budget --re
 Resolving is not the cost: the text parse of every edit still is (bead `.62`), and now it is the host
 scene's, 423 KiB here.
 
+## Prefabs as an asset type (F2)
+
+A prefab is its own asset kind: **`.prefab.ron`**, the same RON as a scene underneath (`version`, `role`,
+`entities`), but with **exactly one root entity** and `role: Prefab` (or `Variant` with a `base:`). A level is
+a `.scene.ron`. The kind comes from the file name (`kinds::PREFAB`, `kinds::SCENE`), so a rename between the
+two is a kind change and the Studio refuses it. There are no old-format shims: a project written before F2
+was converted by renaming the files (the references in scenes, Gobo scripts and the catalog follow in the
+same commit); `prism check` reports a `.prefab.ron` that says `role: Level` (`prefab/role`) or has more than
+one root (`prefab/roots`).
+
+| Where | What |
+|---|---|
+| Assets | its own section *Prefabs*, its own icon, the row's subtitle ends in `· Used by N` (the scenes, variants and scripts that name it) |
+| New | the toolbar's **Prefab** button, *File > New > Prefab*, *Assets > New Prefab* (a one-root file in `prefabs/`). *More ▾* makes a VFX, a UI document or a Style sheet the same way (`browser::NewKind`, bead `nq1.57`) |
+| Open | double-click: **Prefab mode**. The Edit World shows only the prefab, in a neutral environment (an editor-only sun, never saved or picked, and a plain lighter backdrop), with a pill at the top of the viewport. Nothing else is different: it is the same editing code |
+| Drag | a prefab dropped on the Scene view or the Hierarchy is an **instance**; a scene dropped there **opens** |
+| Make prefab from selection | the Hierarchy row menu and the entity ⋮ menu (bead `nq1.90`, `prefab::make_from_selection`): one selected entity becomes the root (its translation moves to the instance's `at`); several get a new root; they must share a parent. The scene gets an instance in place of the selection. Two undo steps (the new file, then the scene), like *Make unique* |
+| Gobo | `scene::instantiate`, `asset::prefab` and `asset::preload` read `.prefab.ron` (`SceneLoader` already loaded any extension) |
+
+Variants are prefabs too: *New variant* writes a `.prefab.ron` with `base:`.
+
+### Unknown fields (bead `nq1.159`)
+
+A component with a field its type does not have is dropped whole by a game's loader, with no light and no log
+line (Bevy 0.20 renamed `shadows_enabled` to `shadow_maps_enabled`). The Studio's own spawner reports it
+(the scene header's problem count and the entity's Details). `prism check` reads
+`.prism/schema/game.json` (the BRP registry dump the Studio writes) and warns `scene/unknown-field` for every
+scene and prefab, with the nearest names (`fields.rs`). The Studio's own adapters (`PrimitiveMesh`,
+`ShapeMesh`) and a short type name that means two types are skipped.
+
 ## Data assets (session S9)
 
 Core in `prism_scene::{data, validate, patch, schema}` (the format, the chain, the algebra and the

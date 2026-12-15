@@ -17,6 +17,8 @@ Create one from the Welcome screen (**Create…** asks for the folder, like New 
 
 The tilemap package is not used by the isometric template (the room is built from entities with colliders); it stays an option for a later template.
 
+Prefabs in the templates are `.prefab.ron` files (`top-down-shooter`: `scenes/prefabs/{player,drone,shot}.prefab.ron`; `isometric-puzzle`: `crate`, `pad`), so the Assets browser shows them in *Prefabs* from the first minute.
+
 ## Samples
 
 Volley (when it is next to the Studio) and the four templates. **Open** makes a fresh copy in the Studio's config folder (`samples/<id>`, made again each time), opens it and says so in the title (`· sample`) and in a toast: nothing done there is kept. **Copy…** asks for a folder and opens an editable copy. A true read-only mode does not exist in the Studio yet (follow-up).
@@ -29,3 +31,4 @@ Seven steps (`prism_studio_core::onboarding::TOUR`): top bar, Hierarchy, Assets,
 
 * `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=welcome`: the screen's parts, the tour (7 steps, back, dismiss, remembered, Help re-opens), a template through the dialog, a sample opened and copied (91 checks).
 * `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=templates`: each template is created through the Welcome screen, checked (`prism check` clean) and played (builds, starts, link answers, no error lines). Builds share `target/templates` (`PRISM_STUDIO_TEMPLATES_TARGET`); the first build of a game takes minutes and many GB. `PRISM_STUDIO_TEMPLATES=id,id` picks some.
+* `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=prefabs`: the prefab asset type on the fixture project: kinds, New Prefab, Make prefab from selection, Used by, a prefab dropped on the Scene view (an instance), a scene dropped (opens), Prefab mode (the pill and the neutral light, gone in a level)

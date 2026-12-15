@@ -66,3 +66,7 @@ Full report: `~/dev/.personal/halflight/docs/h0-report.md` (repo `~/dev/.persona
 **K4 (Rapier) API decisions:** `rapier::raycast` / `raycast_all` return `Hit?` / `[Hit]` (entity, point, normal facing the ray, dist, front, tag), with `Filter{groups, exclude, sensors}`, a `solid` flag and a limit; `shapecast` and `overlap`; sensors with `@on(enter_sensor/exit_sensor)` and `sensed()`; a named layers asset that generates a `Layer` enum; `move_and_slide` returning `Move{moved, grounded, hit}`. Baseline to beat: 6 µs per cast. Also appended to nq1.145.
 
 **Beads:** Prism asks nq1.150–.158, Studio gaps nq1.159–.161, Gobo gaps gobo-cm1, gobo-rsf, gobo-dli, gobo-2wm, gobo-470, vertical-slice list nq1.24.1–.7 (H1.1–H1.7).
+
+## Prefab files (F2)
+
+Halflight's 13 prefabs (`assets/prefabs/*.prefab.ron`: absorber, beam_seg, filter, kit_arch, kit_floor, kit_pillar, kit_wall, mirror, player, prism, receptor, shade, torch) are the Studio's prefab asset type; the rooms, the menu and `scripts/director.gobo` / `emitter.gobo` name them by those paths.
