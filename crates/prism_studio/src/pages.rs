@@ -158,7 +158,7 @@ pub fn register(app: &mut App) {
             EXPORT,
             "Export",
             "",
-            "build,package,app,bundle,release,ship,zip,macos",
+            "package,app,bundle,release,ship,zip,macos,standalone",
         ),
         (ASSETS, "Assets", "Ctrl+Shift+A", "files,browser,project"),
         (

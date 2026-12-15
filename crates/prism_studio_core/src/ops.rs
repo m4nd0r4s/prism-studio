@@ -1924,7 +1924,11 @@ mod tests {
             "( version: 1, role: Prefab, name: \"B\", entities: [] )\n",
         )
         .unwrap();
-        fs::write(project.root().join("assets/scripts/ai/shade.gobo"), "fn shade() {}\n").unwrap();
+        fs::write(
+            project.root().join("assets/scripts/ai/shade.gobo"),
+            "fn shade() {}\n",
+        )
+        .unwrap();
         fs::write(
             project.root().join("assets/scripts/door.gobo"),
             "use ai::shade::shade\nfn open() { asset::prefab(\"prefabs/bullet.prefab.ron\") }\n",
