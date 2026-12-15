@@ -886,11 +886,22 @@ fn project_files_are_copied_on_install_kept_when_edited_and_taken_away_on_remova
     install(&mut s, "t.proj");
     assert_eq!(fs::read_to_string(&wesl).unwrap(), "// one\n");
     assert!(mat.is_file());
+    // the files are tracked in the catalog like any asset the Studio makes
+    let catalog =
+        |e: &Env| fs::read_to_string(e.proj.join("assets/catalog.ron")).unwrap_or_default();
+    assert!(
+        catalog(&e).contains("materials/pack/a.mat.ron")
+            && catalog(&e).contains("materials/pack/a.wesl"),
+        "{}",
+        catalog(&e)
+    );
     // undo takes the files and the folder away; redo brings them back
     s.undo_assets().unwrap();
     assert!(!wesl.exists() && !e.proj.join("assets/materials/pack").exists());
+    assert!(!catalog(&e).contains("materials/pack/a.wesl"));
     s.redo_assets().unwrap();
     assert_eq!(fs::read_to_string(&wesl).unwrap(), "// one\n");
+    assert!(catalog(&e).contains("materials/pack/a.wesl"));
 
     // an update replaces an unchanged file and keeps an edited one
     fs::write(
@@ -923,6 +934,7 @@ fn project_files_are_copied_on_install_kept_when_edited_and_taken_away_on_remova
         .unwrap();
     s.pkg_apply(&plan).unwrap();
     assert!(!wesl.exists());
+    assert!(!catalog(&e).contains("materials/pack/a.wesl"));
     assert!(mat.is_file(), "an edited file is the person's now");
     s.undo_assets().unwrap();
     assert_eq!(fs::read_to_string(&wesl).unwrap(), "// two\n");

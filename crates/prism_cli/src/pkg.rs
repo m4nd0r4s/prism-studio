@@ -559,6 +559,12 @@ fn change(
         confirm_native(&plan, opts.yes, json)?;
         apply_files(&plan.files).map_err(lift)?;
         install::remove_empty_dirs(&plan);
+        install::track_project_files(
+            &proj,
+            &prism_studio_core::kind::KindRegistry::builtin(),
+            &plan,
+        )
+        .map_err(|e| other(e.to_string()))?;
         // link the Gobo modules (with the project as it is now)
         let after = Project::open(proj.root()).map_err(|e| other(e.to_string()))?;
         install::sync_script_links(&after).map_err(lift)?;

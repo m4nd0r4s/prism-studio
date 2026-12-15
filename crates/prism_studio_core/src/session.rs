@@ -1120,6 +1120,11 @@ impl Session {
             before: f.before.clone(),
             after: f.after.clone(),
         }));
+        changes.extend(crate::pkg::install::catalog_change(
+            &self.project,
+            &self.registry,
+            plan,
+        ));
         changes.extend(
             plan.dirs_removed
                 .iter()

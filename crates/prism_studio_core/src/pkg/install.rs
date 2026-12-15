@@ -882,3 +882,71 @@ pub fn restore(project: &Project, reg: &Registry) -> Result<Vec<String>, PkgErro
     }
     Ok(fetched)
 }
+
+/// The catalog edit that goes with a plan's **project files** (`[contents] project`): a file the
+/// install writes is tracked like any asset the Studio makes (so `prism check` has no
+/// "not in the catalog" warning), a file it removes leaves the catalog, a changed one gets its hash.
+pub(crate) fn catalog_change(
+    project: &crate::project::Project,
+    registry: &crate::kind::KindRegistry,
+    plan: &PkgPlan,
+) -> Option<crate::ops::Change> {
+    use crate::catalog::{Catalog, CatalogEntry};
+    let root = project.primary_root()?.path;
+    let path = project.catalog_path();
+    let before = fs::read(&path).ok();
+    let mut catalog = Catalog::load_or_empty(&path).ok()?;
+    let mut touched = false;
+    for f in &plan.files {
+        let Ok(rel) = f.path.strip_prefix(&root) else {
+            continue;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let guid = catalog.by_path(&rel).map(|(g, _)| g.clone());
+        match (&f.after, guid) {
+            (Some(bytes), Some(g)) => {
+                if let Some(e) = catalog.entry_mut(&g) {
+                    e.hash = crate::scan::hash_bytes(bytes);
+                    touched = true;
+                }
+            }
+            (Some(bytes), None) => {
+                if let Some(spec) = registry.classify(&rel) {
+                    catalog.insert_new(CatalogEntry {
+                        path: rel,
+                        kind: spec.id.clone(),
+                        hash: crate::scan::hash_bytes(bytes),
+                    });
+                    touched = true;
+                }
+            }
+            (None, Some(g)) => {
+                catalog.take(&g);
+                touched = true;
+            }
+            (None, None) => {}
+        }
+    }
+    if !touched {
+        return None;
+    }
+    let text = catalog.to_ron();
+    (before.as_deref() != Some(text.as_bytes())).then(|| crate::ops::Change::Write {
+        path,
+        before,
+        after: Some(text.into_bytes()),
+    })
+}
+
+/// Tracks the project files a plan wrote in the catalog (what the CLI does after `apply_files`;
+/// the Studio folds the same edit into its undo step).
+pub fn track_project_files(
+    project: &crate::project::Project,
+    registry: &crate::kind::KindRegistry,
+    plan: &PkgPlan,
+) -> std::io::Result<()> {
+    match catalog_change(project, registry, plan) {
+        Some(c) => crate::ops::run(&[c]).map_err(|e| std::io::Error::other(e.to_string())),
+        None => Ok(()),
+    }
+}
