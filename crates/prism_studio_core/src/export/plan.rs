@@ -75,6 +75,10 @@ impl AssetPlan {
     }
 }
 
+/// The kind of a file the Studio does not classify (an extension no kind claims): the reference
+/// graph says nothing about it, so it ships.
+pub const OTHER_KIND: &str = "Other";
+pub const UNKNOWN_KIND_REASON: &str = "kind unknown to the Studio: ships as it is";
 pub const UNREFERENCED: &str = "unreferenced";
 pub const EXCLUDED: &str = "excluded by [export] exclude";
 pub const EDITOR_ONLY: &str = "editor only";
@@ -164,6 +168,8 @@ pub fn plan(input: &PlanInput) -> AssetPlan {
         for f in input.files.iter().filter(|f| shippable(&f.path)) {
             if include.is_match(&f.path) {
                 add(&f.path, "[export] include".into(), &mut stack, &mut reason);
+            } else if f.kind == OTHER_KIND {
+                add(&f.path, UNKNOWN_KIND_REASON.into(), &mut stack, &mut reason);
             }
         }
         for lit in input.literals {
@@ -265,7 +271,7 @@ mod tests {
     fn file(path: &str, size: u64) -> AssetFile {
         AssetFile {
             path: path.into(),
-            kind: "Other".into(),
+            kind: "Thing".into(),
             size,
         }
     }
@@ -389,6 +395,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_an_unknown_kind_ships_unless_excluded() {
+        let mut case = Case::new(&[("volley.layers.ron", 5), ("skip.dat", 5), ("x.png", 5)]);
+        case.files[0].kind = OTHER_KIND.into();
+        case.files[1].kind = OTHER_KIND.into();
+        case.exclude = vec!["skip.dat".into()];
+        let p = case.run(None, true);
+        assert_eq!(paths(&p.kept), ["volley.layers.ron"]);
+        assert_eq!(p.kept[0].reason, UNKNOWN_KIND_REASON);
+        assert_eq!(paths(&p.dropped), ["skip.dat", "x.png"]);
+    }
+
+    #[test]
     fn a_suffix_must_follow_a_slash() {
         assert!(literal_names("assets/a/b.png", "a/b.png"));
         assert!(!literal_names("assets/xa/b.png", "a/b.png"));
@@ -439,7 +457,7 @@ mod tests {
         case.files[2].kind = "Audio".into();
         case.include = vec!["**".into()];
         let by = case.run(None, true).kept_by_kind();
-        assert_eq!(by["Other"], (2, 15));
+        assert_eq!(by["Thing"], (2, 15));
         assert_eq!(by["Audio"], (1, 7));
     }
 

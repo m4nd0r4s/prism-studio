@@ -25,6 +25,7 @@ fn project(dir: &Path) -> Project {
     write("assets/audio/shot.wav", &[1; 100]);
     write("assets/audio/unused.wav", &[2; 5000]);
     write("assets/textures/dlc/bonus.png", &[3; 700]);
+    write("assets/fonts/ui.ttf", &[4; 300]);
     write("scripts/game.gobo", b"// game\n");
     write("scripts/host.goboi", b"// interface for the editor\n");
     write("scripts/.DS_Store", b"x");
@@ -97,6 +98,8 @@ fn exports_a_pruned_bundle_with_the_plist_scripts_and_report() {
     assert!(res.join("assets/scenes/levels/main.scene.ron").is_file());
     assert!(res.join("assets/audio/shot.wav").is_file());
     assert!(res.join("assets/textures/dlc/bonus.png").is_file());
+    // a file the Studio gives no kind to is not judged by references: it ships
+    assert!(res.join("assets/fonts/ui.ttf").is_file());
     assert!(!res.join("assets/audio/unused.wav").exists());
     assert!(!res.join("assets/catalog.ron").exists());
     let dropped: Vec<_> = output

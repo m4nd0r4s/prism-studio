@@ -71,8 +71,8 @@ pub fn run(a: Args) -> ExitCode {
             ExportEvent::Stage(s) => say(&format!("== {}", s.label())),
             ExportEvent::Log(l) => say(&match l.level {
                 LogLevel::Info => format!("   {}", l.text),
-                LogLevel::Warn => format!("warning: {}", l.text),
-                LogLevel::Error => format!("error: {}", l.text),
+                // problems come rendered (`file: warning[code]: …`)
+                LogLevel::Warn | LogLevel::Error => l.text.clone(),
             }),
             ExportEvent::Build(b) => match &**b {
                 BuildEvent::Diagnostic(d)

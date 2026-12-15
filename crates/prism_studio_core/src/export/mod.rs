@@ -318,6 +318,49 @@ fn asset_files(project: &Project, scan: &Scan) -> (Vec<plan::AssetFile>, BTreeMa
         });
         root_of.insert(path.clone(), root.name.clone());
     }
+    // files the Studio gives no kind (a `.layers.ron` the physics package reads, a font): the scan
+    // skips them, the export must not lose them
+    let ignore = project.ignore_matcher();
+    for root in roots
+        .iter()
+        .filter(|r| r.only.is_none() && r.package.is_none())
+    {
+        let mut stack = vec![root.base()];
+        while let Some(dir) = stack.pop() {
+            let Ok(rd) = fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                let Ok(ft) = e.file_type() else { continue };
+                if ft.is_dir() {
+                    stack.push(e.path());
+                    continue;
+                }
+                let Some(rel) = root.rel_of(&e.path()) else {
+                    continue;
+                };
+                if !ft.is_file()
+                    || (root.primary && rel == "catalog.ron")
+                    || scan.files.contains_key(&rel)
+                    || root_of.contains_key(&rel)
+                    || ignore.is_ignored(&rel)
+                    || scripts_prefix
+                        .as_ref()
+                        .is_some_and(|s| rel == *s || rel.starts_with(&format!("{s}/")))
+                {
+                    continue;
+                }
+                files.push(plan::AssetFile {
+                    path: rel.clone(),
+                    kind: plan::OTHER_KIND.to_string(),
+                    size: e.metadata().map_or(0, |m| m.len()),
+                });
+                root_of.insert(rel, root.name.clone());
+            }
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
     (files, root_of)
 }
 

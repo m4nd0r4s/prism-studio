@@ -147,10 +147,17 @@ impl ExportReport {
             "{} {} (build {}) · {} · profile {}\n",
             self.title, self.version, self.build, self.platform, self.target
         ));
+        if self.bundle_bytes > 0 {
+            o.push_str(&format!(
+                "bundle {} (binary {}, ",
+                human_bytes(self.bundle_bytes),
+                human_bytes(self.binary_bytes)
+            ));
+        } else {
+            o.push_str("plan (");
+        }
         o.push_str(&format!(
-            "bundle {} (binary {}, assets {} in {} files, scripts {} in {} files){}\n",
-            human_bytes(self.bundle_bytes),
-            human_bytes(self.binary_bytes),
+            "assets {} in {} files, scripts {} in {} files){}\n",
             human_bytes(self.kept_bytes),
             self.kept,
             human_bytes(self.scripts_bytes),
@@ -653,8 +660,9 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     ctx.send(ExportEvent::Stage(Stage::Report));
     timer.lap("report");
     report.timings = timer.0.clone();
-    let base = out.join(format!("{}.report", settings.title.replace(' ', "-")));
-    let (report_json, report_txt) = (base.with_extension("json"), base.with_extension("txt"));
+    let base = settings.title.replace(' ', "-");
+    let report_json = out.join(format!("{base}-report.json"));
+    let report_txt = out.join(format!("{base}-report.txt"));
     let _ = fs::write(
         &report_json,
         serde_json::to_string_pretty(&report).unwrap_or_default(),
