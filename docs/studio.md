@@ -1709,15 +1709,15 @@ The design and what was built are in `docs/plugins-and-marketplace.md`. In the S
 | Where | What |
 |---|---|
 | `crates/prism_studio_core/src/pkg/` | `package` (format, validation), `semver`, `resolve`, `zip` (`.prismpkg`, stored entries), `registry` (`~/.prism`, `index.json`, cache), `lock` (`prism.lock`, mounts), `install` (plans, script links), `create` |
-| `Project::asset_roots()` | package roots come after the project's: `AssetRoot.package`, read-only, asset paths `pkg://<id>/…`; Scan, Library, Index, Links and Repair go through `AssetRoot::{file, rel_of}` |
+| `Project::asset_roots()` | the Gobo modules of a script library are the one package root left (`AssetRoot.package`, read-only, `pkg://<id>/scripts/…`); a package's *assets* are copied into `assets/packages/<id>/` (Package assets, `docs/plugins-and-marketplace.md`) and are ordinary project files; Scan, Library, Index, Links and Repair go through `AssetRoot::{file, rel_of}` |
 | `Session::{pkg_plan, pkg_apply, make_local_copy}` | install/remove/update/link as one history step; the watcher and the library follow (`on_packages_changed`) |
 | `market_ui.rs` | the Marketplace panel; `MarketCmd` (audited: install, update and remove are `Not(ASKS)`, their `Run` is the project step) |
-| `assets_ui.rs` | the cube badge on package rows; the context menu of a package file has *Make local copy* and no rename or delete |
-| `crates/prism_pkg_source` | the `pkg` Bevy asset source (a game registers it; the Edit World does in `project_assets::register`, `hosted` points it at the open project) |
+| `assets_ui.rs`, `browser.rs` | the cube badge on a script library's rows (read-only, *Make local copy*); the **Packages** section (the folder `packages/`, collapsible, each package named by its id) |
+| `crates/prism_pkg_source` | **removed (2026-12-15)**: no `pkg://` asset source; a game and the Edit World read package assets as project files |
 
 Check: `PRISM_STUDIO_CHECK=1 PRISM_STUDIO_CHECK_ONLY=k1` (76 checks: the panel, search and filters, details,
-install with its progress line, Assets and the badge, read-only, the reference pickers, a material using the
-package, the project checking clean, undo and redo, Make local copy, update and its undo, remove, the lockfile
+install with its progress line, Assets and the Packages section, the copies and their catalog origin, the reference pickers, a material using the
+package, the project checking clean, undo and redo, update and its undo, remove, the lockfile
 in another order, the invalid package and the code kind) and in the full run. The check owns its registry
 (`PRISM_HOME` = a temporary directory, seeded with `packages/`) and never reads `~/.prism`. The scenarios that copy
 Volley also copy `prism.lock`.

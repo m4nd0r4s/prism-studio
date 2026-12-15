@@ -70,6 +70,8 @@ Example: `packages/prism.tween-extras` (`Bob` component, `tweenx::{bob, stop_bob
 
 ## Limits
 
-- A shader inside a package (`pkg://…/x.wesl`) cannot be a material's user module; Prism rejects
-  the path. `prism check` warns `packages/shader`.
+- A shader that a package ships is a project file once the package is installed
+  (`assets/packages/<id>/…`, see `docs/plugins-and-marketplace.md`, "Package assets"), so a material
+  names it by that path like any shader of the project. (Before 2026-12-15 it was mounted at
+  `pkg://`, which Prism cannot load as a module.)
 - Exports of games with runtime packages need the packages copied (follow-up).

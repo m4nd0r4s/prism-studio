@@ -72,7 +72,7 @@ tolerance = { max_pixels = 0.0005, max_level = 1 }
 | `assets.ignore` | `[]` | Invalid globs are an error in `prism check`. |
 | `scripts.root` | `"assets/scripts"` | Used to resolve `use a::b` module references. |
 | `studio.edit_world` | `"stock"` | `"project"` links the project crate (later). |
-| `packages` | none | Packages of the local registry (`~/.prism`, `$PRISM_HOME`). `prism.lock` next to `Prism.toml` pins the exact versions and content hashes and is committed; the files mount read-only at `pkg://<id>/…`. See `docs/plugins-and-marketplace.md`. |
+| `packages` | none | Packages of the local registry (`~/.prism`, `$PRISM_HOME`). `prism.lock` next to `Prism.toml` pins the exact versions and content hashes and is committed; a package's assets are copied into `assets/packages/<id>/` and tracked in `catalog.ron`. See `docs/plugins-and-marketplace.md`. |
 
 Errors point at the file and line: ``Prism.toml:5:14: unknown variant `banana`, expected `stock` or
 `project` ``. Unknown keys are tolerated (a newer Studio may add some) and reported as warnings, so

@@ -67,7 +67,7 @@ permissions = []                                       # "fs:outside-project", "
 
 [contents]
 editor = "editor/"        # the scripts of the extension (not `scripts`: those are the game's)
-assets = "assets/"        # optional: prefabs, materials the extension uses (`pkg://<id>/...`)
+assets = "assets/"        # optional: prefabs, materials the extension uses (copied into the project on install: `packages/<id with . and - as _>/...`)
 ```
 
 The entry file is `editor/main.gobo`; it may `use` the other files of the folder. `fn activate()` runs when the extension loads and again after every reload. Registrations are only allowed inside it (`editor::command` from a command is an error that says so).
@@ -143,7 +143,7 @@ Every command, button, generator run and hook is **one undo step** whatever it d
 Both ship in the local registry (`scripts/seed-packages.sh`):
 
 * **`prism.array-tool`** is the array tool (it was built in until K5): Grid, Circle, Arc and Path layouts, names, ids and numbering, a panel with sliders, lists, Cancel and Apply, a viewport tool that adds path points and draws the live preview (*Tools > Array…*, Cmd+Alt+A). Its layouts produce **byte-identical scene text** to the removed built-in tool and make one undo step (`prism_studio_core/tests/extensions.rs`, against the reference maths kept in `tests/support/array_oracle.rs`). **K5 removed the built-in Array tool** (*Edit > Array…*, the viewport button, the Hierarchy row-menu entry); install the package to get it back. Check: `PRISM_STUDIO_CHECK_ONLY=k5`.
-* **`prism.dungeon-gen`** (1.1.0) adds *Generate: Dungeon* (palette) and a panel: seed, size, splits, minimum room, pillars, a look (Stone, Moss, Sand, Ember, Ice), tile merging, output as a scene or a prefab and a live preview; a BSP of rooms and corridors written as one project step. Blocks are `PrimitiveMesh` with a colour, so it needs no other package and no shader (the `pkg://` shader limit, bead `prism-studio-x42`, does not touch it). Deterministic for a seed (`tests/extensions.rs`).
+* **`prism.dungeon-gen`** (1.1.0) adds *Generate: Dungeon* (palette) and a panel: seed, size, splits, minimum room, pillars, a look (Stone, Moss, Sand, Ember, Ice), tile merging, output as a scene or a prefab and a live preview; a BSP of rooms and corridors written as one project step. 1.2.0 added a sixth look, *Prototype grid*, with the package's own shader materials (`assets/packages/prism_dungeon_gen/materials/`, copied into the project on install); the other five looks are `PrimitiveMesh` with a colour. It needs no other package. Deterministic for a seed (`tests/extensions.rs`).
 
 ## Checks
 
