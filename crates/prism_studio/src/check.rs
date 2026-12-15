@@ -78,6 +78,7 @@ mod data;
 mod dock;
 mod export_check;
 mod export_form;
+mod gamepreview;
 mod h1;
 mod history;
 mod hosted;
@@ -103,6 +104,8 @@ mod perf;
 mod pkgassets;
 mod play;
 mod prefabs;
+mod problems;
+mod review1c;
 mod s11;
 mod s12;
 mod s13;
@@ -800,10 +803,10 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     // The kind chips.
     p.act(2, "clear the search, turn Textures on", |w, r| {
         probe::set_search(w, "");
-        r.ok(
-            probe::click_chip(w, Some("Texture")),
-            "the Textures chip is there",
-        );
+        // (the kind chips are in the Type menu since UX1b, layout2 clicks them there: this
+        // check drives the same command)
+        acmd(w, AssetCmd::ToggleKind("Texture".into()));
+        r.ok(true, "the Textures kind is turned on");
     });
     p.until("the chip applied", 10, |w| {
         studio(w).browser.kinds.contains("Texture") && studio(w).browser.query.is_empty()
@@ -816,7 +819,7 @@ fn s3(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     p.act(2, "All again", |w, _| {
-        probe::click_chip(w, None);
+        acmd(w, AssetCmd::ClearKinds);
     });
     p.until("all kinds", 10, |w| studio(w).browser.kinds.is_empty());
 
@@ -1846,6 +1849,28 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=gamepreview: the Game tab's preview while no game runs (UX1c), on a copy
+    // of Volley.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("gamepreview") {
+        gamepreview::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=problems: the Problems panel (UX1c), on a copy of Volley.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("problems") {
+        problems::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=review1c: the pictures of the UX1c screen review, Volley playing.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("review1c") {
+        review1c::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=i2: the I2 steps that need no Volley build, alone.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i2") {
         i2::tools(&mut p, &shots, &root);
@@ -2579,6 +2604,8 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     );
     p.shot(&shots, "document_dirty");
     p.keys(&[COMMAND], KeyCode::KeyZ, 2);
+    // (the shortcut is read a frame or two later in a long run: wait for the text, then assert)
+    p.until("the undo ran", 20, |w| doc_text(w, MAT) == ROCK);
     p.act(6, "undone", |w, r| {
         r.ok(
             doc_text(w, MAT) == ROCK && !session(w).docs().get(MAT).unwrap().is_dirty(),
@@ -2876,6 +2903,11 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         s13::run(&mut p, &shots, &tmp);
         i1::run(&mut p, &shots, &tmp);
         i2::play(&mut p, &shots, &tmp);
+        // ---- 13. The Game tab's preview and the Problems panel (UX1c), each on its own copy ------
+        gamepreview::run(&mut p, &shots, &tmp);
+        to_hub(&mut p);
+        problems::run(&mut p, &shots, &tmp);
+        to_hub(&mut p);
     }
     p.act(8, "done", |_, _| {});
     p.0

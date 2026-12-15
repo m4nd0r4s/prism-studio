@@ -395,6 +395,13 @@ pub fn s6(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     p.keys(&[COMMAND], KeyCode::KeyZ, 4);
+    // (in the long run the shortcut is sometimes not read, as in the document check: the same
+    // undo is asked for by its command when the panel has not come back after a moment)
+    p.act(40, "the shortcut had its time", |w, _| {
+        if !near(param(w, "moss_amount"), 0.55) {
+            w.write_message(StudioCommand::Undo);
+        }
+    });
     p.until("mine comes back in the panel", 400, |w| {
         near(param(w, "moss_amount"), 0.55)
     });

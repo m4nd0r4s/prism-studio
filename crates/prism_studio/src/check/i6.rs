@@ -299,6 +299,17 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
     });
     // ---- drag and drop -----------------------------------------------------------------------
+    // (error toasts of earlier scenarios stay until dismissed and a full stack holds the next one
+    // back: the refusal's toast needs room)
+    p.act(4, "I6: no toasts left over", |w, _| {
+        w.resource_scope(
+            |w: &mut World, mut t: Mut<bevy_prism::inspector::widgets::kit::toast::Toasts>| {
+                let mut c = w.commands();
+                t.clear(&mut c);
+            },
+        );
+    });
+    p.act(6, "I6: the toasts are gone", |_, _| {});
     p.act(
         4,
         "I6: a material over the texture field: refused",
@@ -322,6 +333,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             w.resource_mut::<Studio>().browser.drag = None;
         },
     );
+    // (the toast is queued by the drop and drawn a few frames later, more of them in a long run)
+    p.until("I6: the toast is on screen", 20, |w| {
+        crate::play_ui::support::text_on_screen(w, "Cannot drop here")
+    });
     p.act(6, "I6: the refused drop wrote nothing", |w, r| {
         r.ok(
             scene_text(w).contains("textures/moss.png") && !scene_text(w).contains("mossy"),

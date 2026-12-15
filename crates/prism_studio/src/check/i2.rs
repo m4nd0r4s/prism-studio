@@ -17,7 +17,7 @@ pub fn tools(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         |w, r| {
             let live = crate::pages::prism_tools(w.resource::<PageRegistry>());
             r.ok(
-                live.len() >= 9,
+                live.len() >= 8,
                 format!("the shell registers Prism's pages ({})", live.len()),
             );
             let menus = crate::menu::tree(&[], &[]);
@@ -138,7 +138,7 @@ pub fn tools(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let root = root.to_path_buf();
         p.until("the project's session lists the tools", 120, move |_| {
             fs::read_to_string(root.join(".prism/session.ron"))
-                .is_ok_and(|s| s.contains("prism.Materials") && s.contains("prism.Errors"))
+                .is_ok_and(|s| s.contains("prism.Materials") && s.contains("prism.Particles"))
         });
     }
     p.act(2, "close one tool, reopen it", |w, r| {

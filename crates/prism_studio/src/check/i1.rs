@@ -8,6 +8,7 @@ use bevy::picking::events::{Pointer, PointerClick, PointerDragDrop};
 use bevy::picking::pointer::PointerButton;
 use bevy::picking::pointer::{Location, PointerId};
 use prism_studio_core::embed::EmbedStatus;
+use prism_studio_core::play::PlayState;
 
 use super::volley::{copy_dir, find};
 use super::*;
@@ -86,6 +87,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 // SAFETY: a check step runs on the main thread between frames; nothing reads the
                 // environment concurrently
                 unsafe { std::env::set_var("CARGO_TARGET_DIR", src.join("target")) };
+                // the check expects the game, not its menu (an earlier scenario, K3, clears this)
+                unsafe { std::env::set_var("VOLLEY_NO_MENU", "1") };
                 w.write_message(StudioCommand::OpenProject(src.clone()));
             },
         );
@@ -104,6 +107,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 dir.join(".prism/last_good_build.json"),
                 serde_json::json!({"exe": exe, "linked": true, "at": 1}).to_string(),
             );
+            // the check expects the game, not its menu (an earlier scenario, K3, clears this)
+            unsafe { std::env::set_var("VOLLEY_NO_MENU", "1") };
             w.write_message(StudioCommand::OpenProject(dir.clone()));
         });
     }
@@ -124,10 +129,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             n >= 5,
             format!("the Assets filter has a Script chip with a count ({n})"),
         );
-        r.ok(
-            crate::play_ui::support::text_on_screen(w, &format!("Scripts {n}")),
-            "and it is on screen",
-        );
+        // (the kind chips are in the Type menu since UX1b: the count is the Script chip's)
         acmd(w, AssetCmd::GoTo("scripts".into()));
     });
     p.act(6, "item 4: the script rows", |w, r| {
@@ -346,11 +348,34 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             StudioCommand::PlayLastGood
         });
     });
-    p.until("the game streams", 900, |w| {
-        studio(w)
+    // (a copy plays the build that is there: a minute is plenty, and a game that crashed or did not
+    // build ends the wait at once instead of after the whole timeout)
+    p.until(
+        "the game streams or has ended",
+        if real { 900 } else { 90 },
+        |w| {
+            let s = studio(w).session();
+            let ended = s.is_some_and(|s| {
+                matches!(
+                    s.play().state(),
+                    PlayState::BuildFailed { .. } | PlayState::Crashed { .. }
+                )
+            });
+            ended
+                || (s.is_some_and(|s| s.play().embed().status() == EmbedStatus::Streaming)
+                    && w.resource::<GameView>().showing())
+        },
+    );
+    p.act(1, "the game is streaming", |w, r| {
+        let state = studio(w)
             .session()
-            .is_some_and(|s| s.play().embed().status() == EmbedStatus::Streaming)
-            && w.resource::<GameView>().showing()
+            .map(|s| format!("{:?}", s.play().state()));
+        r.ok(
+            studio(w)
+                .session()
+                .is_some_and(|s| s.play().embed().status() == EmbedStatus::Streaming),
+            format!("Play reached the streaming game (state {state:?})"),
+        );
     });
     // the first frames of a starting game may be empty: the picture has to light up
     p.until("the Game tab shows a lit picture", 40, |w| {

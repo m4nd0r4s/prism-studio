@@ -275,6 +275,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 dir.join(".prism/last_good_build.json"),
                 json!({"exe": exe, "linked": true, "at": 1}).to_string(),
             );
+            // the check expects the game, not its menu (an earlier scenario, K3, clears this)
+            unsafe { std::env::set_var("VOLLEY_NO_MENU", "1") };
             w.write_message(StudioCommand::OpenProject(dir.clone()));
         });
     }

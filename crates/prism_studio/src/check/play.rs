@@ -360,7 +360,10 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.until("World is open again", 15, |w| {
         studio(w).play_view.live_rows.len() == 3
     });
-    // a spawn made by code arrives as a diff
+    // a spawn made by code arrives as a diff (the side docks fold on a narrow window since UX1b:
+    // the row is read on a window wide enough for the Hierarchy)
+    super::vpbar::resize(p, "play", 1440.0, 900.0, false);
+    p.act(20, "the Hierarchy is back", |_, _| {});
     {
         let flag = root.join("spawn.flag");
         p.act(2, "the game spawns a Bullet", move |_, _| {
