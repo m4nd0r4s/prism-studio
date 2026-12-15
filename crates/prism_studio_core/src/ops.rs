@@ -805,6 +805,49 @@ impl Assets<'_> {
         )
     }
 
+    /// A new visual effect `name` (`.vfx.ron`): one duration and a scale parameter, no emitters yet.
+    pub fn create_vfx(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".vfx.ron",
+            crate::kind::kinds::VFX,
+            "VFX",
+            |stem| {
+                format!(
+                    "// A visual effect: emitters spawn particles, tracks drive lights, events and camera shake.\n// {stem}\n(\n    duration: 1.0,\n    params: {{\n        \"scale\": Float(1.0),\n    }},\n    emitters: {{}},\n    tracks: {{}},\n)\n"
+                )
+            },
+        )
+    }
+
+    /// A new UI document `name` (`.ui.ron`): an empty tree of widgets.
+    pub fn create_ui(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".ui.ron",
+            crate::kind::kinds::UI,
+            "UI document",
+            |stem| prism_scene::format::template(prism_scene::Role::Level, stem),
+        )
+    }
+
+    /// A new style sheet `name` (`.style.ron`): a few tokens and no classes.
+    pub fn create_style(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".style.ron",
+            crate::kind::kinds::STYLE,
+            "style sheet",
+            |_| {
+                "// The look of the UI: colours and sizes as tokens, and the classes the widgets name.\n(\n    tokens: {\n        \"ink\": \"#dff3ff\",\n        \"text_size\": 24.0,\n    },\n    classes: {},\n)\n"
+                    .to_string()
+            },
+        )
+    }
+
     /// A new empty level `name` (`.scene.ron` is added if missing) in `parent`, tracked in the
     /// catalog. Its display name is the file's stem.
     pub fn create_scene(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
@@ -1959,6 +2002,36 @@ mod tests {
         a.undo_last().unwrap();
         a.undo_last().unwrap();
         assert!(!exists(&project, "prefabs/Crate.prefab.ron"));
+    }
+
+    #[test]
+    fn every_kind_can_be_made_from_the_browser() {
+        let (_g, project, mut lib, reg) = fixture();
+        let mut undo = ProjectUndo::default();
+        let mut a = Assets {
+            project: &project,
+            registry: &reg,
+            lib: &mut lib,
+            undo: &mut undo,
+        };
+        a.create_vfx("vfx", "spark").unwrap();
+        a.create_ui("ui", "menu").unwrap();
+        a.create_style("ui", "theme").unwrap();
+        for (path, kind) in [
+            ("vfx/spark.vfx.ron", crate::kind::kinds::VFX),
+            ("ui/menu.ui.ron", crate::kind::kinds::UI),
+            ("ui/theme.style.ron", crate::kind::kinds::STYLE),
+        ] {
+            assert_eq!(
+                a.lib.get(path).map(|f| f.kind.clone()),
+                Some(kind),
+                "{path}"
+            );
+            assert!(
+                prism_scene::Value::parse(&read(&project, path)).is_ok(),
+                "{path}"
+            );
+        }
     }
 
     #[test]

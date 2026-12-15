@@ -183,6 +183,12 @@ fn base_tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                             C::Assets(AssetCmd::NewScene),
                         ),
                         item(
+                            "file.new.prefab",
+                            "Prefab",
+                            None,
+                            C::Assets(AssetCmd::NewTyped(crate::browser::NewKind::Prefab)),
+                        ),
+                        item(
                             "file.new.material",
                             "Material",
                             None,
@@ -291,6 +297,12 @@ fn base_tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                     "New Scene",
                     None,
                     C::Assets(AssetCmd::NewScene),
+                ),
+                item(
+                    "assets.new_prefab",
+                    "New Prefab",
+                    None,
+                    C::Assets(AssetCmd::NewTyped(crate::browser::NewKind::Prefab)),
                 ),
                 item(
                     "assets.new_material",

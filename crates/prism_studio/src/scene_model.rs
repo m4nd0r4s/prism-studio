@@ -185,6 +185,9 @@ pub enum SceneCmd {
         /// Its position.
         at: Option<[f32; 3]>,
     },
+    /// **Make prefab from selection** (F2): the selected entities (and what is under them) become
+    /// a new `.prefab.ron`, and one instance of it takes their place.
+    MakePrefab,
     /// **Unpack** a prefab instance: it becomes plain entities.
     Unpack(String),
     /// Take overrides of an instance (or of something inside it) back.
@@ -252,6 +255,7 @@ impl SceneCmd {
                 | SceneCmd::Instantiate { .. }
                 | SceneCmd::CreateFrom { .. }
                 | SceneCmd::Unpack(_)
+                | SceneCmd::MakePrefab
                 | SceneCmd::AddComponent { .. }
                 | SceneCmd::RemoveComponent(_)
                 | SceneCmd::AddComponentTo { .. }
@@ -932,6 +936,7 @@ impl Studio {
             cmd,
             C::Instantiate { .. }
                 | C::Unpack(_)
+                | C::MakePrefab
                 | C::Apply { .. }
                 | C::MakeUnique { .. }
                 | C::OpenPrefab(_)
@@ -1594,6 +1599,62 @@ impl Studio {
                             None => return,
                         }
                     }
+                }
+            }
+            C::MakePrefab => {
+                let ids = self.scene.selection.clone();
+                let Some(doc) = s.docs().get(rel) else { return };
+                let raw_scene = prism_studio_core::scene::read(doc);
+                let result = raw_scene.and_then(|scene| {
+                    let first = ids.first().cloned().unwrap_or_default();
+                    let name = scene
+                        .get(&first)
+                        .map_or_else(|| "Prefab".to_string(), |e| e.name.clone());
+                    let made = prism_studio_core::prefab::make_from_selection(&scene, &ids, &name)?;
+                    // `prefabs/<name>.prefab.ron`, a number if the name is taken
+                    let stem = prism_scene::sdm::slug(&name);
+                    let path = (1..)
+                        .map(|n| {
+                            if n == 1 {
+                                format!("prefabs/{stem}.prefab.ron")
+                            } else {
+                                format!("prefabs/{stem}_{n}.prefab.ron")
+                            }
+                        })
+                        .find(|p| {
+                            s.with_library(|l| l.get(p).is_none()).unwrap_or(true)
+                                && s.project().resolve_asset(p).is_none_or(|a| !a.exists())
+                        })
+                        .expect("an unbounded range");
+                    s.create_files(
+                        &format!("Make prefab {name}"),
+                        &[(path.clone(), made.text.clone())],
+                    )
+                    .map_err(|e| SceneOpError::Refused(e.to_string()))?;
+                    let doc = s
+                        .docs_mut()
+                        .get_mut(rel)
+                        .ok_or_else(|| SceneOpError::Refused("the scene is not open".into()))?;
+                    let id = prism_studio_core::prefab::replace_with_instance(
+                        doc,
+                        &made.top,
+                        &path,
+                        &made.name,
+                        made.parent.as_deref(),
+                        made.at,
+                    )?;
+                    Ok((id, path))
+                });
+                match result {
+                    Ok((id, path)) => {
+                        self.scene.selection = vec![id.clone()];
+                        self.scene.anchor = Some(id);
+                        self.bump_assets();
+                        Ok(format!(
+                            "Made the prefab {path} (open it from the Assets page)"
+                        ))
+                    }
+                    Err(e) => Err(e),
                 }
             }
             C::Unpack(id) => {

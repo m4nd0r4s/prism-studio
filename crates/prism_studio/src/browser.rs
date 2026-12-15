@@ -38,6 +38,97 @@ pub enum Mode {
     List,
 }
 
+/// The asset kinds the browser makes from a name alone (the others have their own commands).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewKind {
+    /// A `.prefab.ron`: one root entity.
+    Prefab,
+    /// A `.vfx.ron`.
+    Vfx,
+    /// A `.ui.ron`.
+    Ui,
+    /// A `.style.ron`.
+    Style,
+}
+
+impl NewKind {
+    /// Every kind, in the order of the New menu.
+    pub const ALL: [NewKind; 4] = [NewKind::Prefab, NewKind::Vfx, NewKind::Ui, NewKind::Style];
+
+    /// The extension the file gets.
+    pub fn ext(self) -> &'static str {
+        match self {
+            NewKind::Prefab => ".prefab.ron",
+            NewKind::Vfx => ".vfx.ron",
+            NewKind::Ui => ".ui.ron",
+            NewKind::Style => ".style.ron",
+        }
+    }
+
+    /// The prompt's title.
+    pub fn title(self) -> &'static str {
+        match self {
+            NewKind::Prefab => "New prefab",
+            NewKind::Vfx => "New VFX",
+            NewKind::Ui => "New UI document",
+            NewKind::Style => "New style sheet",
+        }
+    }
+
+    /// The menu entry.
+    pub fn label(self) -> &'static str {
+        match self {
+            NewKind::Prefab => "Prefab",
+            NewKind::Vfx => "VFX",
+            NewKind::Ui => "UI document",
+            NewKind::Style => "Style sheet",
+        }
+    }
+
+    /// The folder it goes in when the browser is at the root.
+    pub fn folder(self) -> &'static str {
+        match self {
+            NewKind::Prefab => "prefabs",
+            NewKind::Vfx => "vfx",
+            NewKind::Ui | NewKind::Style => "ui",
+        }
+    }
+
+    /// The name the prompt starts with.
+    pub fn name(self) -> &'static str {
+        match self {
+            NewKind::Prefab => "new_prefab",
+            NewKind::Vfx => "spark",
+            NewKind::Ui => "menu",
+            NewKind::Style => "theme",
+        }
+    }
+
+    /// What the prompt says about it.
+    pub fn hint(self) -> &'static str {
+        match self {
+            NewKind::Prefab => "one root entity, made to be instanced",
+            NewKind::Vfx => "emitters and tracks",
+            NewKind::Ui => "a tree of widgets",
+            NewKind::Style => "tokens and classes for UI documents",
+        }
+    }
+
+    fn make(
+        self,
+        s: &mut prism_studio_core::session::Session,
+        parent: &str,
+        name: &str,
+    ) -> Result<prism_studio_core::ops::Applied, prism_studio_core::ops::OpError> {
+        match self {
+            NewKind::Prefab => s.create_prefab(parent, name),
+            NewKind::Vfx => s.create_vfx(parent, name),
+            NewKind::Ui => s.create_ui(parent, name),
+            NewKind::Style => s.create_style(parent, name),
+        }
+    }
+}
+
 /// What a user can do on the browser.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssetCmd {
@@ -94,7 +185,9 @@ pub enum AssetCmd {
     NewGraph,
     /// Ask for the name of a new post-process graph (`.pgraph` of `kind: Post`, H2).
     NewPostGraph,
-    /// Ask for the name of a new variant of this prefab (a scene with a `base:`).
+    /// Ask for the name of a new prefab, VFX, UI document or style sheet (F2, `nq1.57`).
+    NewTyped(NewKind),
+    /// Ask for the name of a new variant of this prefab (a prefab with a `base:`).
     NewVariant(String),
     /// Ask for the name of a new data asset of this type (a type path or name), S9.
     NewData(String),
@@ -179,6 +272,13 @@ pub enum NameAction {
     NewPostGraph {
         /// The folder it goes in.
         parent: String,
+    },
+    /// A new prefab, VFX, UI document or style sheet in `parent`.
+    NewTyped {
+        /// The folder it goes in.
+        parent: String,
+        /// What it is.
+        ty: NewKind,
     },
     /// A new variant of the prefab `base`, in `parent`.
     NewVariant {
@@ -387,6 +487,7 @@ pub fn kind_label(k: &KindId) -> &'static str {
         "Shader" => "Shaders",
         "Vfx" => "VFX",
         "Scene" => "Scenes",
+        "Prefab" => "Prefabs",
         "Data" => "Data",
         "Script" => "Scripts",
         "Texture" => "Textures",
@@ -412,6 +513,7 @@ pub fn kind_name(k: &KindId) -> &'static str {
         "Shader" => "Shader",
         "Vfx" => "VFX",
         "Scene" => "Scene",
+        "Prefab" => "Prefab",
         "Data" => "Data asset",
         "Script" => "Script",
         "Texture" => "Texture",
@@ -436,6 +538,7 @@ pub fn kind_icon(k: &KindId) -> Icon {
         "ShaderGraph" | "Shader" => Icon::Nodes,
         "Vfx" => Icon::Vfx,
         "Scene" => Icon::Tree,
+        "Prefab" => Icon::Group,
         "Data" => Icon::Sliders,
         "Script" => Icon::Code,
         "Texture" => Icon::Textures,
@@ -1018,6 +1121,15 @@ impl Studio {
                 };
                 self.ask_name(NameAction::NewPostGraph { parent }, "grade".into())
             }
+            A::NewTyped(ty) => {
+                let here = self.browser.dir.clone();
+                let parent = if here.is_empty() {
+                    ty.folder().to_string()
+                } else {
+                    here
+                };
+                self.ask_name(NameAction::NewTyped { parent, ty }, ty.name().into());
+            }
             A::NewVariant(base) => {
                 let stem = base
                     .rsplit('/')
@@ -1215,6 +1327,7 @@ impl Studio {
             NameAction::NewGraph { parent } => s.create_graph(parent, &name),
             NameAction::NewPostGraph { parent } => s.create_post_graph(parent, &name),
             NameAction::NewVariant { parent, base } => s.create_variant(parent, &name, base),
+            NameAction::NewTyped { parent, ty } => ty.make(s, parent, &name),
             NameAction::NewData {
                 parent,
                 ty,
@@ -1237,11 +1350,28 @@ impl Studio {
                         };
                         join(parent, &file)
                     }
-                    NameAction::NewScene { parent } | NameAction::NewVariant { parent, .. } => {
+                    NameAction::NewScene { parent } => {
                         let file = if name.ends_with(".scene.ron") {
                             name.clone()
                         } else {
                             format!("{name}.scene.ron")
+                        };
+                        join(parent, &file)
+                    }
+                    NameAction::NewVariant { parent, .. } => {
+                        let ext = NewKind::Prefab.ext();
+                        let file = if name.ends_with(ext) {
+                            name.clone()
+                        } else {
+                            format!("{name}{ext}")
+                        };
+                        join(parent, &file)
+                    }
+                    NameAction::NewTyped { parent, ty } => {
+                        let file = if name.ends_with(ty.ext()) {
+                            name.clone()
+                        } else {
+                            format!("{name}{}", ty.ext())
                         };
                         join(parent, &file)
                     }

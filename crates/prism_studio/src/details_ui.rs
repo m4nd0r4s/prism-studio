@@ -863,6 +863,8 @@ pub enum MenuButton {
     Apply,
     /// Choose the type of a new data asset (S9, the asset browser's New row).
     NewData,
+    /// Choose VFX, UI document or style sheet to make (the asset browser's New row, F2).
+    NewMore,
     /// Choose the parent of the data asset in the document view (S9).
     DataParent,
     /// The Hierarchy's `Source ▾` (PM1).
@@ -883,7 +885,7 @@ pub fn asset_type_of(path: &str) -> Option<&'static str> {
         return None;
     }
     let name = name.split('#').next().unwrap_or(name);
-    let table: [(&[&str], &str); 7] = [
+    let table: [(&[&str], &str); 8] = [
         (
             &[
                 ".png", ".jpg", ".jpeg", ".ktx2", ".hdr", ".exr", ".webp", ".tga",
@@ -895,6 +897,7 @@ pub fn asset_type_of(path: &str) -> Option<&'static str> {
         (&[".mat.ron"], "Material"),
         (&[".wesl", ".wgsl"], "Shader"),
         (&[".scene.ron"], "SceneFile"),
+        (&[".prefab.ron"], "PrefabFile"),
         (&[".data.ron"], "DataFile"),
     ];
     table
@@ -3193,6 +3196,9 @@ pub fn entity_menu(world: &mut World) -> Vec<MenuItem> {
             .shortcut("\u{2318}D")
             .into(),
         MenuEntry::new("delete", "Delete").icon(Icon::Trash).into(),
+        MenuEntry::new("make_prefab", "Make prefab from selection")
+            .icon(Icon::Group)
+            .into(),
         MenuItem::Separator,
         paste.into(),
         MenuEntry::new("copy_id", "Copy id").icon(Icon::Copy).into(),
@@ -3266,6 +3272,7 @@ pub fn entity_choice(world: &mut World, choice: &str) {
     let cmd = match choice {
         "duplicate" => Some(SceneCmd::Duplicate),
         "delete" => Some(SceneCmd::Delete),
+        "make_prefab" => Some(SceneCmd::MakePrefab),
         "paste" => Some(SceneCmd::Paste {
             ty: None,
             text: crate::clip::read(world),

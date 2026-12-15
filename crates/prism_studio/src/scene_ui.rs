@@ -1627,7 +1627,7 @@ fn create_menu_items(prefix: &str, prefabs: bool, list: &[String]) -> Vec<MenuIt
     items
 }
 
-/// The project's prefabs and variants (the scene assets, but not the scene shown).
+/// The project's prefabs and variants (but not the prefab shown).
 fn prefab_paths(world: &World) -> Vec<String> {
     let studio = world.resource::<Studio>();
     let Some(session) = studio.session() else {
@@ -1643,7 +1643,7 @@ fn prefab_paths(world: &World) -> Vec<String> {
         .with_library(|lib| {
             lib.files()
                 .iter()
-                .filter(|(_, i)| i.kind.as_str() == "Scene")
+                .filter(|(_, i)| i.kind.as_str() == "Prefab")
                 .map(|(p, _)| p.clone())
                 .collect()
         })
@@ -1686,6 +1686,14 @@ fn menu_for(
             .submenu(create)
             .into(),
     ];
+    if chain.is_none() && !inside {
+        items.push(MenuItem::Separator);
+        items.push(
+            MenuEntry::new("make_prefab", "Make prefab from selection")
+                .icon(Icon::Group)
+                .into(),
+        );
+    }
     // An instance: open its prefab, put its overrides back or down the chain.
     if let Some(chain) = chain {
         items.push(MenuItem::Separator);
@@ -1911,6 +1919,7 @@ fn on_menu_chosen(
         "duplicate" => SceneCmd::Duplicate,
         "delete" => SceneCmd::Delete,
         "unpack" => SceneCmd::Unpack(id),
+        "make_prefab" => SceneCmd::MakePrefab,
         "revert_all" => SceneCmd::Revert {
             id,
             what: prism_studio_core::instance::Revert::All,
@@ -2175,6 +2184,17 @@ fn on_menu_button(
             MenuButton::Create => (create_menu(w, "", true), false),
             MenuButton::Apply => (details_ui::apply_menu(w), false),
             MenuButton::NewData => (crate::data_ui::type_menu(w), true),
+            MenuButton::NewMore => (
+                [
+                    crate::browser::NewKind::Vfx,
+                    crate::browser::NewKind::Ui,
+                    crate::browser::NewKind::Style,
+                ]
+                .iter()
+                .map(|k| MenuEntry::new(format!("new.{}", k.label()), k.label()).into())
+                .collect(),
+                false,
+            ),
             MenuButton::DataParent => (crate::data_ui::parent_menu(w), false),
             MenuButton::Source => (source_menu(w), false),
         };
@@ -2226,6 +2246,16 @@ fn on_menu_button_chosen(
                 // every selected entity that lacks it gets it, in one step (D1)
                 let ids = w.resource::<Studio>().scene.selection.clone();
                 w.write_message(cmd(SceneCmd::AddComponentTo { ids, ty, value }));
+            }
+        }
+        MenuButton::NewMore => {
+            if let Some(k) = crate::browser::NewKind::ALL
+                .iter()
+                .find(|k| format!("new.{}", k.label()) == id)
+            {
+                w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::NewTyped(
+                    *k,
+                )));
             }
         }
         MenuButton::NewData => {

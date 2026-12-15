@@ -803,6 +803,13 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             "New scene here",
         ),
         (
+            Icon::Group,
+            "studio.assets.new_prefab",
+            "Prefab",
+            AssetCmd::NewTyped(crate::browser::NewKind::Prefab),
+            "New prefab here: one root entity, made to be instanced",
+        ),
+        (
             Icon::Code,
             "studio.assets.new_script",
             "Script",
@@ -861,6 +868,23 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
     c.entity(data).remove::<crate::ui::StudioButton>().insert((
         crate::details_ui::MenuButton::NewData,
         Tooltip::new("New data asset here: pick its type"),
+    ));
+    // VFX, UI documents and style sheets: the rest of what the browser makes (nq1.57)
+    let more = ui::button(
+        c,
+        theme,
+        parent,
+        "studio.assets.new_more",
+        "More",
+        Some(Icon::ChevronDown),
+        None,
+        ButtonKind::Secondary,
+        cmd(AssetCmd::NewFolder),
+        true,
+    );
+    c.entity(more).remove::<crate::ui::StudioButton>().insert((
+        crate::details_ui::MenuButton::NewMore,
+        Tooltip::new("New VFX, UI document or style sheet here"),
     ));
     for (icon, id, label, command) in [
         (Icon::Undo, "studio.assets.undo", undo, AssetCmd::Undo),
@@ -1667,7 +1691,7 @@ fn kind_body(
                 }
             }
         }
-    } else if *kind == kinds::SCENE {
+    } else if *kind == kinds::SCENE || *kind == kinds::PREFAB {
         if let Some(Ok(sc)) = text().map(|t| prism_scene::format::read(&t)) {
             rows.push(("Role".into(), format!("{:?}", sc.role)));
             rows.push(("Entities".into(), sc.entities.len().to_string()));
@@ -2907,6 +2931,14 @@ fn fill_content(
     };
     let sub = if is_main {
         format!("{sub} \u{b7} main scene")
+    } else if r.kind.as_ref() == Some(&kinds::PREFAB) {
+        // a prefab says how many places instance it (F2): the same count as Properties' Used by
+        let used = world
+            .resource::<Studio>()
+            .session()
+            .and_then(|s| s.with_library(|l| l.used_by(&r.path).len()))
+            .unwrap_or(0);
+        format!("{sub} \u{b7} Used by {used}")
     } else {
         sub
     };
@@ -3087,8 +3119,8 @@ fn folder_of(f: &str) -> &str {
 
 fn menu_for(r: &Row, _selected: bool, is_main: bool) -> Vec<MenuItem> {
     let mut scene_items: Vec<MenuItem> = Vec::new();
-    if !r.is_dir && r.path.ends_with(".scene.ron") {
-        // A scene is a prefab to whoever instances it (§1.8).
+    if !r.is_dir && r.path.ends_with(".prefab.ron") {
+        // A prefab is instanced (§1.8): into the scene, or varied.
         scene_items.push(
             MenuEntry::new("add_to_scene", "Add to the scene")
                 .icon(Icon::Link)
@@ -3099,6 +3131,9 @@ fn menu_for(r: &Row, _selected: bool, is_main: bool) -> Vec<MenuItem> {
                 .icon(Icon::Copy)
                 .into(),
         );
+        scene_items.push(MenuItem::Separator);
+    }
+    if !r.is_dir && r.path.ends_with(".scene.ron") {
         if !is_main {
             scene_items.push(
                 MenuEntry::new("set_main", "Set as main scene")
@@ -3118,9 +3153,18 @@ fn menu_for(r: &Row, _selected: bool, is_main: bool) -> Vec<MenuItem> {
         scene_items.push(MenuItem::Separator);
     }
     let mut items = vec![
-        MenuEntry::new("open", if r.is_dir { "Open folder" } else { "Open" })
-            .icon(Icon::File)
-            .into(),
+        MenuEntry::new(
+            "open",
+            if r.is_dir {
+                "Open folder"
+            } else if r.path.ends_with(".prefab.ron") {
+                "Open prefab"
+            } else {
+                "Open"
+            },
+        )
+        .icon(Icon::File)
+        .into(),
         MenuItem::Separator,
     ];
     items.extend(scene_items);
@@ -3666,11 +3710,21 @@ pub fn build_prompt(
                         if parent.is_empty() { "assets" } else { parent }
                     ),
                 ),
+                NameAction::NewTyped { parent, ty } => (
+                    ty.title().to_string(),
+                    "Create",
+                    format!(
+                        "in {} ({}; the {} is added)",
+                        if parent.is_empty() { "assets" } else { parent },
+                        ty.hint(),
+                        ty.ext()
+                    ),
+                ),
                 NameAction::NewVariant { parent, base } => (
                     format!("New variant of {}", name_of(base)),
                     "Create",
                     format!(
-                        "in {} (a scene with a base and a patch; the .scene.ron is added)",
+                        "in {} (a prefab with a base and a patch; the .prefab.ron is added)",
                         if parent.is_empty() { "assets" } else { parent }
                     ),
                 ),

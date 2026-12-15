@@ -1326,6 +1326,29 @@ impl Session {
         self.asset_op(|a, _| a.create_variant(parent, name, base))
     }
 
+    /// A new visual effect.
+    pub fn create_vfx(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_vfx(parent, name))
+    }
+
+    /// A new UI document.
+    pub fn create_ui(&mut self, parent: &str, name: &str) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_ui(parent, name))
+    }
+
+    /// A new style sheet.
+    pub fn create_style(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_style(parent, name))
+    }
+
     /// A new prefab (one root entity).
     pub fn create_prefab(
         &mut self,

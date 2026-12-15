@@ -278,12 +278,16 @@ fn asset_on(
         })]);
     }
     match kind {
-        // a prefab, a variant or a scene: an instance
-        "Scene" => Ok(vec![scene(SceneCmd::Instantiate {
+        // a prefab or a variant: an instance
+        "Prefab" => Ok(vec![scene(SceneCmd::Instantiate {
             of: path.to_string(),
             parent,
             at,
         })]),
+        // a scene is not instanced: dropping one opens it (F2)
+        "Scene" => Ok(vec![StudioCommand::Assets(crate::browser::AssetCmd::Open(
+            path.to_string(),
+        ))]),
         "Model" => Ok(vec![scene(SceneCmd::CreateFrom {
             name,
             components: vec![(
@@ -428,7 +432,7 @@ mod tests {
         let row = |s: &str| Target::Row(s.into());
         // a prefab becomes an instance under the row, at a point in the viewport
         assert!(matches!(
-            plan(&assets("Scene"), &row("ship"), &c).unwrap()[..],
+            plan(&assets("Prefab"), &row("ship"), &c).unwrap()[..],
             [StudioCommand::Scene(SceneCmd::Instantiate {
                 parent: Some(_),
                 at: None,
@@ -436,12 +440,17 @@ mod tests {
             })]
         ));
         assert!(matches!(
-            plan(&assets("Scene"), &Target::Viewport([1.0, 0.0, 2.0]), &c).unwrap()[..],
+            plan(&assets("Prefab"), &Target::Viewport([1.0, 0.0, 2.0]), &c).unwrap()[..],
             [StudioCommand::Scene(SceneCmd::Instantiate {
                 parent: None,
                 at: Some(_),
                 ..
             })]
+        ));
+        // a scene is not instanced, it opens
+        assert!(matches!(
+            plan(&assets("Scene"), &row("ship"), &c).unwrap()[..],
+            [StudioCommand::Assets(crate::browser::AssetCmd::Open(_))]
         ));
         // a material needs a mesh
         assert!(plan(&assets("Material"), &row("ship"), &c).is_ok());

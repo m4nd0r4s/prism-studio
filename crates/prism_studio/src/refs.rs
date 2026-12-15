@@ -147,7 +147,8 @@ pub fn kind_fits(asset: &str, kind: &str) -> bool {
             kind == "Material"
         }
         "Shader" | "ShaderGraph" => kind == "Shader" || kind == "ShaderGraph",
-        "SceneFile" | "Prefab" | "Level" => kind == "Scene",
+        "SceneFile" | "Level" => kind == "Scene",
+        "Prefab" | "PrefabFile" => kind == "Prefab",
         "DataFile" | "Data" => kind == "Data",
         "Vfx" | "VfxAsset" => kind == "Vfx",
         "Script" => kind == "Script",
@@ -1058,7 +1059,8 @@ mod tests {
     #[test]
     fn which_assets_fit() {
         assert!(kind_fits("Image", "Texture") && !kind_fits("Image", "Material"));
-        assert!(kind_fits("Prefab", "Scene") && !kind_fits("Prefab", "Model"));
+        assert!(kind_fits("Prefab", "Prefab") && !kind_fits("Prefab", "Model"));
+        assert!(!kind_fits("Prefab", "Scene") && kind_fits("Level", "Scene"));
         assert!(kind_fits("DynamicSurfaceMaterial", "Material"));
         assert!(kind_fits("Data", "Data") && !kind_fits("Data", "Scene"));
         assert!(kind_fits("SomethingNew", "Anything"));

@@ -239,7 +239,7 @@ pub struct Rt {
     /// The outline hulls.
     pub outlines: HashMap<Entity, Entity>,
     pub(crate) outline_key: Option<(Vec<String>, u64)>,
-    shading_key: Option<(Shading, u64)>,
+    shading_key: Option<(Shading, u64, bool)>,
     was_unlit: bool,
     /// The scene had no camera of its own memory: frame it once it is spawned.
     pending_frame_all: bool,
@@ -357,7 +357,7 @@ fn setup(
         Camera {
             order: -4,
             is_active: false,
-            clear_color: ClearColorConfig::Custom(Color::srgb(0.16, 0.17, 0.2)),
+            clear_color: ClearColorConfig::Custom(LEVEL_CLEAR),
             ..default()
         },
         target(),
@@ -1169,15 +1169,65 @@ pub fn bounds(world: &mut World, ids: &[String]) -> Option<(Vec3, f32)> {
     any.then(|| ((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(0.25)))
 }
 
-/// Lit, unlit or wireframe: the camera's ambient light, the scene's lights, the wire layer.
+/// The key light of **Prefab mode** (F2): a prefab is edited alone, in a neutral environment, so
+/// it gets a sun of the editor's own (never saved, never picked) and a plain backdrop.
+#[derive(Component)]
+struct PrefabEnvLight;
+
+/// The backdrop of a level and of a prefab.
+const LEVEL_CLEAR: Color = Color::srgb(0.16, 0.17, 0.2);
+const PREFAB_CLEAR: Color = Color::srgb(0.30, 0.32, 0.36);
+
+/// Whether the scene shown is a prefab (`.prefab.ron`): Prefab mode.
+pub fn prefab_mode(studio: &Studio) -> bool {
+    studio
+        .scene
+        .current
+        .as_deref()
+        .is_some_and(prism_studio_core::prefab::is_prefab_path)
+}
+
+/// Lit, unlit or wireframe: the camera's ambient light, the scene's lights, the wire layer. In
+/// Prefab mode also the neutral environment: a key light and a plain backdrop.
 fn apply_shading(world: &mut World) {
-    let (shading, spawned) = {
+    let (shading, spawned, prefab) = {
         let s = world.resource::<Studio>();
-        (s.viewport.shading, s.scene.spawn_gen)
+        (s.viewport.shading, s.scene.spawn_gen, prefab_mode(s))
     };
-    let key = (shading, spawned);
+    let key = (shading, spawned, prefab);
     if world.resource::<Rt>().shading_key.as_ref() == Some(&key) {
         return;
+    }
+    // the environment of Prefab mode: made once, taken away when a level is shown again
+    let env: Vec<Entity> = world
+        .query_filtered::<Entity, With<PrefabEnvLight>>()
+        .iter(world)
+        .collect();
+    if prefab && shading != Shading::Unlit {
+        if env.is_empty() {
+            world.spawn((
+                EditorOwned,
+                PrefabEnvLight,
+                Name::new("prefab key light"),
+                DirectionalLight {
+                    illuminance: 9_000.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.9, 0.6, 0.0)),
+            ));
+        }
+    } else {
+        for e in env {
+            world.despawn(e);
+        }
+    }
+    {
+        let mut cams = world.query_filtered::<&mut Camera, With<EditCamera>>();
+        for mut cam in cams.iter_mut(world) {
+            cam.clear_color =
+                ClearColorConfig::Custom(if prefab { PREFAB_CLEAR } else { LEVEL_CLEAR });
+        }
     }
     let lights: Vec<Entity> = world
         .query_filtered::<Entity, (
