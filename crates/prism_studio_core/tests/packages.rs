@@ -852,3 +852,100 @@ fn a_runtime_package_for_another_bevy_gobo_or_prism_is_refused_with_the_versions
     }
     let _ = &mut s;
 }
+
+/// A package that copies files into the project (`[contents] project`).
+fn with_project(root: &Path, version: &str, body: &str) -> PathBuf {
+    let dir = root.join(format!("src-t.proj-{version}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("project/materials/pack")).unwrap();
+    fs::write(
+        dir.join("package.toml"),
+        format!(
+            "[package]\nid = \"t.proj\"\nversion = \"{version}\"\nname = \"t.proj\"\ndescription = \"test\"\ntags = [\"test\"]\nkinds = [\"material-pack\"]\n[contents]\nproject = \"project/\"\n"
+        ),
+    )
+    .unwrap();
+    fs::write(dir.join("project/materials/pack/a.wesl"), body).unwrap();
+    fs::write(
+        dir.join("project/materials/pack/a.mat.ron"),
+        "( shader: \"materials/pack/a.wesl\" )\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn project_files_are_copied_on_install_kept_when_edited_and_taken_away_on_removal() {
+    let e = env();
+    e.publish(&with_project(&e.root, "1.0.0", "// one\n"));
+    let mut s = e.open();
+    let wesl = e.proj.join("assets/materials/pack/a.wesl");
+    let mat = e.proj.join("assets/materials/pack/a.mat.ron");
+
+    // install: the files are in the project, one undoable step
+    install(&mut s, "t.proj");
+    assert_eq!(fs::read_to_string(&wesl).unwrap(), "// one\n");
+    assert!(mat.is_file());
+    // undo takes the files and the folder away; redo brings them back
+    s.undo_assets().unwrap();
+    assert!(!wesl.exists() && !e.proj.join("assets/materials/pack").exists());
+    s.redo_assets().unwrap();
+    assert_eq!(fs::read_to_string(&wesl).unwrap(), "// one\n");
+
+    // an update replaces an unchanged file and keeps an edited one
+    fs::write(
+        &mat,
+        "( shader: \"materials/pack/a.wesl\", edited: true )\n",
+    )
+    .unwrap();
+    e.publish(&with_project(&e.root, "1.1.0", "// two\n"));
+    let plan = s
+        .pkg_plan(&Op::Update {
+            id: Some("t.proj".into()),
+        })
+        .unwrap();
+    assert!(
+        plan.notes
+            .iter()
+            .any(|n| n.contains("a.mat.ron was edited")),
+        "{:?}",
+        plan.notes
+    );
+    s.pkg_apply(&plan).unwrap();
+    assert_eq!(fs::read_to_string(&wesl).unwrap(), "// two\n");
+    assert!(fs::read_to_string(&mat).unwrap().contains("edited: true"));
+
+    // removal takes the unchanged file away and keeps the edited one
+    let plan = s
+        .pkg_plan(&Op::Remove {
+            id: "t.proj".into(),
+        })
+        .unwrap();
+    s.pkg_apply(&plan).unwrap();
+    assert!(!wesl.exists());
+    assert!(mat.is_file(), "an edited file is the person's now");
+    s.undo_assets().unwrap();
+    assert_eq!(fs::read_to_string(&wesl).unwrap(), "// two\n");
+}
+
+#[test]
+fn a_project_file_that_the_project_already_has_is_not_replaced() {
+    let e = env();
+    fs::create_dir_all(e.proj.join("assets/materials/pack")).unwrap();
+    fs::write(e.proj.join("assets/materials/pack/a.wesl"), "// mine\n").unwrap();
+    e.publish(&with_project(&e.root, "1.0.0", "// one\n"));
+    let s = e.open();
+    let plan = s
+        .pkg_plan(&Op::Install {
+            id: "t.proj".into(),
+            req: None,
+        })
+        .unwrap();
+    assert!(
+        plan.notes
+            .iter()
+            .any(|n| n.contains("a.wesl already exists"))
+    );
+    assert!(!plan.files.iter().any(|f| f.path.ends_with("a.wesl")));
+    assert!(plan.files.iter().any(|f| f.path.ends_with("a.mat.ron")));
+}

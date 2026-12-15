@@ -247,6 +247,9 @@ impl Studio {
                         None => text += "\nThe game is rebuilding with it (Build output).",
                     }
                 }
+                if !plan.notes.is_empty() {
+                    text += &format!("\n{}", plan.notes.join("\n"));
+                }
                 fx.push(toast_ok(&plan.label, text));
             }
             Ok(Done::Ask(lines)) => {

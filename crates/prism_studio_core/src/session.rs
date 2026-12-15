@@ -1110,15 +1110,21 @@ impl Session {
         if plan.is_noop() {
             return Ok(());
         }
-        let changes: Vec<crate::ops::Change> = plan
-            .files
+        let mut changes: Vec<crate::ops::Change> = plan
+            .dirs_made
             .iter()
-            .map(|f| crate::ops::Change::Write {
-                path: f.path.clone(),
-                before: f.before.clone(),
-                after: f.after.clone(),
-            })
+            .map(|d| crate::ops::Change::MakeDir(d.clone()))
             .collect();
+        changes.extend(plan.files.iter().map(|f| crate::ops::Change::Write {
+            path: f.path.clone(),
+            before: f.before.clone(),
+            after: f.after.clone(),
+        }));
+        changes.extend(
+            plan.dirs_removed
+                .iter()
+                .map(|d| crate::ops::Change::RemoveDir(d.clone())),
+        );
         crate::ops::run(&changes).map_err(|e| e.to_string())?;
         self.project_undo
             .record(crate::ops::Group::new(plan.label.clone(), changes));

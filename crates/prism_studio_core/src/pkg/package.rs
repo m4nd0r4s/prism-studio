@@ -175,6 +175,11 @@ pub struct Contents {
     /// Gobo modules that run in the Studio (K2): `main.gobo` is the entry, with `fn activate()`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor: Option<String>,
+    /// Files copied **into the project** when the package is installed (and taken away again on
+    /// removal): a folder laid out like the project's asset folder. For what cannot be read in
+    /// place from `pkg://`, such as a material with its own shader (a Prism limit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// The `[package]` table, validated.
@@ -431,6 +436,7 @@ impl PackageManifest {
             ("contents.scripts", &c.scripts),
             ("contents.rust", &c.rust),
             ("contents.editor", &c.editor),
+            ("contents.project", &c.project),
         ] {
             if let Some(p) = v
                 && let Err(e) = check_rel(what, p)
@@ -445,7 +451,9 @@ impl PackageManifest {
         }
         for k in &kinds {
             let missing = match k {
-                Kind::AssetPack | Kind::MaterialPack | Kind::UiKit if c.assets.is_none() => {
+                Kind::AssetPack | Kind::MaterialPack | Kind::UiKit
+                    if c.assets.is_none() && c.project.is_none() =>
+                {
                     Some("assets")
                 }
                 Kind::ScriptLibrary if c.scripts.is_none() => Some("scripts"),
@@ -582,6 +590,7 @@ impl PackageManifest {
             ("scripts", &self.contents.scripts),
             ("rust", &self.contents.rust),
             ("editor", &self.contents.editor),
+            ("project", &self.contents.project),
         ] {
             if let Some(v) = v {
                 s += &format!("{k} = {}\n", q(v));
@@ -724,6 +733,7 @@ impl Package {
             ("scripts", &m.contents.scripts),
             ("rust", &m.contents.rust),
             ("editor", &m.contents.editor),
+            ("project", &m.contents.project),
         ] {
             if let Some(d) = v
                 && !has_dir(d)
@@ -766,6 +776,15 @@ impl Package {
         self.manifest
             .contents
             .assets
+            .as_ref()
+            .map(|a| self.dir.join(a.trim_end_matches('/')))
+    }
+
+    /// The folder of the files copied into the project (`[contents] project`), if it has any.
+    pub fn project_dir(&self) -> Option<PathBuf> {
+        self.manifest
+            .contents
+            .project
             .as_ref()
             .map(|a| self.dir.join(a.trim_end_matches('/')))
     }

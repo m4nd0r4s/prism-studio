@@ -558,6 +558,7 @@ fn change(
     if !dry_run {
         confirm_native(&plan, opts.yes, json)?;
         apply_files(&plan.files).map_err(lift)?;
+        install::remove_empty_dirs(&plan);
         // link the Gobo modules (with the project as it is now)
         let after = Project::open(proj.root()).map_err(|e| other(e.to_string()))?;
         install::sync_script_links(&after).map_err(lift)?;
@@ -683,6 +684,7 @@ fn print_plan(plan: &PkgPlan, dry_run: bool, json: bool) {
                 "dry_run": dry_run,
                 "label": plan.label,
                 "changed": !plan.is_noop(),
+                "notes": plan.notes,
                 "changes": plan.changes.iter().map(|c| json!({
                     "id": c.id,
                     "from": c.from.as_ref().map(Version::to_string),
@@ -704,6 +706,9 @@ fn print_plan(plan: &PkgPlan, dry_run: bool, json: bool) {
             c.describe(),
             if c.linked { " [linked]" } else { "" }
         );
+    }
+    for n in &plan.notes {
+        println!("  note: {n}");
     }
 }
 
@@ -734,6 +739,7 @@ fn restore(proj: &Project, dry_run: bool, yes: bool, json: bool) -> Result<(), F
         if !dry_run {
             confirm_native(&plan, yes, json)?;
             apply_files(&plan.files).map_err(lift)?;
+            install::remove_empty_dirs(&plan);
             proj = Project::open(proj.root()).map_err(|e| other(e.to_string()))?;
         }
         print_plan(&plan, dry_run, json);

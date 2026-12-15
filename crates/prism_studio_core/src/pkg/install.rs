@@ -93,12 +93,26 @@ pub struct PkgPlan {
     /// Whether the game's Rust changes (a runtime package comes, goes or changes): the generated
     /// crate is in `files` and the game needs a rebuild.
     pub rebuild: bool,
+    /// Things the person should know: a file of `[contents] project` that was kept because the
+    /// project already had another one, or because it was edited.
+    pub notes: Vec<String>,
+    /// Folders `files` creates (parents first): a step's Undo takes them away again.
+    pub dirs_made: Vec<PathBuf>,
+    /// Folders `files` empties (deepest first).
+    pub dirs_removed: Vec<PathBuf>,
 }
 
 impl PkgPlan {
     /// Nothing would change.
     pub fn is_noop(&self) -> bool {
         self.files.is_empty()
+    }
+}
+
+/// Takes the folders a plan emptied away (the CLI's way, after [`apply_files`]).
+pub fn remove_empty_dirs(plan: &PkgPlan) {
+    for d in &plan.dirs_removed {
+        let _ = fs::remove_dir(d);
     }
 }
 
@@ -479,6 +493,22 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
         .map(NativeNotice::of)
         .collect();
 
+    // the files a package copies into the project (`[contents] project`)
+    let mut notes = Vec::new();
+    let (mut dirs_made, mut dirs_removed) = (Vec::new(), Vec::new());
+    if let Some(root) = project.primary_root().map(|r| r.path) {
+        let old_mounts = mounts(project.root(), Some(reg.home()), &old_lock);
+        let (edits, n, made, removed) = project_edits(
+            &root,
+            &project_files(&old_mounts),
+            &project_files(&new_mounts),
+        );
+        files.extend(edits);
+        notes = n;
+        dirs_made = made;
+        dirs_removed = removed;
+    }
+
     let label = label_of(op, &changes);
     Ok(PkgPlan {
         label,
@@ -487,7 +517,147 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
         subject,
         native: notices,
         rebuild,
+        notes,
+        dirs_made,
+        dirs_removed,
     })
+}
+
+/// The files the packages of `mounts` copy into the project: the path under the asset folder, with
+/// the package it comes from and the bytes. Files are in `[contents] project` folders.
+fn project_files(mounts: &[super::lock::PkgMount]) -> BTreeMap<String, (String, Vec<u8>)> {
+    fn walk(dir: &Path, base: &Path, id: &str, out: &mut BTreeMap<String, (String, Vec<u8>)>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let p = e.path();
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() {
+                walk(&p, base, id, out);
+            } else if t.is_file()
+                && let (Ok(rel), Ok(bytes)) = (p.strip_prefix(base), fs::read(&p))
+            {
+                out.insert(
+                    rel.to_string_lossy().replace('\\', "/"),
+                    (id.to_string(), bytes),
+                );
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for m in mounts {
+        let Some(sub) = m
+            .manifest
+            .as_ref()
+            .and_then(|x| x.contents.project.as_ref())
+        else {
+            continue;
+        };
+        let base = m.dir.join(sub.trim_end_matches('/'));
+        walk(&base, &base, &m.id, &mut out);
+    }
+    out
+}
+
+/// What moving the project from the `old` set of copied files to the `new` one writes. A file the
+/// person edited, or one the project had already, is **kept** (and said in the notes): an install
+/// never overwrites work, and a removal never deletes it.
+fn project_edits(
+    root: &Path,
+    old: &BTreeMap<String, (String, Vec<u8>)>,
+    new: &BTreeMap<String, (String, Vec<u8>)>,
+) -> (Vec<FileEdit>, Vec<String>, Vec<PathBuf>, Vec<PathBuf>) {
+    let mut edits = Vec::new();
+    let mut notes = Vec::new();
+    let mut touched: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut gone: BTreeSet<PathBuf> = BTreeSet::new();
+    for (rel, (id, bytes)) in new {
+        let path = root.join(rel);
+        let now = fs::read(&path).ok();
+        match (old.get(rel), &now) {
+            // ours and unchanged: bring it to the new bytes
+            (Some((_, was)), Some(cur)) if cur == was => {
+                if cur != bytes {
+                    edits.push(FileEdit {
+                        path,
+                        before: now.clone(),
+                        after: Some(bytes.clone()),
+                    });
+                }
+            }
+            // ours, but the person edited it
+            (Some(_), Some(_)) => notes.push(format!("{rel} was edited: {id} left it as it is")),
+            // ours, deleted by the person: not brought back
+            (Some(_), None) => {}
+            // new here and free
+            (None, None) => {
+                for a in path
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|a| *a != root && a.starts_with(root))
+                {
+                    if !a.exists() {
+                        touched.insert(a.to_path_buf());
+                    }
+                }
+                edits.push(FileEdit {
+                    path,
+                    before: None,
+                    after: Some(bytes.clone()),
+                });
+            }
+            // new here, but the project has a file there already
+            (None, Some(cur)) => {
+                if cur != bytes {
+                    notes.push(format!(
+                        "{rel} already exists in the project: {id} did not replace it"
+                    ));
+                }
+            }
+        }
+    }
+    for (rel, (id, was)) in old {
+        if new.contains_key(rel) {
+            continue;
+        }
+        let path = root.join(rel);
+        match fs::read(&path) {
+            Ok(cur) if &cur == was => {
+                gone.insert(path.clone());
+                edits.push(FileEdit {
+                    path,
+                    before: Some(cur),
+                    after: None,
+                });
+            }
+            Ok(_) => notes.push(format!("{rel} was edited: {id} kept it in the project")),
+            Err(_) => {}
+        }
+    }
+    // folders that the removal empties, deepest first
+    let mut removed: BTreeSet<PathBuf> = BTreeSet::new();
+    for f in &gone {
+        for a in f
+            .ancestors()
+            .skip(1)
+            .take_while(|a| *a != root && a.starts_with(root))
+        {
+            let left = fs::read_dir(a)
+                .map(|rd| {
+                    rd.flatten()
+                        .any(|e| !gone.contains(&e.path()) && !removed.contains(&e.path()))
+                })
+                .unwrap_or(true);
+            if left {
+                break;
+            }
+            removed.insert(a.to_path_buf());
+        }
+    }
+    let mut removed: Vec<PathBuf> = removed.into_iter().collect();
+    removed.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    (edits, notes, touched.into_iter().collect(), removed)
 }
 
 /// What an installed package says it depends on (read from the cache or its linked folder).
