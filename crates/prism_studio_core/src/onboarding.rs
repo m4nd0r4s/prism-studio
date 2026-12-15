@@ -58,7 +58,7 @@ pub const TOUR: [TourStep; 7] = [
         title: "The top bar",
         body: "The project, the branch and Play. Cmd+R builds the game and runs it right here; Stop ends it. The chip beside it says \
                what the build and the game are doing.",
-        target: "studio topbar",
+        target: "studio top bar",
     },
     TourStep {
         title: "Hierarchy",
@@ -93,7 +93,7 @@ pub const TOUR: [TourStep; 7] = [
     TourStep {
         title: "The command palette",
         body: "Cmd+K opens a list of everything the Studio can do: type a few letters. Help has this tour again, and the docs.",
-        target: "studio.top.palette",
+        target: "studio commands button",
     },
 ];
 

@@ -34,6 +34,8 @@ pub enum StudioCommand {
     NewProject(PathBuf),
     /// Close the project and go back to the hub.
     CloseProject,
+    /// The Welcome screen, the samples and the tour (S17).
+    Welcome(crate::welcome::WelcomeCmd),
     /// Open a file of the project as a document, at a line of its text if given.
     OpenDocument {
         /// Project-relative path.
@@ -188,6 +190,7 @@ impl Studio {
             C::OpenProject(path) => self.open_project(&path, fx),
             C::NewProject(dir) => self.new_project(&dir, fx),
             C::CloseProject => self.close_project(None, fx),
+            C::Welcome(w) => self.run_welcome(w, fx),
             C::OpenDocument { rel, line } => self.open_document(&rel, line, fx),
             C::MigrateScripts => self.migrate_scripts(fx),
             C::ScriptGoto { rel, line, col } => {
@@ -397,7 +400,7 @@ impl Studio {
     // ---- projects ----
 
     /// Shows a native dialog without waiting for it. One at a time, and not while a project opens.
-    fn start_dialog(&mut self, kind: DialogKind) {
+    pub(crate) fn start_dialog(&mut self, kind: DialogKind) {
         if self.busy() {
             return;
         }
@@ -474,7 +477,7 @@ impl Studio {
     }
 
     /// Records the open in flight (or reports that the thread could not start).
-    fn begin_opening(
+    pub(crate) fn begin_opening(
         &mut self,
         started: std::io::Result<std::thread::JoinHandle<()>>,
         path: PathBuf,
@@ -491,6 +494,7 @@ impl Studio {
                     name,
                     new,
                     since: std::time::Instant::now(),
+                    sample: None,
                     rx: std::sync::Mutex::new(rx),
                 });
                 self.revs.hub += 1;
@@ -511,13 +515,17 @@ impl Studio {
             changed = true;
             // A cancel is not an error: the hub just comes back.
             if let Some(p) = answer {
-                self.run(
-                    match kind {
-                        DialogKind::OpenProject => StudioCommand::OpenProject(p),
-                        DialogKind::NewProject => StudioCommand::NewProject(p),
-                    },
-                    fx,
-                );
+                if kind == DialogKind::NewProject && self.welcome_answer(p.clone(), fx) {
+                    // a template or a sample copy asked for the place
+                } else {
+                    self.run(
+                        match kind {
+                            DialogKind::OpenProject => StudioCommand::OpenProject(p),
+                            DialogKind::NewProject => StudioCommand::NewProject(p),
+                        },
+                        fx,
+                    );
+                }
             }
         }
         if let Some(o) = &self.opening {
@@ -534,7 +542,10 @@ impl Studio {
                 self.revs.hub += 1;
                 changed = true;
                 match result {
-                    Ok(session) => self.adopt(session, fx),
+                    Ok(session) => {
+                        self.adopt(session, fx);
+                        self.welcome_adopted(o.sample.clone(), fx);
+                    }
                     Err(e) => self.open_failed(&o.path, e, fx),
                 }
             }
@@ -571,7 +582,7 @@ impl Studio {
         }
     }
 
-    fn open_failed(&mut self, path: &Path, text: String, fx: &mut Vec<Effect>) {
+    pub(crate) fn open_failed(&mut self, path: &Path, text: String, fx: &mut Vec<Effect>) {
         warn!("could not open {}: {text}", path.display());
         if !path.exists() {
             self.forget(path);
@@ -582,7 +593,7 @@ impl Studio {
     }
 
     /// Closes the project: with unsaved documents it asks first (`then`: what to open after).
-    fn close_project(&mut self, then: Option<PathBuf>, fx: &mut Vec<Effect>) {
+    pub(crate) fn close_project(&mut self, then: Option<PathBuf>, fx: &mut Vec<Effect>) {
         if self.any_unsaved() {
             self.after = Some(After::CloseProject(then));
             self.ask(Prompt::CloseProject);
@@ -598,6 +609,8 @@ impl Studio {
         self.view = Default::default();
         self.deferred.clear();
         self.prompts.clear();
+        self.welcome.sample = None;
+        self.set_tour(None);
         self.bump_all();
         fx.push(Effect::Ui(InspectorUiCommand::Open(false)));
         if let Some(path) = then {

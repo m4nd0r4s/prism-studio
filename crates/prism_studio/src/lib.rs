@@ -66,6 +66,7 @@ pub mod topbar;
 pub mod ui;
 pub mod ui_editor;
 pub mod viewport;
+pub mod welcome;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -101,6 +102,8 @@ pub enum Region {
     Doc,
     /// The prompt.
     Prompt,
+    /// The first-run tour's frame and card.
+    Tour,
 }
 
 /// The counter a region was built at.
@@ -153,7 +156,13 @@ impl Plugin for StudioPlugin {
             .add_plugins(ext_ui::plugin)
             .add_systems(
                 Startup,
-                (setup, dock::setup, open_given(self.0.project.clone())).chain(),
+                (
+                    setup,
+                    dock::setup,
+                    welcome::load_pictures,
+                    open_given(self.0.project.clone()),
+                )
+                    .chain(),
             )
             .add_systems(
                 Update,
@@ -181,6 +190,7 @@ impl Plugin for StudioPlugin {
                 )
                     .chain(),
             );
+        app.add_systems(Update, welcome::follow.after(sync_regions));
         // The script editor follows the analysis and the regions (S11).
         app.add_systems(
             Update,
@@ -350,6 +360,17 @@ pub(crate) fn setup(mut commands: Commands) {
                 ..default()
             },
         ),
+        (
+            Region::Tour,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                ..default()
+            },
+        ),
     ] {
         let mut e = commands.spawn((
             node,
@@ -361,7 +382,7 @@ pub(crate) fn setup(mut commands: Commands) {
         if region == Region::Bar {
             e.insert(bevy::ui_widgets::ScrollArea);
         }
-        if region == Region::Prompt {
+        if region == Region::Prompt || region == Region::Tour {
             // Full size, but never in the way: only the scrim of a prompt takes the pointer.
             e.insert(Pickable::IGNORE);
         }
@@ -552,12 +573,13 @@ fn sync_regions(world: &mut World) {
             Region::Bar => revs.bar,
             Region::Doc => revs.doc,
             Region::Prompt => revs.prompts,
+            Region::Tour => revs.tour,
         };
         // Which regions show at all.
         let shown = match region {
             Region::Hub => !open,
             Region::Bar | Region::Doc => open,
-            Region::Prompt => true,
+            Region::Prompt | Region::Tour => true,
         };
         if let Some(mut n) = world.get_mut::<Node>(e) {
             let display = if shown { Display::Flex } else { Display::None };
@@ -581,6 +603,10 @@ fn sync_regions(world: &mut World) {
             world.entity_mut(k).despawn();
         }
         world.entity_mut(e).insert(BuiltAt(rev));
+        let pictures = world
+            .get_resource::<welcome::Pictures>()
+            .cloned()
+            .unwrap_or_default();
         world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
             // A data asset's view reads the type registry, which the builder cannot.
             let data = (region == Region::Doc && open && studio.view.mode == ViewMode::Data)
@@ -591,10 +617,11 @@ fn sync_regions(world: &mut World) {
                 })
                 .flatten();
             ui::build(world, |c, theme| match region {
-                Region::Hub if !open => hub::build(c, theme, e, &studio),
+                Region::Hub if !open => hub::build(c, theme, e, &studio, &pictures),
                 Region::Bar if open => workspace::build_bar(c, theme, e, &studio),
                 Region::Doc if open => workspace::build_doc(c, theme, e, &studio, data.as_ref()),
                 Region::Prompt => workspace::build_prompt(c, theme, e, &studio),
+                Region::Tour => welcome::build_tour(c, theme, e, &studio),
                 _ => {}
             });
         });

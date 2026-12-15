@@ -114,6 +114,7 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::NewProjectDialog => Undo::Not(LIFE),
     StudioCommand::OpenProject(..) => Undo::Not(LIFE),
     StudioCommand::NewProject(..) => Undo::Not(LIFE),
+    StudioCommand::Welcome(..) => Undo::Not(LIFE),
     StudioCommand::CloseProject => Undo::Not(LIFE),
     StudioCommand::OpenDocument { .. } => Undo::Not(VIEW),
     StudioCommand::ScriptGoto { .. } => Undo::Not(VIEW),

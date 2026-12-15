@@ -101,6 +101,8 @@ pub struct Revs {
     pub prompts: u64,
     /// The Studio pages of the shell.
     pub pages: u64,
+    /// The first-run tour's overlay.
+    pub tour: u64,
 }
 
 /// A message for the user that is not a toast: what the hub shows after a failed open.
@@ -120,6 +122,8 @@ pub struct Opening {
     pub new: bool,
     /// When it started.
     pub since: std::time::Instant,
+    /// The name of the sample being opened (a throwaway copy), if it is one.
+    pub sample: Option<String>,
     pub(crate) rx: std::sync::Mutex<std::sync::mpsc::Receiver<Result<Session, String>>>,
 }
 
@@ -226,6 +230,8 @@ pub struct Studio {
     pub market: crate::market_ui::MarketUi,
     /// A ping asked for: the lists play it (I9).
     pub ping: Option<crate::ping::PingReq>,
+    /// The Welcome screen and the tour (S17).
+    pub welcome: crate::welcome::Welcome,
 }
 
 impl Studio {
@@ -241,6 +247,7 @@ impl Studio {
         Self {
             session: None,
             recents,
+            welcome: crate::welcome::Welcome::load(config_dir.as_deref()),
             config_dir,
             wake,
             notice: None,
@@ -254,6 +261,7 @@ impl Studio {
                 doc: 1,
                 prompts: 1,
                 pages: 1,
+                tour: 1,
             },
             deferred: HashSet::new(),
             target_dir: None,
@@ -335,7 +343,14 @@ impl Studio {
     /// The window title.
     pub fn window_title(&self) -> String {
         match &self.session {
-            Some(s) => s.docs().window_title(s.name()),
+            Some(s) => {
+                let t = s.docs().window_title(s.name());
+                if self.welcome.sample.is_some() {
+                    format!("{t} \u{b7} sample")
+                } else {
+                    t
+                }
+            }
             None => "Prism Studio".to_string(),
         }
     }

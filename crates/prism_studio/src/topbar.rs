@@ -443,6 +443,7 @@ pub fn build(world: &mut World, bar: Entity) {
             StudioCommand::OpenPalette,
             true,
         );
+        c.entity(k).insert(Name::new("studio commands button"));
         c.entity(k)
             .insert(Tooltip::new("Command palette").kbd(crate::commands::kbd("K")));
     });

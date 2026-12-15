@@ -339,6 +339,33 @@ fn base_tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
             ],
         },
         Menu {
+            title: "Help",
+            items: {
+                let mut v = vec![item(
+                    "help.tour",
+                    "Take the tour",
+                    None,
+                    C::Welcome(crate::welcome::WelcomeCmd::TourStart),
+                )];
+                v.push(Sep);
+                v.push(sub(
+                    "Learn",
+                    prism_studio_core::onboarding::learn_links()
+                        .into_iter()
+                        .map(|l| {
+                            item(
+                                &format!("help.learn.{}", l.id),
+                                l.title,
+                                None,
+                                C::Welcome(crate::welcome::WelcomeCmd::Learn(l.id.to_string())),
+                            )
+                        })
+                        .collect(),
+                ));
+                v
+            },
+        },
+        Menu {
             title: "Window",
             items: vec![
                 item(
@@ -454,7 +481,12 @@ pub fn enabled(cmd: &StudioCommand, studio: &Studio) -> bool {
     let Some(s) = studio.session() else {
         return matches!(
             cmd,
-            C::NewProjectDialog | C::OpenProjectDialog | C::OpenProject(_) | C::Settings | C::Quit
+            C::NewProjectDialog
+                | C::OpenProjectDialog
+                | C::OpenProject(_)
+                | C::Settings
+                | C::Quit
+                | C::Welcome(_)
         );
     };
     let play = s.play();
@@ -470,6 +502,7 @@ pub fn enabled(cmd: &StudioCommand, studio: &Studio) -> bool {
         C::Pause | C::Step => play.can_control(),
         C::PlayLastGood => !state.is_active() && s.last_good_build().is_some(),
         C::Assets(AssetCmd::SetMainScene(None)) => studio.scene.current.is_some(),
+        C::Welcome(_) => true,
         C::Undo | C::Redo => open,
         _ => open,
     }
