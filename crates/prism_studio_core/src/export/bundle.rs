@@ -29,6 +29,9 @@ pub struct PlistInfo {
     pub build: u32,
     pub icon: bool,
     pub category: Option<String>,
+    pub copyright: Option<String>,
+    pub description: Option<String>,
+    pub min_macos: String,
 }
 
 fn xml(s: &str) -> String {
@@ -49,7 +52,7 @@ pub fn info_plist(i: &PlistInfo) -> String {
         ("CFBundlePackageType", "APPL".into()),
         ("CFBundleShortVersionString", i.version.clone()),
         ("CFBundleVersion", i.build.to_string()),
-        ("LSMinimumSystemVersion", "12.0".into()),
+        ("LSMinimumSystemVersion", i.min_macos.clone()),
         ("NSPrincipalClass", "NSApplication".into()),
     ];
     if i.icon {
@@ -57,6 +60,12 @@ pub fn info_plist(i: &PlistInfo) -> String {
     }
     if let Some(c) = &i.category {
         rows.push(("LSApplicationCategoryType", c.clone()));
+    }
+    if let Some(c) = i.copyright.as_ref().filter(|c| !c.is_empty()) {
+        rows.push(("NSHumanReadableCopyright", c.clone()));
+    }
+    if let Some(d) = i.description.as_ref().filter(|d| !d.is_empty()) {
+        rows.push(("NSHumanReadableDescription", d.clone()));
     }
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n",
@@ -170,6 +179,12 @@ pub fn make_icns(png: &Path, out: &Path, scratch: &Path) -> Result<(), String> {
         .arg(out))
 }
 
+/// Strips the symbols of the binary at `binary` (the copy in the bundle: the build in Cargo's
+/// target directory is left alone). `strip` ships with macOS; the signature is made afterwards.
+pub fn strip_binary(binary: &Path) -> Result<(), String> {
+    run(Command::new("strip").arg(binary))
+}
+
 /// An ad-hoc signature, so the bundle's `Info.plist` and resources are sealed and the binary
 /// runs on Apple silicon without a developer identity.
 pub fn sign_adhoc(app: &Path) -> Result<(), String> {
@@ -209,6 +224,9 @@ mod tests {
             build: 42,
             icon: true,
             category: Some("public.app-category.games".into()),
+            copyright: Some("© 2026 Half & Co".into()),
+            description: Some("A game".into()),
+            min_macos: "13.0".into(),
         }
     }
 
@@ -220,13 +238,21 @@ mod tests {
         assert!(p.contains("<key>CFBundleVersion</key>\n\t<string>42</string>"));
         assert!(p.contains("<key>CFBundleIconFile</key>"));
         assert!(p.contains("LSApplicationCategoryType"));
+        assert!(p.contains("<key>LSMinimumSystemVersion</key>\n\t<string>13.0</string>"));
+        assert!(p.contains(
+            "<key>NSHumanReadableCopyright</key>\n\t<string>© 2026 Half &amp; Co</string>"
+        ));
+        assert!(p.contains("NSHumanReadableDescription"));
         let none = info_plist(&PlistInfo {
             icon: false,
             category: None,
+            copyright: None,
+            description: Some(String::new()),
             ..info()
         });
         assert!(!none.contains("CFBundleIconFile"));
         assert!(!none.contains("LSApplicationCategoryType"));
+        assert!(!none.contains("NSHumanReadable"));
     }
 
     #[cfg(unix)]

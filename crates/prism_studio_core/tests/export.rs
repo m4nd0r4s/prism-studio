@@ -306,3 +306,79 @@ fn a_default_studio_feature_is_stripped_from_the_build() {
     let run = std::process::Command::new(&output.binary).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "extra");
 }
+
+#[test]
+fn metadata_strip_and_the_builds_list() {
+    let d = tempfile::tempdir().unwrap();
+    let mut project = project(d.path());
+    for (k, v) in [
+        ("author", "Half & Co"),
+        ("description", "A small game."),
+        ("min_macos", "13.1"),
+    ] {
+        project.manifest_doc_mut().set(&["export", k], v).unwrap();
+    }
+    project.save_manifest().unwrap();
+    let project = Project::open(project.root()).unwrap();
+    let out = d.path().join("out");
+    // stripped (the default): the bundled binary is smaller than the one Cargo built
+    let state = run(&project, prebuilt(&out));
+    let o = state.output().unwrap();
+    assert!(
+        o.report.stripped,
+        "{:?}",
+        state.log.iter().map(|l| &l.text).collect::<Vec<_>>()
+    );
+    assert!(
+        o.report.binary_bytes < o.report.binary_bytes_built,
+        "{:?}",
+        o.report
+    );
+    assert_eq!(
+        o.report.binary_bytes,
+        fs::metadata(&o.binary).unwrap().len()
+    );
+    assert!(o.report.render().contains("stripped from"));
+    let plist = fs::read_to_string(o.app.join("Contents/Info.plist")).unwrap();
+    assert!(plist.contains("<key>LSMinimumSystemVersion</key>\n\t<string>13.1</string>"));
+    assert!(plist.contains("NSHumanReadableDescription"));
+    // no copyright of its own: the author makes the line
+    assert!(
+        plist.contains("<string>© Half &amp; Co</string>"),
+        "{plist}"
+    );
+    let meta = fs::read_to_string(o.app.join("Contents/Resources/prism-export.json")).unwrap();
+    assert!(meta.contains("\"author\": \"Half & Co\""), "{meta}");
+    // not stripped on request
+    let mut keep = prebuilt(&out);
+    keep.strip = Some(false);
+    let state = run(&project, keep);
+    let o2 = state.output().unwrap();
+    assert!(!o2.report.stripped);
+    assert_eq!(o2.report.binary_bytes_built, o.report.binary_bytes_built);
+    assert!(o2.report.binary_bytes >= o2.report.binary_bytes_built);
+    // `[export] strip = false` is the same
+    let mut p2 = project.clone();
+    p2.manifest_doc_mut()
+        .set(&["export", "strip"], false)
+        .unwrap();
+    p2.save_manifest().unwrap();
+    let state = run(&Project::open(p2.root()).unwrap(), prebuilt(&out));
+    assert!(!state.output().unwrap().report.stripped);
+    // the builds list: one line per export, the same build replaced
+    let builds = export::builds::list(&out);
+    assert_eq!(builds.len(), 1, "{builds:?}");
+    assert_eq!(builds[0].record.version, "1.2.3");
+    assert!(builds[0].app_exists);
+    // another output folder from the manifest
+    let mut p3 = project.clone();
+    p3.manifest_doc_mut()
+        .set(&["export", "out"], "builds/mac")
+        .unwrap();
+    p3.save_manifest().unwrap();
+    let p3 = Project::open(p3.root()).unwrap();
+    assert_eq!(
+        export::default_out(&p3, "release"),
+        p3.root().join("builds/mac")
+    );
+}

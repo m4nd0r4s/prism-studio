@@ -15,7 +15,9 @@
 //! Target: the host (macOS). Windows and Linux are in [`NOT_YET`] with the reason; see
 //! `docs/export.md`.
 
+pub mod builds;
 pub mod bundle;
+pub mod fields;
 pub mod plan;
 mod run;
 
@@ -185,9 +187,19 @@ pub struct Settings {
     pub build: u32,
     pub icon: Option<PathBuf>,
     pub category: Option<String>,
+    pub author: Option<String>,
+    pub copyright: Option<String>,
+    pub description: Option<String>,
+    /// `LSMinimumSystemVersion`.
+    pub min_macos: String,
+    /// Strip the symbols of the binary in the bundle.
+    pub strip: bool,
     pub bin: String,
     pub package: String,
 }
+
+/// `LSMinimumSystemVersion` when `[export] min_macos` says nothing.
+pub const DEFAULT_MIN_MACOS: &str = "12.0";
 
 pub fn settings(project: &Project, cargo: &CargoInfo) -> Settings {
     let m = project.manifest();
@@ -216,6 +228,15 @@ pub fn settings(project: &Project, cargo: &CargoInfo) -> Settings {
         build: m.export.build.unwrap_or(1),
         icon: find_icon(project),
         category: m.export.category.clone(),
+        author: m.export.author.clone(),
+        copyright: m.export.copyright.clone(),
+        description: m.export.description.clone(),
+        min_macos: m
+            .export
+            .min_macos
+            .clone()
+            .unwrap_or_else(|| DEFAULT_MIN_MACOS.into()),
+        strip: m.export.strip.unwrap_or(true),
         bin: cargo.bin.clone(),
         package: cargo.package.clone(),
     }
@@ -637,9 +658,20 @@ pub fn human_bytes(b: u64) -> String {
     }
 }
 
-/// The folder of an export: `<project>/dist/<target>`.
+/// The folder of an export: `[export] out` (from the project folder, or absolute), else
+/// `<project>/dist/<target>`.
 pub fn default_out(project: &Project, target: &str) -> PathBuf {
-    project.root().join("dist").join(target)
+    match project.manifest().export.out.as_deref().map(str::trim) {
+        Some(out) if !out.is_empty() => {
+            let p = Path::new(out);
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                project.root().join(p)
+            }
+        }
+        _ => project.root().join("dist").join(target),
+    }
 }
 
 #[cfg(test)]

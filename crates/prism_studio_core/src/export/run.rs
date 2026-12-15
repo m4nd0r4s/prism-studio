@@ -91,6 +91,8 @@ pub struct ExportOptions {
     pub prebuilt: Option<PathBuf>,
     /// The platform asked for (`windows-x86_64`): anything but the host fails with the cross-compile note.
     pub platform: Option<String>,
+    /// Strip the symbols of the bundled binary (default: `[export] strip`, which is on).
+    pub strip: Option<bool>,
     pub wake: Option<Waker>,
 }
 
@@ -109,6 +111,7 @@ impl ExportOptions {
             dry_run: false,
             prebuilt: None,
             platform: None,
+            strip: None,
             wake: None,
         }
     }
@@ -122,7 +125,11 @@ pub struct ExportReport {
     pub build: u32,
     pub target: String,
     pub platform: String,
+    /// The binary in the bundle (after stripping, if it was).
     pub binary_bytes: u64,
+    /// The binary as Cargo built it, before stripping (0 when nothing was stripped).
+    pub binary_bytes_built: u64,
+    pub stripped: bool,
     pub bundle_bytes: u64,
     pub zip_bytes: Option<u64>,
     pub kept: usize,
@@ -148,10 +155,18 @@ impl ExportReport {
             self.title, self.version, self.build, self.platform, self.target
         ));
         if self.bundle_bytes > 0 {
+            let binary = if self.stripped {
+                format!(
+                    "{}, stripped from {}",
+                    human_bytes(self.binary_bytes),
+                    human_bytes(self.binary_bytes_built)
+                )
+            } else {
+                format!("{}, not stripped", human_bytes(self.binary_bytes))
+            };
             o.push_str(&format!(
-                "bundle {} (binary {}, ",
-                human_bytes(self.bundle_bytes),
-                human_bytes(self.binary_bytes)
+                "bundle {} (binary {binary}, ",
+                human_bytes(self.bundle_bytes)
             ));
         } else {
             o.push_str("plan (");
@@ -543,6 +558,9 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
             .collect(),
         ..ExportReport::default()
     };
+    if let Some(s) = o.strip {
+        settings.strip = s;
+    }
     if o.dry_run {
         return ExportOutcome::Planned(Box::new(report));
     }
@@ -611,9 +629,15 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     let result = package(
         &tmp, &macos, &resources, &binary, &settings, &v, &report, ctx,
     );
-    if let Err(e) = result {
-        cleanup(&tmp);
-        return e;
+    match result {
+        Err(e) => {
+            cleanup(&tmp);
+            return e;
+        }
+        Ok(stripped) => {
+            report.stripped = stripped;
+            report.binary_bytes_built = report.binary_bytes;
+        }
     }
     if ctx.cancelled() {
         cleanup(&tmp);
@@ -633,6 +657,16 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
             .push(format!("the bundle is not signed: {e}"));
     }
     report.bundle_bytes = bundle::dir_bytes(&app);
+    // what is in the bundle now (stripped, and signed)
+    report.binary_bytes = fs::metadata(app.join("Contents/MacOS").join(&settings.bin))
+        .map_or(report.binary_bytes, |m| m.len());
+    if report.stripped {
+        ctx.info(format!(
+            "stripped the binary: {} → {}",
+            human_bytes(report.binary_bytes_built),
+            human_bytes(report.binary_bytes)
+        ));
+    }
     let mut zip = None;
     if o.zip {
         let name = format!(
@@ -674,6 +708,27 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         human_bytes(report.bundle_bytes)
     ));
     let binary_in_bundle = app.join("Contents/MacOS").join(&settings.bin);
+    let _ = super::builds::append(
+        &out,
+        super::builds::Record {
+            title: settings.title.clone(),
+            version: settings.version.clone(),
+            build: settings.build,
+            profile: o.target.clone(),
+            app: app
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            zip: zip
+                .as_ref()
+                .and_then(|z| z.file_name())
+                .map(|n| n.to_string_lossy().into_owned()),
+            bundle_bytes: report.bundle_bytes,
+            zip_bytes: report.zip_bytes,
+            binary_bytes: report.binary_bytes,
+            stripped: report.stripped,
+            at: 0,
+        },
+    );
     ExportOutcome::Success(Box::new(ExportOutput {
         app,
         zip,
@@ -827,12 +882,20 @@ fn package(
     v: &Validation,
     report: &ExportReport,
     ctx: &Ctx,
-) -> Result<(), ExportOutcome> {
+) -> Result<bool, ExportOutcome> {
     let fail =
         |what: &str, e: &dyn std::fmt::Display| ExportOutcome::Failed(format!("{what}: {e}"));
     fs::create_dir_all(macos).map_err(|e| fail("MacOS", &e))?;
     fs::create_dir_all(resources).map_err(|e| fail("Resources", &e))?;
-    fs::copy(binary, macos.join(&s.bin)).map_err(|e| fail("binary", &e))?;
+    let bundled = macos.join(&s.bin);
+    fs::copy(binary, &bundled).map_err(|e| fail("binary", &e))?;
+    let mut stripped = false;
+    if s.strip && cfg!(target_os = "macos") {
+        match bundle::strip_binary(&bundled) {
+            Ok(()) => stripped = true,
+            Err(e) => ctx.log(LogLevel::Warn, format!("not stripped: {e}")),
+        }
+    }
     let mut icon = false;
     if let Some(png) = &s.icon {
         let scratch = tmp.join("icon-scratch");
@@ -850,6 +913,12 @@ fn package(
         build: s.build,
         icon,
         category: s.category.clone(),
+        copyright: s
+            .copyright
+            .clone()
+            .or_else(|| s.author.as_ref().map(|a| format!("© {a}"))),
+        description: s.description.clone(),
+        min_macos: s.min_macos.clone(),
     });
     fs::write(tmp.join("Contents/Info.plist"), plist).map_err(|e| fail("Info.plist", &e))?;
     let manifest = serde_json::json!({
@@ -858,6 +927,8 @@ fn package(
         "build": s.build,
         "target": report.target,
         "platform": report.platform,
+        "author": s.author,
+        "description": s.description,
         "assets": v.plan.kept.len(),
         "dropped": v.plan.dropped.len(),
     });
@@ -866,5 +937,5 @@ fn package(
         serde_json::to_string_pretty(&manifest).unwrap_or_default(),
     )
     .map_err(|e| fail("prism-export.json", &e))?;
-    Ok(())
+    Ok(stripped)
 }

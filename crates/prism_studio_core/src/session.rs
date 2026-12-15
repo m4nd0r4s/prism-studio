@@ -591,6 +591,46 @@ impl Session {
         }
     }
 
+    /// Sets fields of the Export form in `Prism.toml` (`[export]`, a profile's features) as one
+    /// step of the project's undo stack. Every text must pass [`export::fields::check`]; a
+    /// refused one stops the whole edit and nothing is written. Returns whether the file changed.
+    pub fn set_export_fields(
+        &mut self,
+        label: &str,
+        edits: &[(crate::export::fields::Field, String)],
+    ) -> std::result::Result<bool, String> {
+        use crate::export::fields;
+        for (f, text) in edits {
+            let c = fields::check(&self.project, f, text);
+            if let Some(e) = c.error {
+                return Err(format!("{}: {e}", f.label()));
+            }
+        }
+        let manifest = self.project.manifest_path();
+        let before = fs::read(&manifest).ok();
+        let backup = self.project.manifest_doc().clone();
+        for (f, text) in edits {
+            if let Err(e) = fields::apply(self.project.manifest_doc_mut(), f, text) {
+                *self.project.manifest_doc_mut() = backup;
+                return Err(e);
+            }
+        }
+        let wrote = self.project.save_manifest().map_err(|e| e.to_string())?;
+        if wrote {
+            let after = fs::read(&manifest).ok();
+            self.project_undo.record(crate::ops::Group::new(
+                label.to_string(),
+                vec![crate::ops::Change::Write {
+                    path: manifest,
+                    before,
+                    after,
+                }],
+            ));
+            self.assets_revision += 1;
+        }
+        Ok(wrote)
+    }
+
     /// Writes the build number of an export back to `Prism.toml` (`[export] build`). It follows
     /// the export; it is not a step of the undo stack.
     pub fn set_export_build(&mut self, build: u32) -> std::result::Result<(), String> {

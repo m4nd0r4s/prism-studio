@@ -88,6 +88,9 @@ enum Command {
         /// Ship every asset, referenced or not.
         #[arg(long)]
         no_prune: bool,
+        /// Keep the symbols in the bundled binary (default: stripped, `[export] strip`).
+        #[arg(long)]
+        no_strip: bool,
         /// Add one to the build number and write it back to Prism.toml (after a successful export).
         #[arg(long)]
         bump: bool,
@@ -144,6 +147,7 @@ fn main() -> ExitCode {
             out,
             zip,
             no_prune,
+            no_strip,
             bump,
             build_number,
             version,
@@ -158,6 +162,7 @@ fn main() -> ExitCode {
             out,
             zip,
             no_prune,
+            no_strip,
             bump,
             build_number,
             version,

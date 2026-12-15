@@ -204,6 +204,35 @@ pub struct ExportSection {
     /// An asset bigger than this many megabytes is warned about (default 8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oversize_mb: Option<f64>,
+    /// Who made it (the company or the person): in the report and `prism-export.json`, and the
+    /// default of the copyright line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// `NSHumanReadableCopyright` of the bundle (`© 2026 Studio`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<String>,
+    /// One or two sentences about the game (`NSHumanReadableDescription`, the report).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The oldest macOS that runs it (`LSMinimumSystemVersion`, default `12.0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_macos: Option<String>,
+    /// Strip the symbols of the binary in the bundle (default on: the symbols are most of a
+    /// release binary). The build in Cargo's target directory is left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip: Option<bool>,
+    /// Also write a zip (the panel's switch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zip: Option<bool>,
+    /// Drop the assets nothing references (default on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prune: Option<bool>,
+    /// Add one to the build number after every successful export (the panel's switch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_bump: Option<bool>,
+    /// Where the exports go, from the project folder (default `dist/<profile>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out: Option<String>,
 }
 
 fn default_profile() -> String {

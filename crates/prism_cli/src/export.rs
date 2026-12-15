@@ -16,6 +16,7 @@ pub struct Args {
     pub out: Option<PathBuf>,
     pub zip: bool,
     pub no_prune: bool,
+    pub no_strip: bool,
     pub bump: bool,
     pub build_number: Option<u32>,
     pub version: Option<String>,
@@ -46,15 +47,20 @@ pub fn run(a: Args) -> ExitCode {
         .unwrap_or_else(|| export::default_target(project.manifest()));
     let mut o = ExportOptions::new(&target);
     o.out = a.out.clone().map(|p| std::path::absolute(&p).unwrap_or(p));
-    o.zip = a.zip;
-    o.prune = !a.no_prune;
+    let e = &project.manifest().export;
+    o.zip = a.zip || e.zip.unwrap_or(false);
+    o.prune = !a.no_prune && e.prune.unwrap_or(true);
+    if a.no_strip {
+        o.strip = Some(false);
+    }
     o.dry_run = a.dry_run;
     o.platform = a.platform.clone();
     o.version = a.version.clone();
     o.target_dir = a.target_dir.clone();
     o.prebuilt = a.binary.clone();
     let current = project.manifest().export.build.unwrap_or(0);
-    o.build = if a.bump {
+    let bump = a.bump || e.auto_bump.unwrap_or(false);
+    o.build = if bump {
         Some(current + 1)
     } else {
         a.build_number
@@ -96,7 +102,7 @@ pub fn run(a: Args) -> ExitCode {
     drop(handle);
     let code = match &state.outcome {
         Some(ExportOutcome::Success(out)) => {
-            if a.bump {
+            if bump {
                 let mut p = project.clone();
                 let n = out.build as i64;
                 if let Err(e) = p
