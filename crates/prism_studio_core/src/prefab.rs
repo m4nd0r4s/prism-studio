@@ -177,8 +177,10 @@ pub fn make_from_selection(
         inst_name = root.name.clone();
         at = lift_translation(root);
     } else {
-        let mut taken = Scene::default();
-        taken.entities = ents.clone();
+        let taken = Scene {
+            entities: ents.clone(),
+            ..Scene::default()
+        };
         let root_id = taken.unique_id(name);
         for e in &mut ents {
             if top.contains(&e.id) {
