@@ -1,7 +1,8 @@
 //! The K2 bug the hand test found, with **real pointer** clicks (the window's cursor and button
 //! messages): an extension's viewport tool and its preview layer end with the extension's panel
 //! (its × is clicked), with Esc, and when a Studio tool is chosen (a click on the toolbar). After
-//! that nothing is drawn for the next selection. The built-in Array tool is checked for the same.
+//! that nothing is drawn for the next selection. (The Array tool is an extension now; its own
+//! Cancel and Apply are in `check/k5.rs`.)
 //! The Volley half of the fixes (pkg roots, the dungeon's materials) is in `check/k2fixvolley.rs`.
 
 use std::fs;
@@ -105,13 +106,6 @@ fn rotate_button(w: &mut World) -> Option<Entity> {
             c,
             StudioCommand::Viewport(ViewportCmd::SetTool(Tool::Rotate))
         )
-    })
-}
-
-/// The built-in Array panel's Cancel.
-fn array_cancel(w: &mut World) -> Option<Entity> {
-    sending(w, |c| {
-        matches!(c, StudioCommand::Array(crate::array_tool::ArrayCmd::Close))
     })
 }
 
@@ -232,28 +226,4 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.until("K2fix: choosing Rotate ended the tool", 40, |w| {
         !live(w) && drawn(w) == 0
     });
-
-    // 4. the built-in Array tool: close it, select another entity, nothing previews
-    p.act(2, "K2fix: open the built-in Array tool on Hero", |w, _| {
-        pick(w, "hero");
-        w.write_message(StudioCommand::Array(crate::array_tool::ArrayCmd::Open));
-    });
-    p.until("K2fix: the Array panel is open", 40, |w| {
-        studio(w).array.open && array_cancel(w).is_some()
-    });
-    super::i6::real_click(p, "the Array panel's Cancel", array_cancel);
-    p.until("K2fix: the Array panel closed", 40, |w| {
-        !studio(w).array.open
-    });
-    p.act(2, "K2fix: select another entity", |w, _| pick(w, "other"));
-    p.act(
-        12,
-        "K2fix: the closed Array tool previews nothing",
-        |w, r| {
-            r.ok(
-                !studio(w).array.open && studio(w).array.entity.as_deref() != Some("other"),
-                "the closed Array tool does not follow the next selection",
-            );
-        },
-    );
 }

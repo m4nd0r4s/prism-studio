@@ -1,4 +1,6 @@
-//! The **array tool** (I9): copies of the selected entity (or prefab instance) laid out in a grid,
+//! The **array oracle**: the maths and the scene edit of the former built-in array tool (I9), kept
+//! as the reference the `prism.array-tool` extension is held to (`tests/extensions.rs`). Not part
+//! of the Studio any more: copies of the selected entity (or prefab instance) laid out in a grid,
 //! around a circle or an arc, or along a path, as **one undo step**.
 //!
 //! [`cells`] is the layout as plain numbers (where each copy goes, as an offset from the entity),
@@ -9,11 +11,13 @@
 //! field of each copy (an override of a prefab's field, or the field of a plain entity), which is
 //! what a formation's `col` is.
 
+#![allow(dead_code)]
+
 use prism_scene::{Scene, Value};
 
-use crate::document::Document;
-use crate::instance::{Target, set_override};
-use crate::scene::{self, SceneOpError, TransformEdit};
+use prism_studio_core::document::Document;
+use prism_studio_core::instance::{Target, set_override};
+use prism_studio_core::scene::{self, SceneOpError, TransformEdit};
 
 type Result<T> = std::result::Result<T, SceneOpError>;
 
@@ -346,7 +350,9 @@ fn cell_id(base: &str, spec: &ArraySpec, c: &Cell) -> String {
 /// it, in order. Returns the ids, the entity first. **One undo step** called `Array <name>`.
 pub fn make(doc: &mut Document, id: &str, spec: &ArraySpec) -> Result<Vec<String>> {
     let scene = scene::read(doc)?;
-    let source = scene::entity_of(&scene, id)?;
+    let source = scene
+        .get(id)
+        .ok_or_else(|| SceneOpError::NoEntity(id.to_string()))?;
     let cells = cells(&spec.shape);
     if cells.len() < 2 {
         return Err(SceneOpError::Refused(
@@ -411,148 +417,4 @@ pub fn make(doc: &mut Document, id: &str, spec: &ArraySpec) -> Result<Vec<String
         Ok::<(), SceneOpError>(())
     })?;
     Ok(ids)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn close(a: [f32; 2], b: [f32; 2]) -> bool {
-        (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4
-    }
-
-    #[test]
-    fn grid_is_row_major_from_the_entity() {
-        let c = cells(&Shape::Grid {
-            rows: 2,
-            cols: 3,
-            dx: 2.0,
-            dy: -1.0,
-        });
-        assert_eq!(c.len(), 6);
-        assert_eq!(c[0].offset, [0.0, 0.0]);
-        assert_eq!((c[4].row, c[4].col, c[4].index), (1, 1, 4));
-        assert_eq!(c[5].offset, [4.0, -1.0]);
-    }
-
-    #[test]
-    fn full_circle_does_not_close_on_itself() {
-        let c = cells(&Shape::Arc {
-            count: 4,
-            radius: 2.0,
-            start_deg: 0.0,
-            sweep_deg: 360.0,
-        });
-        assert!(close(c[0].offset, [0.0, 0.0]));
-        assert!(close(c[1].offset, [-2.0, 2.0]));
-        assert!(close(c[2].offset, [-4.0, 0.0]));
-        assert!(close(c[3].offset, [-2.0, -2.0]));
-    }
-
-    #[test]
-    fn arc_ends_on_its_sweep() {
-        let c = cells(&Shape::Arc {
-            count: 3,
-            radius: 1.0,
-            start_deg: 0.0,
-            sweep_deg: 180.0,
-        });
-        assert!(close(c[2].offset, [-2.0, 0.0]));
-        assert!(close(c[1].offset, [-1.0, 1.0]));
-    }
-
-    #[test]
-    fn path_is_even_by_length() {
-        let c = cells(&Shape::Path {
-            count: 5,
-            points: vec![[4.0, 0.0], [4.0, 4.0]],
-        });
-        assert!(close(c[0].offset, [0.0, 0.0]));
-        assert!(close(c[1].offset, [2.0, 0.0]));
-        assert!(close(c[2].offset, [4.0, 0.0]));
-        assert!(close(c[3].offset, [4.0, 2.0]));
-        assert!(close(c[4].offset, [4.0, 4.0]));
-    }
-
-    #[test]
-    fn names_lose_their_numbers() {
-        assert_eq!(base_name("Enemy 1.1"), "Enemy");
-        assert_eq!(base_name("Wall 3"), "Wall");
-        assert_eq!(base_name("Hall door"), "Hall door");
-        assert_eq!(base_name("7"), "7");
-    }
-
-    #[test]
-    fn numbering_parses_component_dot_field() {
-        let n = Numbering::parse("Enemy.col", By::Col).expect("parses");
-        assert_eq!((n.component.as_str(), n.field.as_str()), ("Enemy", "col"));
-        assert!(Numbering::parse("Enemy", By::Col).is_none());
-        assert!(Numbering::parse("a.b.c", By::Col).is_none());
-    }
-
-    const LEVEL: &str = r#"(
-    entities: [
-        ( id: "formation", name: "Formation" ),
-        ( id: "enemy", name: "Enemy 1.1", parent: "formation", of: "prefabs/e.scene.ron",
-          at: ( translation: (-1.0, 4.0, 0.0) ), overrides: { "root:Enemy.col": 0 } ),
-    ],
-)"#;
-
-    #[test]
-    fn an_instance_array_is_numbered_and_one_undo_step() {
-        use crate::kind::kinds;
-        let mut d = Document::new(
-            "assets/l.scene.ron".into(),
-            Some(kinds::SCENE),
-            LEVEL.into(),
-        )
-        .unwrap();
-        let spec = ArraySpec {
-            shape: Shape::Grid {
-                rows: 2,
-                cols: 3,
-                dx: 1.0,
-                dy: -1.0,
-            },
-            plane: Plane::Xy,
-            name: None,
-            numbering: Numbering::parse("Enemy.col", By::Col),
-            start: 0,
-            row_start: 0,
-            origin: [-1.0, 4.0, 0.0],
-        };
-        let ids = make(&mut d, "enemy", &spec).unwrap();
-        assert_eq!(ids.len(), 6);
-        let s = scene::read(&d).unwrap();
-        let names: Vec<&str> = s.entities.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "Formation",
-                "Enemy 1.1",
-                "Enemy 1.2",
-                "Enemy 1.3",
-                "Enemy 2.1",
-                "Enemy 2.2",
-                "Enemy 2.3"
-            ]
-        );
-        let last = s.get(&ids[5]).unwrap();
-        assert_eq!(
-            ids,
-            [
-                "enemy",
-                "enemy_0_1",
-                "enemy_0_2",
-                "enemy_1_0",
-                "enemy_1_1",
-                "enemy_1_2"
-            ]
-        );
-        assert_eq!(last.parent.as_deref(), Some("formation"));
-        assert_eq!(last.instance.as_ref().unwrap().of, "prefabs/e.scene.ron");
-        assert!(d.text().contains("\"root:Enemy.col\": 2"), "{}", d.text());
-        assert!(d.undo());
-        assert_eq!(d.text(), LEVEL);
-    }
 }

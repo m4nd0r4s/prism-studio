@@ -73,7 +73,6 @@ pub fn classify(c: &StudioCommand) -> Undo {
         C::Viewport(c) => viewport_table(c),
         C::Ui(c) => ui_table(c),
         C::Input(c) => input_table(c),
-        C::Array(c) => array_table(c),
         C::GraphTab(c) => graph_table(c),
         C::Game(c) => game_table(c),
         C::BuildOut(c) => build_table(c),
@@ -92,7 +91,6 @@ pub fn classify(c: &StudioCommand) -> Undo {
     }
 }
 
-use crate::array_tool::ArrayCmd;
 use crate::browser::AssetCmd;
 use crate::build_ui::BuildCmd;
 use crate::data_model::DataCmd;
@@ -142,7 +140,6 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::Viewport(..) => Undo::Delegates,
     StudioCommand::Ui(..) => Undo::Delegates,
     StudioCommand::Input(..) => Undo::Delegates,
-    StudioCommand::Array(..) => Undo::Delegates,
     StudioCommand::GraphTab(..) => Undo::Delegates,
     StudioCommand::Play => Undo::Not(RUN),
     StudioCommand::RunStandalone => Undo::Not(RUN),
@@ -183,7 +180,6 @@ table!(scene_table, SCENE, crate::scene_model::SceneCmd, {
     SceneCmd::Reparent { .. } => Undo::Doc,
     SceneCmd::Delete => Undo::Doc,
     SceneCmd::Duplicate => Undo::Doc,
-    SceneCmd::ArrayApply { .. } => Undo::Doc,
     SceneCmd::SetHidden { .. } => Undo::Doc,
     SceneCmd::SetEnabled { .. } => Undo::Doc,
     SceneCmd::SetComponent { .. } => Undo::Doc,
@@ -285,20 +281,6 @@ table!(data_table, DATA, crate::data_model::DataCmd, {
     DataCmd::Revert(..) => Undo::Doc,
     DataCmd::RevertAll => Undo::Doc,
     DataCmd::SetParent(..) => Undo::Doc,
-});
-
-table!(array_table, ARRAY, crate::array_tool::ArrayCmd, {
-    ArrayCmd::Open => Undo::Not(VIEW),
-    ArrayCmd::Close => Undo::Not(VIEW),
-    ArrayCmd::SetMode(..) => Undo::Not(VIEW),
-    ArrayCmd::Set(..) => Undo::Not(VIEW),
-    ArrayCmd::SetPlane(..) => Undo::Not(VIEW),
-    ArrayCmd::SetBy(..) => Undo::Not(VIEW),
-    ArrayCmd::ToggleNumbering => Undo::Not(VIEW),
-    ArrayCmd::TogglePick => Undo::Not(VIEW),
-    ArrayCmd::AddPoint(..) => Undo::Not(VIEW),
-    ArrayCmd::ClearPoints => Undo::Not(VIEW),
-    ArrayCmd::Apply => Undo::Doc,
 });
 
 table!(graph_table, GRAPH, crate::graph_tab::GraphTabCmd, {
@@ -497,7 +479,6 @@ pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("UiCmd", UI),
     ("InputCmd", INPUT),
     ("DataCmd", DATA),
-    ("ArrayCmd", ARRAY),
     ("GraphTabCmd", GRAPH),
     ("AssetCmd", ASSET),
     ("ViewportCmd", VIEWPORT),

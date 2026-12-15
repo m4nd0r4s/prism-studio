@@ -98,8 +98,6 @@ pub enum StudioCommand {
     Ui(crate::ui_editor::model::UiCmd),
     /// Something in the input editor: actions, bindings, Listen (U3).
     Input(crate::input_editor::model::InputCmd),
-    /// The array tool: layout, numbering, apply (I9).
-    Array(crate::array_tool::ArrayCmd),
     /// The graph tab's toolbar and chips (I8).
     GraphTab(crate::graph_tab::GraphTabCmd),
     /// Build the game (debug, with the Studio link) and run it embedded in the Game tab (S7).
@@ -294,7 +292,6 @@ impl Studio {
             C::Data(c) => self.run_data(c, fx),
             C::Ui(c) => self.run_ui(c, fx),
             C::Input(c) => self.run_input(c, fx),
-            C::Array(c) => self.run_array(c, fx),
             C::GraphTab(c) => fx.push(Effect::GraphTab(c)),
             C::Viewport(v) => {
                 if self.viewport.run(v) {

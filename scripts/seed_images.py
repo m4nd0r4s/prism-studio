@@ -116,8 +116,43 @@ def watercolour():
     png(os.path.join(d, "preview.png"), w, h, pix)
 
 
+def canvas(w, h, bg):
+    pix = [bg] * (w * h)
+
+    def rect(x0, y0, x1, y1, c):
+        for y in range(max(0, y0), min(h, y1)):
+            for x in range(max(0, x0), min(w, x1)):
+                pix[y * w + x] = c
+
+    def disc(cx, cy, r, c):
+        for y in range(int(cy - r) - 1, int(cy + r) + 2):
+            for x in range(int(cx - r) - 1, int(cx + r) + 2):
+                if 0 <= x < w and 0 <= y < h and (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
+                    pix[y * w + x] = c
+
+    return pix, rect, disc
+
+
+def array_tool():
+    d = os.path.join(ROOT, "prism.array-tool")
+    w, h = 320, 200
+    pix, rect, disc = canvas(w, h, (18, 22, 36))
+    cyan, orange = (96, 200, 240), (255, 168, 64)
+    # a grid of copies on the left, the first one orange
+    for r in range(3):
+        for c in range(4):
+            x, y = 28 + c * 30, 52 + r * 30
+            rect(x, y, x + 20, y + 20, orange if (r, c) == (0, 0) else cyan)
+    # a circle of copies on the right
+    for k in range(10):
+        a = 2 * math.pi * k / 10
+        disc(238 + 46 * math.cos(a), 100 + 46 * math.sin(a), 9, orange if k == 0 else cyan)
+    png(os.path.join(d, "preview.png"), w, h, pix)
+
+
 if __name__ == "__main__":
     prototype()
     ui_kit()
     watercolour()
+    array_tool()
     print("wrote the previews", file=sys.stderr)

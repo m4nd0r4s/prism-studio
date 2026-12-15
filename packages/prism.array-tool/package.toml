@@ -1,11 +1,12 @@
 [package]
 id = "prism.array-tool"
-version = "1.0.0"
+version = "1.1.0"
 name = "Array tool"
-description = "Lay out copies of the selected entity in a grid, around a circle or an arc, or along a path, with a live preview and one undo step. The I9 array tool, written as an editor extension."
+description = "Copies of the selected entity in a grid, around a circle or an arc, or along a path: a panel with the numbers, a live preview over the viewport, names, ids and a numbered field, one undo step. Replaces the Studio's built-in Array tool."
 authors = ["Prism"]
 license = "MIT OR Apache-2.0"
 tags = ["array", "layout", "level", "editor"]
+thumbnail = "preview.png"
 kinds = ["editor-tool"]
 depends = {  }
 provides = []

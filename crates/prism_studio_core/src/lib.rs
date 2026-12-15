@@ -40,7 +40,6 @@
 extern crate gobo_host as gobo;
 
 pub mod ansi;
-pub mod array;
 pub mod bench;
 pub mod build;
 mod build_total;

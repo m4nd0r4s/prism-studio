@@ -19,7 +19,6 @@
 //! The guide is `docs/studio.md`.
 
 pub mod add_dialog;
-pub mod array_tool;
 pub mod assets_ui;
 pub mod audit;
 pub mod browser;
@@ -245,7 +244,6 @@ fn ui_plugin(app: &mut App) {
     build_ui::plugin(app);
     debug_ui::plugin(app);
     viewport::plugin(app);
-    array_tool::plugin(app);
     ui_editor::plugin(app);
     input_editor::plugin(app);
     graph_tab::plugin(app);

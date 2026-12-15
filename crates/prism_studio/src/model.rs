@@ -195,8 +195,6 @@ pub struct Studio {
     pub data: crate::data_model::DataState,
     /// The visual UI editor (U2).
     pub ui: crate::ui_editor::model::UiEditor,
-    /// The array tool (I9).
-    pub array: crate::array_tool::ArrayTool,
     /// What the editor extensions put in the menu bar (K2); `ext_ui::tick` keeps it.
     pub ext_menu: Vec<crate::ext_ui::MenuItem>,
     /// The file patterns an extension opens in its own panel: `(pattern, package, panel id)`.
@@ -267,7 +265,6 @@ impl Studio {
             data: Default::default(),
             ui: Default::default(),
             input: Default::default(),
-            array: Default::default(),
             ext_menu: Vec::new(),
             ext_open_as: Vec::new(),
             scripts: Default::default(),

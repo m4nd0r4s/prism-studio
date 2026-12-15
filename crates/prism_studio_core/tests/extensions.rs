@@ -9,6 +9,9 @@ use prism_studio_core::ext::{Env, ExtHost, Settings, Status};
 use prism_studio_core::pkg::{Package, Permission, PkgMount};
 use prism_studio_core::session::{LibraryStatus, Session};
 
+#[path = "support/array_oracle.rs"]
+mod array_oracle;
+
 fn project(dir: &Path) {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::create_dir_all(dir.join("assets/scenes")).unwrap();
@@ -470,14 +473,14 @@ const LEVEL: &str = r#"(
 
 /// The array tool extension and the built-in I9 tool make the same scene.
 fn array_parity(
-    shape: prism_studio_core::array::Shape,
-    plane: prism_studio_core::array::Plane,
+    shape: array_oracle::Shape,
+    plane: array_oracle::Plane,
     numbering: Option<&str>,
     steps: &[(&str, gobo_host::Value)],
     summary: &str,
 ) {
+    use array_oracle::{self, ArraySpec, By, Numbering};
     use gobo_host::Value;
-    use prism_studio_core::array::{self, ArraySpec, By, Numbering};
     let t = tempfile::tempdir().unwrap();
     let mk = |name: &str| {
         let root = t.path().join(name);
@@ -499,7 +502,7 @@ fn array_parity(
         row_start: 0,
         origin: [-1.0, 4.0, 0.0],
     };
-    array::make(
+    array_oracle::make(
         sa.docs_mut()
             .get_mut("assets/scenes/main.scene.ron")
             .unwrap(),
@@ -571,8 +574,8 @@ fn array_parity(
 
 #[test]
 fn the_array_tool_extension_matches_the_builtin_grid() {
+    use array_oracle::{Plane, Shape};
     use gobo_host::Value::{Float, Str};
-    use prism_studio_core::array::{Plane, Shape};
     let _ = Str(String::new());
     array_parity(
         Shape::Grid {
@@ -586,6 +589,7 @@ fn the_array_tool_extension_matches_the_builtin_grid() {
         &[
             ("main::set_rows", Float(2.0)),
             ("main::set_cols", Float(3.0)),
+            ("main::set_dx", Float(1.0)),
             ("main::set_dy", Float(-1.0)),
         ],
         "6 in all",
@@ -594,8 +598,8 @@ fn the_array_tool_extension_matches_the_builtin_grid() {
 
 #[test]
 fn the_array_tool_extension_matches_the_builtin_circle_arc_and_path() {
+    use array_oracle::{Plane, Shape};
     use gobo_host::Value::Float;
-    use prism_studio_core::array::{Plane, Shape};
     // a full circle on the ground plane
     array_parity(
         Shape::Arc {
@@ -610,6 +614,7 @@ fn the_array_tool_extension_matches_the_builtin_circle_arc_and_path() {
             ("main::set_mode", Float(1.0)),
             ("main::set_count", Float(4.0)),
             ("main::set_radius", Float(2.0)),
+            ("main::set_start", Float(0.0)),
             ("main::set_plane", Float(1.0)),
         ],
         "4 in all",
@@ -632,6 +637,27 @@ fn the_array_tool_extension_matches_the_builtin_circle_arc_and_path() {
             ("main::set_sweep", Float(180.0)),
         ],
         "3 in all",
+    );
+}
+
+#[test]
+fn the_array_tool_extension_matches_the_builtin_path() {
+    use array_oracle::{Plane, Shape};
+    use gobo_host::Value::{Float, Str};
+    array_parity(
+        Shape::Path {
+            count: 4,
+            points: vec![[3.0, 0.0], [3.0, 4.0]],
+        },
+        Plane::Xz,
+        Some("Enemy.col"),
+        &[
+            ("main::set_mode", Float(3.0)),
+            ("main::set_count", Float(4.0)),
+            ("main::set_points", Str("3,0;3,4".into())),
+            ("main::set_plane", Float(1.0)),
+        ],
+        "4 in all",
     );
 }
 
