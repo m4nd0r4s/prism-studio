@@ -24,7 +24,7 @@ export CARGO_TERM_COLOR=never
 
 REAL_CRATES=(-p prism_doc -p prism_slp -p prism_studio_core -p prism_cli -p prism_studio)
 # (the plugin a game links is real too, but it builds Bevy: --core leaves it out)
-FMT_CRATES=("${REAL_CRATES[@]}" -p prism_studio_link -p prism_profiler -p prism_pkg_source)
+FMT_CRATES=("${REAL_CRATES[@]}" -p prism_studio_link -p prism_profiler)
 scope=(--workspace)
 if [[ "${1:-}" == "--core" ]]; then
   scope=("${REAL_CRATES[@]}")

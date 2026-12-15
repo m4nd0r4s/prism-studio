@@ -31,6 +31,7 @@ use super::package::{Package, PkgError};
 use super::registry::Registry;
 use super::resolve::{Candidate, Source, resolve};
 use super::semver::{Version, VersionReq};
+use crate::catalog::Catalog;
 use crate::project::Project;
 use crate::util::{normalize, write_atomic};
 use crate::versions::{BEVY_MINOR, GOBO_VERSION, PRISM_MINOR, STUDIO_VERSION};
@@ -100,6 +101,22 @@ pub struct PkgPlan {
     pub dirs_made: Vec<PathBuf>,
     /// Folders `files` empties (deepest first).
     pub dirs_removed: Vec<PathBuf>,
+    /// The files a package owns in the project once the plan is applied (copies it wrote now,
+    /// and ones that were already its and untouched): the catalog records each with its origin.
+    pub vendored: Vec<Owned>,
+    /// Asset paths that stop being a package's: the catalog drops their origin (a file the person
+    /// edited stays in the project as their own) or the entry itself (the file is gone).
+    pub released: Vec<String>,
+}
+
+/// A file of the project that a package owns: its path under the primary asset root and where it
+/// came from. `hash` is the file as the package wrote it ([`crate::scan::hash_bytes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owned {
+    pub rel: String,
+    pub package: String,
+    pub version: String,
+    pub hash: String,
 }
 
 impl PkgPlan {
@@ -493,20 +510,29 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
         .map(NativeNotice::of)
         .collect();
 
-    // the files a package copies into the project (`[contents] project`)
+    // the files the packages copy into the project: `[contents] assets` under
+    // `assets/packages/<id>/`, `[contents] project` at the paths the package gives
     let mut notes = Vec::new();
     let (mut dirs_made, mut dirs_removed) = (Vec::new(), Vec::new());
+    let (mut vendored, mut released) = (Vec::new(), Vec::new());
     if let Some(root) = project.primary_root().map(|r| r.path) {
-        let old_mounts = mounts(project.root(), Some(reg.home()), &old_lock);
-        let (edits, n, made, removed) = project_edits(
+        let catalog = Catalog::load_or_empty(&project.catalog_path()).unwrap_or_default();
+        let old_mounts: Vec<_> = mounts(project.root(), Some(reg.home()), &old_lock)
+            .into_iter()
+            .filter(|m| !m.linked)
+            .collect();
+        let v = vendor_edits(
             &root,
-            &project_files(&old_mounts),
-            &project_files(&new_mounts),
+            &catalog,
+            &source_files(&old_mounts)?,
+            &source_files(&new_mounts)?,
         );
-        files.extend(edits);
-        notes = n;
-        dirs_made = made;
-        dirs_removed = removed;
+        files.extend(v.edits);
+        notes = v.notes;
+        dirs_made = v.dirs_made;
+        dirs_removed = v.dirs_removed;
+        vendored = v.owned;
+        released = v.released;
     }
 
     let label = label_of(op, &changes);
@@ -520,13 +546,35 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
         notes,
         dirs_made,
         dirs_removed,
+        vendored,
+        released,
     })
 }
 
-/// The files the packages of `mounts` copy into the project: the path under the asset folder, with
-/// the package it comes from and the bytes. Files are in `[contents] project` folders.
-fn project_files(mounts: &[super::lock::PkgMount]) -> BTreeMap<String, (String, Vec<u8>)> {
-    fn walk(dir: &Path, base: &Path, id: &str, out: &mut BTreeMap<String, (String, Vec<u8>)>) {
+/// The folder under the primary asset root where a package's `[contents] assets` are copied:
+/// `packages/<id with . and - as _>`. The id's dots and dashes become `_` because a shader's asset
+/// path is its WESL module path (`package::packages::prism_dungeon_gen::floor`), and a module path
+/// is made of identifiers.
+pub fn vendor_dir(id: &str) -> String {
+    format!("{VENDOR_DIR}/{}", script_module(id))
+}
+
+/// The folder every package's assets are copied into, under the primary asset root.
+pub const VENDOR_DIR: &str = "packages";
+
+/// A file a package ships, to be copied into the project.
+struct Src {
+    id: String,
+    version: Version,
+    hash: String,
+    bytes: Vec<u8>,
+}
+
+/// The files the packages of `mounts` copy into the project, by the path they get under the
+/// primary asset root: `[contents] assets` go to [`vendor_dir`], `[contents] project` keeps its
+/// own paths. Two packages that want the same path are an error.
+fn source_files(mounts: &[super::lock::PkgMount]) -> Result<BTreeMap<String, Src>, PkgError> {
+    fn walk(dir: &Path, base: &Path, put: &mut dyn FnMut(String, Vec<u8>)) {
         let Ok(rd) = fs::read_dir(dir) else { return };
         let mut entries: Vec<_> = rd.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
@@ -534,60 +582,134 @@ fn project_files(mounts: &[super::lock::PkgMount]) -> BTreeMap<String, (String, 
             let p = e.path();
             let Ok(t) = e.file_type() else { continue };
             if t.is_dir() {
-                walk(&p, base, id, out);
+                walk(&p, base, put);
             } else if t.is_file()
                 && let (Ok(rel), Ok(bytes)) = (p.strip_prefix(base), fs::read(&p))
             {
-                out.insert(
-                    rel.to_string_lossy().replace('\\', "/"),
-                    (id.to_string(), bytes),
-                );
+                put(rel.to_string_lossy().replace('\\', "/"), bytes);
             }
         }
     }
-    let mut out = BTreeMap::new();
+    let mut out: BTreeMap<String, Src> = BTreeMap::new();
+    let mut clash: Option<PkgError> = None;
     for m in mounts {
-        let Some(sub) = m
-            .manifest
-            .as_ref()
-            .and_then(|x| x.contents.project.as_ref())
-        else {
-            continue;
-        };
-        let base = m.dir.join(sub.trim_end_matches('/'));
-        walk(&base, &base, &m.id, &mut out);
+        let Some(man) = &m.manifest else { continue };
+        let mut roots: Vec<(PathBuf, String)> = Vec::new();
+        if let Some(d) = &m.assets {
+            roots.push((d.clone(), format!("{}/", vendor_dir(&m.id))));
+        }
+        if let Some(sub) = &man.contents.project {
+            roots.push((m.dir.join(sub.trim_end_matches('/')), String::new()));
+        }
+        for (base, prefix) in roots {
+            walk(&base, &base, &mut |rel, bytes| {
+                let rel = format!("{prefix}{rel}");
+                let src = Src {
+                    id: m.id.clone(),
+                    version: m.version.clone(),
+                    hash: crate::scan::hash_bytes(&bytes),
+                    bytes,
+                };
+                if let Some(other) = out.get(&rel)
+                    && other.id != m.id
+                    && clash.is_none()
+                {
+                    clash = Some(PkgError::Other(format!(
+                        "{} and {} both put a file at {rel}: only one of them can be installed",
+                        other.id, m.id
+                    )));
+                }
+                out.insert(rel, src);
+            });
+        }
     }
-    out
+    match clash {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+/// What moving the project's copied files from the old packages to the new ones does.
+struct VendorEdits {
+    edits: Vec<FileEdit>,
+    notes: Vec<String>,
+    dirs_made: Vec<PathBuf>,
+    dirs_removed: Vec<PathBuf>,
+    owned: Vec<Owned>,
+    released: Vec<String>,
 }
 
 /// What moving the project from the `old` set of copied files to the `new` one writes. A file the
 /// person edited, or one the project had already, is **kept** (and said in the notes): an install
 /// never overwrites work, and a removal never deletes it.
-fn project_edits(
+///
+/// What is **ours** (a package's copy) comes from the catalog: an entry with an `origin` names the
+/// package and the hash the file had when it was copied, so an edit is a different hash. `old` (the
+/// previous versions in the cache) adds one thing: a package whose files the catalog tracks has
+/// all of `old`'s files, so one that is missing now was **deleted by the person** and is not
+/// brought back. A package the project never copied (an older Studio mounted it) has none of
+/// them, and all its files are written.
+fn vendor_edits(
     root: &Path,
-    old: &BTreeMap<String, (String, Vec<u8>)>,
-    new: &BTreeMap<String, (String, Vec<u8>)>,
-) -> (Vec<FileEdit>, Vec<String>, Vec<PathBuf>, Vec<PathBuf>) {
-    let mut edits = Vec::new();
-    let mut notes = Vec::new();
+    catalog: &Catalog,
+    old: &BTreeMap<String, Src>,
+    new: &BTreeMap<String, Src>,
+) -> VendorEdits {
+    use crate::scan::hash_bytes;
+    // path -> (package, hash when copied), from the catalog
+    let mut origin: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let mut vendored_ids: BTreeSet<&str> = BTreeSet::new();
+    for (_, e) in catalog.iter() {
+        if let Some(o) = &e.origin {
+            origin.insert(e.path.as_str(), (o.package.as_str(), o.source.as_str()));
+            vendored_ids.insert(o.package.as_str());
+        }
+    }
+    // the hash a file had when the package copied it, if it is ours
+    let was = |rel: &str, id: &str| -> Option<String> {
+        match origin.get(rel) {
+            Some((pkg, h)) if *pkg == id => Some((*h).to_string()),
+            _ => old
+                .get(rel)
+                .filter(|s| s.id == id && vendored_ids.contains(id))
+                .map(|s| s.hash.clone()),
+        }
+    };
+    let mut out = VendorEdits {
+        edits: Vec::new(),
+        notes: Vec::new(),
+        dirs_made: Vec::new(),
+        dirs_removed: Vec::new(),
+        owned: Vec::new(),
+        released: Vec::new(),
+    };
     let mut touched: BTreeSet<PathBuf> = BTreeSet::new();
     let mut gone: BTreeSet<PathBuf> = BTreeSet::new();
-    for (rel, (id, bytes)) in new {
+    let owned = |rel: &str, s: &Src| Owned {
+        rel: rel.to_string(),
+        package: s.id.clone(),
+        version: s.version.to_string(),
+        hash: s.hash.clone(),
+    };
+    for (rel, src) in new {
         let path = root.join(rel);
         let now = fs::read(&path).ok();
-        match (old.get(rel), &now) {
+        match (was(rel, &src.id), &now) {
             // ours and unchanged: bring it to the new bytes
-            (Some((_, was)), Some(cur)) if cur == was => {
-                if cur != bytes {
-                    edits.push(FileEdit {
+            (Some(h), Some(cur)) if hash_bytes(cur) == h => {
+                if *cur != src.bytes {
+                    out.edits.push(FileEdit {
                         path,
                         before: now.clone(),
-                        after: Some(bytes.clone()),
+                        after: Some(src.bytes.clone()),
                     });
                 }
+                out.owned.push(owned(rel, src));
             }
             // ours, but the person edited it
-            (Some(_), Some(_)) => notes.push(format!("{rel} was edited: {id} left it as it is")),
+            (Some(_), Some(_)) => out
+                .notes
+                .push(format!("{rel} was edited: {} left it as it is", src.id)),
             // ours, deleted by the person: not brought back
             (Some(_), None) => {}
             // new here and free
@@ -601,38 +723,58 @@ fn project_edits(
                         touched.insert(a.to_path_buf());
                     }
                 }
-                edits.push(FileEdit {
+                out.edits.push(FileEdit {
                     path,
                     before: None,
-                    after: Some(bytes.clone()),
+                    after: Some(src.bytes.clone()),
                 });
+                out.owned.push(owned(rel, src));
             }
             // new here, but the project has a file there already
             (None, Some(cur)) => {
-                if cur != bytes {
-                    notes.push(format!(
-                        "{rel} already exists in the project: {id} did not replace it"
+                if *cur == src.bytes {
+                    // the very same file (a project that had it before): it becomes the package's
+                    out.owned.push(owned(rel, src));
+                } else {
+                    out.notes.push(format!(
+                        "{rel} already exists in the project: {} did not replace it",
+                        src.id
                     ));
                 }
             }
         }
     }
-    for (rel, (id, was)) in old {
-        if new.contains_key(rel) {
-            continue;
+    // files a package no longer has: its removal, or a newer version that dropped them
+    let mut candidates: BTreeMap<&str, &str> = BTreeMap::new();
+    for (rel, s) in old {
+        if !new.contains_key(rel) {
+            candidates.insert(rel.as_str(), s.id.as_str());
         }
+    }
+    for (rel, (id, _)) in &origin {
+        if !new.contains_key(*rel) {
+            candidates.insert(rel, id);
+        }
+    }
+    for (rel, id) in candidates {
+        let Some(h) = was(rel, id) else { continue };
         let path = root.join(rel);
         match fs::read(&path) {
-            Ok(cur) if &cur == was => {
+            Ok(cur) if hash_bytes(&cur) == h => {
                 gone.insert(path.clone());
-                edits.push(FileEdit {
+                out.edits.push(FileEdit {
                     path,
                     before: Some(cur),
                     after: None,
                 });
+                out.released.push(rel.to_string());
             }
-            Ok(_) => notes.push(format!("{rel} was edited: {id} kept it in the project")),
-            Err(_) => {}
+            Ok(_) => {
+                out.notes
+                    .push(format!("{rel} was edited: {id} kept it in the project"));
+                out.released.push(rel.to_string());
+            }
+            Err(_) => out.released.push(rel.to_string()),
         }
     }
     // folders that the removal empties, deepest first
@@ -657,7 +799,9 @@ fn project_edits(
     }
     let mut removed: Vec<PathBuf> = removed.into_iter().collect();
     removed.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
-    (edits, notes, touched.into_iter().collect(), removed)
+    out.dirs_made = touched.into_iter().collect();
+    out.dirs_removed = removed;
+    out
 }
 
 /// What an installed package says it depends on (read from the cache or its linked folder).
@@ -883,31 +1027,34 @@ pub fn restore(project: &Project, reg: &Registry) -> Result<Vec<String>, PkgErro
     Ok(fetched)
 }
 
-/// The catalog edit that goes with a plan's **project files** (`[contents] project`): a file the
-/// install writes is tracked like any asset the Studio makes (so `prism check` has no
-/// "not in the catalog" warning), a file it removes leaves the catalog, a changed one gets its hash.
+/// The catalog edit that goes with a plan's **project files** (the copies of `[contents] assets`
+/// and `project`): a file the install writes is tracked like any asset the Studio makes (so
+/// `prism check` has no "not in the catalog" warning) and carries its **origin**, the package and
+/// version it came from. A file it removes leaves the catalog, a changed one gets its hash, and
+/// a file that stops being a package's (edited, so kept) loses its origin.
 pub(crate) fn catalog_change(
     project: &crate::project::Project,
     registry: &crate::kind::KindRegistry,
     plan: &PkgPlan,
 ) -> Option<crate::ops::Change> {
-    use crate::catalog::{Catalog, CatalogEntry};
+    use crate::catalog::{CatalogEntry, Origin};
     let root = project.primary_root()?.path;
     let path = project.catalog_path();
     let before = fs::read(&path).ok();
     let mut catalog = Catalog::load_or_empty(&path).ok()?;
-    let mut touched = false;
+    let rel_of = |p: &Path| {
+        p.strip_prefix(&root)
+            .ok()
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+    };
+    let mut removed: BTreeSet<String> = BTreeSet::new();
     for f in &plan.files {
-        let Ok(rel) = f.path.strip_prefix(&root) else {
-            continue;
-        };
-        let rel = rel.to_string_lossy().replace('\\', "/");
+        let Some(rel) = rel_of(&f.path) else { continue };
         let guid = catalog.by_path(&rel).map(|(g, _)| g.clone());
         match (&f.after, guid) {
             (Some(bytes), Some(g)) => {
                 if let Some(e) = catalog.entry_mut(&g) {
                     e.hash = crate::scan::hash_bytes(bytes);
-                    touched = true;
                 }
             }
             (Some(bytes), None) => {
@@ -916,19 +1063,53 @@ pub(crate) fn catalog_change(
                         path: rel,
                         kind: spec.id.clone(),
                         hash: crate::scan::hash_bytes(bytes),
+                        origin: None,
                     });
-                    touched = true;
                 }
             }
             (None, Some(g)) => {
                 catalog.take(&g);
-                touched = true;
+                removed.insert(rel);
             }
-            (None, None) => {}
+            (None, None) => {
+                removed.insert(rel);
+            }
         }
     }
-    if !touched {
-        return None;
+    for o in &plan.vendored {
+        let origin = Origin {
+            package: o.package.clone(),
+            version: o.version.clone(),
+            source: o.hash.clone(),
+        };
+        match catalog.by_path(&o.rel).map(|(g, _)| g.clone()) {
+            Some(g) => {
+                if let Some(e) = catalog.entry_mut(&g) {
+                    e.origin = Some(origin);
+                }
+            }
+            // a file the project already had, now the package's
+            None => {
+                if let Some(spec) = registry.classify(&o.rel) {
+                    catalog.insert_new(CatalogEntry {
+                        path: o.rel.clone(),
+                        kind: spec.id.clone(),
+                        hash: o.hash.clone(),
+                        origin: Some(origin),
+                    });
+                }
+            }
+        }
+    }
+    for rel in &plan.released {
+        let Some(g) = catalog.by_path(rel).map(|(g, _)| g.clone()) else {
+            continue;
+        };
+        if removed.contains(rel) || !root.join(rel).exists() {
+            catalog.take(&g);
+        } else if let Some(e) = catalog.entry_mut(&g) {
+            e.origin = None;
+        }
     }
     let text = catalog.to_ron();
     (before.as_deref() != Some(text.as_bytes())).then(|| crate::ops::Change::Write {

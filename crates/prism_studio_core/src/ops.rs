@@ -911,6 +911,7 @@ impl Assets<'_> {
             path: path.clone(),
             kind,
             hash: hash_bytes(text.as_bytes()),
+            origin: None,
         });
         changes.extend(self.catalog_change(&catalog));
         let group = Group::new(format!("New {what} {file}"), changes);
@@ -951,6 +952,7 @@ impl Assets<'_> {
                     path: path.clone(),
                     kind: spec.id.clone(),
                     hash: hash_bytes(text.as_bytes()),
+                    origin: None,
                 });
             }
             changes.push(Change::Write {
@@ -1082,6 +1084,7 @@ impl Assets<'_> {
                 path: to.clone(),
                 kind: info.kind.clone(),
                 hash: hash_bytes(&bytes),
+                origin: None,
             });
             changes.push(Change::Write {
                 path: abs,
@@ -1339,6 +1342,7 @@ impl Assets<'_> {
                             path: new.clone(),
                             kind: i.kind.clone(),
                             hash: i.hash.clone(),
+                            origin: None,
                         });
                     }
                 }

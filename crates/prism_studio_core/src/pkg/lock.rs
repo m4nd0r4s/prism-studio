@@ -203,7 +203,8 @@ pub struct PkgMount {
     pub linked: bool,
     /// The content hash the lock pins (`None` for a linked one).
     pub hash: Option<String>,
-    /// The assets folder (mounted at `pkg://<id>/`).
+    /// The assets folder (`[contents] assets`): copied into the project's `assets/packages/<id>/`
+    /// on install, never mounted (see [`super::install::vendor_dir`]).
     pub assets: Option<PathBuf>,
     /// The Gobo modules folder (mounted at `pkg://<id>/scripts/`).
     pub scripts: Option<PathBuf>,
@@ -214,29 +215,18 @@ pub struct PkgMount {
 }
 
 impl PkgMount {
-    /// The asset path prefix of the assets: `pkg://<id>`.
-    pub fn prefix(&self) -> String {
-        format!("pkg://{}", self.id)
-    }
-
     /// The prefix of the scripts: `pkg://<id>/scripts`.
     pub fn scripts_prefix(&self) -> String {
         format!("pkg://{}/scripts", self.id)
     }
 
-    /// `pkg://<id>/…` → the file on disk, if the asset path is in this package.
+    /// `pkg://<id>/scripts/…` → the file on disk, if the asset path is in this package's Gobo
+    /// modules. (Assets have no `pkg://` path: they are copies in the project.)
     pub fn resolve(&self, asset_path: &str) -> Option<PathBuf> {
         let rest = asset_path
             .strip_prefix(&self.scripts_prefix())
-            .and_then(|r| r.strip_prefix('/'))
-            .map(|r| (self.scripts.as_ref(), r))
-            .or_else(|| {
-                asset_path
-                    .strip_prefix(&self.prefix())
-                    .and_then(|r| r.strip_prefix('/'))
-                    .map(|r| (self.assets.as_ref(), r))
-            })?;
-        rest.0.map(|d| d.join(rest.1))
+            .and_then(|r| r.strip_prefix('/'))?;
+        self.scripts.as_ref().map(|d| d.join(rest))
     }
 }
 
@@ -397,10 +387,8 @@ mod tests {
         };
         let ms = mounts(t.path(), Some(&home), &lock);
         assert_eq!(ms[0].assets.as_deref(), Some(dir.join("assets").as_path()));
-        assert_eq!(
-            ms[0].resolve("pkg://a.one/m/x.png"),
-            Some(dir.join("assets/m/x.png"))
-        );
+        // assets are copied into the project, not mounted
+        assert_eq!(ms[0].resolve("pkg://a.one/m/x.png"), None);
         assert_eq!(
             ms[0].resolve("pkg://a.one/scripts/ai/steer.gobo"),
             Some(dir.join("scripts/ai/steer.gobo"))

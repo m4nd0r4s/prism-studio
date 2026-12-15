@@ -327,24 +327,25 @@ impl Project {
                 package: None,
             });
         }
-        // the installed packages: read-only roots, `pkg://<id>/…`
+        // the Gobo modules of the installed packages: read-only roots, `pkg://<id>/scripts`
+        // (a view of the library's code; the game reads it through the `pkg::` link). A package's
+        // *assets* are copies in the project (`assets/packages/<id>/`), not a root.
         for m in &self.mounts {
-            for (dir, prefix) in [(&m.assets, m.prefix()), (&m.scripts, m.scripts_prefix())] {
-                if let Some(dir) = dir {
-                    roots.push(AssetRoot {
-                        index: roots.len(),
-                        name: prefix.clone(),
-                        path: normalize(dir),
-                        primary: false,
-                        only: None,
-                        package: Some(PackageRoot {
-                            id: m.id.clone(),
-                            version: m.version.to_string(),
-                            prefix,
-                            linked: m.linked,
-                        }),
-                    });
-                }
+            if let Some(dir) = &m.scripts {
+                let prefix = m.scripts_prefix();
+                roots.push(AssetRoot {
+                    index: roots.len(),
+                    name: prefix.clone(),
+                    path: normalize(dir),
+                    primary: false,
+                    only: None,
+                    package: Some(PackageRoot {
+                        id: m.id.clone(),
+                        version: m.version.to_string(),
+                        prefix,
+                        linked: m.linked,
+                    }),
+                });
             }
         }
         roots

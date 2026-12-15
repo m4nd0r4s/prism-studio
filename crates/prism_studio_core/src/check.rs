@@ -335,18 +335,41 @@ fn check_packages(project: &Project, report: &mut CheckReport) {
                 ),
             );
         }
-        // A package's shader cannot be a module of a material yet: Prism maps the shader's asset
-        // path to a WESL module path (`package::materials::rock`), which a `pkg://<id>/…` path
-        // is not, so the material's pipeline fails and nothing is drawn (Prism ask, K2 fix).
+        // a package's assets are copied into the project (`assets/packages/<id>/`): they name each
+        // other by those paths, never `pkg://` (which is for editor code only)
         if let Some(assets) = &m.assets {
-            for file in package_materials_with_shader(assets) {
+            for file in package_files_naming_pkg(assets) {
                 report.problems.push(
                     Problem::new(
                         Severity::Warning,
-                        "packages/shader",
+                        "packages/pkg-scheme",
                         format!(
-                            "{} {}: {file} names a shader inside the package (`pkg://`), which Prism cannot load as a module yet: the material will not draw (a Prism ask)",
-                            m.id, m.version
+                            "{} {}: {file} names `pkg://`, which is not an asset path: a package's assets are copied to `{}/`, write that path",
+                            m.id,
+                            m.version,
+                            crate::pkg::install::vendor_dir(&m.id)
+                        ),
+                    )
+                    .at(crate::pkg::lock::LOCK_FILE, None, None),
+                );
+            }
+            // never copied (an older Studio mounted them): `update` copies them
+            if let Some(root) = project.primary_root()
+                && !root
+                    .path
+                    .join(crate::pkg::install::vendor_dir(&m.id))
+                    .is_dir()
+            {
+                report.problems.push(
+                    Problem::new(
+                        Severity::Warning,
+                        "packages/not-copied",
+                        format!(
+                            "{} {}: its assets are not in the project (`{}/`): run `prism pkg update {}` to copy them",
+                            m.id,
+                            m.version,
+                            crate::pkg::install::vendor_dir(&m.id),
+                            m.id
                         ),
                     )
                     .at(crate::pkg::lock::LOCK_FILE, None, None),
@@ -372,8 +395,8 @@ fn check_packages(project: &Project, report: &mut CheckReport) {
     }
 }
 
-/// The `.mat.ron` files under `dir` (relative paths) whose `shader:` is a `pkg://` path.
-fn package_materials_with_shader(dir: &Path) -> Vec<String> {
+/// The text files under `dir` (relative paths) that name a `pkg://` path.
+fn package_files_naming_pkg(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -384,12 +407,10 @@ fn package_materials_with_shader(dir: &Path) -> Vec<String> {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "ron")
-                && p.to_string_lossy().ends_with(".mat.ron")
-                && std::fs::read_to_string(&p).is_ok_and(|t| {
-                    t.lines()
-                        .any(|l| l.trim_start().starts_with("shader:") && l.contains("pkg://"))
-                })
+            } else if p
+                .extension()
+                .is_some_and(|x| ["ron", "wesl", "wgsl", "pgraph"].iter().any(|k| x == *k))
+                && std::fs::read_to_string(&p).is_ok_and(|t| t.contains("pkg://"))
             {
                 out.push(
                     p.strip_prefix(dir)

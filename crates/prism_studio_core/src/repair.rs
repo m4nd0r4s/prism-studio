@@ -354,6 +354,7 @@ pub fn track(catalog: &mut Catalog, scan: &Scan, paths: &[String]) -> usize {
                 path: path.clone(),
                 kind: file.kind.clone(),
                 hash: file.hash.clone(),
+                origin: None,
             });
             added += 1;
         }

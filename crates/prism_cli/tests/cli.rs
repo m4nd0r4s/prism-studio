@@ -435,7 +435,10 @@ fn make_pkg(parent: &Path, home: &Path, id: &str, version: &str) -> std::path::P
     fs::write(dir.join("assets/textures/grid.png"), version).unwrap();
     fs::write(
         dir.join("assets/grid.mat.ron"),
-        format!("( textures: ( base: \"pkg://{id}/textures/grid.png\" ) )\n"),
+        format!(
+            "( textures: ( base: \"packages/{}/textures/grid.png\" ) )\n",
+            id.replace(['.', '-'], "_")
+        ),
     )
     .unwrap();
     dir
@@ -533,7 +536,7 @@ fn pkg_install_by_id_lists_updates_and_removes() {
     put(
         &p,
         "mat.mat.ron",
-        "( base: \"pkg://me.grid/textures/grid.png\" )\n",
+        "( base: \"packages/me_grid/textures/grid.png\" )\n",
     );
     prism()
         .env("PRISM_HOME", &home)

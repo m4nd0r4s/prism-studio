@@ -1,18 +1,19 @@
-//! Packages through a session (K1): install, use, update, remove, undo, the lockfile, the
-//! read-only mounts, Make local copy, the script links and a linked dev package that hot-reloads.
+//! Packages through a session (K1): install, use, update, remove, undo, the lockfile, the assets
+//! copied into `assets/packages/<id>/` (and tracked in the catalog with their origin), the read-only
+//! script mounts, Make local copy, the script links and a linked dev package.
 //! Every test has its own registry (`Session::open_in` with a temp home), never `~/.prism`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use prism_studio_core::kind::kinds;
 use prism_studio_core::ops::OpError;
 use prism_studio_core::pkg::install::{Op, outdated};
 use prism_studio_core::pkg::{Registry, VersionReq};
-use prism_studio_core::session::{LibraryStatus, Session, SessionEvent};
+use prism_studio_core::session::{LibraryStatus, Session};
 
-const SCENE: &str = "(\n  entities: [\n    (name: \"floor\", components: {\"material\": \"pkg://t.mats/materials/grid.mat.ron\"}),\n  ],\n)\n";
+const SCENE: &str = "(\n  entities: [\n    (name: \"floor\", components: {\"material\": \"packages/t_mats/materials/grid.mat.ron\"}),\n  ],\n)\n";
 
 fn project(dir: &Path) {
     fs::create_dir_all(dir.join("src")).unwrap();
@@ -59,7 +60,7 @@ fn make_package(
 }
 
 const GRID_MAT: &str =
-    "( type: \"grid\", textures: ( base: \"pkg://t.mats/textures/grid.png\" ) )\n";
+    "( type: \"grid\", textures: ( base: \"packages/t_mats/textures/grid.png\" ) )\n";
 
 fn mats(root: &Path, version: &str, depends: &str) -> PathBuf {
     make_package(
@@ -128,18 +129,8 @@ fn install(s: &mut Session, id: &str) -> Vec<String> {
     names
 }
 
-fn listen(s: &mut Session, how_long: Duration) -> Vec<SessionEvent> {
-    let end = Instant::now() + how_long;
-    let mut all = Vec::new();
-    while Instant::now() < end {
-        all.extend(s.poll());
-        std::thread::sleep(Duration::from_millis(40));
-    }
-    all
-}
-
 #[test]
-fn install_mounts_the_package_read_only_and_scenes_reference_it() {
+fn install_copies_the_assets_into_the_project_and_scenes_reference_them() {
     let e = env();
     e.publish(&mats(&e.root, "1.0.0", ""));
     let mut s = e.open();
@@ -158,22 +149,26 @@ fn install_mounts_the_package_read_only_and_scenes_reference_it() {
         "{lock}"
     );
 
-    // the assets are in the library under pkg://, with the kinds of their files
-    let mat = "pkg://t.mats/materials/grid.mat.ron";
+    // the assets are files of the project, in assets/packages/<id>/, with the kinds of their files
+    let mat = "packages/t_mats/materials/grid.mat.ron";
+    assert_eq!(
+        fs::read_to_string(e.proj.join("assets").join(mat)).unwrap(),
+        GRID_MAT
+    );
+    assert!(
+        e.proj
+            .join("assets/packages/t_mats/textures/grid.png")
+            .is_file()
+    );
     s.with_library(|l| {
         assert_eq!(l.get(mat).unwrap().kind, kinds::MATERIAL);
-        assert!(l.get("pkg://t.mats/textures/grid.png").is_some());
-        assert!(l.get("pkg://t.mats/scripts/steer.gobo").is_some());
-        assert!(
-            l.children("").dirs.contains(&"pkg://t.mats".to_string()),
-            "{:?}",
-            l.children("").dirs
-        );
+        assert!(l.get("packages/t_mats/textures/grid.png").is_some());
+        assert_eq!(l.children("packages").dirs, ["t_mats"]);
         assert_eq!(
-            l.children("pkg://t.mats").dirs,
-            ["materials", "scripts", "textures"]
+            l.children("packages/t_mats").dirs,
+            ["materials", "textures"]
         );
-        // the scene references a material of the package and it resolves
+        // the scene references a material of the package and it resolves, like any project file
         let deps = l.index().dependencies_of("scenes/main.scene.ron");
         assert!(
             deps.iter().any(|d| d.target == mat && d.resolved),
@@ -184,38 +179,45 @@ fn install_mounts_the_package_read_only_and_scenes_reference_it() {
         assert!(
             inner
                 .iter()
-                .any(|d| d.target == "pkg://t.mats/textures/grid.png" && d.resolved)
+                .any(|d| d.target == "packages/t_mats/textures/grid.png" && d.resolved)
         );
         assert_eq!(l.index().referrers_of(mat), ["scenes/main.scene.ron"]);
-        assert!(
-            l.abs(s.project(), mat)
-                .unwrap()
-                .ends_with("assets/materials/grid.mat.ron")
+        // the catalog knows each copy and where it came from
+        let (_, entry) = l.catalog().by_path(mat).unwrap();
+        let origin = entry.origin.as_ref().expect("an origin");
+        assert_eq!(
+            (origin.package.as_str(), origin.version.as_str()),
+            ("t.mats", "1.0.0")
         );
+        assert_eq!(origin.source, entry.hash);
+        assert!(
+            l.catalog()
+                .by_path("packages/t_mats/textures/grid.png")
+                .is_some()
+        );
+        // there is no pkg:// asset: Prism only sees project paths
+        assert!(l.get("pkg://t.mats/materials/grid.mat.ron").is_none());
+        assert!(!l.children("").dirs.iter().any(|d| d == "pkg://t.mats"));
     })
     .unwrap();
 
-    // read-only: no rename, move, delete or new file inside a package
+    // the copy is an ordinary asset: it opens editable and can be renamed
+    let abs = s.project().resolve_asset(mat).unwrap();
+    let key = s.docs_mut().open(&abs).unwrap();
+    assert!(s.docs().get(&key).unwrap().read_only().is_none());
+    s.rename_asset(mat, "x.mat.ron").unwrap();
+
+    // the package's Gobo modules are the one thing still mounted, read-only, for browsing
+    let script = "pkg://t.mats/scripts/steer.gobo";
+    s.with_library(|l| assert!(l.get(script).is_some()))
+        .unwrap();
     for r in [
-        s.rename_asset(mat, "x.mat.ron").map(|_| ()),
-        s.move_assets(&[mat.to_string()], "").map(|_| ()),
-        s.delete_assets(&[mat.to_string()]).map(|_| ()),
-        s.create_folder("pkg://t.mats", "new").map(|_| ()),
+        s.rename_asset(script, "x.gobo").map(|_| ()),
+        s.delete_assets(&[script.to_string()]).map(|_| ()),
+        s.create_folder("pkg://t.mats/scripts", "new").map(|_| ()),
     ] {
         assert!(matches!(r, Err(OpError::ReadOnly(_))), "{r:?}");
     }
-    // and a document of a package opens read-only under its pkg:// key
-    let abs = s.project().resolve_asset(mat).unwrap();
-    let key = s.docs_mut().open(&abs).unwrap();
-    assert_eq!(key, mat);
-    assert!(s.docs().get(&key).unwrap().read_only().is_some());
-    assert!(
-        s.docs_mut()
-            .get_mut(&key)
-            .unwrap()
-            .replace_text("x", "edit")
-            .is_err()
-    );
 }
 
 #[test]
@@ -241,16 +243,35 @@ fn an_install_is_one_undoable_step_of_the_project_history() {
             .contains("packages")
     );
     assert!(!e.proj.join("prism.lock").exists());
+    assert!(
+        !e.proj.join("assets/packages").exists(),
+        "the copies and their folders are gone"
+    );
     s.with_library(|l| {
-        assert!(l.get("pkg://t.mats/materials/grid.mat.ron").is_none());
+        assert!(l.get("packages/t_mats/materials/grid.mat.ron").is_none());
+        assert!(
+            l.catalog()
+                .by_path("packages/t_mats/materials/grid.mat.ron")
+                .is_none()
+        );
         // the scene's reference is dangling again, not gone
         assert!(!l.index().dependencies_of("scenes/main.scene.ron")[0].resolved);
     })
     .unwrap();
     s.redo_assets().unwrap();
     assert_eq!(s.project().packages().len(), 1);
-    s.with_library(|l| assert!(l.get("pkg://t.mats/materials/grid.mat.ron").is_some()))
-        .unwrap();
+    s.with_library(|l| {
+        assert!(l.get("packages/t_mats/materials/grid.mat.ron").is_some());
+        assert!(
+            l.catalog()
+                .by_path("packages/t_mats/materials/grid.mat.ron")
+                .unwrap()
+                .1
+                .origin
+                .is_some()
+        );
+    })
+    .unwrap();
 }
 
 #[test]
@@ -388,12 +409,23 @@ fn update_moves_to_the_newest_allowed_and_install_does_not() {
             .unwrap()
             .contains("^1.0.0")
     );
-    let tex = s
-        .project()
-        .resolve_asset("pkg://t.mats/textures/grid.png")
-        .unwrap();
-    assert_eq!(fs::read_to_string(tex).unwrap(), "png2");
+    let tex = e.proj.join("assets/packages/t_mats/textures/grid.png");
+    assert_eq!(fs::read_to_string(&tex).unwrap(), "png2");
+    // the catalog follows: the version of the origin is the new one
+    s.with_library(|l| {
+        let o = l
+            .catalog()
+            .by_path("packages/t_mats/textures/grid.png")
+            .unwrap()
+            .1
+            .origin
+            .clone()
+            .unwrap();
+        assert_eq!(o.version, "1.1.0");
+    })
+    .unwrap();
     s.undo_assets().unwrap();
+    assert_eq!(fs::read_to_string(&tex).unwrap(), "png");
     assert!(
         fs::read_to_string(e.proj.join("prism.lock"))
             .unwrap()
@@ -474,75 +506,35 @@ fn a_bad_package_and_a_runtime_package_without_its_crate_are_refused_with_the_re
 }
 
 #[test]
-fn make_local_copy_copies_a_folder_and_repoints_the_references_between_copies() {
+fn make_local_copy_copies_a_script_library_folder_into_the_project() {
     let e = env();
     e.publish(&mats(&e.root, "1.0.0", ""));
     let mut s = e.open();
     install(&mut s, "t.mats");
     let applied = s
-        .make_local_copy(
-            &[
-                "pkg://t.mats/materials".into(),
-                "pkg://t.mats/textures".into(),
-            ],
-            "mine",
-        )
+        .make_local_copy(&["pkg://t.mats/scripts".into()], "mine")
         .unwrap();
-    assert_eq!(applied.moved, 2);
-    assert_eq!(applied.references, 1);
-    let mat = fs::read_to_string(e.proj.join("assets/mine/materials/grid.mat.ron")).unwrap();
-    assert!(
-        mat.contains("\"mine/textures/grid.png\"") && !mat.contains("pkg://"),
-        "{mat}"
-    );
+    assert_eq!(applied.moved, 1);
+    assert!(e.proj.join("assets/mine/mats/steer.gobo").is_file());
     // the copy is an ordinary, editable, catalogued asset; the package is untouched
     s.with_library(|l| {
-        assert_eq!(
-            l.get("mine/materials/grid.mat.ron").unwrap().kind,
-            kinds::MATERIAL
-        );
-        assert!(l.get("pkg://t.mats/materials/grid.mat.ron").is_some());
-        assert!(l.catalog().by_path("mine/textures/grid.png").is_some());
+        assert!(l.get("mine/mats/steer.gobo").is_some());
+        assert!(l.get("pkg://t.mats/scripts/steer.gobo").is_some());
+        assert!(l.catalog().by_path("mine/mats/steer.gobo").is_some());
     })
     .unwrap();
-    assert_eq!(
-        s.undo_project_label().as_deref(),
-        Some("Make local copy of materials (2 files)")
-    );
     // nothing is overwritten
     let err = s
-        .make_local_copy(&["pkg://t.mats/materials".into()], "mine")
+        .make_local_copy(&["pkg://t.mats/scripts".into()], "mine")
         .unwrap_err();
     assert!(matches!(err, OpError::Exists(_)), "{err:?}");
     s.undo_assets().unwrap();
-    assert!(!e.proj.join("assets/mine/materials/grid.mat.ron").exists());
+    assert!(!e.proj.join("assets/mine/mats/steer.gobo").exists());
     // a project file is not a package file
     assert!(
         s.make_local_copy(&["scenes/main.scene.ron".into()], "mine")
             .is_err()
     );
-}
-
-#[test]
-fn a_whole_package_is_copied_into_a_folder_named_after_it() {
-    let e = env();
-    e.publish(&mats(&e.root, "1.0.0", ""));
-    let mut s = e.open();
-    install(&mut s, "t.mats");
-    s.make_local_copy(&["pkg://t.mats".into()], "local")
-        .unwrap();
-    assert!(
-        e.proj
-            .join("assets/local/mats/materials/grid.mat.ron")
-            .is_file()
-    );
-    assert!(
-        e.proj
-            .join("assets/local/mats/scripts/steer.gobo")
-            .is_file()
-    );
-    let mat = fs::read_to_string(e.proj.join("assets/local/mats/materials/grid.mat.ron")).unwrap();
-    assert!(mat.contains("local/mats/textures/grid.png"), "{mat}");
 }
 
 #[test]
@@ -579,7 +571,7 @@ fn script_libraries_are_linked_into_the_scripts_root_so_use_finds_them() {
 }
 
 #[test]
-fn a_linked_dev_package_is_read_in_place_and_hot_reloads() {
+fn a_linked_dev_package_is_copied_on_link_and_again_on_update() {
     let e = env();
     let dev = mats(&e.root, "0.1.0", "");
     let mut s = e.open();
@@ -597,20 +589,38 @@ fn a_linked_dev_package_is_read_in_place_and_hot_reloads() {
         "a linked package has no hash: {lock}"
     );
     assert!(s.project().packages()[0].linked);
-    s.with_library(|l| assert!(l.get("pkg://t.mats/textures/grid.png").is_some()))
-        .unwrap();
-    // an edit in the dev folder reaches the project: the watcher names the pkg:// path
-    let _ = listen(&mut s, Duration::from_millis(400));
+    let tex = e.proj.join("assets/packages/t_mats/textures/grid.png");
+    assert_eq!(fs::read_to_string(&tex).unwrap(), "png");
+    // a change in the dev folder reaches the project on `update`, a file added too; an edit of
+    // the project's copy is kept
     fs::write(dev.join("assets/textures/grid.png"), "changed").unwrap();
     fs::write(dev.join("assets/textures/new.png"), "new").unwrap();
-    let events = listen(&mut s, Duration::from_millis(1500));
-    assert!(
-        events.iter().any(|ev| matches!(ev, SessionEvent::AssetsChanged(r) if r.changed.iter().any(|p| p.starts_with("pkg://t.mats/")))),
-        "{events:?}"
-    );
-    s.with_library(|l| assert!(l.get("pkg://t.mats/textures/new.png").is_some()))
+    let plan = s
+        .pkg_plan(&Op::Update {
+            id: Some("t.mats".into()),
+        })
         .unwrap();
-    // it can be removed again
+    s.pkg_apply(&plan).unwrap();
+    assert_eq!(fs::read_to_string(&tex).unwrap(), "changed");
+    assert_eq!(
+        fs::read_to_string(e.proj.join("assets/packages/t_mats/textures/new.png")).unwrap(),
+        "new"
+    );
+    fs::write(&tex, "mine").unwrap();
+    fs::write(dev.join("assets/textures/grid.png"), "changed again").unwrap();
+    let plan = s
+        .pkg_plan(&Op::Update {
+            id: Some("t.mats".into()),
+        })
+        .unwrap();
+    assert!(
+        plan.notes.iter().any(|n| n.contains("grid.png was edited")),
+        "{:?}",
+        plan.notes
+    );
+    s.pkg_apply(&plan).unwrap();
+    assert_eq!(fs::read_to_string(&tex).unwrap(), "mine");
+    // it can be removed again: the copy you did not change goes, the edited one stays
     let plan = s
         .pkg_plan(&Op::Remove {
             id: "t.mats".into(),
@@ -618,6 +628,12 @@ fn a_linked_dev_package_is_read_in_place_and_hot_reloads() {
         .unwrap();
     s.pkg_apply(&plan).unwrap();
     assert!(s.project().packages().is_empty());
+    assert!(
+        !e.proj
+            .join("assets/packages/t_mats/textures/new.png")
+            .exists()
+    );
+    assert_eq!(fs::read_to_string(&tex).unwrap(), "mine");
 }
 
 #[test]
@@ -960,4 +976,105 @@ fn a_project_file_that_the_project_already_has_is_not_replaced() {
     );
     assert!(!plan.files.iter().any(|f| f.path.ends_with("a.wesl")));
     assert!(plan.files.iter().any(|f| f.path.ends_with("a.mat.ron")));
+}
+
+#[test]
+fn a_copy_the_person_deleted_is_not_brought_back_and_an_old_install_gets_its_files() {
+    let e = env();
+    e.publish(&mats(&e.root, "1.0.0", ""));
+    let mut s = e.open();
+    install(&mut s, "t.mats");
+    let tex = "packages/t_mats/textures/grid.png";
+    let tex_file = e.proj.join("assets").join(tex);
+    // deleted in the Studio (the catalog forgets the file)
+    s.delete_assets(&[tex.to_string()]).unwrap();
+    assert!(!tex_file.exists());
+    let newer = mats(&e.root, "1.1.0", "");
+    fs::write(newer.join("assets/textures/grid.png"), "png2").unwrap();
+    fs::write(newer.join("assets/textures/extra.png"), "x").unwrap();
+    e.publish(&newer);
+    let plan = s
+        .pkg_plan(&Op::Update {
+            id: Some("t.mats".into()),
+        })
+        .unwrap();
+    s.pkg_apply(&plan).unwrap();
+    assert!(
+        !tex_file.exists(),
+        "a file the person deleted stays deleted"
+    );
+    assert!(
+        e.proj
+            .join("assets/packages/t_mats/textures/extra.png")
+            .is_file(),
+        "a file new in the update comes"
+    );
+    // removal leaves the project clean
+    let plan = s
+        .pkg_plan(&Op::Remove {
+            id: "t.mats".into(),
+        })
+        .unwrap();
+    s.pkg_apply(&plan).unwrap();
+    assert!(!e.proj.join("assets/packages").exists());
+    s.with_library(|l| {
+        assert!(
+            l.catalog()
+                .iter()
+                .all(|(_, c)| c.origin.is_none() && !c.path.starts_with("packages/"))
+        );
+    })
+    .unwrap();
+
+    // a project that installed before copies existed (an older Studio mounted the assets): the
+    // lock has the package, the project has no copies and no origins; `update` copies them
+    let mut s = e.open();
+    install(&mut s, "t.mats");
+    fs::remove_dir_all(e.proj.join("assets/packages")).unwrap();
+    let _ = fs::remove_file(e.proj.join("assets/catalog.ron"));
+    let s = e.open();
+    let plan = s
+        .pkg_plan(&Op::Update {
+            id: Some("t.mats".into()),
+        })
+        .unwrap();
+    assert!(
+        plan.files
+            .iter()
+            .any(|f| f.path.ends_with("packages/t_mats/materials/grid.mat.ron")),
+        "{:?}",
+        plan.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn two_packages_that_would_copy_to_the_same_folder_are_refused() {
+    let e = env();
+    // `a.b-c` and `a-b.c` are both `a_b_c`
+    e.publish(&make_package(
+        &e.root,
+        "a.b-c",
+        "1.0.0",
+        "",
+        "",
+        &[("assets/x.txt", "1"), ("scripts/o.gobo", "//")],
+    ));
+    e.publish(&make_package(
+        &e.root,
+        "a-b.c",
+        "1.0.0",
+        "",
+        "",
+        &[("assets/x.txt", "2"), ("scripts/o.gobo", "//")],
+    ));
+    let mut s = e.open();
+    install(&mut s, "a.b-c");
+    let err = s
+        .pkg_plan(&Op::Install {
+            id: "a-b.c".into(),
+            req: None,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("both put a file at"), "{err}");
 }

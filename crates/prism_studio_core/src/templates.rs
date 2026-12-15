@@ -8,7 +8,7 @@
 //! `prism pkg install` does) and a catalog. The result opens, plays and passes `prism check`.
 //!
 //! A generated game depends on local checkouts of `bevy_prism`, Gobo and this repository's
-//! `prism_pkg_source` and `prism_studio_link` crates by path ([`Paths`]), as the other projects
+//! `prism_studio_link` crate by path ([`Paths`]), as the other projects
 //! of this stack do (none is published yet).
 
 use std::fs;
@@ -182,8 +182,6 @@ bevy_prism = {{ path = {prism}, features = ["inspector"] }}
 bevy_gobo = {{ path = {bevy_gobo} }}
 bevy_gobo_scene = {{ path = {bevy_gobo_scene} }}
 bevy_gobo_ui = {{ path = {bevy_gobo_ui} }}
-# `pkg://` assets: the packages Prism.toml installs (prism.lock)
-prism_pkg_source = {{ path = {pkg_source} }}
 # The runtime packages of prism.lock, plugged in (made by Prism Studio, git-ignored; docs/runtime-packages.md)
 prism_packages = {{ path = "{gen_dir}" }}
 # Prism Studio's link (Play): off by default, so a normal build and a shipped one do not have it
@@ -213,7 +211,6 @@ gobo = {{ path = {gobo_core} }}
         bevy_gobo_scene = gobo("bevy/bevy_gobo_scene"),
         bevy_gobo_ui = gobo("bevy/bevy_gobo_ui"),
         gobo_core = gobo("crates/gobo"),
-        pkg_source = studio("crates/prism_pkg_source"),
         link = studio("crates/prism_studio_link"),
         gen_dir = crate::pkg::native::GEN_DIR,
     )
@@ -240,8 +237,6 @@ fn log_plugin() -> bevy::log::LogPlugin {
 
 fn main() -> AppExit {
     let mut app = App::new();
-    // `pkg://<package>/…`: before DefaultPlugins, Bevy builds its sources there
-    prism_pkg_source::register_project(&mut app, env!("CARGO_MANIFEST_DIR"));
     app.add_plugins((
         DefaultPlugins
             .set(AssetPlugin {

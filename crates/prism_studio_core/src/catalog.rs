@@ -32,6 +32,23 @@ pub struct CatalogEntry {
     pub kind: KindId,
     /// Content hash (see [`crate::scan::hash_bytes`]).
     pub hash: String,
+    /// The package this file was installed from, if any (see [`Origin`]).
+    pub origin: Option<Origin>,
+}
+
+/// Where an asset came from: a file a package copied into `assets/packages/<id>/` on install.
+/// The catalog is how the Studio knows the file is a package's and not the project's own: an
+/// update brings it to the new version unless it was edited (its hash is no longer `source`), and
+/// uninstall removes it (an edited one stays, as the project's own file).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    /// The package id: `prism.dungeon-gen`.
+    pub package: String,
+    /// The version it was installed at.
+    pub version: String,
+    /// The hash of the file as the package wrote it ([`crate::scan::hash_bytes`]). A file whose
+    /// hash is another was edited.
+    pub source: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,6 +68,19 @@ struct RawEntry {
     #[serde(deserialize_with = "ident_or_string")]
     kind: String,
     hash: String,
+    #[serde(default)]
+    origin: RawOrigin,
+}
+
+/// `origin: ( package: "…", version: "…", source: "…" )`; absent for a project's own file.
+#[derive(Deserialize, Default)]
+struct RawOrigin {
+    #[serde(default)]
+    package: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    source: String,
 }
 
 /// RON writes `kind: Material`; accept that and a quoted string.
@@ -95,6 +125,11 @@ impl Catalog {
                         path: e.path,
                         kind: KindId::new(e.kind),
                         hash: e.hash,
+                        origin: (!e.origin.package.is_empty()).then_some(Origin {
+                            package: e.origin.package,
+                            version: e.origin.version,
+                            source: e.origin.source,
+                        }),
                     },
                 )
             })
@@ -126,8 +161,16 @@ impl Catalog {
         } else {
             out.push_str("    assets: {\n");
             for (guid, e) in &self.entries {
+                let origin = e.origin.as_ref().map_or(String::new(), |o| {
+                    format!(
+                        ", origin: ( package: {}, version: {}, source: {} )",
+                        quote(&o.package),
+                        quote(&o.version),
+                        quote(&o.source)
+                    )
+                });
                 out.push_str(&format!(
-                    "        {}: ( path: {}, kind: {}, hash: {} ),\n",
+                    "        {}: ( path: {}, kind: {}, hash: {}{origin} ),\n",
                     quote(guid),
                     quote(&e.path),
                     e.kind,
@@ -255,6 +298,7 @@ mod tests {
             path: path.into(),
             kind,
             hash: hash.into(),
+            origin: None,
         }
     }
 

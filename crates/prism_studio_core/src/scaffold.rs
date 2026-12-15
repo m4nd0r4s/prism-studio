@@ -198,6 +198,7 @@ pub fn create_project(dir: &Path, new: &NewProject) -> Result<Created> {
             path: MAIN_SCENE.to_string(),
             kind: crate::kind::kinds::SCENE,
             hash: hash_bytes(scene.as_bytes()),
+            origin: None,
         });
         files.push((format!("assets/{MAIN_SCENE}"), scene));
     }

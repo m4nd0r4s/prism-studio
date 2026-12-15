@@ -171,8 +171,6 @@ pub struct Hosted {
     focused: Option<String>,
     /// Pointed at, waiting for the asset to load.
     pending: Option<String>,
-    /// The packages the `pkg` source serves now (K1).
-    packages: Vec<(String, PathBuf)>,
 }
 
 impl Hosted {
@@ -221,8 +219,6 @@ struct DocSnap {
 
 struct Snapshot {
     roots: Vec<PathBuf>,
-    /// The installed packages' assets folders, by id.
-    packages: Vec<(String, PathBuf)>,
     root: PathBuf,
     docs: Vec<DocSnap>,
     active: Option<String>,
@@ -246,15 +242,6 @@ fn snapshot(studio: &Studio) -> Option<Snapshot> {
         .filter(|r| r.only.is_none() && r.package.is_none())
         .map(|r| r.path)
         .collect();
-    let packages: Vec<(String, PathBuf)> = s
-        .project()
-        .asset_roots()
-        .into_iter()
-        .filter_map(|r| {
-            let p = r.package?;
-            (p.prefix == format!("pkg://{}", p.id)).then_some((p.id, r.path))
-        })
-        .collect();
     let root = s.root().to_path_buf();
     let docs = s
         .docs()
@@ -273,7 +260,6 @@ fn snapshot(studio: &Studio) -> Option<Snapshot> {
         .collect();
     Some(Snapshot {
         roots,
-        packages,
         root,
         docs,
         active: s.docs().active().map(str::to_string),
@@ -294,21 +280,9 @@ fn run(world: &mut World, h: &mut Hosted, files: &ProjectFiles, snap: Option<Sna
         if h.project.take().is_some() {
             close_all(world, h, files);
             files.set_roots(Vec::new());
-            world
-                .resource::<prism_pkg_source::PkgSource>()
-                .set(Vec::new());
-            h.packages.clear();
         }
         return;
     };
-    // Packages installed, removed or updated: the `pkg` source follows (a loaded asset of a
-    // package that changed is read again by the Studio's reload list).
-    if h.packages != snap.packages {
-        world
-            .resource::<prism_pkg_source::PkgSource>()
-            .set(snap.packages.clone());
-        h.packages = snap.packages.clone();
-    }
     // A project opened or changed: point the Edit World's files at it.
     if h.project.as_deref() != Some(snap.root.as_path()) {
         close_all(world, h, files);

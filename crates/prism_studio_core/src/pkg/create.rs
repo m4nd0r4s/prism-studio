@@ -49,7 +49,7 @@ pub fn new_package(
         m.contents.assets = Some("assets/".into());
         files.push((
             "assets/README.md".into(),
-            format!("Assets of {id}. Everything in this folder is read as `pkg://{id}/…` in a project.\nReference your own files by that path, for example `pkg://{id}/materials/grid.mat.ron`.\n"),
+            format!("Assets of {id}. Everything in this folder is copied into a project's `assets/{dir}/` when the package is installed.\nReference your own files by that project path, for example `{dir}/materials/grid.mat.ron` (a shader's path is its module path, so `{dir}` has only letters, digits and `_`).\n", dir = crate::pkg::install::vendor_dir(id)),
         ));
     }
     if kinds.contains(&Kind::ScriptLibrary) {

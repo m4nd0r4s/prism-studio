@@ -340,11 +340,19 @@ pub struct Browser {
     pub focus: bool,
     /// How long the last rebuild of the rows took (the budget run reports it).
     pub last_refresh: std::time::Duration,
+    /// The installed packages' folders under `packages/`, by folder name: the id to show.
+    pkg_names: std::collections::BTreeMap<String, String>,
     hays: Vec<Haystack>,
     hay_paths: Vec<String>,
     built_lib: u64,
     inputs: u64,
     built_inputs: u64,
+}
+
+/// Where the Studio copies a package's assets (the Assets browser's **Packages** section).
+mod pkg_assets {
+    /// The top-level folder under the primary asset root.
+    pub const SECTION: &str = "packages";
 }
 
 /// The thumbnail sizes the toolbar's slider allows, px.
@@ -580,13 +588,53 @@ impl Browser {
         true
     }
 
+    /// What a folder is called in the tree and the grid: the folder `packages/` that holds every
+    /// installed package's assets is the **Packages** section, and each folder in it is named
+    /// after the package (`prism.dungeon-gen`, not the folder `prism_dungeon_gen`).
+    pub fn dir_label(&self, path: &str) -> String {
+        if path == pkg_assets::SECTION {
+            return "Packages".into();
+        }
+        if let Some(name) = path
+            .strip_prefix(pkg_assets::SECTION)
+            .and_then(|r| r.strip_prefix('/'))
+            && let Some(id) = self.pkg_names.get(name)
+        {
+            return id.clone();
+        }
+        name_of(path).to_string()
+    }
+
+    /// Points the browser at the installed packages (the ids whose assets are under `packages/`).
+    /// Returns whether the labels changed.
+    pub fn set_packages(&mut self, ids: &[String]) -> bool {
+        let names = ids
+            .iter()
+            .map(|id| {
+                (
+                    prism_studio_core::pkg::install::vendor_dir(id)
+                        .trim_start_matches("packages/")
+                        .to_string(),
+                    id.clone(),
+                )
+            })
+            .collect();
+        if self.pkg_names == names {
+            return false;
+        }
+        self.pkg_names = names;
+        self.changed_inputs();
+        true
+    }
+
     fn build_tree(&mut self, lib: &Library) {
         let mut dirs: Vec<Vec<&str>> = lib
             .dirs()
             .iter()
             .map(|d| d.split('/').collect::<Vec<_>>())
             .collect();
-        dirs.sort();
+        // the Packages section comes last
+        dirs.sort_by_key(|d| (d[0] == pkg_assets::SECTION, d.clone()));
         self.tree.clear();
         self.tree.push(TreeRow {
             path: String::new(),
@@ -607,8 +655,8 @@ impl Browser {
                 .is_some_and(|next| next.len() > segs.len() && next[..segs.len()] == segs[..]);
             self.tree.push(TreeRow {
                 open: self.expanded.contains(&path),
+                name: self.dir_label(&path),
                 path,
-                name: (*segs.last().unwrap_or(&"")).to_string(),
                 depth: segs.len(),
                 has_children,
             });
@@ -659,12 +707,18 @@ impl Browser {
                 }
             }
         } else {
-            let children = lib.children(&self.dir);
+            let mut children = lib.children(&self.dir);
+            if self.dir.is_empty() {
+                // the Packages section comes last
+                children
+                    .dirs
+                    .sort_by_key(|d| (d == pkg_assets::SECTION, d.clone()));
+            }
             for d in &children.dirs {
                 let path = join(&self.dir, d);
                 let inner = lib.children(&path);
                 rows.push(Row {
-                    name: d.clone(),
+                    name: self.dir_label(&path),
                     folder: self.dir.clone(),
                     kind: None,
                     is_dir: true,
@@ -688,7 +742,14 @@ impl Studio {
         let Some(s) = &self.session else { return false };
         let b = &mut self.browser;
         let reg = s.registry().clone();
-        s.with_library(|lib| b.refresh(lib, &reg)).unwrap_or(false)
+        let ids: Vec<String> = s
+            .project()
+            .packages()
+            .iter()
+            .map(|m| m.id.clone())
+            .collect();
+        let labels = b.set_packages(&ids);
+        s.with_library(|lib| b.refresh(lib, &reg)).unwrap_or(false) || labels
     }
 
     /// The project-relative path of an asset, for the document manager.

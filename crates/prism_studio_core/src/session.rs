@@ -259,6 +259,11 @@ impl Session {
         let _ = project.ensure_prism_dir();
         crate::ops::prune_trash(&project, 14);
         docs.history().prune();
+        // the Gobo modules of installed packages are linked into the scripts root (before the first
+        // scan, which would race with a link that is taken away)
+        if let Err(e) = crate::pkg::install::sync_script_links(&project) {
+            tracing_note(&format!("package scripts not linked: {e}"));
+        }
         let library = spawn_library(&project, &registry, wake.clone());
         let thumbs = Thumbnailer::new(project.thumbs_dir(), wake.clone());
         let play = Play::new(
@@ -300,10 +305,6 @@ impl Session {
             restart_after_stop: false,
         };
         session.last_good = session.read_last_good();
-        // the Gobo modules of installed packages are linked into the scripts root
-        if let Err(e) = crate::pkg::install::sync_script_links(&session.project) {
-            tracing_note(&format!("package scripts not linked: {e}"));
-        }
         // the generated crate of the runtime packages (a fresh checkout does not have it)
         session.native_sig = session.native_signature();
         if let Err(e) = crate::pkg::native::sync(&session.project) {
