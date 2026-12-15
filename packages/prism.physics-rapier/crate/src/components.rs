@@ -46,12 +46,25 @@ impl Default for RapierBody {
 #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
 pub enum ColliderShape {
     /// A box: half of its size on each axis.
-    Cuboid { half_extents: Vec3 },
-    Ball { radius: f32 },
+    Cuboid {
+        half_extents: Vec3,
+    },
+    Ball {
+        radius: f32,
+    },
     /// A capsule standing on y: the half height of the straight part, and the radius.
-    Capsule { half_height: f32, radius: f32 },
-    Cylinder { half_height: f32, radius: f32 },
-    Cone { half_height: f32, radius: f32 },
+    Capsule {
+        half_height: f32,
+        radius: f32,
+    },
+    Cylinder {
+        half_height: f32,
+        radius: f32,
+    },
+    Cone {
+        half_height: f32,
+        radius: f32,
+    },
     /// The convex hull of the entity's `Mesh3d`: cheap, good for moving things.
     ConvexMesh,
     /// The entity's `Mesh3d` as it is, triangle by triangle: exact, for static level geometry

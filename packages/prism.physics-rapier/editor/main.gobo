@@ -1,2 +1,501 @@
+// Physics (Rapier) in the Studio: collider shapes drawn over the viewport, "Fit collider to mesh", the
+// collision layers editor (`.layers.ron`: names and a matrix of what collides) and a debug-draw switch for Play.
+//
+// The shapes are an overlay (always on, redrawn when the scene or the selection changes). They are drawn for the
+// entities whose scene file lists a `Collider`; an entity that gets its collider from a prefab shows none yet.
+
+use editor
+use ui
+use ui::Widget
+use math
+use math::Vec3
+
+// ---- reading the scene file's text -----------------------------------------------------------
+
+// Every number in a value written as RON: `Cuboid(half_extents: (0.5, 1.0, 0.5))` is 0.5, 1.0, 0.5.
+fn nums(text: string) -> [float] {
+    var t = text
+    for sep in ["(", ")", ",", ":"] {
+        t = t.replace(sep, " ")
+    }
+    var out: [float] = []
+    for tok in t.split(" ") {
+        if let Some(v) = tok.parse_float() { out.push(v) }
+    }
+    out
+}
+
+fn kind_of(text: string) -> string { text.split("(")[0].trim() }
+
+fn num_at(xs: [float], i: int, default: float) -> float {
+    if i < xs.len() { xs[i] } else { default }
+}
+
+// ---- a transform, by hand ----------------------------------------------------------------------
+
+struct Pose { px: float, py: float, pz: float, qx: float, qy: float, qz: float, qw: float }
+
+fn pose_of(doc: string, id: string, at: Vec3) -> Pose {
+    let q = nums(editor::field(doc, id, "Transform", "rotation"))
+    if q.len() >= 4 {
+        Pose { px: at.x, py: at.y, pz: at.z, qx: q[0], qy: q[1], qz: q[2], qw: q[3] }
+    } else {
+        Pose { px: at.x, py: at.y, pz: at.z, qx: 0.0, qy: 0.0, qz: 0.0, qw: 1.0 }
+    }
+}
+
+// v rotated by the pose's quaternion, then moved to its position.
+fn world(p: Pose, v: Vec3) -> Vec3 {
+    let tx = 2.0 * (p.qy * v.z - p.qz * v.y)
+    let ty = 2.0 * (p.qz * v.x - p.qx * v.z)
+    let tz = 2.0 * (p.qx * v.y - p.qy * v.x)
+    Vec3::new(
+        p.px + v.x + p.qw * tx + (p.qy * tz - p.qz * ty),
+        p.py + v.y + p.qw * ty + (p.qz * tx - p.qx * tz),
+        p.pz + v.z + p.qw * tz + (p.qx * ty - p.qy * tx)
+    )
+}
+
+fn seg(p: Pose, a: Vec3, b: Vec3, color: string) {
+    editor::gizmo_line(world(p, a), world(p, b), color)
+}
+
+// A point of a circle of radius r around `c`, in the plane that has no `axis` (0: YZ, 1: XZ, 2: XY).
+fn on_circle(c: Vec3, axis: int, r: float, a: float) -> Vec3 {
+    let u = math::cos(a) * r
+    let v = math::sin(a) * r
+    if axis == 0 { Vec3::new(c.x, c.y + u, c.z + v) }
+    else if axis == 1 { Vec3::new(c.x + u, c.y, c.z + v) }
+    else { Vec3::new(c.x + u, c.y + v, c.z) }
+}
+
+fn arc(p: Pose, c: Vec3, axis: int, r: float, start: float, sweep: float, color: string) {
+    let n = 16
+    for i in math::range(n) {
+        let a0 = start + sweep * i as float / n as float
+        let a1 = start + sweep * (i + 1) as float / n as float
+        seg(p, on_circle(c, axis, r, a0), on_circle(c, axis, r, a1), color)
+    }
+}
+
+fn pi() -> float { 3.14159265 }
+
+// ---- the shapes --------------------------------------------------------------------------------
+
+fn draw_cuboid(p: Pose, c: Vec3, h: Vec3, color: string) {
+    for sx in [-1.0, 1.0] {
+        for sy in [-1.0, 1.0] {
+            seg(p, Vec3::new(c.x + sx * h.x, c.y + sy * h.y, c.z - h.z), Vec3::new(c.x + sx * h.x, c.y + sy * h.y, c.z + h.z), color)
+        }
+    }
+    for sy in [-1.0, 1.0] {
+        for sz in [-1.0, 1.0] {
+            seg(p, Vec3::new(c.x - h.x, c.y + sy * h.y, c.z + sz * h.z), Vec3::new(c.x + h.x, c.y + sy * h.y, c.z + sz * h.z), color)
+        }
+    }
+    for sx in [-1.0, 1.0] {
+        for sz in [-1.0, 1.0] {
+            seg(p, Vec3::new(c.x + sx * h.x, c.y - h.y, c.z + sz * h.z), Vec3::new(c.x + sx * h.x, c.y + h.y, c.z + sz * h.z), color)
+        }
+    }
+}
+
+fn draw_ball(p: Pose, c: Vec3, r: float, color: string) {
+    for axis in [0, 1, 2] {
+        arc(p, c, axis, r, 0.0, 2.0 * pi(), color)
+    }
+}
+
+// A cylinder, a capsule (round caps) or a cone (a point on top) standing on y.
+fn draw_round(p: Pose, c: Vec3, kind: string, hh: float, r: float, color: string) {
+    let top = Vec3::new(c.x, c.y + hh, c.z)
+    let bottom = Vec3::new(c.x, c.y - hh, c.z)
+    arc(p, bottom, 1, r, 0.0, 2.0 * pi(), color)
+    if kind != "Cone" {
+        arc(p, top, 1, r, 0.0, 2.0 * pi(), color)
+    }
+    for k in [0.0, 0.5, 1.0, 1.5] {
+        let a = k * pi()
+        let foot = on_circle(bottom, 1, r, a)
+        if kind == "Cone" {
+            seg(p, foot, top, color)
+        } else {
+            seg(p, foot, on_circle(top, 1, r, a), color)
+        }
+    }
+    if kind == "Capsule" {
+        arc(p, top, 2, r, 0.0, pi(), color)
+        arc(p, top, 0, r, 0.0 - pi() / 2.0, pi(), color)
+        arc(p, bottom, 2, r, pi(), pi(), color)
+        arc(p, bottom, 0, r, pi() / 2.0, pi(), color)
+    }
+}
+
+// A shape that comes from the entity's mesh (hull, triangles): a cross, the hull is the mesh's.
+fn draw_mesh_marker(p: Pose, c: Vec3, color: string) {
+    seg(p, Vec3::new(c.x - 0.25, c.y, c.z), Vec3::new(c.x + 0.25, c.y, c.z), color)
+    seg(p, Vec3::new(c.x, c.y - 0.25, c.z), Vec3::new(c.x, c.y + 0.25, c.z), color)
+    seg(p, Vec3::new(c.x, c.y, c.z - 0.25), Vec3::new(c.x, c.y, c.z + 0.25), color)
+}
+
+fn draw_collider(doc: string, id: string, at: Vec3, selected: bool) {
+    let shape = editor::field(doc, id, "Collider", "shape")
+    let sensor = editor::field(doc, id, "Collider", "sensor") == "true"
+    let off = nums(editor::field(doc, id, "Collider", "offset"))
+    let c = Vec3::new(num_at(off, 0, 0.0), num_at(off, 1, 0.0), num_at(off, 2, 0.0))
+    let p = pose_of(doc, id, at)
+    var color = "#35d07f"
+    if sensor { color = "#f5a623" }
+    if selected {
+        color = "#9bffc6"
+        if sensor { color = "#ffd98a" }
+    }
+    let kind = kind_of(shape)
+    let n = nums(shape)
+    if shape == "" {
+        draw_cuboid(p, c, Vec3::new(0.5, 0.5, 0.5), color)
+    } else if kind == "Cuboid" {
+        draw_cuboid(p, c, Vec3::new(num_at(n, 0, 0.5), num_at(n, 1, 0.5), num_at(n, 2, 0.5)), color)
+    } else if kind == "Ball" {
+        draw_ball(p, c, num_at(n, 0, 0.5), color)
+    } else if kind == "Capsule" or kind == "Cylinder" or kind == "Cone" {
+        draw_round(p, c, kind, num_at(n, 0, 0.5), num_at(n, 1, 0.5), color)
+    } else {
+        draw_mesh_marker(p, c, color)
+    }
+}
+
+fn draw_colliders() {
+    if not editor::state_bool("shapes", true) { return }
+    let doc = editor::active_document()
+    if not doc.ends_with(".scene.ron") { return }
+    let sel = editor::selection()
+    var count = 0
+    for e in editor::entities(doc) {
+        if count < 400 and editor::components(doc, e.id).contains("Collider") {
+            count += 1
+            draw_collider(doc, e.id, e.position, sel.contains(e.id))
+        }
+    }
+}
+
+// ---- fit collider to mesh ----------------------------------------------------------------------
+
+fn f(x: float) -> string { "{x:0.0000}" }
+
+// The collider shape (as scene text) that fits what a `ShapeMesh` draws; a mesh that is not a primitive gets the
+// hull of its own triangles (`ConvexMesh`: the game builds it from the entity's mesh).
+fn fitted(mesh: string) -> string {
+    let kind = kind_of(mesh)
+    let n = nums(mesh)
+    if kind == "Cuboid" and n.len() >= 3 {
+        "Cuboid(half_extents: ({f(n[0] * 0.5)}, {f(n[1] * 0.5)}, {f(n[2] * 0.5)}))"
+    } else if kind == "Sphere" and n.len() >= 1 {
+        "Ball(radius: {f(n[0])})"
+    } else if kind == "Capsule" and n.len() >= 2 {
+        "Capsule(half_height: {f(n[1] * 0.5)}, radius: {f(n[0])})"
+    } else if kind == "Cylinder" and n.len() >= 2 {
+        "Cylinder(half_height: {f(n[1] * 0.5)}, radius: {f(n[0])})"
+    } else if kind == "Cone" and n.len() >= 2 {
+        "Cone(half_height: {f(n[1] * 0.5)}, radius: {f(n[0])})"
+    } else {
+        "ConvexMesh"
+    }
+}
+
+fn fit_one(doc: string, id: string) {
+    let shape = fitted(editor::field(doc, id, "ShapeMesh", "shape"))
+    if editor::components(doc, id).contains("Collider") {
+        editor::set_field(doc, id, "Collider.shape", shape)
+    } else {
+        editor::add_component(doc, id, "Collider", "(shape: {shape})")
+    }
+}
+
+fn fit_collider() {
+    let doc = editor::active_document()
+    let sel = editor::selection()
+    if sel.len() == 0 {
+        editor::toast("Select an entity with a mesh first")
+    } else {
+        for id in sel { fit_one(doc, id) }
+        editor::toast("Collider fitted to the mesh")
+    }
+}
+
+// ---- the switches ------------------------------------------------------------------------------
+
+fn toggle_shapes() {
+    editor::set_state_bool("shapes", not editor::state_bool("shapes", true))
+}
+
+fn set_shapes(v: float) { editor::set_state_bool("shapes", v > 0.5) }
+
+fn debug_json(on: bool) -> string {
+    "\{\"resource\": \"bevy_rapier3d::render::DebugRenderContext\", \"path\": \".enabled\", \"value\": {on}\}"
+}
+
+fn set_debug(v: float) {
+    let on = v > 0.5
+    editor::set_state_bool("debug", on)
+    editor::play_call("world.mutate_resources", debug_json(on))
+}
+
+fn toggle_debug() {
+    set_debug(if editor::state_bool("debug", false) { 0.0 } else { 1.0 })
+}
+
+fn physics_panel() -> Widget {
+    let shapes = editor::state_bool("shapes", true)
+    let debug = editor::state_bool("debug", false)
+    ui::column("gap: 8; padding: 8", [
+        ui::text("Colliders", "color: #9aa3b2"),
+        ui::toggle("Show collider shapes", "id: shapes; on: {shapes}; on_change: set_shapes"),
+        ui::button("Fit collider to mesh", "id: fit; kind: primary; on_click: fit_collider"),
+        ui::text("Play", "color: #9aa3b2"),
+        ui::toggle("Debug draw in Play", "id: debug; on: {debug}; on_change: set_debug"),
+        ui::text("Green: solid. Orange: sensor. Light: selected.", "color: #9aa3b2")
+    ])
+}
+
+// ---- the layers editor -------------------------------------------------------------------------
+
+struct Layers { names: [string], matrix: [string] }
+
+fn layers_path() -> string {
+    let rel = editor::state_text("asset", "")
+    let root = editor::asset_root()
+    if rel.starts_with(root) { rel } else { "{root}/{rel}" }
+}
+
+// The quoted strings of a text, in order.
+fn quoted(text: string) -> [string] {
+    var out: [string] = []
+    let parts = text.split("\"")
+    for i in math::range(parts.len()) {
+        if i % 2 == 1 { out.push(parts[i]) }
+    }
+    out
+}
+
+// The matrix is kept as a flat list of names: a, b, a, b ...
+fn read_layers() -> Layers {
+    let text = editor::read_file(layers_path())
+    let at = text.index_of("matrix")
+    if at >= 0 {
+        Layers { names: quoted(text.slice(0, at)), matrix: quoted(text.slice(at, text.len())) }
+    } else {
+        Layers { names: quoted(text), matrix: [] }
+    }
+}
+
+fn pair_on(matrix: [string], a: string, b: string) -> bool {
+    var on = false
+    var i = 0
+    while i + 1 < matrix.len() {
+        if (matrix[i] == a and matrix[i + 1] == b) or (matrix[i] == b and matrix[i + 1] == a) { on = true }
+        i += 2
+    }
+    on
+}
+
+fn without_pair(matrix: [string], a: string, b: string) -> [string] {
+    var out: [string] = []
+    var i = 0
+    while i + 1 < matrix.len() {
+        let same = (matrix[i] == a and matrix[i + 1] == b) or (matrix[i] == b and matrix[i + 1] == a)
+        if not same {
+            out.push(matrix[i])
+            out.push(matrix[i + 1])
+        }
+        i += 2
+    }
+    out
+}
+
+fn layers_text(l: Layers) -> string {
+    var s = "Layers(\n    layers: [\n"
+    for n in l.names { s = s + "        \"{n}\",\n" }
+    s = s + "    ],\n"
+    if l.matrix.len() > 0 {
+        s = s + "    matrix: [\n"
+        var i = 0
+        while i + 1 < l.matrix.len() {
+            let a = l.matrix[i]
+            let b = l.matrix[i + 1]
+            s = s + "        (\"{a}\", \"{b}\"),\n"
+            i += 2
+        }
+        s = s + "    ],\n"
+    }
+    s + ")\n"
+}
+
+// The enum scripts use, `rapier::Layer`, in the project's interface (`scripts/host.goboi`, which the game also
+// rewrites when it starts), so that completion and hover know a new layer at once.
+fn enum_text(names: [string]) -> string {
+    var s = "@module(\"rapier\") enum Layer \{"
+    for n in names { s = s + "\n    {n}," }
+    s + "\n\}"
+}
+
+fn sync_enum(names: [string]) {
+    let path = "scripts/host.goboi"
+    if editor::file_exists(path) {
+        let text = editor::read_file(path)
+        let head = "@module(\"rapier\") enum Layer \{"
+        let start = text.index_of(head)
+        let block = enum_text(names)
+        if start >= 0 {
+            let tail = text.slice(start, text.len())
+            let close = start + tail.index_of("\}") + 1
+            editor::write_file(path, text.slice(0, start) + block + text.slice(close, text.len()))
+        } else {
+            editor::write_file(path, text + "\n" + block + "\n")
+        }
+    }
+}
+
+fn commit(l: Layers) {
+    editor::write_file(layers_path(), layers_text(l))
+    sync_enum(l.names)
+    editor::set_state_int("rev", editor::state_int("rev", 0) + 1)
+}
+
+fn select_layer(i: float) { editor::set_state_int("sel", i as int) }
+
+fn toggle_pair(i: float) {
+    var l = read_layers()
+    let sel = editor::state_int("sel", 0)
+    if sel < l.names.len() and (i as int) < l.names.len() {
+        let a = l.names[sel]
+        let b = l.names[i as int]
+        if pair_on(l.matrix, a, b) {
+            l.matrix = without_pair(l.matrix, a, b)
+        } else {
+            l.matrix.push(a)
+            l.matrix.push(b)
+        }
+        commit(l)
+    }
+}
+
+fn set_new_name(s: string) { editor::set_state_text("new", s) }
+
+fn add_layer() {
+    var l = read_layers()
+    let name = editor::state_text("new", "").trim()
+    if name.len() == 0 {
+        editor::toast("Type the name of the layer")
+    } else if l.names.contains(name) {
+        editor::toast("There is a layer `{name}` already")
+    } else if l.names.len() >= 32 {
+        editor::toast("There can be at most 32 layers")
+    } else {
+        l.names.push(name)
+        commit(l)
+        editor::set_state_text("new", "")
+    }
+}
+
+fn remove_layer() {
+    var l = read_layers()
+    let sel = editor::state_int("sel", 0)
+    if l.names.len() > 1 and sel < l.names.len() {
+        let gone = l.names[sel]
+        var names: [string] = []
+        for n in l.names {
+            if n != gone { names.push(n) }
+        }
+        var matrix: [string] = []
+        var i = 0
+        while i + 1 < l.matrix.len() {
+            if l.matrix[i] != gone and l.matrix[i + 1] != gone {
+                matrix.push(l.matrix[i])
+                matrix.push(l.matrix[i + 1])
+            }
+            i += 2
+        }
+        l.names = names
+        l.matrix = matrix
+        commit(l)
+        editor::set_state_int("sel", 0)
+    }
+}
+
+fn mark(on: bool) -> string { if on { "[x]" } else { "[ ]" } }
+
+// The matrix as text, one row a layer: x where the two collide.
+fn grid_rows(l: Layers) -> [string] {
+    var rows: [string] = []
+    for a in l.names {
+        var row = a
+        for b in l.names {
+            row = row + "  " + (if pair_on(l.matrix, a, b) { "x" } else { "." })
+        }
+        rows.push(row)
+    }
+    rows
+}
+
+fn build_layers() -> Widget {
+    let path = editor::state_text("asset", "")
+    if path == "" {
+        ui::text("Open a .layers.ron file from the Assets browser.", "color: #9aa3b2")
+    } else {
+        let l = read_layers()
+        let sel = math::min(editor::state_int("sel", 0), math::max(l.names.len() - 1, 0))
+        var partners: [string] = []
+        if sel < l.names.len() {
+            for b in l.names {
+                partners.push("{mark(pair_on(l.matrix, l.names[sel], b))} {b}")
+            }
+        }
+        var head = "{l.names.len()} layers. The layers the selected one collides with:"
+        if l.matrix.len() == 0 { head = "{l.names.len()} layers. No pair is ticked, so every layer collides with every layer." }
+        let typed = editor::state_text("new", "")
+        ui::scroll("gap: 8; padding: 8", [
+            ui::text(path, "color: #9aa3b2"),
+            ui::text("Layer", "color: #9aa3b2"),
+            ui::list(l.names, "id: layers; selected: {sel}; on_change: select_layer"),
+            ui::text(head, "color: #9aa3b2"),
+            ui::list(partners, "id: partners; on_change: toggle_pair"),
+            ui::text("Matrix", "color: #9aa3b2"),
+            ui::text(grid_rows(l).join("\n"), "id: grid"),
+            ui::row("gap: 8", [
+                ui::text_input("id: new; value: {typed}; placeholder: New layer; on_change: set_new_name"),
+                ui::button("Add", "id: add; on_click: add_layer"),
+                ui::button("Remove selected", "id: remove; on_click: remove_layer")
+            ])
+        ])
+    }
+}
+
+fn inspect_layers(path: string) -> Widget {
+    let text = editor::read_file("{editor::asset_root()}/{path}")
+    let at = text.index_of("matrix")
+    var names = quoted(text)
+    if at >= 0 { names = quoted(text.slice(0, at)) }
+    let listed = names.join(", ")
+    ui::column("gap: 4; padding: 8", [
+        ui::text("Collision layers: {listed}", ""),
+        ui::text("Open the file to edit the names and what collides with what.", "color: #9aa3b2")
+    ])
+}
+
+// ---- registration ------------------------------------------------------------------------------
+
 fn activate() {
+    editor::overlay("colliders", "Collider shapes", "draw_colliders")
+    editor::panel("physics", "Physics", "physics_panel")
+    editor::command("rapier.fit", "Physics: Fit collider to mesh", "fit_collider")
+    editor::command_menu("rapier.fit", "Physics/Fit collider to mesh")
+    editor::command("rapier.shapes", "Physics: Show or hide collider shapes", "toggle_shapes")
+    editor::command_menu("rapier.shapes", "Physics/Show collider shapes")
+    editor::command("rapier.debug", "Physics: Toggle debug draw in Play", "toggle_debug")
+    editor::command_menu("rapier.debug", "Physics/Debug draw in Play")
+    editor::asset_kind("layers", ".layers.ron", "Collision layers")
+    editor::kind_inspector("layers", "inspect_layers")
+    editor::kind_open_as("layers", "layers_editor")
+    editor::panel("layers_editor", "Collision layers", "build_layers")
 }

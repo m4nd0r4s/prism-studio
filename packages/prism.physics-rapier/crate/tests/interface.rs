@@ -35,7 +35,10 @@ fn the_plugin_registers_the_module_the_types_and_the_layer_enum() {
         "enum Layer",
         "struct EnterSensor",
     ] {
-        assert!(text.contains(needle), "the interface has `{needle}`:\n{text}");
+        assert!(
+            text.contains(needle),
+            "the interface has `{needle}`:\n{text}"
+        );
     }
 }
 

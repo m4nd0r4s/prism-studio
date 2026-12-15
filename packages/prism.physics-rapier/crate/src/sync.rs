@@ -201,7 +201,11 @@ pub fn sync_surface(
 /// The collision groups of a collider, from the layer names.
 pub fn groups_of(g: &RapierGroups, layers: &RapierLayers) -> br::CollisionGroups {
     let (m, bad_m) = layers.mask(&g.member_of);
-    let (f, bad_f) = layers.mask(&g.collides_with);
+    let (f, bad_f) = if g.collides_with.is_empty() {
+        (layers.partners(&g.member_of), Vec::new())
+    } else {
+        layers.mask(&g.collides_with)
+    };
     for n in bad_m.iter().chain(&bad_f) {
         warn!(
             "prism.physics-rapier: `{n}` is not a layer (layers file: {:?})",

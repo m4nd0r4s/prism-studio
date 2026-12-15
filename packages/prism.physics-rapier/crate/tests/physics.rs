@@ -21,7 +21,7 @@ fn world_tests(src: &str) -> WorldTests {
             });
             app.insert_resource(RapierLayers {
                 names: vec!["Default".into(), "Solid".into(), "Optical".into()],
-                source: None,
+                ..Default::default()
             });
             app.add_plugins(PrismPackagePlugin);
         })
@@ -142,7 +142,9 @@ fn watch_the_zone(app: &mut App) {
     let zone = {
         let w = app.world_mut();
         let mut q = w.query::<(Entity, &Name)>();
-        q.iter(w).find(|(_, n)| n.as_str() == "zone").map(|(e, _)| e)
+        q.iter(w)
+            .find(|(_, n)| n.as_str() == "zone")
+            .map(|(e, _)| e)
     };
     if let Some(z) = zone {
         let _ = app.world_mut().add_behaviour(z, "Zone", None);
@@ -430,7 +432,13 @@ fn raycast_cost() {
         .populate(|app| {
             for i in 0..16 {
                 let at = Vec3::new(-20.0 + 2.5 * i as f32, 0.0, 20.0 + (i % 3) as f32);
-                spawn(app, &format!("crate{i}"), at, BodyKind::Fixed, Collider::default());
+                spawn(
+                    app,
+                    &format!("crate{i}"),
+                    at,
+                    BodyKind::Fixed,
+                    Collider::default(),
+                );
             }
         })
         .run(None)

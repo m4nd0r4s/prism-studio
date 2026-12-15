@@ -4,6 +4,11 @@
 //! Layers(layers: ["Default", "Solid", "Optical", "Player"])
 //! ```
 //!
+//! An optional `matrix: [("Player", "EnemyShot"), …]` lists the pairs of layers that collide (what the
+//! layers editor's matrix writes). A collider whose `RapierGroups.collides_with` is empty then
+//! collides with the layers the matrix pairs with its `member_of` layers (without a matrix: with
+//! everything).
+//!
 //! The first 32 names are the 32 bits of a collision group. The names become the Gobo enum
 //! `rapier::Layer` (in the interface text, like `input::Action`), the lists of the
 //! `RapierGroups` component name them, and a query's `Filter.groups` takes them.
@@ -15,6 +20,8 @@ use std::path::{Path, PathBuf};
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct RapierLayers {
     pub names: Vec<String>,
+    /// Pairs of layers that collide (either order); empty: no matrix, everything collides.
+    pub matrix: Vec<(String, String)>,
     /// The file they came from, if any.
     pub source: Option<PathBuf>,
 }
@@ -28,13 +35,27 @@ pub struct RapierLayersFile(pub PathBuf);
 #[serde(rename = "Layers")]
 struct LayersFile {
     layers: Vec<String>,
+    #[serde(default)]
+    matrix: Vec<(String, String)>,
 }
 
-/// Parses the text of a `.layers.ron` file.
+/// Parses the text of a `.layers.ron` file: the names.
 pub fn parse(text: &str) -> Result<Vec<String>, String> {
+    parse_full(text).map(|(names, _)| names)
+}
+
+/// Parses the text of a `.layers.ron` file: the names and the matrix pairs.
+pub fn parse_full(text: &str) -> Result<(Vec<String>, Vec<(String, String)>), String> {
     let f: LayersFile = ron::from_str(text).map_err(|e| format!("not a layers file: {e}"))?;
     validate(&f.layers)?;
-    Ok(f.layers)
+    for (a, b) in &f.matrix {
+        for n in [a, b] {
+            if !f.layers.contains(n) {
+                return Err(format!("the matrix names `{n}`, which is not a layer"));
+            }
+        }
+    }
+    Ok((f.layers, f.matrix))
 }
 
 /// A layer name is a Gobo enum variant: letters, digits and `_`, starting with a letter, and
@@ -61,11 +82,24 @@ pub fn validate(names: &[String]) -> Result<(), String> {
 
 /// The file text a layers editor writes.
 pub fn to_ron(names: &[String]) -> String {
+    to_ron_full(names, &[])
+}
+
+/// The file text with a matrix (the pairs that collide).
+pub fn to_ron_full(names: &[String], matrix: &[(String, String)]) -> String {
     let mut s = String::from("Layers(\n    layers: [\n");
     for n in names {
         s.push_str(&format!("        \"{n}\",\n"));
     }
-    s.push_str("    ],\n)\n");
+    s.push_str("    ],\n");
+    if !matrix.is_empty() {
+        s.push_str("    matrix: [\n");
+        for (a, b) in matrix {
+            s.push_str(&format!("        (\"{a}\", \"{b}\"),\n"));
+        }
+        s.push_str("    ],\n");
+    }
+    s.push_str(")\n");
     s
 }
 
@@ -90,6 +124,25 @@ impl RapierLayers {
             }
         }
         (mask, unknown)
+    }
+
+    /// What the layers named in `member_of` collide with, by the matrix (all bits without one).
+    pub fn partners(&self, member_of: &[String]) -> u32 {
+        if self.matrix.is_empty() {
+            return u32::MAX;
+        }
+        let mut mask = 0;
+        for (a, b) in &self.matrix {
+            let any = member_of.is_empty();
+            let (ma, mb) = (any || member_of.contains(a), any || member_of.contains(b));
+            if ma {
+                mask |= self.bit(b).unwrap_or(0);
+            }
+            if mb {
+                mask |= self.bit(a).unwrap_or(0);
+            }
+        }
+        mask
     }
 
     /// The name of the layer a bit index stands for.
@@ -164,10 +217,11 @@ pub fn load(world: &World) -> RapierLayers {
     };
     match std::fs::read_to_string(&path)
         .map_err(|e| e.to_string())
-        .and_then(|t| parse(&t))
+        .and_then(|t| parse_full(&t))
     {
-        Ok(names) => RapierLayers {
+        Ok((names, matrix)) => RapierLayers {
             names,
+            matrix,
             source: Some(path),
         },
         Err(e) => {
@@ -186,7 +240,7 @@ mod tests {
         let names = parse("Layers(layers: [\"Default\", \"Solid\", \"Optical\"])").unwrap();
         let l = RapierLayers {
             names,
-            source: None,
+            ..Default::default()
         };
         assert_eq!(l.bit("Solid"), Some(2));
         assert_eq!(l.mask(&["Optical".into(), "Default".into()]).0, 0b101);
@@ -197,6 +251,27 @@ mod tests {
             "@module(\"rapier\") enum Layer {\n    Default,\n    Solid,\n    Optical,\n}\n"
         );
         assert_eq!(parse(&to_ron(&l.names)).unwrap(), l.names);
+    }
+
+    #[test]
+    fn a_matrix_says_what_a_layer_collides_with() {
+        let (names, matrix) = parse_full(
+            "Layers(layers: [\"Player\", \"Enemy\", \"Shot\"], matrix: [(\"Shot\", \"Enemy\"), (\"Player\", \"Enemy\")])",
+        )
+        .unwrap();
+        let l = RapierLayers {
+            names: names.clone(),
+            matrix: matrix.clone(),
+            ..Default::default()
+        };
+        assert_eq!(l.partners(&["Shot".into()]), 0b010);
+        assert_eq!(l.partners(&["Enemy".into()]), 0b101);
+        assert_eq!(
+            parse_full(&to_ron_full(&names, &matrix)).unwrap(),
+            (names, matrix)
+        );
+        assert!(parse_full("Layers(layers: [\"A\"], matrix: [(\"A\", \"B\")])").is_err());
+        assert_eq!(RapierLayers::default().partners(&["X".into()]), u32::MAX);
     }
 
     #[test]

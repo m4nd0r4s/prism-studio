@@ -16,3 +16,6 @@ permissions = []
 scripts = "scripts/"
 rust = "crate/"
 editor = "editor/"
+
+[rust]
+category = "Physics (Rapier)"

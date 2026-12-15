@@ -270,9 +270,7 @@ fn cast_ray(
             Some(n) => {
                 let mut hits: Vec<(Entity, f32, Vec3, Vec3, bool)> = qp
                     .intersect_ray(o, dir, max, f.solid)
-                    .map(|(e, c, h)| {
-                        (e, h.time_of_impact, h.point, h.normal, !starts_inside(c, o))
-                    })
+                    .map(|(e, c, h)| (e, h.time_of_impact, h.point, h.normal, !starts_inside(c, o)))
                     .collect();
                 hits.sort_by(|a, b| a.1.total_cmp(&b.1));
                 hits.truncate(n);
@@ -322,7 +320,10 @@ pub struct RapierApi;
 #[gobo::module(name = "rapier", ctx = HostCtx)]
 impl RapierApi {
     /// The nearest collider the ray meets within `max_dist`, or none. `filter.groups` lists the layers the ray sees (empty: all), `filter.exclude` skips one entity, `filter.sensors` lets sensors stop it, and `filter.solid` makes a ray that starts inside a collider hit it at distance 0. The normal always faces the ray; `front` is false when the ray came from inside.
-    #[gobo(values, sig = "(origin: Vec3, dir: Vec3, max_dist: float, filter: Filter) -> Hit?")]
+    #[gobo(
+        values,
+        sig = "(origin: Vec3, dir: Vec3, max_dist: float, filter: Filter) -> Hit?"
+    )]
     pub fn raycast(
         ctx: &mut HostCtx,
         origin: Value,
