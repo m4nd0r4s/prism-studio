@@ -52,6 +52,10 @@ pub const DOCUMENT: Panel = Panel::new("studio.document");
 /// The History: the project timeline, a file's saved versions, the play change set (S10).
 pub const HISTORY: Panel = Panel::new("studio.history");
 
+/// The Problems: errors and warnings of the build, the scripts, the scenes, the assets and the
+/// shaders, in one list (UX1c).
+pub const PROBLEMS: Panel = Panel::new("studio.problems");
+
 /// The Marketplace: the local registry and the project's packages (K1).
 pub const MARKETPLACE: Panel = Panel::new("studio.marketplace");
 
@@ -63,12 +67,13 @@ pub const VOID: Panel = Panel::new("studio.void");
 pub const ALL: [Panel; 1] = [VOID];
 
 /// The Studio's panels the dock tree draws: not pages of the shell.
-pub const DOCK_PANELS: [Panel; 13] = [
+pub const DOCK_PANELS: [Panel; 14] = [
     EXPORT,
     HIERARCHY,
     ASSETS,
     CONSOLE,
     BUILD,
+    PROBLEMS,
     PROFILER,
     DEBUGGER,
     REPL,
@@ -101,7 +106,7 @@ pub struct Tool {
 pub fn prism_tools(registry: &bevy_prism::inspector::shell::PageRegistry) -> Vec<Tool> {
     registry
         .all_pages()
-        .filter(|p| !is_studio_page(*p))
+        .filter(|p| !is_studio_page(*p) && *p != Panel::Errors)
         .map(|p| Tool {
             id: format!("{}{}", prism_studio_core::dock::TOOL_PREFIX, p.id()),
             title: registry.title(p).to_string(),
@@ -229,6 +234,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         MARKETPLACE => crate::market_ui::build_page(world, body),
         EXPORT => crate::export_ui::build_page(world, body),
         BUILD => crate::build_ui::build_page(world, body),
+        PROBLEMS => crate::problems_ui::build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
         PROFILER => crate::profiler_ui::build_page(world, body),
         DEBUGGER => crate::debug_ui::build_debugger(world, body),
@@ -252,6 +258,7 @@ pub fn refresh(world: &mut World) {
                 && p.0 != DOCUMENT
                 && p.0 != HISTORY
                 && p.0 != MARKETPLACE
+                && p.0 != PROBLEMS
                 && !crate::play_ui::own_regions(p.0)
                 && !crate::debug_ui::own_regions(p.0)
                 && built.0 != rev

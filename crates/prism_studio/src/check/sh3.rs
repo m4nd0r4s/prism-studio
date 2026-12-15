@@ -142,9 +142,14 @@ pub fn run(p: &mut Prog) {
             name_exists(w, "studio.tab.game") || any_text(w, "Game"),
             "the pinned Game tab is in the strip",
         );
+        // (UX1c: a stopped game shows the open scene through its camera, labelled Preview)
         r.ok(
-            any_text(w, "Game is not running"),
-            "the card says the game is not running",
+            any_text(w, "Preview") || any_text(w, "This scene has no camera"),
+            "the tab shows the scene's preview, not a running game",
+        );
+        r.ok(
+            !any_text(w, "Game is not running"),
+            "the old 'not running' card is gone",
         );
         r.ok(
             !rt(w).surface,

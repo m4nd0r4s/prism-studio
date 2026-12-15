@@ -31,7 +31,7 @@ use crate::assets_ui::probe;
 use crate::dock::{DockCmd, DockState};
 use crate::tabs::{StripTab, TabStrip};
 
-type Finder = Arc<dyn Fn(&mut World) -> Option<Entity> + Send + Sync>;
+pub(super) type Finder = Arc<dyn Fn(&mut World) -> Option<Entity> + Send + Sync>;
 
 const NEW_ROWS: [&str; 11] = [
     "new:folder",
@@ -49,12 +49,12 @@ const NEW_ROWS: [&str; 11] = [
 
 static THUMB: AtomicU32 = AtomicU32::new(0);
 
-fn cmd(w: &mut World, c: DockCmd) {
+pub(super) fn cmd(w: &mut World, c: DockCmd) {
     w.write_message(StudioCommand::Dock(c));
 }
 
 /// An entity by its test id, on screen.
-fn named(w: &mut World, id: &str) -> Option<Entity> {
+pub(super) fn named(w: &mut World, id: &str) -> Option<Entity> {
     // (the widgets' `TestId`s exist only in the harness build: the toolbar carries `Name`s)
     if let Some(entry) = id.strip_prefix("menu.") {
         return menu_row(w, entry);
@@ -67,7 +67,7 @@ fn named(w: &mut World, id: &str) -> Option<Entity> {
 
 /// The row of an open menu that holds the entry `id` (the rows follow the items, separators
 /// apart).
-fn menu_row(w: &mut World, id: &str) -> Option<Entity> {
+pub(super) fn menu_row(w: &mut World, id: &str) -> Option<Entity> {
     let roots: Vec<(Entity, Vec<String>)> = w
         .query::<(Entity, &MenuRoot)>()
         .iter(w)
@@ -107,12 +107,12 @@ fn at(w: &mut World, id: &str) -> Option<Rect> {
     named(w, id).map(|e| rect_of(w, e))
 }
 
-fn finder(id: &'static str) -> Finder {
+pub(super) fn finder(id: &'static str) -> Finder {
     Arc::new(move |w| named(w, id))
 }
 
 /// A real click: the cursor moves, the pointer is over it, down, up.
-fn click(p: &mut Prog, what: &str, find: Finder) {
+pub(super) fn click(p: &mut Prog, what: &str, find: Finder) {
     let (f1, f2) = (find.clone(), find);
     let (a, b) = (what.to_string(), what.to_string());
     p.act(
@@ -137,15 +137,15 @@ fn click(p: &mut Prog, what: &str, find: Finder) {
     });
 }
 
-fn click_id(p: &mut Prog, what: &str, id: &'static str) {
+pub(super) fn click_id(p: &mut Prog, what: &str, id: &'static str) {
     click(p, what, finder(id));
 }
 
-fn open_menus(w: &mut World) -> usize {
+pub(super) fn open_menus(w: &mut World) -> usize {
     w.query::<&MenuRoot>().iter(w).count()
 }
 
-fn escape(p: &mut Prog) {
+pub(super) fn escape(p: &mut Prog) {
     p.act(2, "UX1b: Esc", |w, _| {
         super::chord(w, &[], KeyCode::Escape, true)
     });
@@ -463,7 +463,7 @@ fn menu_inside_window(w: &mut World, r: &mut Report, tag: &str) {
     }
 }
 
-fn settle(p: &mut Prog, frames: u32) {
+pub(super) fn settle(p: &mut Prog, frames: u32) {
     p.act(frames, "UX1b: settle", |_, _| {});
 }
 

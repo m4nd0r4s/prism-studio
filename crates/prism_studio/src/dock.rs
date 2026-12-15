@@ -32,7 +32,7 @@ use bevy::text::EditableText;
 use bevy::window::SystemCursorIcon;
 use bevy_prism::inspector::fonts::Icon;
 use bevy_prism::inspector::shell::{HostPageBody, ShellLayout};
-use bevy_prism::inspector::theme::{TextRole, token};
+use bevy_prism::inspector::theme::{PrismTheme, TextRole, token};
 use bevy_prism::inspector::widgets::kit::split::spawn_split_handle;
 use bevy_prism::inspector::widgets::kit::{
     Axis as KitAxis, ButtonKind, MenuChosen, MenuEntry, MenuItem, SplitChanged, SplitHandle,
@@ -186,6 +186,12 @@ impl DockState {
     pub fn apply(&mut self, cmd: DockCmd) {
         match cmd {
             DockCmd::Open(p) => {
+                // Prism's Errors page is the Problems panel
+                let p = if p == "prism.Errors" {
+                    "studio.problems".to_string()
+                } else {
+                    p
+                };
                 if self.layout.open(&p) {
                     self.prefer_dock_of(&p);
                     self.focused = Some(p);
@@ -404,7 +410,6 @@ pub fn tool_icon(page: &str) -> Icon {
         "Compute" | "Buffers" | "Graph" => Icon::Compute,
         "Nodes" => Icon::Nodes,
         "VFX" | "Particles" => Icon::Vfx,
-        "Errors" => Icon::Problems,
         _ => Icon::Cube,
     }
 }
@@ -1011,7 +1016,16 @@ fn project_changed(world: &mut World, key: Option<PathBuf>) {
 
 /// The main scene as a project-relative path, when the manifest names one that is on disk.
 fn main_scene_rel(world: &World, root: &Path) -> Option<String> {
-    let studio = world.resource::<Studio>();
+    main_scene_in(world.resource::<Studio>(), root)
+}
+
+/// The main scene as a project-relative path, for the project the Studio has open.
+pub fn main_scene_of(studio: &Studio) -> Option<String> {
+    let root = studio.session()?.project().root().to_path_buf();
+    main_scene_in(studio, &root)
+}
+
+fn main_scene_in(studio: &Studio, root: &Path) -> Option<String> {
     let s = studio.session()?;
     let abs = s.project().resolve_asset(s.main_scene()?)?;
     abs.is_file().then_some(())?;
@@ -1076,16 +1090,11 @@ fn build_visible(world: &mut World) {
     }
 }
 
-/// Problems has no Studio panel yet: the Studio's problems list arrives with the zone's
-/// retirement (SH4).
+/// A panel with no body of its own.
 fn stub(world: &mut World, body: Entity, id: &str) {
     let (title, icon) = panel_info(id);
     let title = title.as_str();
-    let text = if id == "studio.problems" {
-        "Problems are listed in the right dock's Problems page until the zone is retired."
-    } else {
-        "Nothing to show here yet."
-    };
+    let text = "Nothing to show here yet.";
     ui::build(world, |c, theme| {
         spawn_empty_state(
             c,
@@ -1131,6 +1140,13 @@ fn sync_tools(world: &mut World) {
         (ui.panel, ui.open)
     };
     let live = world.resource::<DockState>().mounted.clone();
+    // 0. Prism's Errors page is the Studio's Problems panel (a toast's *Open*, the palette, the
+    // shell's own counter): the dock shows that one and the shell goes back to its empty page
+    if open_now && panel_now == Panel::Errors {
+        world.write_message(StudioCommand::Dock(DockCmd::Open("studio.problems".into())));
+        world.write_message(bevy_prism::inspector::InspectorUiCommand::Show(pages::VOID));
+        return;
+    }
     // 1. the shell was asked to show a Prism page by someone else: it is a tab now
     if open_now && !pages::is_studio_page(panel_now) {
         let id = format!("{}{}", prism_studio_core::dock::TOOL_PREFIX, panel_now.id());
@@ -1216,6 +1232,37 @@ fn placeholders(world: &mut World) {
             );
         });
     }
+}
+
+/// The count on the Problems tab (hidden while there is nothing to show; the panel's sync writes
+/// its text and colour).
+fn problems_badge(c: &mut Commands, theme: &PrismTheme, tab: Entity) {
+    let b = c
+        .spawn((
+            Node {
+                min_width: Val::Px(16.0),
+                height: Val::Px(16.0),
+                padding: UiRect::horizontal(Val::Px(5.0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(Val::Px(8.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            crate::problems_ui::ProblemsBadge,
+            Name::new("studio.problems.badge"),
+            ChildOf(tab),
+        ))
+        .id();
+    ui::label(
+        c,
+        theme,
+        b,
+        TextRole::CaptionStrong,
+        token::TEXT_PRIMARY,
+        "0",
+    );
 }
 
 // ---- the tree ---------------------------------------------------------------------------------
@@ -1547,6 +1594,9 @@ fn tabs(
                 };
                 ui::icon(c, theme, tab, icon, 13.0, col.clone());
                 ui::label(c, theme, tab, TextRole::SmallStrong, col.clone(), title);
+                if p == "studio.problems" {
+                    problems_badge(c, theme, tab);
+                }
                 if is_dynamic(p) {
                     // a tool's tab closes: it leaves the dock, the menu opens it again
                     let x = c

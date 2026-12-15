@@ -79,7 +79,7 @@ pub fn project_rel(root: &Path, file: &str) -> Option<String> {
 
 /// An error or a warning of the code (not rustc's tally line, nor a free-standing note such as
 /// *For more information about this error, try `rustc --explain E0308`*).
-fn is_problem(d: &prism_studio_core::build::Diagnostic) -> bool {
+pub(crate) fn is_problem(d: &prism_studio_core::build::Diagnostic) -> bool {
     !d.is_summary() && matches!(d.level, Level::Error | Level::Ice | Level::Warning)
 }
 

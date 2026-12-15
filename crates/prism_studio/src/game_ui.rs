@@ -106,7 +106,9 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
             ChildOf(parent),
         ))
         .id();
-    if streaming {
+    if crate::game_preview::wants_preview(state) {
+        crate::game_preview::build(c, theme, stage, studio);
+    } else if streaming {
         build_picture(c, theme, stage, studio, captured);
     } else {
         build_card(c, theme, stage, studio, captured, &embed);

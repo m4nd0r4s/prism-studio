@@ -64,7 +64,7 @@ pub fn is_dynamic(id: &str) -> bool {
 
 /// Prism's tools that are logs or timelines open in the bottom dock, the others in the right one.
 pub fn tool_is_bottom(id: &str) -> bool {
-    matches!(id, "prism.Errors" | "prism.Graph")
+    matches!(id, "prism.Graph")
 }
 
 /// A child's size along its parent's axis.
@@ -1037,15 +1037,15 @@ mod tests {
             Some(vec![0, 2]),
             "next to Properties"
         );
-        assert!(l.open("prism.Errors"));
+        assert!(l.open("prism.Graph"));
         assert_eq!(
-            l.find("prism.Errors"),
+            l.find("prism.Graph"),
             l.find("studio.console"),
-            "a log goes to the bottom"
+            "a timeline goes to the bottom"
         );
         let mut open = l.open_tools();
         open.sort();
-        assert_eq!(open, vec!["prism.Errors", "prism.Materials"]);
+        assert_eq!(open, vec!["prism.Graph", "prism.Materials"]);
         assert!(l.close("prism.Materials") && l.find("prism.Materials").is_none());
         assert!(!l.close("studio.console"), "only tools close");
         // a layout file keeps no tools, and reads the zone as Properties
