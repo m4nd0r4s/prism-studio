@@ -76,7 +76,7 @@ pub const TOUR: [TourStep; 7] = [
         title: "The workspace",
         body: "The open document: the viewport for a scene (W, E and R pick the tool, F frames the selection), a form for a data asset, \
                the visual editor for a UI document, the code editor for a script.",
-        target: "studio panel studio.zone",
+        target: "studio docs",
     },
     TourStep {
         title: "Details",

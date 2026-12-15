@@ -103,9 +103,11 @@ mod s12;
 mod s13;
 mod sh2;
 mod sh3;
+mod templates_check;
 mod ui;
 mod viewport;
 mod volley;
+mod welcome;
 
 /// Publishes the seed packages (`packages/`) into the check's registry, so that a project that
 /// installs one (Volley uses `prism.prototype-materials`) resolves it without the real `~/.prism`.
@@ -182,6 +184,13 @@ impl Check {
         );
         recents.touch(&root, "demo", prism_studio_core::config::now() - 600);
         recents.save(&config).expect("the recents");
+        // the tour is not offered in the scenarios that are not about it (`welcome` resets this)
+        prism_studio_core::onboarding::Onboarding {
+            tour_done: true,
+            welcomed: true,
+        }
+        .save(&config)
+        .expect("the onboarding state");
         options.config_dir = Some(config.clone());
         options.project = None;
         // SAFETY: called first thing in `main`, before Bevy starts any thread.
@@ -1661,11 +1670,14 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
             format!("the hub says what it waits for: \"{text}\""),
         );
         let disabled = w
-            .query_filtered::<(), (
-                With<crate::ui::StudioButton>,
-                With<bevy::ui::InteractionDisabled>,
-            )>()
+            .query_filtered::<&crate::ui::StudioButton, With<bevy::ui::InteractionDisabled>>()
             .iter(w)
+            .filter(|b| {
+                matches!(
+                    b.0,
+                    StudioCommand::OpenProjectDialog | StudioCommand::NewProjectDialog
+                )
+            })
             .count();
         r.ok(
             disabled == 2,
@@ -1922,6 +1934,20 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=k2fixvolley: the dungeon's pkg:// materials, on a copy of Volley.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k2fixvolley") {
         k2fixvolley::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=welcome: the Welcome screen, the samples and the tour (S17).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("welcome") {
+        welcome::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=templates: each template is created, checked and played (S17).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("templates") {
+        templates_check::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }
