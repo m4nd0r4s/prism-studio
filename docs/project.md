@@ -56,6 +56,9 @@ extensions = ["extensions"]      # project-relative directories with Gobo extens
 [targets.desktop]
 profile   = "release"
 platforms = ["macos-aarch64"]
+features  = []                   # S14: Cargo features of this build profile (never `studio`)
+
+[export]                         # S14: title, identifier, version, build, icon, include/exclude (docs/export.md)
 
 [checks]
 goldens   = "tests/goldens"
@@ -123,6 +126,7 @@ The file watcher ignores `cache`, `index` and `history` (the Studio writes them 
 prism new <dir> [--name NAME] [--prism-path DIR] [--json]
 prism check [path] [--json] [--fix] [--strict]
 prism pkg new|pack|install|remove|update|list|publish   (K1: docs/plugins-and-marketplace.md)
+prism export [path] [--target T] [--out DIR] [--zip] [--bump] [--dry-run] …   (S14: docs/export.md)
 ```
 
 Exit codes: **0** ok, **1** `prism check` found problems, **2** the command could not run (bad

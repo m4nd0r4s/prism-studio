@@ -793,9 +793,20 @@ fn compile(
         Some(Outcome::Success) => {}
         Some(Outcome::Cancelled) => return Err(ExportOutcome::Cancelled),
         _ => {
+            // what Cargo said last: a failure before the compiler runs (a bad path dependency) has no diagnostic
+            let tail: Vec<&str> = state
+                .output
+                .iter()
+                .map(|(_, l)| l.trim())
+                .filter(|l| !l.is_empty())
+                .rev()
+                .take(6)
+                .collect();
+            let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
             return Err(ExportOutcome::Failed(format!(
-                "cargo build failed ({} errors; see the Build panel)",
-                state.errors()
+                "cargo build failed ({} errors){}{tail}",
+                state.errors(),
+                if tail.is_empty() { "" } else { ":\n" },
             )));
         }
     }

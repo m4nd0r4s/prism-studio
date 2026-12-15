@@ -76,6 +76,7 @@ const FIXED: &str = "fn main() {\n    let answer: i32 = 42;\n    println!(\"{ans
 mod d1;
 mod data;
 mod dock;
+mod export_check;
 mod h1;
 mod history;
 mod hosted;
@@ -1949,6 +1950,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=templates: each template is created, checked and played (S17).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("templates") {
         templates_check::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=export: Build & Export (S14): a template exported, launched standalone, cancelled.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("export") {
+        export_check::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

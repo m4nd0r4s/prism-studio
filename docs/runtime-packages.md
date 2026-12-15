@@ -74,4 +74,4 @@ Example: `packages/prism.tween-extras` (`Bob` component, `tweenx::{bob, stop_bob
   (`assets/packages/<id>/…`, see `docs/plugins-and-marketplace.md`, "Package assets"), so a material
   names it by that path like any shader of the project. (Before 2026-12-15 it was mounted at
   `pkg://`, which Prism cannot load as a module.)
-- Exports of games with runtime packages need the packages copied (follow-up).
+- Exports (`prism export`, `docs/export.md`): a runtime package is compiled into the game, its assets are vendored under `assets/packages/<id>/` and ship like any asset. A package that reads files itself must look in `Contents/Resources` of the `.app` too (`prism.physics-rapier` does).
