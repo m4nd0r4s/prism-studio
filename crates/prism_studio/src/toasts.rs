@@ -9,9 +9,8 @@
 //!   the rest wait for a free slot and stay in the bell's list).
 //! - **Short.** The title is cut at 44 characters and the detail is one line of 60.
 //! - **Bottom right, above the status bar.** The host sits at the window's bottom right, narrower
-//!   than Prism's 360 px, above the status bar. When the bottom dock is too short for three cards
-//!   and its toolbar (under [`DOCK_CLEAR`]), the host sits above the dock instead, so a card never
-//!   covers a dock's controls. Prism places the host from `ToastAnchor` and only when that
+//!   than Prism's 360 px, above the status bar and above the bottom dock when one shows (its
+//!   toolbar and tab bar are at its edges), so a card never covers a dock's controls. Prism places the host from `ToastAnchor` and only when that
 //!   changes; this system sets the host's own node, so the two never fight.
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -30,9 +29,6 @@ const MARGIN: f32 = 12.0;
 /// The status bar's height, and the gap above it.
 const STATUS: f32 = 36.0;
 const GAP: f32 = 8.0;
-/// A bottom dock shorter than this (logical px) is not tall enough for the cards over its content
-/// without reaching its toolbar: the host goes above it.
-pub const DOCK_CLEAR: f32 = 250.0;
 
 /// `s` as one line of at most `max` characters, ending in `…` when it was cut.
 pub fn one_line(s: &str, max: usize) -> String {
@@ -70,12 +66,12 @@ pub fn show(world: &mut World, t: ShowToast) {
     world.trigger(t);
 }
 
-/// Where the host's bottom edge sits, logical px from the window's bottom: above the status bar,
-/// or above the bottom dock when that is shorter than [`DOCK_CLEAR`].
+/// Where the host's bottom edge sits, logical px from the window's bottom: above the status bar
+/// and above the bottom dock, when there is one.
 pub fn host_bottom(bottom_dock_height: Option<f32>) -> f32 {
     let base = STATUS + GAP;
     match bottom_dock_height {
-        Some(h) if h > 0.0 && h < DOCK_CLEAR => base + h,
+        Some(h) if h > 0.0 => base + h,
         _ => base,
     }
 }
@@ -113,11 +109,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_host_clears_a_short_bottom_dock() {
-        // a tall dock or none: above the status bar
+    fn the_host_clears_the_bottom_dock() {
+        // no dock: above the status bar
         assert_eq!(host_bottom(None), 44.0);
-        assert_eq!(host_bottom(Some(400.0)), 44.0);
-        // a short one: above it
+        // a dock, short or tall: above it
+        assert_eq!(host_bottom(Some(400.0)), 444.0);
         assert_eq!(host_bottom(Some(120.0)), 164.0);
     }
 

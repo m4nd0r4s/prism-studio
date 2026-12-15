@@ -179,7 +179,7 @@ impl Squeeze {
 }
 
 impl DockState {
-    fn mark(&mut self, structural: bool) {
+    pub(crate) fn mark(&mut self, structural: bool) {
         if structural {
             self.rev += 1;
             self.push_zone_width = true;

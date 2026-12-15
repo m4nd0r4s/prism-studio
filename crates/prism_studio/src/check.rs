@@ -78,6 +78,7 @@ mod data;
 mod dock;
 mod export_check;
 mod export_form;
+mod fields;
 mod gamepreview;
 mod h1;
 mod history;
@@ -1837,6 +1838,14 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         p.palette("Close project", "studio.close_project", |w, r| {
             r.ok(!studio(w).is_open(), "Close project goes back to the hub");
         });
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=fields: the shared field widgets and the Studio's toasts and top bar
+    // (UX2a), on a copy of the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("fields") {
+        fields::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }
