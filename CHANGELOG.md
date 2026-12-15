@@ -34,7 +34,13 @@ the *Script* milestone (S11 to S13: the code editor, the debugger and the test r
   Play never confirmed its hot reload ("saved but the game has not reloaded it"). It is a script now.
 * The Studio's Play test of a real game (`tests/game.rs`, `PRISM_STUDIO_GAME`) waits for the profiler and
   the world, not for a Volley log line, and passes on Volley and Halflight (`nq1.24.15.11`).
-* The scripted check has a `prefabs` scenario.
+* The Welcome screen did not scroll: its region grew to the height of its content, so in a window shorter
+  than the page the part under the fold could not be reached. The region is the window's height now and the
+  page scrolls (wheel, trackpad, scrollbar). The `welcome` check scrolls a 420 px window to its last link;
+  the `export` check does the same on the Export panel, which already scrolled. (New Project is the
+  operating system's dialog.)
+* The scripted check has a `prefabs` scenario, and the full run starts each scenario from the same project
+  (`57d`); `i4` follows Volley's current `ship.gobo`.
 
 ### Release housekeeping
 

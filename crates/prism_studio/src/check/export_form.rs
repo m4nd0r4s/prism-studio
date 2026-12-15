@@ -62,6 +62,63 @@ fn make_png(path: &Path, px: u32) {
 }
 
 /// The form, before the first export: layout, validation, persistence, undo, the icon.
+
+/// The panel in a window only 420 px high: its form scrolls, the last section can be reached and
+/// the footer with Export stays on screen.
+pub fn small_window(p: &mut Prog) {
+    super::welcome::shrink(p);
+    p.act(20, "the form in a short window", |w, r| {
+        let (Some(last), Some(footer)) = (
+            ui::entity(w, "studio.export.section.output"),
+            ui::entity(w, "studio.export.footer"),
+        ) else {
+            r.ok(false, "export form: the last section and the footer exist");
+            return;
+        };
+        let area = super::welcome::scroll_of(w, last).and_then(|a| {
+            let n = w.get::<ComputedNode>(a)?;
+            Some((
+                a,
+                n.size().y * n.inverse_scale_factor(),
+                n.content_size().y * n.inverse_scale_factor(),
+            ))
+        });
+        r.ok(
+            area.is_some_and(|(_, h, content)| h <= 420.5 && content > h + 1.0),
+            format!("export form: the form's area is shorter than its content ({area:?})"),
+        );
+        let f = super::welcome::bounds(w, footer);
+        r.ok(
+            f.is_some_and(|f| f.max.y <= 420.5 && f.min.y >= 0.0),
+            format!("export form: the footer is on screen ({f:?})"),
+        );
+        if let Some((a, ..)) = area {
+            let at = super::i3::center_of(w, a).expect("its place");
+            super::i3::mouse_to(w, at);
+        }
+    });
+    p.act(3, "export form: the wheel", |w, _| super::welcome::wheel(w));
+    p.act(8, "export form: the end of the form", |w, r| {
+        let Some(last) = ui::entity(w, "studio.export.section.output") else {
+            r.ok(false, "export form: the last section exists");
+            return;
+        };
+        let area = super::welcome::scroll_of(w, last);
+        let at = area.and_then(|a| {
+            let n = w.get::<ComputedNode>(a)?;
+            let y = w.get::<ScrollPosition>(a)?.y;
+            let k = n.inverse_scale_factor();
+            Some((y, n.content_size().y * k, n.size().y * k))
+        });
+        // (scrolled, and to the very end: what is left under the view is nothing)
+        r.ok(
+            at.is_some_and(|(y, content, view)| y > 0.0 && content - y <= view + 1.0),
+            format!("export form: the wheel reaches the end of the form ((scroll, content, view) {at:?})"),
+        );
+        super::welcome::restore(w);
+    });
+}
+
 pub fn form(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.until("the panel is built", 60, |w| {
         ui::entity(w, "studio.export.footer").is_some()
@@ -233,7 +290,7 @@ pub fn form(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     edit(p, Field::Author, "Check Studio");
     edit(p, Field::Copyright, "(c) 2026 Check Studio");
     edit(p, Field::MinMacos, "13.0");
-    p.act(4, "the fields are in Prism.toml", |w, r| {
+    p.act(20, "the fields are in Prism.toml", |w, r| {
         let text = toml(w);
         r.ok(
             studio(w).export_ui.invalid() == 0 && ui::error(w, &Field::Identifier).is_none(),

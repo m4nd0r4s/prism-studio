@@ -75,6 +75,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         w.write_message(StudioCommand::Export(ExportCmd::Bump(true)));
     });
     export_form::form(p, shots, &tmp);
+    export_form::small_window(p);
     {
         let target = target.clone();
         p.act(4, "Export", move |w, _| {

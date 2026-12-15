@@ -324,6 +324,11 @@ pub(crate) fn setup(mut commands: Commands) {
             Region::Hub,
             Node {
                 flex_grow: 1.0,
+                // the window's height, not the Welcome screen's: what is below the fold scrolls
+                // (the page is a scroll area; without this the region grew to its content and
+                // the window clipped it)
+                flex_basis: Val::Px(0.0),
+                min_height: Val::Px(0.0),
                 flex_direction: FlexDirection::Column,
                 ..default()
             },

@@ -747,7 +747,7 @@ fn director_menu(w: &mut World) -> Option<Entity> {
 }
 
 /// Whether the pointer is over `target` or something inside it.
-fn pointer_on(w: &World, target: Entity) -> bool {
+pub(super) fn pointer_on(w: &World, target: Entity) -> bool {
     use bevy::picking::hover::HoverMap;
     let Some(map) = w.get_resource::<HoverMap>() else {
         return false;

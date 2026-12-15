@@ -53,6 +53,177 @@ fn frame_shown(w: &mut World) -> bool {
         .any(|(_, n)| n.display != Display::None && n.width != Val::Auto)
 }
 
+/// The root's `(bottom, height)` before the small window, to put back.
+static ROOT_SIZE: Mutex<Option<(Val, Val)>> = Mutex::new(None);
+
+/// A rectangle on screen, in logical pixels.
+pub(super) fn bounds(w: &World, e: Entity) -> Option<Rect> {
+    Some(bevy_prism::inspector::widgets::kit::tooltip::screen_rect(
+        w.get::<ComputedNode>(e)?,
+        w.get::<UiGlobalTransform>(e)?,
+    ))
+}
+
+/// The window made 420 px high (the root of the UI shrinks: the same layout a short window has).
+pub(super) fn shrink(p: &mut Prog) {
+    p.act(2, "a window only 420 px high", |w, _| {
+        let root = w
+            .query_filtered::<Entity, With<crate::StudioRoot>>()
+            .single(w)
+            .expect("the studio root");
+        let mut n = w.get_mut::<Node>(root).expect("its node");
+        *ROOT_SIZE.lock().unwrap() = Some((n.bottom, n.height));
+        n.bottom = Val::Auto;
+        n.height = Val::Px(420.0);
+    });
+}
+
+/// The window back to its size.
+pub(super) fn restore(w: &mut World) {
+    let (bottom, height) = ROOT_SIZE.lock().unwrap().take().expect("the saved size");
+    let root = w
+        .query_filtered::<Entity, With<crate::StudioRoot>>()
+        .single(w)
+        .unwrap();
+    let mut n = w.get_mut::<Node>(root).unwrap();
+    n.bottom = bottom;
+    n.height = height;
+}
+
+/// The wheel, as winit and Bevy make it: far down, where the pointer is.
+pub(super) fn wheel(w: &mut World) {
+    let window = w
+        .query_filtered::<Entity, With<bevy::window::PrimaryWindow>>()
+        .single(w)
+        .unwrap();
+    for _ in 0..6 {
+        let wheel = bevy::input::mouse::MouseWheel {
+            unit: bevy::input::mouse::MouseScrollUnit::Pixel,
+            x: 0.0,
+            y: -2000.0,
+            window,
+            phase: bevy::input::touch::TouchPhase::Moved,
+        };
+        w.write_message(bevy::window::WindowEvent::from(wheel));
+        w.write_message(wheel);
+    }
+}
+
+/// The scroll area `e` is in.
+pub(super) fn scroll_of(w: &World, mut e: Entity) -> Option<Entity> {
+    loop {
+        if w.get::<bevy::ui_widgets::ScrollArea>(e).is_some()
+            && w.get::<ScrollPosition>(e).is_some()
+        {
+            return Some(e);
+        }
+        e = w.get::<ChildOf>(e)?.parent();
+    }
+}
+
+/// The scroll area the Learn buttons are in (the Welcome page's).
+fn page_scroll(w: &mut World) -> Option<Entity> {
+    let last = prism_studio_core::onboarding::learn_links()
+        .last()?
+        .id
+        .to_string();
+    let mut e = last_learn(w, &last)?;
+    loop {
+        if w.get::<bevy::ui_widgets::ScrollArea>(e).is_some()
+            && w.get::<ScrollPosition>(e).is_some()
+        {
+            return Some(e);
+        }
+        e = w.get::<ChildOf>(e)?.parent();
+    }
+}
+
+fn last_learn(w: &mut World, id: &str) -> Option<Entity> {
+    w.query::<(Entity, &crate::ui::StudioButton)>()
+        .iter(w)
+        .find(|(_, b)| matches!(&b.0, StudioCommand::Welcome(WelcomeCmd::Learn(l)) if l == id))
+        .map(|(e, _)| e)
+}
+
+/// The Welcome page in a window too short for it: the wheel scrolls it, and its last item can be
+/// reached, seen whole and pointed at (the user's bug: the page did not scroll at all).
+fn small_window(p: &mut Prog) {
+    shrink(p);
+    p.act(20, "Welcome: the page overflows its area", |w, r| {
+        let e = page_scroll(w);
+        let root = w
+            .query_filtered::<&ComputedNode, With<crate::StudioRoot>>()
+            .single(w)
+            .map(|n| n.size().y * n.inverse_scale_factor());
+        let n = e.and_then(|e| w.get::<ComputedNode>(e));
+        r.ok(
+            n.is_some_and(|n| {
+                n.size().y * n.inverse_scale_factor() <= 420.5
+                    && n.content_size().y > n.size().y + 1.0
+            }),
+            format!(
+                "the page's area is shorter than its content (area {:?}, content {:?}, root {root:?})",
+                n.map(|n| n.size().y * n.inverse_scale_factor()),
+                n.map(|n| n.content_size().y * n.inverse_scale_factor())
+            ),
+        );
+    });
+    p.act(2, "Welcome: the pointer over the page", |w, _| {
+        let e = page_scroll(w).expect("the page");
+        let at = super::i3::center_of(w, e).expect("its place");
+        super::i3::mouse_to(w, at);
+    });
+    p.act(3, "Welcome: the wheel", |w, _| wheel(w));
+    p.until("the page scrolled", 30, |w| {
+        page_scroll(w)
+            .and_then(|e| w.get::<ScrollPosition>(e))
+            .is_some_and(|s| s.y > 0.0)
+    });
+    p.act(10, "Welcome: the end of the page", |w, r| {
+        let id = prism_studio_core::onboarding::learn_links()
+            .last()
+            .map(|l| l.id.to_string())
+            .unwrap_or_default();
+        let (area, button) = (page_scroll(w), last_learn(w, &id));
+        let (Some(area), Some(button)) = (area, button) else {
+            r.ok(false, "the page and its last Learn link exist");
+            return;
+        };
+        let (view, b) = (bounds(w, area).unwrap(), bounds(w, button).unwrap());
+        r.ok(
+            b.min.y >= view.min.y - 1.0 && b.max.y <= view.max.y + 1.0 && b.max.y <= 420.5,
+            format!("the last Learn link is whole on screen ({b:?} in {view:?})"),
+        );
+        let note = w
+            .query::<(Entity, &Text)>()
+            .iter(w)
+            .find(|(_, t)| t.0.contains("opens the command palette"))
+            .map(|(e, _)| e);
+        let note = note.and_then(|e| bounds(w, e));
+        r.ok(
+            note.is_some_and(|n| n.max.y <= view.max.y + 1.0 && n.min.y >= view.min.y - 1.0),
+            format!("so is the line under it ({note:?})"),
+        );
+        let at = super::i3::center_of(w, button).expect("its place");
+        super::i3::mouse_to(w, at);
+    });
+    p.act(4, "Welcome: the pointer is on that link", |w, r| {
+        let id = prism_studio_core::onboarding::learn_links()
+            .last()
+            .map(|l| l.id.to_string())
+            .unwrap_or_default();
+        let button = last_learn(w, &id).expect("the link");
+        r.ok(
+            super::i6::pointer_on(w, button),
+            format!(
+                "it can be clicked: the pointer is on it ({})",
+                super::i3::hover(w)
+            ),
+        );
+        restore(w);
+    });
+}
+
 pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     let tmp = root
         .parent()
@@ -71,6 +242,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         r.ok(!s.is_open(), "no project is open: the hub shows");
         r.ok(s.welcome.first_run(), "the tour is not done yet");
     });
+    small_window(p);
     p.act(6, "Welcome: what the screen has", |w, r| {
         let n = templates::all().len();
         r.ok(n == 4, format!("four templates ({n})"));
