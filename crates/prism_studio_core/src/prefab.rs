@@ -27,8 +27,7 @@ pub fn is_prefab_path(path: &str) -> bool {
 }
 
 /// What is wrong with the scene-format file at `path` (`file` is how problems name it) given the
-/// kind its name says. A `.prefab.ron` needs the Prefab (or Variant) role and one root entity; a
-/// `.scene.ron` that says it is a prefab should be renamed (`prism migrate prefabs`).
+/// kind its name says. A `.prefab.ron` needs the Prefab (or Variant) role and one root entity.
 pub fn problems(path: &str, file: &str, kind: &KindId, text: &str) -> Vec<Problem> {
     let Ok(scene) = format::read(text) else {
         return Vec::new(); // an unreadable file has its own problem
@@ -68,18 +67,6 @@ pub fn problems(path: &str, file: &str, kind: &KindId, text: &str) -> Vec<Proble
             }
             Role::Variant => {}
         }
-    } else if *kind == kinds::SCENE && matches!(scene.role, Role::Prefab | Role::Variant) {
-        out.push(
-            Problem::new(
-                Severity::Warning,
-                "prefab/extension",
-                format!(
-                    "`{path}` says `role: {}` but is a .scene.ron: rename it to .prefab.ron (`prism migrate prefabs`)",
-                    scene.role.name()
-                ),
-            )
-            .at(file, None, None),
-        );
     }
     out
 }
@@ -347,11 +334,6 @@ mod tests {
         assert_eq!(
             problems("p.prefab.ron", "p", &kinds::PREFAB, level)[0].code,
             "prefab/role"
-        );
-        let old = "( version: 1, role: Prefab, name: \"P\", entities: [ ( id: \"a\", name: \"A\", components: {} ) ] )";
-        assert_eq!(
-            problems("p.scene.ron", "p", &kinds::SCENE, old)[0].code,
-            "prefab/extension"
         );
         assert!(problems("hall.scene.ron", "h", &kinds::SCENE, HALL).is_empty());
     }
