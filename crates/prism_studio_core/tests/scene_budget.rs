@@ -122,15 +122,15 @@ fn a_hall_of_many_instances() {
 
     const INSTANCES: usize = 2000;
     let prefab = "(\n    version: 1, role: Prefab, name: \"Pillar\",\n    entities: [\n        ( id: \"base\", name: \"Base\", components: { \"Transform\": ( translation: (0.0, 0.0, 0.0) ) } ),\n        ( id: \"shaft\", name: \"Shaft\", parent: \"base\", components: { \"Transform\": ( translation: (0.0, 1.0, 0.0) ) } ),\n        ( id: \"cap\", name: \"Cap\", parent: \"shaft\", components: { \"Transform\": ( translation: (0.0, 2.0, 0.0) ) } ),\n        ( id: \"lamp\", name: \"Lamp\", parent: \"cap\", components: { \"PointLight\": ( intensity: 4000.0, range: 6.0 ) } ),\n    ],\n)\n";
-    let variant = "( version: 1, role: Variant, name: \"Pillar (tall)\", base: \"prefabs/pillar.scene.ron\", overrides: { \"shaft:Transform.translation\": (0.0, 3.0, 0.0) } )\n";
+    let variant = "( version: 1, role: Variant, name: \"Pillar (tall)\", base: \"prefabs/pillar.prefab.ron\", overrides: { \"shaft:Transform.translation\": (0.0, 3.0, 0.0) } )\n";
     let mut hall = String::from(
         "(\n    version: 1,\n    role: Level,\n    name: \"Big hall\",\n    entities: [\n",
     );
     for i in 0..INSTANCES {
         let of = if i % 2 == 0 {
-            "prefabs/pillar.scene.ron"
+            "prefabs/pillar.prefab.ron"
         } else {
-            "prefabs/pillar_tall.scene.ron"
+            "prefabs/pillar_tall.prefab.ron"
         };
         let _ = writeln!(
             hall,
@@ -142,8 +142,8 @@ fn a_hall_of_many_instances() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     for (rel, text) in [
-        ("assets/prefabs/pillar.scene.ron", prefab),
-        ("assets/prefabs/pillar_tall.scene.ron", variant),
+        ("assets/prefabs/pillar.prefab.ron", prefab),
+        ("assets/prefabs/pillar_tall.prefab.ron", variant),
         ("assets/hall.scene.ron", hall.as_str()),
     ] {
         std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
@@ -189,7 +189,10 @@ fn a_hall_of_many_instances() {
     let edit = t.elapsed();
     // Apply to prefab with 2,000 instances open: one override, two files.
     let mut mem = prism_scene::resolve::MemLoader::new();
-    for a in ["prefabs/pillar.scene.ron", "prefabs/pillar_tall.scene.ron"] {
+    for a in [
+        "prefabs/pillar.prefab.ron",
+        "prefabs/pillar_tall.prefab.ron",
+    ] {
         mem.add(
             a,
             &std::fs::read_to_string(root.join("assets").join(a)).unwrap(),
@@ -201,7 +204,7 @@ fn a_hall_of_many_instances() {
         &rel,
         &target,
         &Scope::All,
-        "prefabs/pillar.scene.ron",
+        "prefabs/pillar.prefab.ron",
         &abs,
         &mem,
     )

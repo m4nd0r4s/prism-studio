@@ -5,7 +5,7 @@
 //!
 //! RON gets the most: names of structs and enums, field keys, strings, numbers, `true`/`false`,
 //! `Some`/`None`, comments, the quoted component keys of a scene (`"ship::Ship"`) as types, and
-//! asset paths inside strings (`"prefabs/ship.scene.ron"`) as links that open on Cmd+click
+//! asset paths inside strings (`"prefabs/ship.prefab.ron"`) as links that open on Cmd+click
 //! ([`link_at`]).
 
 use crate::editor::Lang;
@@ -23,7 +23,7 @@ pub fn tokens(lang: Lang, text: &str) -> Vec<ScriptToken> {
 }
 
 /// Whether the text inside a string looks like a path to a file: no spaces, and a dot then a
-/// letters-only extension at the end (`prefabs/ship.scene.ron`, `ship.png`).
+/// letters-only extension at the end (`prefabs/ship.prefab.ron`, `ship.png`).
 pub fn is_asset_path(s: &str) -> bool {
     if s.len() < 3 || s.contains(char::is_whitespace) || s.contains("::") || s.contains("://") {
         return false;
@@ -770,19 +770,19 @@ mod tests {
 
     #[test]
     fn ron_component_keys_are_types_and_asset_paths_are_links() {
-        let t = "( components: { \"ship::Ship\": (), \"Camera3d\": (), \"id\": 1 }, prefab: \"prefabs/ship.scene.ron\", name: \"a b.ron\", p: \"x\" )";
+        let t = "( components: { \"ship::Ship\": (), \"Camera3d\": (), \"id\": 1 }, prefab: \"prefabs/ship.prefab.ron\", name: \"a b.ron\", p: \"x\" )";
         let toks = tokens(Lang::Ron, t);
         let v = classes(Lang::Ron, t);
         assert_eq!(of(&v, "\"ship::Ship\""), C::Type);
         assert_eq!(of(&v, "\"Camera3d\""), C::Type);
         assert_eq!(of(&v, "\"id\""), C::Property);
-        assert_eq!(of(&v, "\"prefabs/ship.scene.ron\""), C::Link);
+        assert_eq!(of(&v, "\"prefabs/ship.prefab.ron\""), C::Link);
         assert_eq!(of(&v, "\"a b.ron\""), C::String);
         assert_eq!(of(&v, "\"x\""), C::String);
-        let at = t.find("ship.scene").unwrap() + 2;
+        let at = t.find("ship.prefab").unwrap() + 2;
         assert_eq!(
             link_at(t, &toks, at).as_deref(),
-            Some("prefabs/ship.scene.ron")
+            Some("prefabs/ship.prefab.ron")
         );
         assert_eq!(link_at(t, &toks, 3), None);
     }
@@ -797,7 +797,7 @@ mod tests {
 
     #[test]
     fn asset_paths_need_a_file_extension_and_no_spaces() {
-        assert!(is_asset_path("prefabs/ship.scene.ron"));
+        assert!(is_asset_path("prefabs/ship.prefab.ron"));
         assert!(is_asset_path("ship.png"));
         assert!(!is_asset_path("Arena"));
         assert!(!is_asset_path("1.0"));

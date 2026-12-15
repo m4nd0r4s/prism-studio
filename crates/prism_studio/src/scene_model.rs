@@ -2237,7 +2237,7 @@ mod tests {
     }
 
     const PREFAB: &str = "(\n    version: 1,\n    role: Prefab,\n    name: \"Lamp post\",\n    sealed: [ \"post:PointLight.range\" ],\n    entities: [\n        ( id: \"base\", name: \"Base\" ),\n        ( id: \"post\", name: \"Post\", parent: \"base\", components: { \"PointLight\": ( intensity: 800.0, range: 5.0 ) } ),\n    ],\n)\n";
-    const LEVEL: &str = "(\n    version: 1,\n    role: Level,\n    name: \"Lv\",\n    entities: [\n        ( id: \"a\", name: \"A\", of: \"prefabs/post.scene.ron\" ),\n        ( id: \"b\", name: \"B\", of: \"prefabs/post.scene.ron\" ),\n    ],\n)\n";
+    const LEVEL: &str = "(\n    version: 1,\n    role: Level,\n    name: \"Lv\",\n    entities: [\n        ( id: \"a\", name: \"A\", of: \"prefabs/post.prefab.ron\" ),\n        ( id: \"b\", name: \"B\", of: \"prefabs/post.prefab.ron\" ),\n    ],\n)\n";
 
     #[test]
     fn an_instance_is_edited_by_overrides_and_applied_to_its_prefab() {
@@ -2245,10 +2245,10 @@ mod tests {
         let root = dir.path().join("demo");
         fs::create_dir_all(root.join("assets/prefabs")).unwrap();
         fs::create_dir_all(root.join("assets/levels")).unwrap();
-        fs::write(root.join("assets/prefabs/post.scene.ron"), PREFAB).unwrap();
+        fs::write(root.join("assets/prefabs/post.prefab.ron"), PREFAB).unwrap();
         fs::write(root.join("assets/levels/lv.scene.ron"), LEVEL).unwrap();
         let lv = "assets/levels/lv.scene.ron";
-        let post = "assets/prefabs/post.scene.ron";
+        let post = "assets/prefabs/post.prefab.ron";
         let mut fx = Vec::new();
         s.run(
             StudioCommand::OpenDocument {
@@ -2326,7 +2326,7 @@ mod tests {
         assert_eq!(
             s.sealed_by("a.post", "PointLight", &["range".to_string()])
                 .as_deref(),
-            Some("prefabs/post.scene.ron")
+            Some("prefabs/post.prefab.ron")
         );
         // Renaming or moving what is inside a prefab is refused (it is the prefab's structure).
         let fx = go(
@@ -2351,7 +2351,7 @@ mod tests {
             SceneCmd::Apply {
                 id: "a.post".into(),
                 scope: Scope::All,
-                link: "prefabs/post.scene.ron".into(),
+                link: "prefabs/post.prefab.ron".into(),
             },
         );
         assert!(
@@ -2400,7 +2400,7 @@ mod tests {
         go(
             &mut s,
             SceneCmd::Instantiate {
-                of: "prefabs/post.scene.ron".into(),
+                of: "prefabs/post.prefab.ron".into(),
                 parent: None,
                 at: None,
             },

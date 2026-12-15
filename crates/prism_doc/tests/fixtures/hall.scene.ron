@@ -18,7 +18,7 @@
 
         // an instance of a variant: a reference plus a patch, one line per override
         ( id: "pedestal_a", name: "Pedestal A",
-          of: "scenes/prefabs/crystal_pedestal_red.scene.ron",
+          of: "scenes/prefabs/crystal_pedestal_red.prefab.ron",
           at: ( translation: (4.0, 0.0, -2.0) ),
           overrides: {
               "$pulse_period":             1.4,                      // an exposed parameter
@@ -30,7 +30,7 @@
 
         /* the door keeps its own look */
         ( id: "door_hall", name: "Hall door",
-          of: "scenes/prefabs/door.scene.ron",
+          of: "scenes/prefabs/door.prefab.ron",
           at: ( translation: (0.0, 0.0, -8.0) ),
           overrides: { "leaf:Door.open_angle": 110.0, "leaf:Door.locked": true } ),
     ],

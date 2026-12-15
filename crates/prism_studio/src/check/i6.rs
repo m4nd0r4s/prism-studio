@@ -263,7 +263,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         // the same list for a Gobo type name
         let prefabs = ids(w, &RefKind::Asset("Prefab".into()), false);
         r.ok(
-            prefabs.iter().all(|p| p.ends_with(".scene.ron")),
+            prefabs.iter().all(|p| p.ends_with(".prefab.ron")),
             format!("a Prefab field lists scenes ({prefabs:?})"),
         );
     });
@@ -522,7 +522,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
     });
     p.shot(shots, "i6_gobo_entity");
     p.act(4, "I6: an asset over the Entity export: refused", |w, r| {
-        w.resource_mut::<Studio>().browser.drag = Some(vec!["prefabs/ship.scene.ron".into()]);
+        w.resource_mut::<Studio>().browser.drag = Some(vec!["prefabs/ship.prefab.ron".into()]);
         let (f, _) = field_of(w, "Formation", Some("flagship")).unwrap();
         enter(w, f);
         w.flush();
@@ -601,12 +601,12 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
     // ---- the ship prefab: an Asset<Prefab> export, and the stray quote -----------------------
     p.act(2, "I6: open the ship prefab", |w, _| {
         w.write_message(StudioCommand::OpenDocument {
-            rel: "assets/prefabs/ship.scene.ron".into(),
+            rel: "assets/prefabs/ship.prefab.ron".into(),
             line: None,
         });
     });
     p.until("I6: the prefab is the scene", 40, |w| {
-        studio(w).scene.current.as_deref() == Some("assets/prefabs/ship.scene.ron")
+        studio(w).scene.current.as_deref() == Some("assets/prefabs/ship.prefab.ron")
             && studio(w).scene.scene.is_some()
     });
     p.act(2, "I6: select the ship", |w, _| select(w, "ship"));
@@ -620,7 +620,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
         |w, r| {
             let (f, rf) = field_of(w, "Ship", Some("shot")).unwrap();
             r.ok(
-                rf.target == "prefabs/bullet_player.scene.ron"
+                rf.target == "prefabs/bullet_player.prefab.ron"
                     && has_text(w, f, "bullet_player.scene.ron")
                     && has_text(w, f, "Scene"),
                 format!("the export shows the prefab ({:?})", texts_under(w, f)),
@@ -668,7 +668,7 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
             leave(w, f);
             w.flush();
             w.resource_mut::<Studio>().browser.drag =
-                Some(vec!["prefabs/bullet_enemy.scene.ron".into()]);
+                Some(vec!["prefabs/bullet_enemy.prefab.ron".into()]);
             enter(w, f);
             w.flush();
             r.ok(
@@ -683,14 +683,14 @@ pub fn on_volley(p: &mut Prog, shots: &Option<PathBuf>) {
     p.shot(shots, "i6_gobo_asset");
     p.act(6, "I6: the dropped prefab is written; undo", |w, r| {
         r.ok(
-            scene_text(w).contains("shot: \"prefabs/bullet_enemy.scene.ron\""),
+            scene_text(w).contains("shot: \"prefabs/bullet_enemy.prefab.ron\""),
             "the scene has the dropped prefab",
         );
         w.write_message(StudioCommand::Undo);
     });
     p.act(8, "I6: undone", |w, r| {
         r.ok(
-            scene_text(w).contains("shot: \"prefabs/bullet_player.scene.ron\""),
+            scene_text(w).contains("shot: \"prefabs/bullet_player.prefab.ron\""),
             "undo brings the player's bullet back",
         );
     });

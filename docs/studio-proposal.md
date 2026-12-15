@@ -73,7 +73,7 @@ halflight/                          # the project: a git repo and a Cargo packag
 │  ├─ materials/   rock.mat.ron  rock.wesl  lava.mat.ron
 │  ├─ graphs/      crystal.pgraph  nodes/dissolve.wesl
 │  ├─ vfx/         beam_hit.vfx.ron
-│  ├─ scenes/      levels/hall.scene.ron   prefabs/crystal_pedestal.scene.ron  prefabs/crystal_pedestal_red.scene.ron
+│  ├─ scenes/      levels/hall.scene.ron   prefabs/crystal_pedestal.prefab.ron  prefabs/crystal_pedestal_red.prefab.ron
 │  ├─ data/        weapons/staff_base.data.ron  weapons/ember_staff.data.ron
 │  ├─ scripts/     door.gobo  ai/shade.gobo  game/types.gobo      # the Gobo module root
 │  ├─ textures/    moss.png  moss.png.meta                        # .meta is Bevy's (loader settings)
@@ -172,7 +172,7 @@ An asset is a file in a mounted root with a **kind**. A kind is a Rust type that
     version: 1,
     assets: {
         "c1d9-4f02": ( path: "materials/rock.mat.ron",                    kind: Material, hash: "9a1f3c" ),
-        "e7b0-1a55": ( path: "scenes/prefabs/crystal_pedestal.scene.ron", kind: Scene,    hash: "04be77" ),
+        "e7b0-1a55": ( path: "scenes/prefabs/crystal_pedestal.prefab.ron", kind: Scene,    hash: "04be77" ),
         "f2a8-9d31": ( path: "textures/moss.png",                         kind: Texture,  hash: "77c0aa" ),
     },
 )
@@ -234,9 +234,9 @@ A **patch** is a map from an **address** to an **operation**:
 ```
    (Bevy/Prism type defaults)
         ▼
-   base asset  ........  prefabs/crystal_pedestal.scene.ron          (the prefab)
+   base asset  ........  prefabs/crystal_pedestal.prefab.ron          (the prefab)
         ▼
-   variant     ........  prefabs/crystal_pedestal_red.scene.ron       (base: the prefab)
+   variant     ........  prefabs/crystal_pedestal_red.prefab.ron       (base: the prefab)
         ▼
    instance    ........  levels/hall.scene.ron  entity "pedestal_a"   (of: the variant)
         ▼
@@ -321,7 +321,7 @@ What the Studio asks of upstream, in order of value: a `.bsn` loader; a **lossle
 
         // an instance of a variant: a reference plus a patch, one line per override
         ( id: "pedestal_a", name: "Pedestal A",
-          of: "scenes/prefabs/crystal_pedestal_red.scene.ron",
+          of: "scenes/prefabs/crystal_pedestal_red.prefab.ron",
           at: ( translation: (4.0, 0.0, -2.0) ),
           overrides: {
               "$pulse_period":             1.4,                      // an exposed parameter
@@ -332,7 +332,7 @@ What the Studio asks of upstream, in order of value: a `.bsn` loader; a **lossle
           removed: [ "sparkles" ] ),
 
         ( id: "door_hall", name: "Hall door",
-          of: "scenes/prefabs/door.scene.ron",
+          of: "scenes/prefabs/door.prefab.ron",
           at: ( translation: (0.0, 0.0, -8.0) ),
           overrides: { "leaf:Door.open_angle": 110.0, "leaf:Door.locked": true } ),
     ],
@@ -388,7 +388,7 @@ A **data asset** is a typed configuration file, the Studio's answer to Unity's `
 | **Template** | a *starter* (a scene, a data asset, a script skeleton) offered by *New →* that is **copied**, not linked | "Door", "Pickup", "Enemy", a whole project template |
 
 ```ron
-// assets/scenes/prefabs/crystal_pedestal.scene.ron
+// assets/scenes/prefabs/crystal_pedestal.prefab.ron
 (
     version: 1, role: Prefab, name: "Crystal Pedestal",
     expose: [
@@ -408,10 +408,10 @@ A **data asset** is a typed configuration file, the Studio's answer to Unity's `
     ],
 )
 
-// assets/scenes/prefabs/crystal_pedestal_red.scene.ron: a variant is only a base and a patch
+// assets/scenes/prefabs/crystal_pedestal_red.prefab.ron: a variant is only a base and a patch
 (
     version: 1, role: Prefab, name: "Crystal Pedestal (red)",
-    base: "scenes/prefabs/crystal_pedestal.scene.ron",
+    base: "scenes/prefabs/crystal_pedestal.prefab.ron",
     overrides: { "$tint": Rgba(1.0, 0.25, 0.3, 1.0), "sparkles:VfxPlayer.looping": false },
 )
 ```

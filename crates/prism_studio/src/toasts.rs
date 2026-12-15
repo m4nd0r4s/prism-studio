@@ -100,7 +100,7 @@ mod tests {
         assert_eq!(one_line("short", 10), "short");
         assert_eq!(one_line("first\nsecond", 20), "first");
         let cut = one_line(
-            "1 override moved into assets/prefabs/crystal_pedestal.scene.ron",
+            "1 override moved into assets/prefabs/crystal_pedestal.prefab.ron",
             30,
         );
         assert_eq!(cut.chars().count(), 30);

@@ -960,7 +960,7 @@ mod tests {
     name: "U",
     entities: [
         ( id: "a", name: "A" ),
-        ( id: "ped", name: "Pedestal", parent: "a", of: "prefabs/ped.scene.ron" ),
+        ( id: "ped", name: "Pedestal", parent: "a", of: "prefabs/ped.prefab.ron" ),
         ( id: "kid", name: "Kid", parent: "ped" ),
     ],
 )

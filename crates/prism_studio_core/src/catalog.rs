@@ -287,7 +287,7 @@ mod tests {
     version: 1,
     assets: {
         "c1d9-4f02": ( path: "materials/rock.mat.ron", kind: Material, hash: "9a1f3c9a1f3c" ),
-        "e7b0-1a55": ( path: "scenes/prefabs/crystal_pedestal.scene.ron", kind: Scene, hash: "04be7704be77" ),
+        "e7b0-1a55": ( path: "scenes/prefabs/crystal_pedestal.prefab.ron", kind: Prefab, hash: "04be7704be77" ),
         "f2a8-9d31": ( path: "textures/moss.png", kind: Texture, hash: "77c0aa77c0aa" ),
     },
 )

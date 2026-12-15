@@ -433,7 +433,7 @@ mod tests {
               "Transform": ( rotation: Euler(-0.9, 0.4, 0.0) ),
           } ),
         ( id: "pedestal_a", name: "Pedestal A", parent: "sun",
-          of: "scenes/prefabs/crystal_pedestal_red.scene.ron",
+          of: "scenes/prefabs/crystal_pedestal_red.prefab.ron",
           at: ( translation: (4.0, 0.0, -2.0) ),
           overrides: { "$pulse_period": 1.4, "crystal:Pulse.period": 1.4 },
           removed: [ "sparkles" ] ),
@@ -463,7 +463,7 @@ mod tests {
         let ped = s.get("pedestal_a").unwrap();
         assert_eq!(ped.parent.as_deref(), Some("sun"));
         let inst = ped.instance.as_ref().unwrap();
-        assert!(inst.of.ends_with("crystal_pedestal_red.scene.ron"));
+        assert!(inst.of.ends_with("crystal_pedestal_red.prefab.ron"));
         assert_eq!(inst.overrides(), 1 + 2 + 1);
         let lamp = s.get("lamp").unwrap();
         assert!(lamp.locked && lamp.is_hidden());
@@ -574,7 +574,7 @@ mod tests {
             locked: false,
             components: vec![],
             instance: Some(Instance {
-                of: "prefabs/p.scene.ron".into(),
+                of: "prefabs/p.prefab.ron".into(),
                 patch,
             }),
         };
@@ -588,10 +588,10 @@ mod tests {
         let back = read(&format!("( entities: [\n        {text},\n    ] )")).unwrap();
         assert_eq!(back.entities[0], e);
         // A variant template reads as a variant with an empty patch.
-        let v = read(&variant_template("Red", "prefabs/p.scene.ron")).unwrap();
+        let v = read(&variant_template("Red", "prefabs/p.prefab.ron")).unwrap();
         assert_eq!(
             (v.role, v.base.as_deref()),
-            (Role::Variant, Some("prefabs/p.scene.ron"))
+            (Role::Variant, Some("prefabs/p.prefab.ron"))
         );
         assert!(v.patch.is_empty());
     }

@@ -457,9 +457,9 @@ in games), `prism_studio_core::{instance, matfields}` (the writes), page changes
 "Deviations (S8)".
 
 ```
- prefab    prefabs/crystal_pedestal.scene.ron      entities, expose: [...], sealed: [...]
+ prefab    prefabs/crystal_pedestal.prefab.ron      entities, expose: [...], sealed: [...]
    ▼
- variant   prefabs/crystal_pedestal_red.scene.ron  base: <prefab>, overrides: { "$tint": ... }
+ variant   prefabs/crystal_pedestal_red.prefab.ron  base: <prefab>, overrides: { "$tint": ... }
    ▼
  instance  hall.scene.ron  entity `pedestal_a`     of: <variant>, at: (...), overrides: {...}, added: [...], removed: [...]
 ```

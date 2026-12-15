@@ -23,13 +23,13 @@ use super::*;
 use crate::details_ui;
 use crate::scene_model::SceneCmd;
 
-const PREFAB: &str = "assets/prefabs/crystal_pedestal.scene.ron";
-const RED: &str = "assets/prefabs/crystal_pedestal_red.scene.ron";
+const PREFAB: &str = "assets/prefabs/crystal_pedestal.prefab.ron";
+const RED: &str = "assets/prefabs/crystal_pedestal_red.prefab.ron";
 const HALL: &str = "assets/hall.scene.ron";
-const PREFAB_ASSET: &str = "prefabs/crystal_pedestal.scene.ron";
-const RED_ASSET: &str = "prefabs/crystal_pedestal_red.scene.ron";
+const PREFAB_ASSET: &str = "prefabs/crystal_pedestal.prefab.ron";
+const RED_ASSET: &str = "prefabs/crystal_pedestal_red.prefab.ron";
 const GLASS: &str = "assets/glassroom.scene.ron";
-const GLASS_PREFAB_REL: &str = "assets/prefabs/glass.scene.ron";
+const GLASS_PREFAB_REL: &str = "assets/prefabs/glass.prefab.ron";
 
 const PREFAB_TEXT: &str = r#"// The pedestal prefab of the Studio 0.2 gate.
 (
@@ -56,7 +56,7 @@ const RED_TEXT: &str = r#"// A variant is a base and a patch.
     version: 1,
     role: Variant,
     name: "Crystal Pedestal (red)",
-    base: "prefabs/crystal_pedestal.scene.ron",
+    base: "prefabs/crystal_pedestal.prefab.ron",
     overrides: {
         "$tint": (0.9, 0.2, 0.25),
     },
@@ -73,11 +73,11 @@ const HALL_TEXT: &str = r#"// The hall: three instances.
           components: { "DirectionalLight": ( shadow_maps_enabled: true ), "Transform": ( translation: (3.0, 6.0, 4.0), rotation: Euler(-0.9, 0.5, 0.0) ) } ),
         ( id: "ground", name: "Ground",
           components: { "PrimitiveMesh": ( shape: Plane(14.0), color: (0.45, 0.47, 0.5) ) } ),
-        ( id: "pedestal_a", name: "Pedestal A", of: "prefabs/crystal_pedestal_red.scene.ron",
+        ( id: "pedestal_a", name: "Pedestal A", of: "prefabs/crystal_pedestal_red.prefab.ron",
           at: ( translation: (-2.0, 0.0, 0.0) ) ),
-        ( id: "pedestal_b", name: "Pedestal B", of: "prefabs/crystal_pedestal_red.scene.ron",
+        ( id: "pedestal_b", name: "Pedestal B", of: "prefabs/crystal_pedestal_red.prefab.ron",
           at: ( translation: (0.0, 0.0, 0.0) ) ),
-        ( id: "pedestal_c", name: "Pedestal C", of: "prefabs/crystal_pedestal.scene.ron",
+        ( id: "pedestal_c", name: "Pedestal C", of: "prefabs/crystal_pedestal.prefab.ron",
           at: ( translation: (2.0, 0.0, 0.0) ) ),
     ],
 )
@@ -85,7 +85,7 @@ const HALL_TEXT: &str = r#"// The hall: three instances.
 
 const GLASS_PREFAB: &str = "(\n    version: 1,\n    role: Prefab,\n    name: \"Glass\",\n    entities: [\n        ( id: \"pane\", name: \"Pane\", components: { \"Material\": \"materials/glass.mat.ron\" } ),\n    ],\n)\n";
 const GLASS_MAT: &str = "( shader: \"materials/glass.wesl\", params: ( roughness: 0.2 ), instances: ( wetness: 0.0 ) )\n";
-const GLASS_TEXT: &str = "(\n    version: 1,\n    role: Level,\n    name: \"Glassroom\",\n    entities: [\n        ( id: \"g\", name: \"G\", of: \"prefabs/glass.scene.ron\" ),\n    ],\n)\n";
+const GLASS_TEXT: &str = "(\n    version: 1,\n    role: Level,\n    name: \"Glassroom\",\n    entities: [\n        ( id: \"g\", name: \"G\", of: \"prefabs/glass.prefab.ron\" ),\n    ],\n)\n";
 
 fn f(p: &str) -> Vec<String> {
     vec![p.to_string()]

@@ -595,7 +595,7 @@ mod tests {
         };
         let files = |mat: &str, tex: &[u8]| {
             let mut v: Vec<(&'static str, String)> = vec![
-                ("prefabs/p.scene.ron", prefab("materials/m.mat.ron")),
+                ("prefabs/p.prefab.ron", prefab("materials/m.mat.ron")),
                 ("materials/m.mat.ron", mat.to_string()),
                 ("materials/s.wesl", "// a shader".to_string()),
                 ("textures/t.png", String::from_utf8_lossy(tex).to_string()),
@@ -610,22 +610,22 @@ mod tests {
         };
         let mat = "( shader: \"materials/s.wesl\", params: ( map: \"textures/t.png\" ) )";
         let (_g, _p, a) = build(mat, b"one");
-        let pa = plan(&a, "prefabs/p.scene.ron").unwrap();
+        let pa = plan(&a, "prefabs/p.prefab.ron").unwrap();
         assert_eq!(pa.how, How::Scene);
         assert_eq!(pa.key.len(), 24);
         // the same files: the same key
         let (_g2, _p2, a2) = build(mat, b"one");
-        assert_eq!(plan(&a2, "prefabs/p.scene.ron").unwrap().key, pa.key);
+        assert_eq!(plan(&a2, "prefabs/p.prefab.ron").unwrap().key, pa.key);
         // the material's text changes: the prefab's key changes with it
         let (_g3, _p3, b) = build(&format!("{mat} "), b"one");
-        assert_ne!(plan(&b, "prefabs/p.scene.ron").unwrap().key, pa.key);
+        assert_ne!(plan(&b, "prefabs/p.prefab.ron").unwrap().key, pa.key);
         assert_ne!(
             plan(&b, "materials/m.mat.ron").unwrap().key,
             plan(&a, "materials/m.mat.ron").unwrap().key
         );
         // so does the texture's
         let (_g4, _p4, c) = build(mat, b"two");
-        assert_ne!(plan(&c, "prefabs/p.scene.ron").unwrap().key, pa.key);
+        assert_ne!(plan(&c, "prefabs/p.prefab.ron").unwrap().key, pa.key);
         // a texture's key depends on its own content only; a kind with nothing to draw has none
         assert_eq!(plan(&c, "textures/t.png").unwrap().how, How::Image);
         assert_eq!(plan(&a, "nothing").map(|p| p.key), None);

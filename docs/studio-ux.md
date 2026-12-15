@@ -732,7 +732,7 @@ component that decides it); the **name**; right-aligned badges and the two toggl
 | `runtime` italic | play mode only (§5.3) |
 | 👁 / 🔓 | visibility (`Visibility::Hidden`) and lock (an editor flag that removes the pick proxy); both toggle on a click, a **drag down the column paints** the state on every row crossed, `⌥`-click isolates (hides everything else), a hidden parent dims its children |
 
-Hover shows the row's tooltip: `Ship · id ship · instance of prefabs/ship.scene.ron · 2 overrides`. Selection: a 2 px
+Hover shows the row's tooltip: `Ship · id ship · instance of prefabs/ship.prefab.ron · 2 overrides`. Selection: a 2 px
 accent bar and a tinted row; the primary is brighter.
 
 ### 6.3 States
@@ -746,7 +746,7 @@ accent bar and a tinted row; the primary is brighter.
 | Selection / multi | tinted rows; the header shows `3 selected` while a multi-selection is made |
 | Search active | a flat list of matches (name, id, component type) with the path dimmed, `Esc` clears; the tree state is kept underneath |
 | **Error** | the scene text does not parse: a banner under the header, *The last good scene is shown · 3:6 expected …* (S4's rule); a component that did not fit: `⚠` on the row and the reason in Details |
-| Prefab missing | the instance row stays as a leaf, red `⚠`, tooltip *prefabs/crystal.scene.ron is missing* |
+| Prefab missing | the instance row stays as a leaf, red `⚠`, tooltip *prefabs/crystal.prefab.ron is missing* |
 | **Play** | the running world (§5.3): green header pill, `runtime` entities, structure actions disabled |
 | Link lost / reconnecting | frozen, dimmed, banner |
 
@@ -1606,7 +1606,7 @@ styles, input, `catalog.ron`, `layout.ron`), `.toml` (`Prism.toml`, `Cargo.toml`
 `.md`. They are lexed in `prism_studio_core::text_lang` (a lexical pass, no worker needed) into the same
 `TokenClass` set; `highlight::color` is still the only table (added: `Link`, `Heading`, `Emphasis`, `Code`). RON: struct
 and enum names, field keys, strings, numbers, `true`/`false`, `Some`/`None`, tuples and comments each have a colour;
-a string that is an asset path (`"prefabs/ship.scene.ron"`) is a **Link** and Cmd+click (or F12) opens that file
+a string that is an asset path (`"prefabs/ship.prefab.ron"`) is a **Link** and Cmd+click (or F12) opens that file
 (resolved against the assets folder, the project root and the file's folder); a quoted key that is a type path
 (`"ship::Ship"`) is a **Type**. A file above 256 KB gets no whole-text pass: its visible rows are lexed on the fly
 (Volley's schema is 1.1 MB). A check per file type asserts that no word falls back to the plain colour.

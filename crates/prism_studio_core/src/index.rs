@@ -633,7 +633,7 @@ pub(crate) mod tests {
         put(
             &project,
             "scenes/levels/hall.scene.ron",
-            "(entities: [(of: \"scenes/prefabs/p.scene.ron\")])",
+            "(entities: [(of: \"scenes/prefabs/p.prefab.ron\")])",
         );
         put(&project, "graphs/nodes/dissolve.wesl", "");
         let (reg, _scan, index) = build(&project);

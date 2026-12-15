@@ -22,11 +22,11 @@ use prism_studio_core::instance::{
 use prism_studio_core::kind::KindRegistry;
 use prism_studio_core::scene::{self, SceneOpError};
 
-const PREFAB_ASSET: &str = "scenes/prefabs/crystal_pedestal.scene.ron";
-const RED_ASSET: &str = "scenes/prefabs/crystal_pedestal_red.scene.ron";
+const PREFAB_ASSET: &str = "scenes/prefabs/crystal_pedestal.prefab.ron";
+const RED_ASSET: &str = "scenes/prefabs/crystal_pedestal_red.prefab.ron";
 const HALL_ASSET: &str = "scenes/levels/hall.scene.ron";
 
-const PREFAB: &str = r#"// assets/scenes/prefabs/crystal_pedestal.scene.ron
+const PREFAB: &str = r#"// assets/scenes/prefabs/crystal_pedestal.prefab.ron
 (
     version: 1,
     role: Prefab,
@@ -54,7 +54,7 @@ const RED: &str = r#"// a variant is only a base and a patch
     version: 1,
     role: Variant,
     name: "Crystal Pedestal (red)",
-    base: "scenes/prefabs/crystal_pedestal.scene.ron",
+    base: "scenes/prefabs/crystal_pedestal.prefab.ron",
     overrides: {
         "$tint": (1.0, 0.25, 0.3, 1.0),
         "sparkles:VfxPlayer.looping": false,
@@ -69,11 +69,11 @@ const HALL: &str = r#"// the hall
     name: "Hall",
     entities: [
         ( id: "sun", name: "Sun", components: { "DirectionalLight": ( illuminance: 11000.0 ) } ),
-        ( id: "pedestal_a", name: "Pedestal A", of: "scenes/prefabs/crystal_pedestal_red.scene.ron",
+        ( id: "pedestal_a", name: "Pedestal A", of: "scenes/prefabs/crystal_pedestal_red.prefab.ron",
           at: ( translation: (4.0, 0.0, -2.0) ) ),
-        ( id: "pedestal_b", name: "Pedestal B", of: "scenes/prefabs/crystal_pedestal_red.scene.ron",
+        ( id: "pedestal_b", name: "Pedestal B", of: "scenes/prefabs/crystal_pedestal_red.prefab.ron",
           at: ( translation: (8.0, 0.0, -2.0) ) ),
-        ( id: "pedestal_c", name: "Pedestal C", of: "scenes/prefabs/crystal_pedestal.scene.ron" ),
+        ( id: "pedestal_c", name: "Pedestal C", of: "scenes/prefabs/crystal_pedestal.prefab.ron" ),
     ],
 )
 "#;

@@ -198,7 +198,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         });
     }
     if !real {
-        let ship = "assets/prefabs/ship.scene.ron";
+        let ship = "assets/prefabs/ship.prefab.ron";
         p.act(2, "item 5: open the Ship prefab", move |w, _| {
             w.write_message(StudioCommand::OpenDocument {
                 rel: ship.into(),

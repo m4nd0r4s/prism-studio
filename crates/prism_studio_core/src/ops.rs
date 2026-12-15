@@ -1891,12 +1891,12 @@ mod tests {
     /// line each, and an entity that is merely *called* like a path is left alone.
     #[test]
     fn a_rename_and_a_move_rewrite_a_scene_one_line_each() {
-        const SCENE: &str = "// the hall\n(\n    version: 1,\n    role: Level,\n    name: \"Hall\",\n    entities: [\n        ( id: \"rock\", name: \"textures/moss.png\",\n          components: { \"Material\": \"materials/rock.mat.ron\", \"Sprite\": ( image: \"textures/moss.png\" ) } ),\n        ( id: \"p\", name: \"P\", of: \"scenes/prefabs/p.scene.ron\" ),\n    ],\n)\n";
+        const SCENE: &str = "// the hall\n(\n    version: 1,\n    role: Level,\n    name: \"Hall\",\n    entities: [\n        ( id: \"rock\", name: \"textures/moss.png\",\n          components: { \"Material\": \"materials/rock.mat.ron\", \"Sprite\": ( image: \"textures/moss.png\" ) } ),\n        ( id: \"p\", name: \"P\", of: \"scenes/prefabs/p.prefab.ron\" ),\n    ],\n)\n";
         let (_g, project, mut lib, reg) = fixture();
         fs::create_dir_all(project.root().join("assets/scenes/prefabs")).unwrap();
         fs::write(project.root().join("assets/scenes/hall.scene.ron"), SCENE).unwrap();
         fs::write(
-            project.root().join("assets/scenes/prefabs/p.scene.ron"),
+            project.root().join("assets/scenes/prefabs/p.prefab.ron"),
             "( version: 1, role: Prefab, name: \"P\", entities: [] )\n",
         )
         .unwrap();
@@ -1906,7 +1906,7 @@ mod tests {
             2,
             "mossy and the scene"
         );
-        assert_eq!(lib.used_by("scenes/prefabs/p.scene.ron").len(), 1);
+        assert_eq!(lib.used_by("scenes/prefabs/p.prefab.ron").len(), 1);
         let mut undo = ProjectUndo::default();
 
         // rename the texture: one line of the scene (the Sprite's), not the entity's name
@@ -1925,10 +1925,10 @@ mod tests {
 
         // move the prefab: the `of` follows; the scene still reads as a scene
         ops!(project, reg, lib, undo)
-            .move_into(&["scenes/prefabs/p.scene.ron".to_string()], "scenes")
+            .move_into(&["scenes/prefabs/p.prefab.ron".to_string()], "scenes")
             .unwrap();
         let scene = read(&project, "scenes/hall.scene.ron");
-        assert!(scene.contains("of: \"scenes/p.scene.ron\""), "{scene}");
+        assert!(scene.contains("of: \"scenes/p.prefab.ron\""), "{scene}");
         prism_scene::format::read(&scene).unwrap();
 
         // undo both: the scene is byte for byte what it was

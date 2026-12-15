@@ -720,7 +720,7 @@ fn the_dungeon_generator_is_deterministic_needs_no_other_package_and_is_one_undo
     pre.push(("output", Value::Str("Prefab".into())));
     pre.push(("look", Value::Str("Moss".into())));
     run(&mut h, &mut s, &pre);
-    let prefab = fs::read_to_string(root.join("assets/prefabs/keep.scene.ron")).unwrap();
+    let prefab = fs::read_to_string(root.join("assets/prefabs/keep.prefab.ron")).unwrap();
     assert!(prefab.contains("role: Prefab"), "{}", &prefab[..200]);
     assert!(prefab.contains("0.28, 0.38, 0.27"), "the Moss floor colour");
     assert_eq!(
@@ -971,7 +971,7 @@ fn activate() {
 
 fn make() {
     let h = editor::new_scene("G")
-    let _i = editor::scene_instance(h, "pkg://prism.absent/prefabs/x.scene.ron", "X", "", Vec3::new(0.0, 0.0, 0.0))
+    let _i = editor::scene_instance(h, "pkg://prism.absent/prefabs/x.prefab.ron", "X", "", Vec3::new(0.0, 0.0, 0.0))
     editor::scene_write(h, "scenes/d.scene.ron", false)
 }
 "#;

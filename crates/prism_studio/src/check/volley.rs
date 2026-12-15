@@ -28,7 +28,7 @@ use crate::viewport::model::{FrameWhat, ViewportCmd};
 const ARENA: &str = "assets/levels/arena.scene.ron";
 const DUNGEON: &str = "assets/levels/dungeon.scene.ron";
 const GALLERY: &str = "assets/demo/gallery.scene.ron";
-const AMBER: &str = "assets/prefabs/enemy_amber.scene.ron";
+const AMBER: &str = "assets/prefabs/enemy_amber.prefab.ron";
 const PRACTICE: &str = "assets/demo/practice.data.ron";
 const CRYSTAL: &str = "assets/demo/crystal.mat.ron";
 const HUD: &str = "assets/ui/hud.ui.ron";
@@ -409,7 +409,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 );
                 r.ok(
                     source_of(&c.layers, &path("row"))
-                        == Source::Inherited("prefabs/enemy_cyan.scene.ron".into()),
+                        == Source::Inherited("prefabs/enemy_cyan.prefab.ron".into()),
                     "the row comes from the variant",
                 );
             }
@@ -449,7 +449,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         );
         let text = doc_text(w, AMBER);
         r.ok(
-            text.contains("base: \"prefabs/enemy.scene.ron\"")
+            text.contains("base: \"prefabs/enemy.prefab.ron\"")
                 && text.contains("\"root:ShapeMesh.shape\""),
             "it names its base and overrides the gem and the material only",
         );

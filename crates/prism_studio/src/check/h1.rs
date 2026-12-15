@@ -10,8 +10,8 @@ use crate::scene_ui;
 use bevy_prism::inspector::widgets::kit::MenuItem;
 
 const H1: &str = "assets/h1.scene.ron";
-const PED: &str = "assets/prefabs/h1_ped.scene.ron";
-const PED_ASSET: &str = "prefabs/h1_ped.scene.ron";
+const PED: &str = "assets/prefabs/h1_ped.prefab.ron";
+const PED_ASSET: &str = "prefabs/h1_ped.prefab.ron";
 
 const H1_TEXT: &str = r#"(
     version: 1,
@@ -20,7 +20,7 @@ const H1_TEXT: &str = r#"(
     entities: [
         ( id: "box", name: "Box", components: { "PrimitiveMesh": ( shape: Cuboid(1.0, 1.0, 1.0), color: (0.5, 0.5, 0.5) ) } ),
         ( id: "icon", name: "Icon", components: { "Sprite": () } ),
-        ( id: "ped", name: "Pedestal", of: "prefabs/h1_ped.scene.ron" ),
+        ( id: "ped", name: "Pedestal", of: "prefabs/h1_ped.prefab.ron" ),
     ],
 )
 "#;
@@ -146,7 +146,7 @@ pub fn run(p: &mut Prog, root: &Path) {
                 "ambient",
                 "camera",
                 "camera2d",
-                "prefab:prefabs/h1_ped.scene.ron",
+                "prefab:prefabs/h1_ped.prefab.ron",
             ] {
                 r.ok(
                     ids.iter().any(|i| i == want),
@@ -285,8 +285,8 @@ pub fn run(p: &mut Prog, root: &Path) {
         |w, r| {
             let ids = scene_ui::row_menu_ids(w, "ped");
             for want in [
-                "open:prefabs/h1_ped.scene.ron",
-                "reveal:prefabs/h1_ped.scene.ron",
+                "open:prefabs/h1_ped.prefab.ron",
+                "reveal:prefabs/h1_ped.prefab.ron",
                 "unpack",
             ] {
                 r.ok(
@@ -309,7 +309,7 @@ pub fn run(p: &mut Prog, root: &Path) {
         "H1: a prefab dropped on a row is an instance under it",
         |w, r| {
             r.ok(
-                count(w, "of: \"prefabs/h1_ped.scene.ron\"") == 1,
+                count(w, "of: \"prefabs/h1_ped.prefab.ron\"") == 1,
                 "one instance before",
             );
             let n = drop_on(w, &[PED_ASSET], &Target::Row("box".into()));
@@ -318,7 +318,7 @@ pub fn run(p: &mut Prog, root: &Path) {
     );
     p.act(6, "H1: …written with the row as its parent", |w, r| {
         r.ok(
-            count(w, "of: \"prefabs/h1_ped.scene.ron\"") == 2,
+            count(w, "of: \"prefabs/h1_ped.prefab.ron\"") == 2,
             "a second instance is in the file",
         );
         let s = studio(w).scene.source.clone().expect("scene");
@@ -386,7 +386,7 @@ pub fn run(p: &mut Prog, root: &Path) {
     p.act(8, "H1: …a third instance", |w, r| {
         w.resource_mut::<Studio>().browser.drag = None;
         r.ok(
-            count(w, "of: \"prefabs/h1_ped.scene.ron\"") == 3,
+            count(w, "of: \"prefabs/h1_ped.prefab.ron\"") == 3,
             "the Scene view took the prefab",
         );
     });

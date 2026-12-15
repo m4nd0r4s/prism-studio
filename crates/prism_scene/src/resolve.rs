@@ -1161,7 +1161,7 @@ mod tests {
 
     const RED: &str = r#"(
         version: 1, role: Variant, name: "Crystal Pedestal (red)",
-        base: "prefabs/pedestal.scene.ron",
+        base: "prefabs/pedestal.prefab.ron",
         overrides: { "$tint": (1.0, 0.25, 0.3, 1.0), "sparkles:VfxPlayer.looping": false },
     )"#;
 
@@ -1169,18 +1169,18 @@ mod tests {
         version: 1, role: Level, name: "Hall",
         entities: [
             ( id: "sun", name: "Sun", components: { "DirectionalLight": ( illuminance: 11000.0 ) } ),
-            ( id: "pedestal_a", name: "Pedestal A", parent: "sun", of: "prefabs/pedestal_red.scene.ron",
+            ( id: "pedestal_a", name: "Pedestal A", parent: "sun", of: "prefabs/pedestal_red.prefab.ron",
               at: ( translation: (4.0, 0.0, -2.0) ),
               overrides: { "$pulse_period": 1.4, "glow:PointLight.intensity": 9000.0 },
               removed: [ "sparkles" ] ),
-            ( id: "pedestal_b", name: "Pedestal B", of: "prefabs/pedestal.scene.ron" ),
+            ( id: "pedestal_b", name: "Pedestal B", of: "prefabs/pedestal.prefab.ron" ),
         ],
     )"#;
 
     fn loader() -> MemLoader {
         let mut l = MemLoader::new();
-        l.add("prefabs/pedestal.scene.ron", PREFAB)
-            .add("prefabs/pedestal_red.scene.ron", RED);
+        l.add("prefabs/pedestal.prefab.ron", PREFAB)
+            .add("prefabs/pedestal_red.prefab.ron", RED);
         l
     }
 
@@ -1268,7 +1268,7 @@ mod tests {
             }
         );
         assert!(!r.inside.contains_key("pedestal_a"));
-        assert!(r.deps.contains(&"prefabs/pedestal.scene.ron".to_string()));
+        assert!(r.deps.contains(&"prefabs/pedestal.prefab.ron".to_string()));
         assert!(s.get("pedestal_a").unwrap().instance.is_some());
     }
 
@@ -1299,7 +1299,7 @@ mod tests {
         );
         assert_eq!(
             source_of(ins.layers_of("CrystalLook"), &f("facets")),
-            Source::Inherited("prefabs/pedestal.scene.ron".into())
+            Source::Inherited("prefabs/pedestal.prefab.ron".into())
         );
     }
 
@@ -1311,12 +1311,12 @@ mod tests {
         assert_eq!(source_of(light, &f("intensity")), Source::Overridden);
         assert_eq!(
             source_of(light, &f("color")),
-            Source::Inherited("prefabs/pedestal_red.scene.ron".into()),
+            Source::Inherited("prefabs/pedestal_red.prefab.ron".into()),
             "the variant's $tint set it"
         );
         assert_eq!(
             source_of(light, &f("range")),
-            Source::Inherited("prefabs/pedestal.scene.ron".into())
+            Source::Inherited("prefabs/pedestal.prefab.ron".into())
         );
         assert_eq!(source_of(light, &f("shadows")), Source::Default);
         // A revert goes back to what is below.
@@ -1334,8 +1334,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "prefabs/pedestal.scene.ron",
-                "prefabs/pedestal_red.scene.ron"
+                "prefabs/pedestal.prefab.ron",
+                "prefabs/pedestal_red.prefab.ron"
             ]
         );
         assert_eq!(ins.params.len(), 2);
@@ -1358,7 +1358,7 @@ mod tests {
         let r = resolve(&h, &l);
         assert!(
             r.problems.iter().any(|p| matches!(&p.kind,
-            ProblemKind::Sealed { by, .. } if by == "prefabs/pedestal.scene.ron")
+            ProblemKind::Sealed { by, .. } if by == "prefabs/pedestal.prefab.ron")
                 && p.host.as_deref() == Some("pedestal_a")),
             "{:?}",
             r.problems
@@ -1439,10 +1439,10 @@ mod tests {
     fn a_missing_prefab_is_reported_and_the_instance_stays_as_a_leaf() {
         let l = loader();
         let mut h = hall();
-        h.entities[2].instance.as_mut().unwrap().of = "prefabs/nope.scene.ron".into();
+        h.entities[2].instance.as_mut().unwrap().of = "prefabs/nope.prefab.ron".into();
         let r = resolve(&h, &l);
         assert!(r.problems.iter().any(|p| matches!(&p.kind,
-            ProblemKind::Missing { of, .. } if of.ends_with("nope.scene.ron"))
+            ProblemKind::Missing { of, .. } if of.ends_with("nope.prefab.ron"))
             && p.host.as_deref() == Some("pedestal_b")));
         let b = r.scene.get("pedestal_b").unwrap();
         assert!(b.instance.is_some(), "still in the hierarchy");
@@ -1497,12 +1497,12 @@ mod tests {
     #[test]
     fn what_a_chain_seals_is_listed_with_who_sealed_it() {
         let l = loader();
-        let seals = seals_of("prefabs/pedestal_red.scene.ron", &l);
+        let seals = seals_of("prefabs/pedestal_red.prefab.ron", &l);
         assert_eq!(
             seals,
             vec![(
                 Address::parse("root:Mesh3d").unwrap(),
-                "prefabs/pedestal.scene.ron".to_string()
+                "prefabs/pedestal.prefab.ron".to_string()
             )]
         );
     }
@@ -1511,15 +1511,15 @@ mod tests {
     fn nested_prefabs_are_addressed_by_the_dotted_chain() {
         let mut l = loader();
         l.add(
-            "prefabs/shrine.scene.ron",
+            "prefabs/shrine.prefab.ron",
             r#"( role: Prefab, entities: [
                 ( id: "floor", name: "Floor", components: { "Mesh3d": "f.glb" } ),
-                ( id: "ped", name: "Ped", parent: "floor", of: "prefabs/pedestal.scene.ron",
+                ( id: "ped", name: "Ped", parent: "floor", of: "prefabs/pedestal.prefab.ron",
                   overrides: { "crystal:Pulse.period": 5.0 } ),
             ] )"#,
         );
         let host = crate::format::read(
-            r#"( entities: [ ( id: "s", name: "S", of: "prefabs/shrine.scene.ron",
+            r#"( entities: [ ( id: "s", name: "S", of: "prefabs/shrine.prefab.ron",
                 overrides: { "ped.glow:PointLight.range": 2.5, "ped:Transform.translation": (0.0, 0.0, 9.0) } ) ] )"#,
         )
         .unwrap();
@@ -1545,7 +1545,7 @@ mod tests {
         let ins = inspect(&host, "s.ped.crystal", &l).unwrap();
         assert_eq!(
             source_of(ins.layers_of("Pulse"), &f("period")),
-            Source::Inherited("prefabs/shrine.scene.ron".into())
+            Source::Inherited("prefabs/shrine.prefab.ron".into())
         );
         let ins = inspect(&host, "s.ped.glow", &l).unwrap();
         assert_eq!(
@@ -1561,9 +1561,9 @@ mod tests {
         let mut text = String::from("( entities: [\n");
         for i in 0..1000 {
             let of = if i % 2 == 0 {
-                "prefabs/pedestal_red.scene.ron"
+                "prefabs/pedestal_red.prefab.ron"
             } else {
-                "prefabs/pedestal.scene.ron"
+                "prefabs/pedestal.prefab.ron"
             };
             let _ = writeln!(
                 text,

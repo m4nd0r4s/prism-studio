@@ -907,12 +907,12 @@ pub fn used(p: &mut Prog) {
     });
     p.until("I7: the prefab opens with the entity selected", 80, |w| {
         let s = studio(w);
-        s.scene.current.as_deref() == Some("assets/prefabs/ship.scene.ron")
+        s.scene.current.as_deref() == Some("assets/prefabs/ship.prefab.ron")
             && s.scene.selection == ["ship".to_string()]
     });
     // a scene uses what its reference fields name, and the script of its behaviours
     p.act(2, "I7: select the prefab", |w, _| {
-        reveal(w, "prefabs/ship.scene.ron");
+        reveal(w, "prefabs/ship.prefab.ron");
     });
     p.until("I7: the prefab's Properties", 80, |w| has(w, "Uses"));
     p.act(
@@ -921,7 +921,7 @@ pub fn used(p: &mut Prog) {
         |w, r| {
             let t = props_texts(w);
             r.ok(
-                t.iter().any(|x| x == "prefabs/bullet_player.scene.ron"),
+                t.iter().any(|x| x == "prefabs/bullet_player.prefab.ron"),
                 format!("a reference field is a use: {t:?}"),
             );
             r.ok(

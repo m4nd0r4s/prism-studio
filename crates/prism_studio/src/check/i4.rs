@@ -1463,7 +1463,7 @@ fn wesl(p: &mut Prog, shots: &Option<PathBuf>) {
 /// theme table, and a path in a RON string opens its file on Cmd+click.
 fn file_types(p: &mut Prog, shots: &Option<PathBuf>) {
     const ARENA: &str = "assets/levels/arena.scene.ron";
-    const PREFAB: &str = "assets/prefabs/ship.scene.ron";
+    const PREFAB: &str = "assets/prefabs/ship.prefab.ron";
     p.act(2, "I4: open the arena scene as text", |w, _| {
         w.write_message(StudioCommand::OpenDocument {
             rel: ARENA.into(),
@@ -1497,20 +1497,20 @@ fn file_types(p: &mut Prog, shots: &Option<PathBuf>) {
         ed::scroll_by(w, ARENA, -1000.0);
     });
     p.until("I4: the prefab reference is on screen", 10, |w| {
-        let at = off(w, ARENA, "prefabs/ship.scene.ron");
+        let at = off(w, ARENA, "prefabs/ship.prefab.ron");
         ed::colour_at(w, at).is_some()
     });
     p.act(2, "I4: an asset path in a string is a link", |w, r| {
         let cases: &[(&str, &str, TokenClass)] = &[(
-            "of: \"prefabs/ship.scene.ron\"",
-            "\"prefabs/ship.scene.ron\"",
+            "of: \"prefabs/ship.prefab.ron\"",
+            "\"prefabs/ship.prefab.ron\"",
             TokenClass::Link,
         )];
         coloured(w, ARENA, cases, r);
         no_plain_words(w, ARENA, r);
     });
     p.act(2, "I4: Cmd+click on a prefab path opens it", |w, _| {
-        let at = off(w, ARENA, "prefabs/ship.scene.ron") + 4;
+        let at = off(w, ARENA, "prefabs/ship.prefab.ron") + 4;
         ed::click(w, ARENA, at, true, false, 1);
     });
     p.until("I4: the prefab is open", 30, |w| {
@@ -1519,7 +1519,7 @@ fn file_types(p: &mut Prog, shots: &Option<PathBuf>) {
     p.act(2, "I4: the prefab opened", |w, r| {
         r.ok(
             session(w).docs().get(PREFAB).is_some(),
-            "Cmd+click on `prefabs/ship.scene.ron` opened that file",
+            "Cmd+click on `prefabs/ship.prefab.ron` opened that file",
         );
     });
     for (rel, cases) in [
