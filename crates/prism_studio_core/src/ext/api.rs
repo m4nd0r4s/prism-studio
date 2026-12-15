@@ -143,9 +143,8 @@ impl ExtCtx {
         ])
     }
 
-    fn scene_of(&mut self, doc: &str) -> Result<prism_scene::Scene, String> {
-        let d = self.doc_ref(doc)?;
-        scene::read(d).map_err(|e| e.to_string())
+    fn scene_of(&mut self, doc: &str) -> Result<std::sync::Arc<prism_scene::Scene>, String> {
+        self.parsed_scene(doc, |d| scene::read(d).map_err(|e| e.to_string()))
     }
 
     fn builder(&mut self, h: i64) -> Result<&mut SceneBuilder, String> {

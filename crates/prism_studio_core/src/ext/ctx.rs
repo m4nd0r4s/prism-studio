@@ -246,6 +246,11 @@ pub struct ExtCtx {
     budget: Duration,
     env: *mut Env<'static>,
     batch: Batch,
+    /// The scene file the call last parsed: (document, its revision, the scene). Every read host
+    /// function (`entities`, `components`, `field` ...) needs the parsed scene, and a command that
+    /// loops over the entities calls them once per entity: parsing again each time made a 150 KB
+    /// level an O(n²) call. Dropped when a call starts and whenever the call edits a document.
+    scene_cache: Option<(String, u64, std::sync::Arc<prism_scene::Scene>)>,
 }
 
 impl ExtCtx {
@@ -267,7 +272,26 @@ impl ExtCtx {
             budget: Duration::from_millis(250),
             env: std::ptr::null_mut(),
             batch: Batch::default(),
+            scene_cache: None,
         }
+    }
+
+    /// The parsed scene of an open document, parsed once per call (and again after an edit).
+    pub fn parsed_scene(
+        &mut self,
+        rel: &str,
+        parse: impl FnOnce(&Document) -> Result<prism_scene::Scene, String>,
+    ) -> Result<std::sync::Arc<prism_scene::Scene>, String> {
+        let revision = self.doc_ref(rel)?.revision();
+        if let Some((r, v, s)) = &self.scene_cache
+            && r == rel
+            && *v == revision
+        {
+            return Ok(s.clone());
+        }
+        let scene = std::sync::Arc::new(parse(self.doc_ref(rel)?)?);
+        self.scene_cache = Some((rel.to_string(), revision, scene.clone()));
+        Ok(scene)
     }
 
     /// The wall-clock budget of a call (the VM's fuel is the other limit).
@@ -288,6 +312,7 @@ impl ExtCtx {
         self.out = Out::default();
         self.arena.clear();
         self.scenes.clear();
+        self.scene_cache = None;
         self.deadline = Some(Instant::now() + self.budget);
     }
 
@@ -364,6 +389,7 @@ impl ExtCtx {
         }
         let label = self.batch.label.clone();
         let first = !self.batch.docs.iter().any(|d| d == rel);
+        self.scene_cache = None;
         self.check_time()?;
         // SAFETY: set by `begin_call`, whose caller keeps it alive until `finish_call`.
         let env = unsafe { self.env.as_mut() }.ok_or_else(|| NO_CALL.to_string())?;

@@ -265,3 +265,80 @@ fn the_debug_switch_asks_the_running_game_through_the_remote_protocol() {
     assert_eq!(v["resource"], "bevy_rapier3d::render::DebugRenderContext");
     assert_eq!(v["value"], true);
 }
+
+/// A level the size of Volley's dungeon (880 entities, 150 KB): every third entity has a collider.
+fn big_scene(n: usize) -> String {
+    let mut s = String::from("(\n    entities: [\n");
+    for i in 0..n {
+        let collider = if i % 3 == 0 {
+            "\"Collider\": ( shape: Cuboid(half_extents: (0.5, 0.5, 0.5)), offset: (0.0, 0.25, 0.0) ),"
+        } else {
+            ""
+        };
+        s.push_str(&format!(
+            "        ( id: \"e{i}\", name: \"Tile {i}\",\n          components: {{\n              \"Transform\": ( translation: ({}.0, 0.0, {}.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0) ),\n              \"ShapeMesh\": ( shape: Cuboid(1.0, 1.0, 1.0) ),\n              \"Name\": (\"Tile {i}\"),\n              {collider}\n          }} ),\n",
+            i % 40,
+            i / 40
+        ));
+    }
+    s.push_str("    ],\n)\n");
+    s
+}
+
+#[test]
+fn drawing_the_shapes_of_a_big_level_is_one_cheap_call() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("demo");
+    let (mut s, mut h) = setup(&root);
+    let rel = "assets/levels/big.scene.ron";
+    fs::create_dir_all(root.join("assets/levels")).unwrap();
+    let text = big_scene(1500);
+    assert!(text.len() > 200_000);
+    fs::write(root.join(rel), &text).unwrap();
+    s.docs_mut().open(rel).unwrap();
+    s.docs_mut().activate(rel);
+    let mut worst = Duration::ZERO;
+    let mut total = Duration::ZERO;
+    for _ in 0..5 {
+        let t0 = std::time::Instant::now();
+        let r = call(&mut h, &mut s, &[], "main::draw_colliders", &[]);
+        let dt = t0.elapsed();
+        worst = worst.max(dt);
+        total += dt;
+        // 400 colliders at most, 12 lines a cuboid
+        assert_eq!(r.out.gizmos.len(), 400 * 12);
+    }
+    eprintln!(
+        "draw_colliders, 1500 entities / {} KB: worst {worst:?}, mean {:?}",
+        text.len() / 1024,
+        total / 5
+    );
+    assert!(
+        worst < Duration::from_millis(100),
+        "draw_colliders took {worst:?} on a big level"
+    );
+}
+
+#[test]
+fn reads_after_an_edit_in_the_same_call_see_the_edit() {
+    // the parsed scene is cached for the length of a call; an edit must drop it
+    let t = tempfile::tempdir().unwrap();
+    let (mut s, mut h) = setup(&t.path().join("demo"));
+    call(
+        &mut h,
+        &mut s,
+        &["crate", "pole", "wall"],
+        "main::fit_collider",
+        &[],
+    );
+    let text = s
+        .docs()
+        .get("assets/scenes/main.scene.ron")
+        .unwrap()
+        .text()
+        .to_string();
+    assert!(text.contains("half_extents: (1.0, 1.0, 1.0)"), "{text}");
+    assert!(text.contains("Capsule(half_height: 0.6"), "{text}");
+    // the wall had a collider: its shape is now the mesh's (2 x 1 x 4 halved)
+    assert!(text.contains("half_extents: (1.0, 0.5, 2.0)"), "{text}");
+}
