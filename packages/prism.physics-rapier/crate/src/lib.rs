@@ -1,7 +1,7 @@
 //! `prism.physics-rapier`: a runtime package. It adds
 //!
-//! * reflected components (`RigidBody`, `Collider`, `Friction`, `Restitution`, `Velocity`,
-//!   `CollisionGroups`, `Ccd`, `Joint`, `KinematicCharacterController`) that show in the
+//! * reflected components (`RapierBody`, `Collider`, `RapierFriction`, `RapierRestitution`, `RapierVelocity`,
+//!   `RapierGroups`, `RapierCcd`, `Joint`, `KinematicCharacterController`) that show in the
 //!   Studio's Add Component and Properties,
 //! * the Gobo module `rapier` (raycast, shapecast, overlap, sensors, forces, `move_and_slide`,
 //!   settings) and the entity events `EnterSensor`, `ExitSensor`, `CollisionStarted`,
@@ -34,6 +34,10 @@ impl Plugin for PrismPackagePlugin {
         if !app.world().contains_resource::<GoboRuntime>() {
             error!("prism.physics-rapier: add `PrismPackagesPlugin` after `GoboPlugin`");
             return;
+        }
+        // Rapier reads `GlobalTransform`; a headless app (`MinimalPlugins`) has no transform propagation yet
+        if !app.is_plugin_added::<bevy::transform::TransformPlugin>() {
+            app.add_plugins(bevy::transform::TransformPlugin);
         }
         if !app.is_plugin_added::<br::RapierPhysicsPlugin<br::NoUserData>>() {
             app.add_plugins(br::RapierPhysicsPlugin::<br::NoUserData>::default());

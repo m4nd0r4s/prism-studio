@@ -33,7 +33,7 @@ fn spawn(app: &mut App, name: &str, at: Vec3, body: BodyKind, collider: Collider
         .spawn((
             Name::new(name.to_string()),
             Transform::from_translation(at),
-            RigidBody {
+            RapierBody {
                 kind: body,
                 ..default()
             },
@@ -58,7 +58,7 @@ fn scene(app: &mut App) {
             ..default()
         },
     );
-    app.world_mut().entity_mut(wall).insert(CollisionGroups {
+    app.world_mut().entity_mut(wall).insert(RapierGroups {
         member_of: vec!["Optical".into()],
         collides_with: vec![],
     });
@@ -73,7 +73,7 @@ fn scene(app: &mut App) {
             ..default()
         },
     );
-    app.world_mut().entity_mut(ball).insert(CollisionGroups {
+    app.world_mut().entity_mut(ball).insert(RapierGroups {
         member_of: vec!["Solid".into()],
         collides_with: vec![],
     });
@@ -163,12 +163,12 @@ fn extra(app: &mut App) {
         },
     );
     app.world_mut().entity_mut(probe).insert((
-        RigidBody {
+        RapierBody {
             kind: BodyKind::Dynamic,
             gravity_scale: 0.0,
             ..default()
         },
-        Velocity {
+        RapierVelocity {
             linear: Vec3::new(0.0, 0.0, 5.0),
             angular: Vec3::ZERO,
         },

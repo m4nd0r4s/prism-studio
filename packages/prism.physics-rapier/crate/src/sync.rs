@@ -80,8 +80,8 @@ pub fn make_shape(c: &Collider, mesh: Option<&Mesh>) -> Result<br::Collider, Sha
 
 pub fn sync_bodies(
     mut commands: Commands,
-    changed: Query<(Entity, &RigidBody), Changed<RigidBody>>,
-    mut removed: RemovedComponents<RigidBody>,
+    changed: Query<(Entity, &RapierBody), Changed<RapierBody>>,
+    mut removed: RemovedComponents<RapierBody>,
 ) {
     for (e, b) in &changed {
         let mut em = commands.entity(e);
@@ -170,10 +170,10 @@ pub fn sync_colliders(
 
 pub fn sync_surface(
     mut commands: Commands,
-    friction: Query<(Entity, &Friction), Changed<Friction>>,
-    restitution: Query<(Entity, &Restitution), Changed<Restitution>>,
-    ccd: Query<(Entity, &Ccd), Changed<Ccd>>,
-    velocity: Query<(Entity, &Velocity), Changed<Velocity>>,
+    friction: Query<(Entity, &RapierFriction), Changed<RapierFriction>>,
+    restitution: Query<(Entity, &RapierRestitution), Changed<RapierRestitution>>,
+    ccd: Query<(Entity, &RapierCcd), Changed<RapierCcd>>,
+    velocity: Query<(Entity, &RapierVelocity), Changed<RapierVelocity>>,
 ) {
     for (e, f) in &friction {
         commands.entity(e).insert(br::Friction {
@@ -199,7 +199,7 @@ pub fn sync_surface(
 }
 
 /// The collision groups of a collider, from the layer names.
-pub fn groups_of(g: &CollisionGroups, layers: &RapierLayers) -> br::CollisionGroups {
+pub fn groups_of(g: &RapierGroups, layers: &RapierLayers) -> br::CollisionGroups {
     let (m, bad_m) = layers.mask(&g.member_of);
     let (f, bad_f) = layers.mask(&g.collides_with);
     for n in bad_m.iter().chain(&bad_f) {
@@ -217,9 +217,9 @@ pub fn groups_of(g: &CollisionGroups, layers: &RapierLayers) -> br::CollisionGro
 pub fn sync_groups(
     mut commands: Commands,
     layers: Res<RapierLayers>,
-    changed: Query<(Entity, &CollisionGroups), Changed<CollisionGroups>>,
-    all: Query<(Entity, &CollisionGroups)>,
-    mut removed: RemovedComponents<CollisionGroups>,
+    changed: Query<(Entity, &RapierGroups), Changed<RapierGroups>>,
+    all: Query<(Entity, &RapierGroups)>,
+    mut removed: RemovedComponents<RapierGroups>,
 ) {
     if layers.is_changed() && !layers.is_added() {
         for (e, g) in &all {

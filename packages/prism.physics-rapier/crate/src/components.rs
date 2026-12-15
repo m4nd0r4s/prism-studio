@@ -17,7 +17,7 @@ pub enum BodyKind {
 /// A rigid body: gives the entity a place in the simulation.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
-pub struct RigidBody {
+pub struct RapierBody {
     pub kind: BodyKind,
     /// 1 is normal gravity, 0 floats, negative falls up.
     pub gravity_scale: f32,
@@ -29,9 +29,9 @@ pub struct RigidBody {
     pub can_sleep: bool,
 }
 
-impl Default for RigidBody {
+impl Default for RapierBody {
     fn default() -> Self {
-        RigidBody {
+        RapierBody {
             kind: BodyKind::Dynamic,
             gravity_scale: 1.0,
             linear_damping: 0.0,
@@ -113,14 +113,14 @@ pub enum Combine {
 /// How much a collider grips what it slides on.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
-pub struct Friction {
+pub struct RapierFriction {
     pub coefficient: f32,
     pub combine: Combine,
 }
 
-impl Default for Friction {
+impl Default for RapierFriction {
     fn default() -> Self {
-        Friction {
+        RapierFriction {
             coefficient: 0.5,
             combine: Combine::Average,
         }
@@ -130,7 +130,7 @@ impl Default for Friction {
 /// How bouncy a collider is: 0 stops dead, 1 bounces back with all its speed.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
-pub struct Restitution {
+pub struct RapierRestitution {
     pub coefficient: f32,
     pub combine: Combine,
 }
@@ -139,7 +139,7 @@ pub struct Restitution {
 /// `rapier::velocity` and `rapier::set_velocity`.)
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
-pub struct Velocity {
+pub struct RapierVelocity {
     pub linear: Vec3,
     /// Radians per second around each axis.
     pub angular: Vec3,
@@ -149,7 +149,7 @@ pub struct Velocity {
 /// `*.layers.ron` file; an empty list means all layers.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
-pub struct CollisionGroups {
+pub struct RapierGroups {
     /// The layers this collider belongs to.
     pub member_of: Vec<String>,
     /// The layers it collides with (and that `raycast` and the other queries can see it on).
@@ -160,13 +160,13 @@ pub struct CollisionGroups {
 /// through it. Costs more, so only on what needs it (bullets).
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
-pub struct Ccd {
+pub struct RapierCcd {
     pub enabled: bool,
 }
 
-impl Default for Ccd {
+impl Default for RapierCcd {
     fn default() -> Self {
-        Ccd { enabled: true }
+        RapierCcd { enabled: true }
     }
 }
 
@@ -261,15 +261,15 @@ impl Default for KinematicCharacterController {
 /// Registers every component for reflection (scenes, the Studio).
 pub fn register_types(app: &mut App) {
     app.register_type::<BodyKind>()
-        .register_type::<RigidBody>()
+        .register_type::<RapierBody>()
         .register_type::<ColliderShape>()
         .register_type::<Collider>()
         .register_type::<Combine>()
-        .register_type::<Friction>()
-        .register_type::<Restitution>()
-        .register_type::<Velocity>()
-        .register_type::<CollisionGroups>()
-        .register_type::<Ccd>()
+        .register_type::<RapierFriction>()
+        .register_type::<RapierRestitution>()
+        .register_type::<RapierVelocity>()
+        .register_type::<RapierGroups>()
+        .register_type::<RapierCcd>()
         .register_type::<JointKind>()
         .register_type::<Joint>()
         .register_type::<KinematicCharacterController>();

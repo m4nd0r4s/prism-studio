@@ -6,7 +6,7 @@
 //!
 //! The first 32 names are the 32 bits of a collision group. The names become the Gobo enum
 //! `rapier::Layer` (in the interface text, like `input::Action`), the lists of the
-//! `CollisionGroups` component name them, and a query's `Filter.groups` takes them.
+//! `RapierGroups` component name them, and a query's `Filter.groups` takes them.
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
