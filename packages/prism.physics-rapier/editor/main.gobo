@@ -1,8 +1,10 @@
 // Physics (Rapier) in the Studio: collider shapes drawn over the viewport, "Fit collider to mesh", the
 // collision layers editor (`.layers.ron`: names and a matrix of what collides) and a debug-draw switch for Play.
 //
-// The shapes are an overlay (always on, redrawn when the scene or the selection changes). They are drawn for the
-// entities whose scene file lists a `Collider` and, for an instance, the colliders of its prefab (the instance's rotation and scale are not applied; a variant's base is not followed).
+// The shapes are two layers of the viewport's Show menu, Colliders and Sensors (redrawn when the scene, the selection
+// or the Show menu changes; a layer that is switched off is not drawn at all). They are drawn for the entities whose
+// scene file lists a `Collider` and, for an instance, the colliders of its prefab (the instance's rotation and scale
+// are not applied; a variant's base is not followed). "Only selected" in Show limits them to the selection.
 
 use editor
 use ui
@@ -138,9 +140,11 @@ fn draw_mesh_marker(p: Pose, c: Vec3, color: string) {
     seg(p, Vec3::new(c.x, c.y, c.z - 0.25), Vec3::new(c.x, c.y, c.z + 0.25), color)
 }
 
-fn draw_collider(doc: string, id: string, at: Vec3, selected: bool) {
-    let shape = editor::field(doc, id, "Collider", "shape")
+// Draws one collider if it is of the layer asked for (a sensor or a solid one); 1 when it drew, else 0.
+fn draw_collider(doc: string, id: string, at: Vec3, selected: bool, want_sensor: bool) -> int {
     let sensor = editor::field(doc, id, "Collider", "sensor") == "true"
+    if sensor != want_sensor { return 0 }
+    let shape = editor::field(doc, id, "Collider", "shape")
     let off = nums(editor::field(doc, id, "Collider", "offset"))
     let c = Vec3::new(num_at(off, 0, 0.0), num_at(off, 1, 0.0), num_at(off, 2, 0.0))
     let p = pose_of(doc, id, at)
@@ -163,6 +167,7 @@ fn draw_collider(doc: string, id: string, at: Vec3, selected: bool) {
     } else {
         draw_mesh_marker(p, c, color)
     }
+    1
 }
 
 // The place of an entity of a prefab file relative to the prefab's root: its own translation and its parents'.
@@ -187,38 +192,39 @@ fn offset_in(pdoc: string, id: string) -> Vec3 {
 }
 
 // The colliders an instance gets from its prefab, drawn where the instance is (its rotation and scale are not applied).
-fn draw_instance(inst: EntityInfo, selected: bool, budget: int) -> int {
+fn draw_instance(inst: EntityInfo, selected: bool, budget: int, want_sensor: bool) -> int {
     let pdoc = "{editor::asset_root()}/{inst.prefab}"
     var drawn = 0
     if not editor::file_exists(pdoc) { return 0 }
     for pe in editor::entities(pdoc) {
         if drawn < budget and editor::components(pdoc, pe.id).contains("Collider") {
-            drawn += 1
             let o = offset_in(pdoc, pe.id)
             let at = Vec3::new(inst.position.x + o.x, inst.position.y + o.y, inst.position.z + o.z)
-            draw_collider(pdoc, pe.id, at, selected)
+            drawn += draw_collider(pdoc, pe.id, at, selected, want_sensor)
         }
     }
     drawn
 }
 
-fn draw_colliders() {
-    if not editor::state_bool("shapes", true) { return }
+fn draw_layer(want_sensor: bool) {
     let doc = editor::active_document()
     if not (doc.ends_with(".scene.ron") or doc.ends_with(".prefab.ron")) { return }
     let sel = editor::selection()
+    let only = editor::only_selected()
     var count = 0
     for e in editor::entities(doc) {
-        if count < 400 {
+        if count < 400 and (sel.contains(e.id) or not only) {
             if e.prefab != "" {
-                count += draw_instance(e, sel.contains(e.id), 400 - count)
+                count += draw_instance(e, sel.contains(e.id), 400 - count, want_sensor)
             } else if editor::components(doc, e.id).contains("Collider") {
-                count += 1
-                draw_collider(doc, e.id, e.position, sel.contains(e.id))
+                count += draw_collider(doc, e.id, e.position, sel.contains(e.id), want_sensor)
             }
         }
     }
 }
+
+fn draw_colliders() { draw_layer(false) }
+fn draw_sensors() { draw_layer(true) }
 
 // ---- fit collider to mesh ----------------------------------------------------------------------
 
@@ -266,11 +272,15 @@ fn fit_collider() {
 
 // ---- the switches ------------------------------------------------------------------------------
 
-fn toggle_shapes() {
-    editor::set_state_bool("shapes", not editor::state_bool("shapes", true))
+// The two layers of Show, switched together (Show has one switch for each).
+fn set_shapes(v: float) {
+    editor::set_layer_visible("colliders", v > 0.5)
+    editor::set_layer_visible("sensors", v > 0.5)
 }
 
-fn set_shapes(v: float) { editor::set_state_bool("shapes", v > 0.5) }
+fn toggle_shapes() {
+    if editor::layer_visible("colliders") { set_shapes(0.0) } else { set_shapes(1.0) }
+}
 
 fn debug_json(on: bool) -> string {
     "\{\"resource\": \"bevy_rapier3d::render::DebugRenderContext\", \"path\": \".enabled\", \"value\": {on}\}"
@@ -287,11 +297,11 @@ fn toggle_debug() {
 }
 
 fn physics_panel() -> Widget {
-    let shapes = editor::state_bool("shapes", true)
+    let shapes = editor::layer_visible("colliders") or editor::layer_visible("sensors")
     let debug = editor::state_bool("debug", false)
     ui::column("gap: 8; padding: 8", [
         ui::text("Colliders", "color: #9aa3b2"),
-        ui::toggle("Show collider shapes", "id: shapes; on: {shapes}; on_change: set_shapes"),
+        ui::toggle("Show collider shapes (also in Show)", "id: shapes; on: {shapes}; on_change: set_shapes"),
         ui::button("Fit collider to mesh", "id: fit; kind: primary; on_click: fit_collider"),
         ui::text("Play", "color: #9aa3b2"),
         ui::toggle("Debug draw in Play", "id: debug; on: {debug}; on_change: set_debug"),
@@ -527,7 +537,8 @@ fn inspect_layers(path: string) -> Widget {
 // ---- registration ------------------------------------------------------------------------------
 
 fn activate() {
-    editor::overlay("colliders", "Collider shapes", "draw_colliders")
+    editor::layer("colliders", "Colliders", "draw_colliders", true)
+    editor::layer("sensors", "Sensors", "draw_sensors", true)
     editor::panel("physics", "Physics", "physics_panel")
     editor::command("rapier.fit", "Physics: Fit collider to mesh", "fit_collider")
     editor::command_menu("rapier.fit", "Physics/Fit collider to mesh")

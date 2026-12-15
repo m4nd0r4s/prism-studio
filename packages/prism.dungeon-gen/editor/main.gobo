@@ -402,15 +402,15 @@ fn build_panel() -> Widget {
     kids.push(ui::slider("id: depth; label: Depth; min: 16; max: 120; step: 1; precision: 0; value: {p.depth}; on_change: set_depth"))
     kids.push(ui::slider("id: splits; label: Splits; min: 1; max: 6; step: 1; precision: 0; value: {p.splits}; on_change: set_splits"))
     kids.push(ui::slider("id: min_room; label: Smallest room; min: 3; max: 10; step: 1; precision: 0; value: {p.min_room}; on_change: set_min_room"))
-    kids.push(ui::toggle("Pillars in big rooms", "id: pillars; value: {p.pillars}; on_change: set_pillars"))
-    kids.push(ui::toggle("Merge tiles into strips", "id: merge; value: {p.merge}; on_change: set_merge"))
+    kids.push(ui::toggle("Pillars in big rooms", "id: pillars; on: {p.pillars}; on_change: set_pillars"))
+    kids.push(ui::toggle("Merge tiles into strips", "id: merge; on: {p.merge}; on_change: set_merge"))
     kids.push(ui::text("Look", "color: #9aa3b2"))
     kids.push(ui::list(looks(), "id: look; selected: {p.look}; on_change: set_look"))
     kids.push(ui::text("Output", "color: #9aa3b2"))
     kids.push(ui::list(outputs(), "id: output; selected: {output}; on_change: set_output"))
     kids.push(ui::text("Name (in levels/ or prefabs/)", "color: #9aa3b2"))
     kids.push(ui::text_input("id: name; value: {p.name}; on_change: set_name"))
-    kids.push(ui::toggle("Preview in the viewport", "id: preview; value: {preview}; on_change: set_preview"))
+    kids.push(ui::toggle("Preview in the viewport", "id: preview; on: {preview}; on_change: set_preview"))
     kids.push(ui::text(summary(p), "id: summary"))
     kids.push(ui::row("gap: 8", [
         ui::button("Close", "id: close; on_click: close_dungeon"),

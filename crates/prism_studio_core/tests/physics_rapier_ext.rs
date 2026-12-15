@@ -120,11 +120,11 @@ fn call(
 }
 
 #[test]
-fn the_package_registers_an_overlay_panels_commands_and_the_layers_kind() {
+fn the_package_registers_layers_panels_commands_and_the_layers_kind() {
     let t = tempfile::tempdir().unwrap();
     let (_s, h) = setup(&t.path().join("demo"));
     let r = h.get(ID).unwrap().regs().unwrap();
-    assert_eq!(r.overlays.len(), 1);
+    assert_eq!(r.layers.len(), 2, "Colliders and Sensors");
     assert!(r.panels.iter().any(|p| p.id == "physics"));
     assert!(r.panels.iter().any(|p| p.id == "layers_editor"));
     assert!(r.commands.iter().any(|c| c.id == "rapier.fit"));
@@ -133,15 +133,20 @@ fn the_package_registers_an_overlay_panels_commands_and_the_layers_kind() {
 }
 
 #[test]
-fn shapes_are_drawn_green_for_solids_and_orange_for_sensors_and_the_toggle_hides_them() {
+fn colliders_and_sensors_are_two_layers_and_the_toggle_switches_both() {
     let t = tempfile::tempdir().unwrap();
     let (mut s, mut h) = setup(&t.path().join("demo"));
-    let r = call(&mut h, &mut s, &[], "main::draw_colliders", &[]);
-    let (green, orange): (Vec<_>, Vec<_>) = r
-        .out
-        .gizmos
-        .iter()
-        .partition(|g| g.color[1] > g.color[0] && g.color[2] < 0.6);
+    let solid = call(&mut h, &mut s, &[], "main::draw_colliders", &[]);
+    let sensors = call(&mut h, &mut s, &[], "main::draw_sensors", &[]);
+    let green = &solid.out.gizmos;
+    let orange = &sensors.out.gizmos;
+    assert!(
+        green
+            .iter()
+            .all(|g| g.color[1] > g.color[0] && g.color[2] < 0.6),
+        "{green:?}"
+    );
+    assert!(orange.iter().all(|g| g.color[0] > g.color[2]), "{orange:?}");
     // a cuboid is 12 lines; a ball is 3 rings of 16 segments; the pole has no collider
     assert_eq!(green.len(), 12, "{green:?}");
     assert_eq!(orange.len(), 48, "{orange:?}");
@@ -160,10 +165,18 @@ fn shapes_are_drawn_green_for_solids_and_orange_for_sensors_and_the_toggle_hides
     // a selected one is drawn lighter
     let r = call(&mut h, &mut s, &["wall"], "main::draw_colliders", &[]);
     assert!(r.out.gizmos.iter().any(|g| g.color[0] > 0.5));
-    // hidden
-    call(&mut h, &mut s, &[], "main::toggle_shapes", &[]);
-    let r = call(&mut h, &mut s, &[], "main::draw_colliders", &[]);
-    assert!(r.out.gizmos.is_empty());
+    // the command asks the Studio to switch both layers off (the Studio then does not draw them)
+    let r = call(&mut h, &mut s, &[], "main::toggle_shapes", &[]);
+    let fx: Vec<_> = r
+        .out
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            prism_studio_core::ext::Effect::SetLayer(id, on) => Some((id.as_str(), *on)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fx, vec![("colliders", false), ("sensors", false)]);
 }
 
 #[test]

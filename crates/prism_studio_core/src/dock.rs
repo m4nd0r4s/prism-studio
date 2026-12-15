@@ -467,6 +467,24 @@ impl Layout {
         out
     }
 
+    /// Whether `panel` is on screen: the shown tab of its group, in a dock that shows (not hidden,
+    /// not in focus mode, not the collapsed bottom dock).
+    pub fn visible(&self, panel: &str) -> bool {
+        let Some(path) = self.find(panel) else {
+            return false;
+        };
+        let Some(Node::Tabs { active, panels, .. }) = self.node(&path) else {
+            return false;
+        };
+        if panels.get(*active).map(String::as_str) != Some(panel) {
+            return false;
+        }
+        match Layout::dock_of(&path) {
+            Some(d) => self.shows(d) && !(d == Dock::Bottom && self.bottom_collapsed),
+            None => true,
+        }
+    }
+
     /// The path of the group that holds `panel`.
     pub fn find(&self, panel: &str) -> Option<Vec<usize>> {
         fn walk(n: &Node, panel: &str, at: &mut Vec<usize>) -> bool {
@@ -791,6 +809,25 @@ mod tests {
         assert!(l.shows(Dock::Bottom) && !l.bottom_collapsed);
         assert!(l.open("studio.hierarchy") && l.shows(Dock::Left));
         assert!(!l.open("nope.nothing"));
+    }
+
+    #[test]
+    fn a_panel_is_visible_only_as_the_shown_tab_of_a_shown_dock() {
+        let mut l = Layout::default();
+        assert!(l.visible(PROPERTIES));
+        assert!(!l.visible("nope.nothing"));
+        l.toggle(Dock::Right);
+        assert!(!l.visible(PROPERTIES), "a hidden dock shows nothing");
+        l.toggle(Dock::Right);
+        l.toggle_focus();
+        assert!(
+            !l.visible(PROPERTIES),
+            "focus mode shows only the documents"
+        );
+        l.toggle_focus();
+        // a second panel in the same group takes the shown tab, the first one is behind it
+        assert!(l.open("studio.history"));
+        assert!(l.visible("studio.history") && !l.visible(PROPERTIES));
     }
 
     #[test]

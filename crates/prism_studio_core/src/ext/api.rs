@@ -16,7 +16,7 @@ use gobo_host::{Value, Vec3};
 use prism_scene::{Instance, Patch, SceneEntity, format};
 
 use super::ctx::{
-    CommandReg, Effect, ExtCtx, GeneratorReg, Gizmo, KindReg, OverlayReg, PanelReg, Param, ParamTy,
+    CommandReg, Effect, ExtCtx, GeneratorReg, Gizmo, KindReg, LayerReg, PanelReg, Param, ParamTy,
     SceneBuilder, Shape, ToolReg,
 };
 use super::perm::inside_project;
@@ -294,23 +294,67 @@ impl EditorApi {
         Ok(())
     }
 
-    /// Registers an overlay: `draw` (`fn draw()`) draws gizmos over the viewport **all the time**, not only while a tool is active, and runs again when a document, the selection or the extension's state (`editor::set_state_*`) changes. Keep it cheap: it runs on every such change.
-    pub fn overlay(
+    /// Registers a **layer** of the viewport's *Show* menu, in this extension's section: `draw` (`fn draw()`) draws gizmos over the viewport **all the time**, not only while a tool is active, and runs again when a document, the selection, the extension's state (`editor::set_state_*`) or the layer's switch changes. `default_on` is what a project starts with. A layer that is switched off is **not drawn at all**: `draw` is not called. Keep it cheap: it runs on every change.
+    pub fn layer(
         ctx: &mut ExtCtx,
         id: String,
         title: String,
         draw: String,
+        default_on: bool,
     ) -> Result<(), String> {
-        ctx.registering("editor::overlay")?;
-        id_ok(&id, "overlay id")?;
-        if ctx.regs.overlays.iter().any(|o| o.id == id) {
-            return Err(format!("the overlay `{id}` is registered twice"));
+        ctx.registering("editor::layer")?;
+        id_ok(&id, "layer id")?;
+        if ctx.regs.layers.iter().any(|o| o.id == id) {
+            return Err(format!("the layer `{id}` is registered twice"));
         }
-        ctx.regs.overlays.push(OverlayReg {
+        ctx.regs.layers.push(LayerReg {
             id,
             title,
             draw: callback(&draw),
+            default_on,
         });
+        Ok(())
+    }
+
+    /// Whether the layer `id` of this extension is shown (the Show menu's switch, "Hide all" and the project's choice taken into account).
+    pub fn layer_visible(ctx: &mut ExtCtx, id: String) -> bool {
+        let on = ctx
+            .regs
+            .layers
+            .iter()
+            .find(|l| l.id == id)
+            .is_some_and(|l| l.default_on);
+        ctx.layers.get(&id).copied().unwrap_or(on)
+    }
+
+    /// Switches the layer `id` of this extension on or off, as the Show menu does (kept per project).
+    pub fn set_layer_visible(ctx: &mut ExtCtx, id: String, on: bool) -> Result<(), String> {
+        ctx.check_time()?;
+        if !ctx.regs.layers.iter().any(|l| l.id == id) {
+            return Err(format!(
+                "no layer `{id}`: register it with editor::layer first"
+            ));
+        }
+        ctx.layers.insert(id.clone(), on);
+        ctx.out.effects.push(Effect::SetLayer(id, on));
+        Ok(())
+    }
+
+    /// Whether the Show menu's **Only selected** is on: a layer draws only what belongs to the selected entities.
+    pub fn only_selected(ctx: &mut ExtCtx) -> bool {
+        ctx.only_selected
+    }
+
+    /// Gives a tool an icon in the viewport bar (`pointer`, `brush`, `grid`, `cube`, `layers`, `move`, `focus`): the tool then shows there while its panel is open, and always while it is active. A tool without a glyph shows in the bar only while it is active.
+    pub fn tool_glyph(ctx: &mut ExtCtx, id: String, glyph: String) -> Result<(), String> {
+        ctx.registering("editor::tool_glyph")?;
+        let t = ctx
+            .regs
+            .tools
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| format!("no tool `{id}`: register it with editor::tool first"))?;
+        t.glyph = Some(glyph);
         Ok(())
     }
 

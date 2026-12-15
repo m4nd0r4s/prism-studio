@@ -455,6 +455,24 @@ impl ExtHost {
         self.call_within(env, ext, &g.run, &[], &g.title, GENERATE_TIME)
     }
 
+    /// Tells an extension what the Show menu says, for the calls that follow: `Only selected`
+    /// (`editor::only_selected`) and which of its layers are shown (`editor::layer_visible`).
+    pub fn set_view(&mut self, ext: &str, only_selected: bool, layers: BTreeMap<String, bool>) {
+        if let Some(run) = self
+            .exts
+            .iter_mut()
+            .find(|e| e.id == ext)
+            .and_then(|e| e.run.as_mut())
+        {
+            if run.ctx.only_selected != only_selected || run.ctx.layers != layers {
+                // panels and layers are built again from the new switches
+                run.ctx.store.rev += 1;
+            }
+            run.ctx.only_selected = only_selected;
+            run.ctx.layers = layers;
+        }
+    }
+
     /// The registrations of every running extension, flattened (id of the extension first).
     pub fn all_regs(&self) -> impl Iterator<Item = (&Extension, &Registrations)> {
         self.exts.iter().filter_map(|e| e.regs().map(|r| (e, r)))

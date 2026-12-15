@@ -19,6 +19,10 @@ pub struct Onboarding {
     pub tour_done: bool,
     /// The Welcome screen was shown at least once.
     pub welcomed: bool,
+    /// How many times the camera buttons were used in the viewport: the navigation hint at the
+    /// bottom of the viewport goes away after a few.
+    #[serde(default)]
+    pub nav_hints: u8,
 }
 
 impl Onboarding {
@@ -182,6 +186,7 @@ mod tests {
         let o = Onboarding {
             tour_done: true,
             welcomed: true,
+            nav_hints: 2,
         };
         o.save(dir.path()).unwrap();
         assert_eq!(Onboarding::load(dir.path()), o);

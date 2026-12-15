@@ -64,14 +64,17 @@ pub struct ToolReg {
     pub glyph: Option<String>,
 }
 
-/// A drawing the extension keeps in the viewport whatever the tool: it is drawn again when the scene,
-/// the selection or the extension's state changes.
+/// A named layer of the viewport's Show menu (`editor::layer`): a drawing the extension keeps in the
+/// viewport whatever the tool, drawn again when the scene, the selection or the extension's state
+/// changes. **A layer that is not shown is not drawn**: the Studio does not even call its `draw`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OverlayReg {
+pub struct LayerReg {
     pub id: String,
     pub title: String,
     /// `fn draw()`: calls `editor::gizmo_*`.
     pub draw: String,
+    /// Shown until the person turns it off in this project.
+    pub default_on: bool,
 }
 
 /// An asset kind the extension adds.
@@ -124,7 +127,7 @@ pub struct Registrations {
     pub commands: Vec<CommandReg>,
     pub panels: Vec<PanelReg>,
     pub tools: Vec<ToolReg>,
-    pub overlays: Vec<OverlayReg>,
+    pub layers: Vec<LayerReg>,
     pub kinds: Vec<KindReg>,
     pub generators: Vec<GeneratorReg>,
     pub on_save: Vec<String>,
@@ -171,6 +174,8 @@ pub enum Effect {
     OpenPanel(String),
     ClosePanel(String),
     ActivateTool(Option<String>),
+    /// Show or hide one of the extension's layers.
+    SetLayer(String, bool),
     Toast(String),
     OpenDocument(String),
     /// A call to the running game (BRP: `world.mutate_resources` ...): method and params as JSON text.
@@ -240,6 +245,10 @@ pub struct ExtCtx {
     pub scenes: Vec<SceneBuilder>,
     /// The values of the generator that runs (`editor::param_*`).
     pub params: BTreeMap<String, Value>,
+    /// The Show menu's "Only selected" is on (`editor::only_selected`); the Studio sets it before a call.
+    pub only_selected: bool,
+    /// Which of this extension's layers are shown, by id (`editor::layer_visible`); set by the Studio before a call.
+    pub layers: BTreeMap<String, bool>,
     /// The tree the last `build` returned.
     pub tree: Option<Widget>,
     deadline: Option<Instant>,
@@ -276,6 +285,8 @@ impl ExtCtx {
             out: Out::default(),
             scenes: Vec::new(),
             params: BTreeMap::new(),
+            only_selected: false,
+            layers: BTreeMap::new(),
             tree: None,
             deadline: None,
             budget: Duration::from_millis(250),

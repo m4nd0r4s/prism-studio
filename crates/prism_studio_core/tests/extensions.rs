@@ -816,7 +816,7 @@ fn the_tile_map_tool_paints_erases_fills_and_every_stroke_is_one_undo_step() {
     assert_eq!(regs.kinds.len(), 1);
     assert_eq!(regs.generators.len(), 1);
     assert_eq!(regs.tools.len(), 1);
-    assert_eq!(regs.overlays.len(), 1);
+    assert_eq!(regs.layers.len(), 1);
     let call = |h: &mut ExtHost, s: &mut Session, f: &str, args: &[Value]| {
         let mut en = Env {
             session: s,

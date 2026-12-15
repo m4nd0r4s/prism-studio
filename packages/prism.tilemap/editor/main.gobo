@@ -433,7 +433,7 @@ fn draw_tiles(t: Target) {
 
 fn draw_overlay() {
     let t = find_target()
-    if t.map != "" { draw_tiles(t) }
+    if t.map != "" and (not editor::only_selected() or editor::selection().contains(t.map)) { draw_tiles(t) }
 }
 
 // What the tool is about to do: a grid round the pointer, the cell under it, the stroke or rectangle.
@@ -680,7 +680,8 @@ fn activate() {
     editor::command_menu("tilemap_layer", "Tools/Tile map/Add layer")
     editor::panel("tilemap", "Tile map", "build_panel")
     editor::tool("tilemap", "Tile map", "pointer", "draw")
-    editor::overlay("tilemap_view", "Tile maps", "draw_overlay")
+    editor::tool_glyph("tilemap", "brush")
+    editor::layer("tile_maps", "Tile maps", "draw_overlay", true)
     editor::asset_kind("tilepalette", ".tilepalette.ron", "Tile palette")
     editor::kind_thumbnail("tilepalette", "thumb")
     editor::kind_inspector("tilepalette", "inspect_palette")
