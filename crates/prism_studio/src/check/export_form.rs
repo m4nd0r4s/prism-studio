@@ -61,8 +61,6 @@ fn make_png(path: &Path, px: u32) {
     img.save(path).expect("write the icon");
 }
 
-/// The form, before the first export: layout, validation, persistence, undo, the icon.
-
 /// The panel in a window only 420 px high: its form scrolls, the last section can be reached and
 /// the footer with Export stays on screen.
 pub fn small_window(p: &mut Prog) {
@@ -119,6 +117,7 @@ pub fn small_window(p: &mut Prog) {
     });
 }
 
+/// The form, before the first export: layout, validation, persistence, undo, the icon.
 pub fn form(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.until("the panel is built", 60, |w| {
         ui::entity(w, "studio.export.footer").is_some()
