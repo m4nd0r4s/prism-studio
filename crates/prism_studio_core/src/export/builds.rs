@@ -193,10 +193,16 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir_all(d.path().join("G.app")).unwrap();
         fs::write(d.path().join("G-1.0.0-2.zip"), "zz").unwrap();
-        append(d.path(), rec(1, 100)).unwrap();
-        append(d.path(), rec(2, 200)).unwrap();
+        // (later than the file times of what nobody logged: those are "now")
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 1000;
+        append(d.path(), rec(1, now + 100)).unwrap();
+        append(d.path(), rec(2, now + 200)).unwrap();
         // the same build again replaces its line
-        append(d.path(), rec(2, 300)).unwrap();
+        append(d.path(), rec(2, now + 300)).unwrap();
         // a zip nobody logged
         fs::write(d.path().join("Old-0.9.zip"), "123456").unwrap();
         let l = list(d.path());
