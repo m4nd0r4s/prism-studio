@@ -1226,6 +1226,7 @@ pub struct HintState {
 }
 
 /// The entity count and the "hidden" reminder (bottom left), and the navigation hint.
+#[allow(clippy::type_complexity)]
 pub fn sync_texts(
     studio: Res<Studio>,
     rt: Res<Rt>,

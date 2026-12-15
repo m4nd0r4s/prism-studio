@@ -486,8 +486,10 @@ mod tests {
         s.run(ViewportCmd::ToggleHideAll);
         s.run(ViewportCmd::ToggleOnlySelected);
         let f = s.to_file();
-        let mut t = ViewportSettings::default();
-        t.hide_all = true;
+        let mut t = ViewportSettings {
+            hide_all: true,
+            ..Default::default()
+        };
         t.apply_file(&f);
         assert!(!t.hide_all && t.only_selected && t.layers.get("p/a") == Some(&false));
     }
