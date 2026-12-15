@@ -411,6 +411,8 @@ another selection, a reload). **Add component** lists every component of the reg
 `Default` (plus the adapters), searchable, grouped by crate; **remove** is the ✕ of the section. A
 component the registry does not know is kept as written and shown as text.
 
+A rotation is `Euler(x, y, z)` (radians, `XYZ`; what the Studio writes) or, by hand, `EulerDeg(x, y, z)` (degrees, same order): the reader takes both, so a 45-degree mirror is `rotation: EulerDeg(0.0, 45.0, 0.0)`. Details shows and edits the three angles in degrees (bead `nq1.160`).
+
 ### Spawning, and what is not `Reflect`
 
 `prism_scene::spawn` makes the entities under one scene root in the Studio's own world (the Edit World

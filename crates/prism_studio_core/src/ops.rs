@@ -1317,8 +1317,33 @@ impl Assets<'_> {
         type Splice<'a> = (Range<usize>, &'a str, &'a str, usize);
         let mut edits: BTreeMap<&str, Vec<Splice<'_>>> = BTreeMap::new();
         let mut skipped = Vec::new();
+        // a script moved inside the scripts root is a module renamed: `use ai::shade::Shade` follows
+        let scripts_prefix = self.project.scripts_asset_prefix();
+        let module_of = |file: &str| -> Option<String> {
+            let rest = file
+                .strip_prefix(scripts_prefix.as_deref()?)?
+                .strip_prefix('/')?
+                .strip_suffix(".gobo")?;
+            Some(rest.replace('/', "::"))
+        };
+        let modules: HashMap<&str, (String, String)> = files
+            .iter()
+            .filter_map(|(o, n)| Some((o.as_str(), (module_of(o)?, module_of(n)?))))
+            .collect();
         for (old, new) in &files {
             for (from, r) in lib.index.references_to(old) {
+                if r.class == RefClass::Module
+                    && let Some((om, nm)) = modules.get(old.as_str())
+                {
+                    // the module path is the start of the span; `::Item` after it stays
+                    edits.entry(from).or_default().push((
+                        r.span.start..r.span.start + om.len(),
+                        om.as_str(),
+                        nm.as_str(),
+                        r.line,
+                    ));
+                    continue;
+                }
                 if r.class != RefClass::Path {
                     skipped.push(format!(
                         "{from}:{}:{}: `{old}` is a module reference",
@@ -1889,6 +1914,36 @@ mod tests {
 
     /// Bead `prism-studio-nq1.58`: a move or a rename rewrites the references of a scene too, one
     /// line each, and an entity that is merely *called* like a path is left alone.
+    #[test]
+    fn a_move_rewrites_the_use_lines_of_a_module_and_the_gobo_asset_paths() {
+        let (_g, project, mut lib, reg) = fixture();
+        fs::create_dir_all(project.root().join("assets/scripts/ai")).unwrap();
+        fs::create_dir_all(project.root().join("assets/prefabs")).unwrap();
+        fs::write(
+            project.root().join("assets/prefabs/bullet.prefab.ron"),
+            "( version: 1, role: Prefab, name: \"B\", entities: [] )\n",
+        )
+        .unwrap();
+        fs::write(project.root().join("assets/scripts/ai/shade.gobo"), "fn shade() {}\n").unwrap();
+        fs::write(
+            project.root().join("assets/scripts/door.gobo"),
+            "use ai::shade::shade\nfn open() { asset::prefab(\"prefabs/bullet.prefab.ron\") }\n",
+        )
+        .unwrap();
+        lib.refresh(&project, &reg).unwrap();
+        let mut undo = ProjectUndo::default();
+        ops!(project, reg, lib, undo)
+            .rename("prefabs/bullet.prefab.ron", "round.prefab.ron")
+            .unwrap();
+        let door = fs::read_to_string(project.root().join("assets/scripts/door.gobo")).unwrap();
+        assert!(door.contains("\"prefabs/round.prefab.ron\""), "{door}");
+        ops!(project, reg, lib, undo)
+            .rename("scripts/ai/shade.gobo", "tint.gobo")
+            .unwrap();
+        let door = fs::read_to_string(project.root().join("assets/scripts/door.gobo")).unwrap();
+        assert!(door.starts_with("use ai::tint::shade\n"), "{door}");
+    }
+
     #[test]
     fn a_rename_and_a_move_rewrite_a_scene_one_line_each() {
         const SCENE: &str = "// the hall\n(\n    version: 1,\n    role: Level,\n    name: \"Hall\",\n    entities: [\n        ( id: \"rock\", name: \"textures/moss.png\",\n          components: { \"Material\": \"materials/rock.mat.ron\", \"Sprite\": ( image: \"textures/moss.png\" ) } ),\n        ( id: \"p\", name: \"P\", of: \"scenes/prefabs/p.prefab.ron\" ),\n    ],\n)\n";

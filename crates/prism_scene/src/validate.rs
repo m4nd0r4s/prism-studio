@@ -136,7 +136,12 @@ fn walk(
         },
         Ty::Rotation => match v {
             Value::Tuple(_, items) if items.len() == 3 || items.len() == 4 => {}
-            other => wrong(out, path, "`Euler(x, y, z)` (radians)", other),
+            other => wrong(
+                out,
+                path,
+                "`Euler(x, y, z)` (radians) or `EulerDeg(x, y, z)` (degrees)",
+                other,
+            ),
         },
         // A colour is written in several forms (`Srgba(..)`, `Rgba(..)`, `LinearRgba(..)`): the
         // schema does not tell them apart, so any struct or tuple is accepted.

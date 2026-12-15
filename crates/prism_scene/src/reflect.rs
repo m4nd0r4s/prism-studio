@@ -8,7 +8,8 @@
 //!
 //! The value syntax is the one Bevy's reflection serializer writes, with two conveniences for math
 //! types, as in the proposal's scene file: a vector is a **tuple** (`translation: (4.0, 0.0, -2.0)`)
-//! and a quaternion can be written `Euler(x, y, z)` (radians, `XYZ` order).
+//! and a quaternion can be written `Euler(x, y, z)` (radians, `XYZ` order) or `EulerDeg(x, y, z)` (degrees,
+//! the same order: what you write by hand; the Studio writes `Euler`).
 
 use std::any::TypeId;
 
@@ -472,9 +473,19 @@ fn build_quat(value: &Value) -> Result<Quat, BuildError> {
             Some([x, y, z]) => Ok(Quat::from_euler(EulerRot::XYZ, *x, *y, *z)),
             _ => err("Euler needs three numbers"),
         },
+        // by hand: `EulerDeg(0.0, 45.0, 0.0)` is a quarter turn of a quarter turn, no radians
+        Value::Tuple(Some(n), items) if n == "EulerDeg" => match nums(items).as_deref() {
+            Some([x, y, z]) => Ok(Quat::from_euler(
+                EulerRot::XYZ,
+                x.to_radians(),
+                y.to_radians(),
+                z.to_radians(),
+            )),
+            _ => err("EulerDeg needs three numbers"),
+        },
         Value::Tuple(None, items) => match nums(items).as_deref() {
             Some([x, y, z, w]) => Ok(Quat::from_xyzw(*x, *y, *z, *w)),
-            _ => err("a rotation is Euler(x, y, z) or (x, y, z, w)"),
+            _ => err("a rotation is Euler(x, y, z), EulerDeg(x, y, z) or (x, y, z, w)"),
         },
         Value::Struct(_, f) => {
             let get = |k: &str| {
@@ -627,6 +638,14 @@ mod tests {
         r.register::<Option<f32>>();
         r.register::<Name>();
         r
+    }
+
+    #[test]
+    fn a_rotation_can_be_written_in_degrees() {
+        let deg = build_quat(&Value::parse("EulerDeg(0.0, 90.0, 0.0)").unwrap()).unwrap();
+        let rad = build_quat(&Value::parse("Euler(0.0, 1.5707964, 0.0)").unwrap()).unwrap();
+        assert!(deg.abs_diff_eq(rad, 1e-5), "{deg:?} {rad:?}");
+        assert!(build_quat(&Value::parse("EulerDeg(1.0, 2.0)").unwrap()).is_err());
     }
 
     #[test]
