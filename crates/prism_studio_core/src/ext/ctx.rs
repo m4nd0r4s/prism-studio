@@ -251,6 +251,15 @@ pub struct ExtCtx {
     /// loops over the entities calls them once per entity: parsing again each time made a 150 KB
     /// level an O(n²) call. Dropped when a call starts and whenever the call edits a document.
     scene_cache: Option<(String, u64, std::sync::Arc<prism_scene::Scene>)>,
+    /// Scene files read from disk because no document of the Studio is open on them (a prefab an
+    /// instance names): by project-relative path, with the file's modified time.
+    closed_scenes: std::collections::HashMap<
+        String,
+        (
+            Option<std::time::SystemTime>,
+            std::sync::Arc<prism_scene::Scene>,
+        ),
+    >,
 }
 
 impl ExtCtx {
@@ -273,10 +282,41 @@ impl ExtCtx {
             env: std::ptr::null_mut(),
             batch: Batch::default(),
             scene_cache: None,
+            closed_scenes: std::collections::HashMap::new(),
         }
     }
 
     /// The parsed scene of an open document, parsed once per call (and again after an edit).
+    /// A scene or prefab file nothing has open, read from the project folder (read only, cached by
+    /// its modified time): what a script sees of the prefab an instance names.
+    pub fn closed_scene(
+        &mut self,
+        rel: &str,
+    ) -> Result<std::sync::Arc<prism_scene::Scene>, String> {
+        let not_open =
+            || format!("`{rel}` is not open: call editor::open_document(\"{rel}\") first");
+        let readable = rel.ends_with(".scene.ron") || rel.ends_with(".prefab.ron");
+        let path = self.root.join(rel);
+        if !readable || rel.contains("..") || !path.is_file() {
+            return Err(not_open());
+        }
+        let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if let Some((m, s)) = self.closed_scenes.get(rel)
+            && *m == modified
+        {
+            return Ok(s.clone());
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let scene =
+            std::sync::Arc::new(prism_scene::format::read(&text).map_err(|e| e.to_string())?);
+        if self.closed_scenes.len() > 256 {
+            self.closed_scenes.clear();
+        }
+        self.closed_scenes
+            .insert(rel.to_string(), (modified, scene.clone()));
+        Ok(scene)
+    }
+
     pub fn parsed_scene(
         &mut self,
         rel: &str,

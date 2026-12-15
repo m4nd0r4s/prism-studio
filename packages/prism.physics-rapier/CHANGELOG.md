@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The collider overlay draws the colliders an **instance** gets from its prefab (`.prefab.ron`), and works while a prefab is open. The instance's rotation and scale are not applied; a variant's base is not followed.
+
 ## 1.0.0
 
 - Reflected components `RapierBody`, `Collider`, `RapierFriction`, `RapierRestitution`, `RapierVelocity`,

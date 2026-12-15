@@ -144,6 +144,9 @@ impl ExtCtx {
     }
 
     fn scene_of(&mut self, doc: &str) -> Result<std::sync::Arc<prism_scene::Scene>, String> {
+        if self.env()?.session.docs().get(doc).is_none() {
+            return self.closed_scene(doc);
+        }
         self.parsed_scene(doc, |d| scene::read(d).map_err(|e| e.to_string()))
     }
 
@@ -840,7 +843,7 @@ impl EditorApi {
         scene::create_entity(d, &name, p, Vec::new()).map_err(|e| e.to_string())
     }
 
-    /// Adds an instance of the prefab scene `prefab` (an asset path: `pkg://prism.prototype-materials/prefabs/floor.scene.ron` or `levels/room.scene.ron`) named `name` under `parent` (empty: the root) at `at`. Returns its id.
+    /// Adds an instance of the prefab `prefab` (an asset path to a `.prefab.ron`: `prefabs/crate.prefab.ron` or `pkg://prism.prototype-materials/prefabs/floor.prefab.ron`) named `name` under `parent` (empty: the root) at `at`. Returns its id.
     pub fn instantiate(
         ctx: &mut ExtCtx,
         doc: String,
@@ -873,7 +876,7 @@ impl EditorApi {
             .is_none_or(|p| !p.is_file())
         {
             return Err(format!(
-                "`{prefab}` is not a scene of this project (an asset path: `levels/room.scene.ron`, `pkg://id/prefabs/x.scene.ron`)"
+                "`{prefab}` is not a file of this project (an asset path to a prefab: `prefabs/x.prefab.ron`, `pkg://id/prefabs/x.prefab.ron`)"
             ));
         }
         let p = (!parent.is_empty()).then_some(parent.as_str());
@@ -1002,7 +1005,7 @@ impl EditorApi {
         scene::add_component(d, &id, &component, &v).map_err(|e| e.to_string())
     }
 
-    /// Creates a file in the project when the command ends (`path` is from the asset folder: `levels/dungeon.scene.ron`). It joins the command's undo step.
+    /// Creates a file in the project when the command ends (`path` is from the asset folder: `levels/dungeon.scene.ron`, or `prefabs/room.prefab.ron` for a prefab). It joins the command's undo step.
     pub fn create_asset(ctx: &mut ExtCtx, path: String, text: String) -> Result<(), String> {
         ctx.editing()?;
         if !inside_project(&path) || path.starts_with('/') {
@@ -1155,8 +1158,10 @@ impl EditorApi {
         open: bool,
     ) -> Result<(), String> {
         ctx.editing()?;
-        if !path.ends_with(".scene.ron") {
-            return Err(format!("`{path}` must end with `.scene.ron`"));
+        if !path.ends_with(".scene.ron") && !path.ends_with(".prefab.ron") {
+            return Err(format!(
+                "`{path}` must end with `.scene.ron` (a level) or `.prefab.ron` (a prefab)"
+            ));
         }
         let b = ctx.builder(scene)?.clone();
         // a prefab of a package that is not installed: say which package, and what to do
