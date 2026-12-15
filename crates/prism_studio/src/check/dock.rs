@@ -18,12 +18,17 @@ const CHORD: &[KeyCode] = &[KeyCode::SuperLeft, KeyCode::AltLeft];
 #[cfg(not(target_os = "macos"))]
 const CHORD: &[KeyCode] = &[KeyCode::ControlLeft, KeyCode::AltLeft];
 
+/// Where `d` sits in the current layout.
+pub(crate) fn dock_path(w: &World, d: Dock) -> &'static [usize] {
+    w.resource::<DockState>().layout.dock_path(d)
+}
+
 fn cmd(w: &mut World, c: DockCmd) {
     w.write_message(StudioCommand::Dock(c));
 }
 
 /// The rectangle of an entity, logical px.
-fn rect(w: &World, e: Entity) -> Rect {
+pub(super) fn rect(w: &World, e: Entity) -> Rect {
     match (w.get::<ComputedNode>(e), w.get::<UiGlobalTransform>(e)) {
         (Some(c), Some(t)) => screen_rect(c, t),
         _ => Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -36,7 +41,7 @@ fn panel(w: &World, id: &str) -> Rect {
         .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |e| rect(w, e))
 }
 
-fn window(w: &mut World) -> Vec2 {
+pub(super) fn window(w: &mut World) -> Vec2 {
     let win = w
         .query_filtered::<&Window, With<PrimaryWindow>>()
         .single(w)
@@ -74,10 +79,10 @@ fn config_dir(w: &World) -> PathBuf {
 
 pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     // ---- the default layout: three docks and the bottom, the zone in the right dock ----------
+    // (the side docks fold on a narrow window: the scenario runs on a wide one)
+    super::vpbar::resize(p, "dock", 1440.0, 900.0, false);
     p.act(4, "back to the defaults", |w, _| {
         cmd(w, DockCmd::Reset);
-        cmd(w, DockCmd::Open("studio.assets".into()));
-        cmd(w, DockCmd::Open("studio.console".into()));
         cmd(w, DockCmd::Open("studio.properties".into()));
     });
     p.until("Properties in the right dock", 20, |w| {
@@ -85,20 +90,15 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
     p.act(6, "SH1 default layout", |w, r| {
         let win = window(w);
-        let (h, a, d, c, z) = (
+        let (h, a, d, z) = (
             panel(w, "studio.hierarchy"),
             panel(w, "studio.assets"),
             panel(w, "studio.docs"),
-            panel(w, "studio.console"),
             zone_rect(w),
         );
         r.ok(
             h.width() > 200.0 && near(h.min.x, 0.0) && h.max.x <= d.min.x + 1.5,
             format!("the left dock holds Hierarchy, left of the document ({h:?})"),
-        );
-        r.ok(
-            a.min.y >= h.max.y - 1.5 && near(a.min.x, h.min.x),
-            "and Assets under Hierarchy",
         );
         r.ok(
             d.max.x <= z.min.x + 1.5 && near(z.max.x, win.x),
@@ -107,8 +107,12 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             ),
         );
         r.ok(
-            c.min.y >= d.max.y - 1.5 && c.min.x >= d.min.x - 1.5 && c.max.x <= d.max.x + 1.5,
-            format!("the bottom dock (Console) sits under the centre only ({c:?} under {d:?})"),
+            a.min.y >= d.max.y - 1.5 && a.min.y >= h.max.y - 1.5 && near(a.min.x, 0.0) && near(a.max.x, win.x),
+            format!("Assets is the bottom dock's open tab, across the whole window, under all three ({a:?})"),
+        );
+        r.ok(
+            panel(w, "studio.console").height() < 1.0,
+            "and the Console, a sibling tab, is behind it",
         );
         let (row, slot, limbo) = {
             let s = w.resource::<InspectorUi>().shell().expect("the shell");
@@ -160,7 +164,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     // ---- hide and show each dock, by command and by key ----------------------------------------
     for (dock, id, name) in [
         (Dock::Left, "studio.hierarchy", "left"),
-        (Dock::Bottom, "studio.console", "bottom"),
+        (Dock::Bottom, "studio.assets", "bottom"),
         (Dock::Right, "studio.properties", "right"),
     ] {
         p.act(3, &format!("hide the {name} dock"), move |w, _| {
@@ -258,7 +262,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let handle = w
             .query::<(Entity, &DockHandle)>()
             .iter(w)
-            .find(|(_, h)| h.target == Dock::Left.path())
+            .find(|(_, h)| h.target == dock_path(w, Dock::Left))
             .map(|(e, _)| e)
             .expect("the left splitter");
         w.trigger(SplitChanged {
@@ -268,7 +272,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let right = w
             .query::<(Entity, &DockHandle)>()
             .iter(w)
-            .find(|(_, h)| h.target == Dock::Right.path())
+            .find(|(_, h)| h.target == dock_path(w, Dock::Right))
             .map(|(e, _)| e)
             .expect("the right splitter");
         w.trigger(SplitChanged {
@@ -279,8 +283,8 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.act(3, "flush", |w, r| {
         let dock = w.resource::<DockState>();
         r.ok(
-            dock.layout.size(Dock::Left.path()) == Some(Size::Px(400.0))
-                && dock.layout.size(Dock::Right.path()) == Some(Size::Px(500.0)),
+            dock.layout.size(dock_path(w, Dock::Left)) == Some(Size::Px(400.0))
+                && dock.layout.size(dock_path(w, Dock::Right)) == Some(Size::Px(500.0)),
             "a moved splitter writes its size into the tree",
         );
         w.resource_mut::<DockState>().flush();
@@ -292,7 +296,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
 
     // ---- presets: the bodies survive ------------------------------------------------------------
-    p.act(3, "Assets bottom", |w, _| {
+    p.act(3, "Assets left", |w, _| {
         let b = w
             .resource::<DockState>()
             .body("studio.assets")
@@ -302,9 +306,9 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             .map(|c| c.iter().collect::<Vec<_>>())
             .unwrap_or_default();
         w.insert_resource(Kept(b, kids));
-        cmd(w, DockCmd::Preset("Assets bottom".into()));
+        cmd(w, DockCmd::Preset("Assets left".into()));
     });
-    p.act(8, "Assets are in the bottom dock", |w, r| {
+    p.act(8, "Assets are in the left dock", |w, r| {
         let win = window(w);
         let (h, a, d) = (
             panel(w, "studio.hierarchy"),
@@ -312,31 +316,28 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             panel(w, "studio.docs"),
         );
         r.ok(
-            a.min.y >= d.max.y - 1.5 && a.width() >= d.width() - 2.0 && a.width() > 100.0,
-            format!(
-                "the preset puts Assets in the bottom dock, under the document ({a:?} / {d:?})"
-            ),
+            a.min.y >= h.max.y - 1.5 && near(a.min.x, h.min.x) && a.width() > 100.0,
+            format!("the preset puts Assets in the left dock, under Hierarchy ({a:?} / {h:?})"),
         );
         r.ok(
-            h.height() > win.y * 0.7,
-            format!("and Hierarchy takes the left dock's full height ({h:?})"),
+            a.max.x <= d.min.x + 1.5,
+            format!("and left of the document ({a:?} / {d:?}, window {win:?})"),
         );
-        // (the column that is in the Assets dock: the tallest one there; an earlier project's
-        // browser may still be in the world, laid out or not)
         let columns: Vec<Entity> = w
             .query_filtered::<Entity, With<crate::assets_ui::TreeColumn>>()
             .iter(w)
             .collect();
-        let all: Vec<Rect> = columns.iter().map(|e| rect(w, *e)).collect();
         let tree = columns
             .into_iter()
             .map(|e| rect(w, e))
-            .filter(|t| t.min.x >= a.min.x - 1.0 && t.max.x <= a.max.x + 1.0 && t.min.y >= a.min.y - 1.0)
+            .filter(|t| {
+                t.min.x >= a.min.x - 1.0 && t.max.x <= a.max.x + 1.0 && t.min.y >= a.min.y - 1.0
+            })
             .max_by(|x, y| x.height().total_cmp(&y.height()))
             .unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
         r.ok(
             a.max.y - tree.max.y < 4.0 && tree.height() > 20.0,
-            format!("the folder tree reaches the bottom of the Assets dock ({tree:?} / {a:?} / win {win:?} / doc {d:?} / hier {h:?} / columns {all:?})"),
+            format!("the folder tree reaches the bottom of the Assets dock ({tree:?} / {a:?})"),
         );
         let Kept(b, kids) = w.remove_resource::<Kept>().expect("kept");
         let now = w
@@ -350,11 +351,11 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             "Assets is the same body with the same content: moved, not rebuilt",
         );
         r.ok(
-            w.resource::<DockState>().layout.preset == "Assets bottom",
+            w.resource::<DockState>().layout.preset == "Assets left",
             "the layout names its preset",
         );
     });
-    p.shot(shots, "sh1_assets_bottom");
+    p.shot(shots, "sh1_assets_left");
     p.act(3, "Tall viewport", |w, _| {
         cmd(w, DockCmd::Preset("Tall viewport".into()));
     });
@@ -378,7 +379,10 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     });
     p.act(8, "Debug", |w, r| {
         let c = panel(w, "studio.console");
-        let bottom = w.resource::<DockState>().layout.size(Dock::Bottom.path());
+        let bottom = w
+            .resource::<DockState>()
+            .layout
+            .size(dock_path(w, Dock::Bottom));
         r.ok(
             bottom == Some(Size::Px(420.0)) && c.height() > 300.0,
             format!("Debug opens the bottom dock at 420 px ({c:?})"),
@@ -398,8 +402,8 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             w,
             DockCmd::Reorder {
                 path,
-                from: 1,
-                to: 3,
+                from: 2,
+                to: 4,
             },
         );
     });
@@ -414,7 +418,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             _ => Vec::new(),
         };
         r.ok(
-            order.get(3).map(String::as_str) == Some("studio.build"),
+            order.get(4).map(String::as_str) == Some("studio.build"),
             format!("a tab moved inside its group ({order:?})"),
         );
         r.ok(
@@ -424,7 +428,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let tab = w
             .query::<(Entity, &DockTab)>()
             .iter(w)
-            .find(|(_, t)| t.path == path && t.index == 3)
+            .find(|(_, t)| t.path == path && t.index == 4)
             .map(|(e, _)| e);
         r.ok(
             tab.is_some(),
@@ -461,7 +465,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.act(8, "restored", |w, r| {
         r.ok(
             w.resource::<DockState>().layout.maximised.is_none()
-                && panel(w, "studio.assets").width() < 400.0
+                && panel(w, "studio.assets").height() < window(w).y * 0.6
                 && panel(w, "studio.docs").width() > 100.0,
             format!(
                 "Esc restores the layout (assets {:?}, docs {:?}, window {:?})",
@@ -550,7 +554,7 @@ pub fn sh1(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         );
         let (l, _) = Layout::load(&config_dir(w));
         r.ok(
-            l.size(Dock::Left.path()).is_some(),
+            l.size(dock_path(w, Dock::Left)).is_some(),
             "and the layout file is still readable",
         );
     });

@@ -40,8 +40,8 @@ use bevy_prism::inspector::widgets::kit::{
 };
 use bevy_prism::inspector::{InspectorUi, Panel};
 use prism_studio_core::dock::{
-    Axis, Child, DOCS, Dock, Layout, Node as DockNode, PRESETS, SessionFile, Size, TabKind, ZONE,
-    is_dynamic, is_tool,
+    Axis, Child, DOCS, Dock, Fit, Layout, Node as DockNode, PRESETS, SessionFile, Size, TabKind,
+    ZONE, fit_sides, is_dynamic, is_tool,
 };
 
 use crate::commands::StudioCommand;
@@ -130,6 +130,47 @@ pub struct DockState {
     pending_folds: Option<Vec<String>>,
     /// The Prism tool whose page is live (Prism's pages are singletons: one is mounted at a time).
     pub mounted: Option<String>,
+    /// How the side docks are drawn in the room there is (UX1b); never written to `layout.ron`.
+    pub squeeze: Squeeze,
+    applied: Squeeze,
+    /// The side dock the user asked for last: it is the last to give way when space is short.
+    prefer: Option<Dock>,
+}
+
+/// How the two side docks are drawn ([`prism_studio_core::dock::fit_sides`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Squeeze {
+    /// The left dock.
+    pub left: Fit,
+    /// The right dock.
+    pub right: Fit,
+}
+
+impl Default for Squeeze {
+    fn default() -> Self {
+        Squeeze {
+            left: Fit::Normal,
+            right: Fit::Normal,
+        }
+    }
+}
+
+impl Squeeze {
+    fn get(&self, d: Dock) -> Fit {
+        match d {
+            Dock::Left => self.left,
+            Dock::Right => self.right,
+            Dock::Bottom => Fit::Normal,
+        }
+    }
+
+    fn set(&mut self, d: Dock, f: Fit) {
+        match d {
+            Dock::Left => self.left = f,
+            Dock::Right => self.right = f,
+            Dock::Bottom => {}
+        }
+    }
 }
 
 impl DockState {
@@ -146,6 +187,7 @@ impl DockState {
         match cmd {
             DockCmd::Open(p) => {
                 if self.layout.open(&p) {
+                    self.prefer_dock_of(&p);
                     self.focused = Some(p);
                     self.mark(true);
                 }
@@ -156,8 +198,15 @@ impl DockState {
                 }
             }
             DockCmd::Toggle(d) => {
-                self.layout.toggle(d);
-                self.mark(true);
+                if self.auto_collapsed(d) {
+                    // The dock is open but the window is too narrow for it: the button brings it
+                    // back (another side dock gives way), it does not close it.
+                    self.prefer = Some(d);
+                    self.mark(false);
+                } else {
+                    self.layout.toggle(d);
+                    self.mark(true);
+                }
             }
             DockCmd::FocusMode => {
                 self.layout.toggle_focus();
@@ -186,6 +235,7 @@ impl DockState {
                 }
                 if let Some(p) = shown {
                     self.layout.open(&p);
+                    self.prefer_dock_of(&p);
                     self.focused = Some(p);
                     self.mark(true);
                 }
@@ -225,6 +275,25 @@ impl DockState {
         }
     }
 
+    fn prefer_dock_of(&mut self, panel: &str) {
+        if let Some(p) = self.layout.find(panel)
+            && let Some(d @ (Dock::Left | Dock::Right)) = self.layout.dock_of(&p)
+        {
+            self.prefer = Some(d);
+        }
+    }
+
+    /// Whether the dock is open (the user did not hide it) but folded away because the window is
+    /// too narrow for it.
+    pub fn auto_collapsed(&self, dock: Dock) -> bool {
+        self.layout.shows(dock) && self.squeeze.get(dock) == Fit::Collapsed
+    }
+
+    /// What the top bar's dock toggles depend on: which side docks the room folded away.
+    pub fn squeeze_key(&self) -> u8 {
+        u8::from(self.auto_collapsed(Dock::Left)) | u8::from(self.auto_collapsed(Dock::Right)) << 1
+    }
+
     /// Whether `panel` is on screen: the shown tab of a shown dock (and the maximised one, if any).
     pub fn shown(&self, panel: &str) -> bool {
         let Some(path) = self.layout.find(panel) else {
@@ -233,7 +302,7 @@ impl DockState {
         let Some(DockNode::Tabs { active, panels, .. }) = self.layout.node(&path) else {
             return false;
         };
-        let dock = Layout::dock_of(&path);
+        let dock = self.layout.dock_of(&path);
         panels.get(*active).is_some_and(|p| p == panel)
             && dock.is_none_or(|d| self.layout.shows(d))
             && !(dock == Some(Dock::Bottom) && self.layout.bottom_collapsed)
@@ -284,6 +353,10 @@ pub struct DockHandle {
 
 #[derive(Component)]
 struct DockTreeNode;
+
+/// The node of a dock in the tree (the responsive system sizes and folds it).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DockSlot(pub Dock);
 
 #[derive(Component)]
 pub(crate) struct LayoutButton;
@@ -357,7 +430,15 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_layout_chosen)
         .add_systems(
             Update,
-            (keys, sync, zone_width, persist, session_sync, layout_root)
+            (
+                keys,
+                sync,
+                responsive,
+                zone_width,
+                persist,
+                session_sync,
+                layout_root,
+            )
                 .chain()
                 .after(crate::apply_commands),
         );
@@ -482,6 +563,9 @@ pub fn setup(
         settle_until: None,
         pending_folds: None,
         mounted: None,
+        squeeze: Squeeze::default(),
+        applied: Squeeze::default(),
+        prefer: None,
     });
 }
 
@@ -565,9 +649,10 @@ fn on_split(
         if dock.layout.set_size(&h.target, Size::Px(ev.size)) {
             dock.mark(false);
         }
-    } else if ui.shell().is_some_and(|s| s.handle == ev.entity)
-        && dock.layout.set_size(Dock::Right.path(), Size::Px(ev.size))
-    {
+    } else if ui.shell().is_some_and(|s| s.handle == ev.entity) && {
+        let at = dock.layout.dock_path(Dock::Right);
+        dock.layout.set_size(at, Size::Px(ev.size))
+    } {
         dock.mark(false);
     }
 }
@@ -701,6 +786,94 @@ fn layout_root(
     });
 }
 
+/// Fits the side docks to the room (UX1b): they shrink, then fold away, before the centre goes
+/// under [`prism_studio_core::dock::CENTRE_MIN`], and come back when there is room. The layout
+/// (the sizes the user dragged, which docks are open) is never touched: only the nodes are.
+fn responsive(world: &mut World) {
+    if !world.resource::<Studio>().is_open() {
+        return;
+    }
+    let (root, plan) = {
+        let st = world.resource::<DockState>();
+        let Some(c) = world.get::<ComputedNode>(st.root) else {
+            return;
+        };
+        let width = c.size.x * c.inverse_scale_factor;
+        if width <= 1.0 || st.layout.maximised.is_some() {
+            return;
+        }
+        let sides: Vec<(Dock, f32)> = [Dock::Left, Dock::Right]
+            .into_iter()
+            .filter(|d| st.layout.shows(*d))
+            .filter_map(|d| match st.layout.size(st.layout.dock_path(d)) {
+                Some(Size::Px(p)) => Some((d, p)),
+                _ => None,
+            })
+            .collect();
+        (st.root, fit_sides(width, &sides, st.prefer))
+    };
+    let _ = root;
+    let mut now = Squeeze::default();
+    for (d, f) in plan {
+        now.set(d, f);
+    }
+    let (applied, layout_paths) = {
+        let mut st = world.resource_mut::<DockState>();
+        if st.squeeze != now {
+            st.squeeze = now;
+        }
+        (
+            st.applied,
+            [Dock::Left, Dock::Right].map(|d| (d, st.layout.dock_path(d))),
+        )
+    };
+    if applied == now {
+        return;
+    }
+    for (d, path) in layout_paths {
+        let (was, want) = (applied.get(d), now.get(d));
+        if was == want {
+            continue;
+        }
+        let saved = match world.resource::<DockState>().layout.size(path) {
+            Some(Size::Px(p)) => p,
+            _ => continue,
+        };
+        let slots: Vec<Entity> = world
+            .query::<(Entity, &DockSlot)>()
+            .iter(world)
+            .filter(|(_, s)| s.0 == d)
+            .map(|(e, _)| e)
+            .collect();
+        let handles: Vec<Entity> = world
+            .query::<(Entity, &DockHandle)>()
+            .iter(world)
+            .filter(|(_, h)| h.target == path)
+            .map(|(e, _)| e)
+            .collect();
+        let (display, width) = match want {
+            Fit::Normal => (Display::Flex, saved),
+            Fit::Width(w) => (Display::Flex, w),
+            Fit::Collapsed => (Display::None, saved),
+        };
+        for e in slots {
+            if let Some(mut n) = world.get_mut::<Node>(e) {
+                n.display = display;
+                n.width = Val::Px(width);
+            }
+        }
+        for e in handles {
+            if let Some(mut n) = world.get_mut::<Node>(e) {
+                n.display = display;
+            }
+        }
+    }
+    world
+        .resource_mut::<DockState>()
+        .bypass_change_detection()
+        .applied = now;
+}
+
 /// The shell's zone width follows the tree after a preset or a load, and the zone never
 /// maximises (its Maximise button would cover the window, not the dock).
 fn zone_width(mut dock: ResMut<DockState>, mut layout: ResMut<ShellLayout>) {
@@ -709,7 +882,7 @@ fn zone_width(mut dock: ResMut<DockState>, mut layout: ResMut<ShellLayout>) {
     }
     if dock.push_zone_width {
         dock.push_zone_width = false;
-        if let Some(Size::Px(p)) = dock.layout.size(Dock::Right.path())
+        if let Some(Size::Px(p)) = dock.layout.size(dock.layout.dock_path(Dock::Right))
             && (layout.width - p).abs() > 0.5
         {
             layout.width = p;
@@ -1124,7 +1297,12 @@ fn rebuild(world: &mut World) {
         fill(world, &layout, &[], wrapper);
     }
     let rev = world.resource::<DockState>().rev;
-    world.resource_mut::<DockState>().built_rev = rev;
+    {
+        let mut st = world.resource_mut::<DockState>();
+        st.built_rev = rev;
+        // the new nodes carry the saved sizes: the room is applied to them again
+        st.applied = Squeeze::default();
+    }
     let bar = world.resource::<DockState>().topbar;
     world.entity_mut(bar).remove::<TopBuilt>();
 }
@@ -1134,6 +1312,8 @@ fn child_style(size: Size, axis: Axis, zone: bool) -> Node {
         min_width: Val::Px(0.0),
         min_height: Val::Px(0.0),
         flex_direction: FlexDirection::Column,
+        // a panel never draws over its neighbour
+        overflow: Overflow::clip(),
         ..default()
     };
     match size {
@@ -1163,9 +1343,7 @@ fn is_zone(_node: &DockNode) -> bool {
 }
 
 fn hidden(layout: &Layout, p: &[usize]) -> bool {
-    [Dock::Left, Dock::Bottom, Dock::Right]
-        .into_iter()
-        .any(|d| d.path() == p && !layout.shows(d))
+    layout.dock_at(p).is_some_and(|d| !layout.shows(d))
 }
 
 /// Fills `wrapper` with the node at `path`.
@@ -1189,13 +1367,16 @@ fn fill(world: &mut World, layout: &Layout, path: &[usize], wrapper: Entity) {
                 if hidden(layout, &p) {
                     style.display = Display::None;
                 }
-                if p == Dock::Bottom.path() && layout.bottom_collapsed {
+                if p == layout.dock_path(Dock::Bottom) && layout.bottom_collapsed {
                     style.height = Val::Auto;
                     style.flex_grow = 0.0;
                 }
                 world
                     .entity_mut(ids[i])
                     .insert((style, DockTreeNode, ChildOf(wrapper)));
+                if let Some(d) = layout.dock_at(&p) {
+                    world.entity_mut(ids[i]).insert(DockSlot(d));
+                }
                 fill(world, layout, &p, ids[i]);
                 if i + 1 < children.len() {
                     handle(world, layout, path, axis, &children, i, &ids, wrapper);
@@ -1235,9 +1416,7 @@ fn handle(
         (_, Size::Px(_)) => (ids[i + 1], np.clone(), -1.0),
         _ => (ids[i], pp.clone(), 1.0),
     };
-    let dock = [Dock::Left, Dock::Bottom, Dock::Right]
-        .into_iter()
-        .find(|d| d.path() == tp.as_slice());
+    let dock = layout.dock_at(&tp);
     let (min, max) = dock.map_or((60.0, 2000.0), Dock::limits);
     let default = match dock {
         Some(Dock::Left) => 312.0,
@@ -1249,7 +1428,7 @@ fn handle(
     };
     let off = hidden(layout, &pp)
         || hidden(layout, &np)
-        || (layout.bottom_collapsed && tp == Dock::Bottom.path());
+        || (layout.bottom_collapsed && tp == layout.dock_path(Dock::Bottom));
     let id = format!("studio.dock.handle.{}", path_id(&tp));
     let h = ui::build(world, |c, theme| {
         spawn_split_handle(
@@ -1293,7 +1472,7 @@ fn tabs(
     panels: &[String],
 ) {
     let strip = !(kind == TabKind::Docs && panels.len() == 1 && panels[0] == DOCS);
-    let is_bottom = Layout::dock_of(path) == Some(Dock::Bottom);
+    let is_bottom = layout.dock_of(path) == Some(Dock::Bottom);
     let collapsed = is_bottom && layout.bottom_collapsed;
     if strip {
         ui::build(world, |c, theme| {
@@ -1305,6 +1484,9 @@ fn tabs(
                         align_items: AlignItems::Stretch,
                         padding: UiRect::horizontal(Val::Px(4.0)),
                         border: UiRect::bottom(Val::Px(1.0)),
+                        // the tabs that do not fit fold into the overflow menu (tabs.rs)
+                        min_width: Val::Px(0.0),
+                        overflow: Overflow::clip(),
                         ..default()
                     },
                     BackgroundColor(theme.color(token::SURFACE_RAISED)),
@@ -1323,8 +1505,18 @@ fn tabs(
                             column_gap: Val::Px(6.0),
                             align_items: AlignItems::Center,
                             border: UiRect::bottom(Val::Px(2.0)),
+                            flex_shrink: 0.0,
                             ..default()
                         },
+                        crate::tabs::StripTab::new(
+                            title.clone(),
+                            Some(icon),
+                            on,
+                            StudioCommand::Dock(DockCmd::Select {
+                                path: path.to_vec(),
+                                index: i,
+                            }),
+                        ),
                         BorderColor::all(if on {
                             theme.color(token::ACCENT_TOOLS)
                         } else {
@@ -1381,6 +1573,7 @@ fn tabs(
                     ui::icon(c, theme, x, Icon::Close, 10.0, col);
                 }
             }
+            crate::tabs::make_strip(c, theme, bar);
             if is_bottom {
                 c.spawn((
                     Node {

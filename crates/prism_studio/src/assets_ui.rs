@@ -51,8 +51,7 @@ use bevy_prism::inspector::widgets::kit::common::inert;
 use bevy_prism::inspector::widgets::kit::notes::{NotesChanged, spawn_notes_field};
 use bevy_prism::inspector::widgets::kit::{
     ButtonKind, ContextMenu, Ellipsis, EnumSpec, MenuChosen, MenuEntry, MenuItem, SearchChanged,
-    Tooltip, spawn_chip_button, spawn_empty_state, spawn_enum_field, spawn_search_field,
-    spawn_skeleton, spawn_toggle_field,
+    Tooltip, spawn_empty_state, spawn_enum_field, spawn_skeleton, spawn_toggle_field,
 };
 use prism_studio_core::import::{ImportEdit, Sampler};
 use prism_studio_core::kind::{KindId, kinds};
@@ -61,8 +60,7 @@ use prism_studio_core::session::LibraryStatus;
 use prism_studio_core::thumbs::{self, MISS, Make, Preview};
 
 use crate::browser::{
-    AssetCmd, BRevs, Browser, Confirm, Mode, NameAction, Row, kind_icon, kind_label, kind_name,
-    size_text,
+    AssetCmd, BRevs, Browser, Confirm, Mode, NameAction, Row, kind_icon, kind_name, size_text,
 };
 use crate::commands::StudioCommand;
 use crate::model::{Prompt, Studio};
@@ -179,7 +177,7 @@ pub(crate) struct KindChip(Option<String>);
 
 /// The search field.
 #[derive(Component)]
-struct BrowserSearch;
+pub(crate) struct BrowserSearch;
 
 /// The name field of the name prompt.
 #[derive(Component)]
@@ -386,77 +384,8 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
             return;
         }
     }
-    // The top row: the search field and the view buttons.
-    let top = world
-        .spawn((
-            Node {
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
-                column_gap: Val::Px(8.0),
-                align_items: AlignItems::Center,
-                flex_shrink: 0.0,
-                ..default()
-            },
-            ChildOf(root),
-        ))
-        .id();
-    crate::ui::build(world, |c, theme| {
-        let search = spawn_search_field(
-            c,
-            theme,
-            top,
-            "studio.assets.search",
-            "Search by name or path",
-        );
-        c.entity(search).insert(BrowserSearch);
-        c.queue(move |w: &mut World| {
-            if let Some(mut f) =
-                w.get_mut::<bevy_prism::inspector::widgets::kit::SearchField>(search)
-            {
-                f.slash = true;
-            }
-        });
-    });
-    // the view buttons are their own region: rebuilding them must not touch the search field
-    let modes = world
-        .spawn((
-            Node {
-                column_gap: Val::Px(2.0),
-                align_items: AlignItems::Center,
-                flex_shrink: 0.0,
-                ..default()
-            },
-            ChildOf(top),
-        ))
-        .id();
-    region(world, root, Region::Modes, modes, revs);
-    // chips, crumbs
-    let chips = world
-        .spawn((
-            Node {
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
-                column_gap: Val::Px(4.0),
-                row_gap: Val::Px(2.0),
-                flex_wrap: FlexWrap::Wrap,
-                flex_shrink: 0.0,
-                ..default()
-            },
-            ChildOf(root),
-        ))
-        .id();
-    region(world, root, Region::Chips, chips, revs);
-    let crumbs = world
-        .spawn((
-            Node {
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                column_gap: Val::Px(4.0),
-                align_items: AlignItems::Center,
-                flex_shrink: 0.0,
-                ..default()
-            },
-            ChildOf(root),
-        ))
-        .id();
-    region(world, root, Region::Crumbs, crumbs, revs);
+    // the toolbar (assets_bar.rs): New, path, search, Type, size, view
+    crate::assets_bar::build(world, root, revs);
     // the tree and the content
     let split = world
         .spawn((
@@ -500,7 +429,7 @@ fn build_root(world: &mut World, root: Entity, status: Option<LibraryStatus>) {
 }
 
 /// Marks `holder` as a region and builds it.
-fn region(world: &mut World, _root: Entity, which: Region, holder: Entity, revs: BRevs) {
+pub(crate) fn region(world: &mut World, _root: Entity, which: Region, holder: Entity, revs: BRevs) {
     let rev = rev_of(which, revs);
     world.entity_mut(holder).insert((which, BuiltAt(rev)));
     build_region(world, holder, which);
@@ -587,9 +516,9 @@ fn spawn_vlist(world: &mut World, parent: Entity, kind: ListKind) {
 fn build_region(world: &mut World, holder: Entity, which: Region) {
     world.resource_scope(|world: &mut World, studio: Mut<Studio>| {
         crate::ui::build(world, |c, theme| match which {
-            Region::Chips => build_chips(c, theme, holder, &studio),
-            Region::Crumbs => build_crumbs(c, theme, holder, &studio),
-            Region::Modes => build_modes(c, theme, holder, &studio),
+            Region::Chips => crate::assets_bar::build_kinds(c, theme, holder, &studio),
+            Region::Crumbs => crate::assets_bar::build_crumbs(c, theme, holder, &studio),
+            Region::Modes => crate::assets_bar::build_modes(c, theme, holder, &studio),
         });
     });
 }
@@ -598,79 +527,9 @@ fn cmd(c: AssetCmd) -> StudioCommand {
     StudioCommand::Assets(c)
 }
 
-fn build_chips(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
-    let b = &studio.browser;
-    let all = spawn_chip_button(
-        c,
-        theme,
-        parent,
-        "studio.assets.chip.all",
-        &format!("All {}", b.total),
-        None,
-        b.kinds.is_empty(),
-    );
-    c.entity(all).insert(KindChip(None));
-    for (kind, n) in &b.counts {
-        let chip = spawn_chip_button(
-            c,
-            theme,
-            parent,
-            format!("studio.assets.chip.{kind}"),
-            &format!("{} {n}", kind_label(kind)),
-            Some(kind_icon(kind)),
-            b.kind_on(kind),
-        );
-        c.entity(chip).insert(KindChip(Some(kind.to_string())));
-    }
-}
-
-fn build_modes(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
-    let mode = studio.browser.mode;
-    for (m, icon, id, tip) in [
-        (Mode::Grid, Icon::Grid, "studio.assets.grid", "Grid"),
-        (Mode::List, Icon::List, "studio.assets.list", "List"),
-    ] {
-        let b = ui::button(
-            c,
-            theme,
-            parent,
-            id,
-            "",
-            Some(icon),
-            None,
-            if mode == m {
-                ButtonKind::Secondary
-            } else {
-                ButtonKind::Ghost
-            },
-            cmd(AssetCmd::SetMode(m)),
-            true,
-        );
-        c.entity(b).insert(Tooltip::new(tip));
-    }
-    // the size of the thumbnails
-    let slider = bevy_prism::inspector::widgets::controls::slider(
-        c,
-        parent,
-        crate::browser::THUMB_MIN,
-        crate::browser::THUMB_MAX,
-        studio.browser.thumb_size(),
-    )
-    .id();
-    c.entity(slider).insert((
-        ThumbSlider,
-        Node {
-            width: Val::Px(84.0),
-            ..default()
-        },
-        Tooltip::new("Thumbnail size"),
-        ui::tid("studio.assets.thumb_size"),
-    ));
-}
-
 /// The size slider of the toolbar.
 #[derive(Component)]
-struct ThumbSlider;
+pub(crate) struct ThumbSlider;
 
 fn on_thumb_slider(
     ev: On<ValueChange<f32>>,
@@ -686,229 +545,6 @@ fn on_thumb_slider(
         .entity(ev.source)
         .insert(bevy::ui_widgets::SliderValue(ev.value));
     out.write(StudioCommand::Assets(AssetCmd::SetThumb(ev.value)));
-}
-
-fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Studio) {
-    let b = &studio.browser;
-    // The breadcrumb takes the free space and clips.
-    let trail = c
-        .spawn((
-            Node {
-                flex_grow: 1.0,
-                flex_basis: Val::Px(0.0),
-                min_width: Val::Px(0.0),
-                column_gap: Val::Px(2.0),
-                align_items: AlignItems::Center,
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            Tooltip::new(format!(
-                "{} assets in the project. Select one to see what it uses and what uses it. Drag assets onto a folder to move them; every file that points at them is rewritten.",
-                b.total
-            )),
-            ChildOf(parent),
-        ))
-        .id();
-    let mut acc = String::new();
-    let mut segs: Vec<(String, String)> = vec![(String::new(), "assets".into())];
-    for seg in b.dir.split('/').filter(|s| !s.is_empty()) {
-        acc = if acc.is_empty() {
-            seg.to_string()
-        } else {
-            format!("{acc}/{seg}")
-        };
-        segs.push((acc.clone(), seg.to_string()));
-    }
-    let last = segs.len() - 1;
-    for (i, (path, name)) in segs.into_iter().enumerate() {
-        if i > 0 {
-            ui::icon(
-                c,
-                theme,
-                trail,
-                Icon::ChevronRight,
-                10.0,
-                token::TEXT_TERTIARY,
-            );
-        }
-        let seg = ui::clickable_row(
-            c,
-            theme,
-            trail,
-            Node {
-                padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                flex_shrink: 0.0,
-                ..default()
-            },
-            cmd(AssetCmd::GoTo(path.clone())),
-        );
-        c.entity(seg)
-            .insert((DropDir(path), ui::tid(format!("studio.assets.crumb.{i}"))));
-        ui::label(
-            c,
-            theme,
-            seg,
-            if i == last {
-                TextRole::SmallStrong
-            } else {
-                TextRole::Small
-            },
-            if i == last {
-                token::TEXT_PRIMARY
-            } else {
-                token::TEXT_SECONDARY
-            },
-            name,
-        );
-    }
-    if b.flat {
-        let what = match (b.query.trim().is_empty(), b.kinds.is_empty()) {
-            (false, _) => format!("{} found", b.rows.len()),
-            _ => format!("{} shown", b.rows.len()),
-        };
-        ui::label(
-            c,
-            theme,
-            trail,
-            TextRole::Caption,
-            token::TEXT_TERTIARY,
-            format!("· {what}"),
-        );
-    }
-    // The actions.
-    let s = studio.session();
-    let undo = s.and_then(|s| s.project_undo().undo_label().map(str::to_string));
-    let redo = s.and_then(|s| s.project_undo().redo_label().map(str::to_string));
-    for (icon, id, label, command, tip) in [
-        (
-            Icon::Plus,
-            "studio.assets.new_folder",
-            "Folder",
-            AssetCmd::NewFolder,
-            "New folder here",
-        ),
-        (
-            Icon::Materials,
-            "studio.assets.new_material",
-            "Material",
-            AssetCmd::NewMaterial,
-            "New material here",
-        ),
-        (
-            Icon::Tree,
-            "studio.assets.new_scene",
-            "Scene",
-            AssetCmd::NewScene,
-            "New scene here",
-        ),
-        (
-            Icon::Group,
-            "studio.assets.new_prefab",
-            "Prefab",
-            AssetCmd::NewTyped(crate::browser::NewKind::Prefab),
-            "New prefab here: one root entity, made to be instanced",
-        ),
-        (
-            Icon::Code,
-            "studio.assets.new_script",
-            "Script",
-            AssetCmd::NewScript,
-            "New Gobo script (a behaviour) in the scripts folder",
-        ),
-        (
-            Icon::Keyboard,
-            "studio.assets.new_input",
-            "Input map",
-            AssetCmd::NewInput,
-            "New input map (actions and what drives them) in input/",
-        ),
-        (
-            Icon::Nodes,
-            "studio.assets.new_graph",
-            "Graph",
-            AssetCmd::NewGraph,
-            "New shader graph (nodes and wires, edited in a tab) in materials/",
-        ),
-        (
-            Icon::Nodes,
-            "studio.assets.new_post_graph",
-            "Post",
-            AssetCmd::NewPostGraph,
-            "New post-process graph (a camera effect written as nodes) in post/",
-        ),
-    ] {
-        let btn = ui::button(
-            c,
-            theme,
-            parent,
-            id,
-            label,
-            Some(icon),
-            None,
-            ButtonKind::Secondary,
-            cmd(command),
-            true,
-        );
-        c.entity(btn).insert(Tooltip::new(tip));
-    }
-    // A data asset starts with a type: the button opens a menu of the registry's (S9).
-    let data = ui::button(
-        c,
-        theme,
-        parent,
-        "studio.assets.new_data",
-        "Data",
-        Some(Icon::Sliders),
-        None,
-        ButtonKind::Secondary,
-        cmd(AssetCmd::NewFolder),
-        true,
-    );
-    c.entity(data).remove::<crate::ui::StudioButton>().insert((
-        crate::details_ui::MenuButton::NewData,
-        Tooltip::new("New data asset here: pick its type"),
-    ));
-    // VFX, UI documents and style sheets: the rest of what the browser makes (nq1.57)
-    let more = ui::button(
-        c,
-        theme,
-        parent,
-        "studio.assets.new_more",
-        "More",
-        Some(Icon::ChevronDown),
-        None,
-        ButtonKind::Secondary,
-        cmd(AssetCmd::NewFolder),
-        true,
-    );
-    c.entity(more).remove::<crate::ui::StudioButton>().insert((
-        crate::details_ui::MenuButton::NewMore,
-        Tooltip::new("New VFX, UI document or style sheet here"),
-    ));
-    for (icon, id, label, command) in [
-        (Icon::Undo, "studio.assets.undo", undo, AssetCmd::Undo),
-        (Icon::Redo, "studio.assets.redo", redo, AssetCmd::Redo),
-    ] {
-        let enabled = label.is_some();
-        let btn = ui::button(
-            c,
-            theme,
-            parent,
-            id,
-            "",
-            Some(icon),
-            None,
-            ButtonKind::Ghost,
-            cmd(command),
-            enabled,
-        );
-        let name = if id.ends_with("undo") { "Undo" } else { "Redo" };
-        c.entity(btn).insert(Tooltip::new(match &label {
-            Some(l) => format!("{name} {l}"),
-            None => format!("Nothing to {}", name.to_lowercase()),
-        }));
-    }
 }
 
 /// The folder tree's column (the checks measure that it fills the dock height).
@@ -1864,6 +1500,7 @@ fn sync_inner(world: &mut World) {
             build_region(world, e, r);
         }
     }
+    crate::assets_bar::layout(world);
     virtual_lists(world);
     detail_thumbs(world);
     large_sync(world);
@@ -2516,6 +2153,7 @@ fn update_list(
                 };
                 fill_content(
                     world,
+                    studio,
                     theme,
                     cache,
                     cell,
@@ -2882,6 +2520,7 @@ fn select_color(theme: &PrismTheme) -> Color {
 #[allow(clippy::too_many_arguments)]
 fn fill_content(
     world: &mut World,
+    studio: &Studio,
     theme: &PrismTheme,
     cache: &ThumbCache,
     cell: Entity,
@@ -2933,8 +2572,7 @@ fn fill_content(
         format!("{sub} \u{b7} main scene")
     } else if r.kind.as_ref() == Some(&kinds::PREFAB) {
         // a prefab says how many places instance it (F2): the same count as Properties' Used by
-        let used = world
-            .resource::<Studio>()
+        let used = studio
             .session()
             .and_then(|s| s.with_library(|l| l.used_by(&r.path).len()))
             .unwrap_or(0);

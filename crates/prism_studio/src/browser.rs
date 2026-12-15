@@ -394,11 +394,11 @@ pub struct TreeRow {
 /// One counter per region of the page: the region is built again when its counter moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BRevs {
-    /// The kind chips.
+    /// The `Type ▾` button.
     pub chips: u64,
-    /// The breadcrumb and the buttons next to it.
+    /// The breadcrumb, undo and redo.
     pub crumbs: u64,
-    /// The grid or list buttons.
+    /// The grid or list buttons, the thumbnail size.
     pub modes: u64,
     /// The details of the selection.
     pub detail: u64,
@@ -437,6 +437,8 @@ pub struct Browser {
     pub flat: bool,
     /// The regions' counters.
     pub revs: BRevs,
+    /// The toolbar is folded: the panel is narrow (Assets docked at a side), UX1b.
+    pub narrow: bool,
     /// The name prompt.
     pub entry: Option<NameEntry>,
     /// The confirmation.

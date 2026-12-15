@@ -100,6 +100,10 @@ pub struct ChipText;
 #[derive(Component)]
 pub struct HintNode;
 
+/// How wide the right-hand menus are at least: they end at their button's right edge, so they stay
+/// inside the viewport instead of opening over the dock beside it (UX1b).
+const MENU_W: f32 = 184.0;
+
 /// A Show menu that must open again once the command it sent was applied (a switch closes the menu;
 /// the person is probably about to flip another one).
 #[derive(Resource, Default)]
@@ -222,8 +226,9 @@ fn text_button(
     b
 }
 
-/// A horseshoe magnet drawn from nodes (Prism's icon font has none): a U of border with two tips.
-fn magnet(c: &mut Commands, parent: Entity, body: Color, tips: Color) {
+/// A horseshoe magnet drawn from nodes (Prism's icon font has none): a U of border, with the two
+/// poles in their own colours (red and white) so that it does not read as a letter.
+fn magnet(c: &mut Commands, parent: Entity, body: Color, tips: [Color; 2]) {
     let m = c
         .spawn((
             Node {
@@ -259,17 +264,17 @@ fn magnet(c: &mut Commands, parent: Entity, body: Color, tips: Color) {
         inert(),
         ChildOf(m),
     ));
-    for left in [0.0, 11.0] {
+    for (left, tip) in [(0.0, tips[0]), (11.0, tips[1])] {
         c.spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(left),
                 top: Val::Px(0.0),
                 width: Val::Px(3.0),
-                height: Val::Px(4.0),
+                height: Val::Px(5.0),
                 ..default()
             },
-            BackgroundColor(tips),
+            BackgroundColor(tip),
             inert(),
             ChildOf(m),
         ));
@@ -486,7 +491,7 @@ pub fn on_menu_button(
     let target = ev.entity;
     commands.queue(move |w: &mut World| {
         let items = menu_items(which, &w.resource::<Studio>().viewport);
-        crate::details_ui::open_below(w, target, items, false);
+        crate::details_ui::open_below_end(w, target, items, false, MENU_W);
     });
 }
 
@@ -522,7 +527,7 @@ pub fn reopen_menu(world: &mut World) {
         return;
     }
     let items = menu_items(which, &world.resource::<Studio>().viewport);
-    crate::details_ui::open_below(world, target, items, false);
+    crate::details_ui::open_below_end(world, target, items, false, MENU_W);
 }
 
 fn menu_button(
@@ -839,17 +844,12 @@ pub fn build(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &Stud
         StudioCommand::Viewport(ViewportCmd::ToggleSnap),
         true,
     );
-    let (body, tips) = if s.snap_on {
-        (
-            theme.color(token::TEXT_ON_ACCENT),
-            theme.color(token::TEXT_ON_ACCENT).with_alpha(0.55),
-        )
+    let body = if s.snap_on {
+        theme.color(token::TEXT_ON_ACCENT)
     } else {
-        (
-            theme.color(token::TEXT_PRIMARY),
-            theme.color(token::TEXT_SECONDARY),
-        )
+        theme.color(token::TEXT_PRIMARY)
     };
+    let tips = [Color::srgb(0.93, 0.33, 0.33), Color::srgb(0.95, 0.97, 1.0)];
     magnet(c, magnet_button, body, tips);
     c.entity(magnet_button).insert(
         Tooltip::new("Snap")

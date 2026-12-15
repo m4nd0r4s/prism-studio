@@ -74,11 +74,12 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             Node {
                 min_height: Val::Px(34.0),
                 align_items: AlignItems::FlexEnd,
-                // many documents in a narrow area wrap onto a second row: every name stays visible
-                flex_wrap: FlexWrap::Wrap,
+                // One row, never stacked: the tabs that do not fit fold into the overflow menu, and
+                // the active one always shows (tabs.rs).
                 column_gap: Val::Px(1.0),
-                row_gap: Val::Px(1.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
+                min_width: Val::Px(0.0),
+                overflow: Overflow::clip(),
                 flex_shrink: 0.0,
                 ..default()
             },
@@ -101,11 +102,10 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
                 column_gap: Val::Px(7.0),
                 border: UiRect::bottom(Val::Px(2.0)),
                 border_radius: BorderRadius::top(Val::Px(6.0)),
-                // a tab is as wide as its name up to a limit, and shrinks (the name is cut in the
-                // middle) before the strip wraps
+                // a tab is as wide as its name up to a limit (the name is cut in the middle)
                 max_width: Val::Px(220.0),
                 min_width: Val::Px(0.0),
-                flex_shrink: 1.0,
+                flex_shrink: 0.0,
                 ..default()
             },
             StudioCommand::ActivateDocument(d.rel().to_string()),
@@ -116,6 +116,12 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             Color::NONE
         };
         c.entity(tab).insert((
+            crate::tabs::StripTab::new(
+                d.title(),
+                Some(pages::file_icon(d.rel())),
+                active,
+                StudioCommand::ActivateDocument(d.rel().to_string()),
+            ),
             BackgroundColor(rest),
             BorderColor::all(if active {
                 theme.color(token::ACCENT_TOOLS)
@@ -195,6 +201,7 @@ pub fn build_bar(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &
             ..default()
         });
     }
+    crate::tabs::make_strip(c, theme, tabs);
     // The toolbar of the active document (the Game tab has none).
     if game_active {
         return;
@@ -408,6 +415,8 @@ fn game_tab(c: &mut Commands, theme: &PrismTheme, tabs: Entity, studio: &Studio)
         StudioCommand::ShowGame,
     );
     c.entity(tab).insert((
+        crate::tabs::StripTab::new("Game", Some(Icon::Play), active, StudioCommand::ShowGame)
+            .pinned(),
         BackgroundColor(rest),
         BorderColor::all(if active {
             theme.color(token::ACCENT_TOOLS)

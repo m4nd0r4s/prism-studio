@@ -325,7 +325,7 @@ pub fn build(
         TextRole::Caption,
         token::TEXT_TERTIARY,
         format!(
-            "{} opens the command palette: every action of the Studio is in it. Help \u{25b8} Take the tour shows the tour again.",
+            "{} opens the command palette: every action of the Studio is in it. Help > Take the tour shows the tour again.",
             kbd("K")
         ),
     );

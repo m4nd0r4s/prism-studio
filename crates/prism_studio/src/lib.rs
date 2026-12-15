@@ -19,6 +19,7 @@
 //! The guide is `docs/studio.md`.
 
 pub mod add_dialog;
+pub mod assets_bar;
 pub mod assets_ui;
 pub mod audit;
 pub mod browser;
@@ -62,6 +63,7 @@ pub mod scene_model;
 pub mod scene_ui;
 pub mod scripts;
 pub mod stats;
+pub mod tabs;
 pub mod toasts;
 pub mod topbar;
 pub mod ui;
@@ -244,6 +246,7 @@ impl Plugin for StudioPlugin {
 fn ui_plugin(app: &mut App) {
     ui::plugin(app);
     assets_ui::plugin(app);
+    assets_bar::plugin(app);
     previews::plugin(app);
     refs::plugin(app);
     ping::plugin(app);
@@ -262,6 +265,7 @@ fn ui_plugin(app: &mut App) {
     game_view::plugin(app);
     hosted::plugin(app);
     dock::plugin(app);
+    tabs::plugin(app);
     // One history for the active document: the Studio's pages that edit it name it, and the
     // shell's `Cmd+Z` and History tab take its steps (S6).
     app.register_host_history(hosted_ui::HISTORY, hosted_ui::DocHistory)

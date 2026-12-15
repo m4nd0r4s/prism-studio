@@ -2183,18 +2183,6 @@ fn on_menu_button(
             MenuButton::Add => (Vec::new(), false),
             MenuButton::Create => (create_menu(w, "", true), false),
             MenuButton::Apply => (details_ui::apply_menu(w), false),
-            MenuButton::NewData => (crate::data_ui::type_menu(w), true),
-            MenuButton::NewMore => (
-                [
-                    crate::browser::NewKind::Vfx,
-                    crate::browser::NewKind::Ui,
-                    crate::browser::NewKind::Style,
-                ]
-                .iter()
-                .map(|k| MenuEntry::new(format!("new.{}", k.label()), k.label()).into())
-                .collect(),
-                false,
-            ),
             MenuButton::DataParent => (crate::data_ui::parent_menu(w), false),
             MenuButton::Source => (source_menu(w), false),
         };
@@ -2246,21 +2234,6 @@ fn on_menu_button_chosen(
                 // every selected entity that lacks it gets it, in one step (D1)
                 let ids = w.resource::<Studio>().scene.selection.clone();
                 w.write_message(cmd(SceneCmd::AddComponentTo { ids, ty, value }));
-            }
-        }
-        MenuButton::NewMore => {
-            if let Some(k) = crate::browser::NewKind::ALL
-                .iter()
-                .find(|k| format!("new.{}", k.label()) == id)
-            {
-                w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::NewTyped(
-                    *k,
-                )));
-            }
-        }
-        MenuButton::NewData => {
-            if let Some(ty) = crate::data_ui::type_choice(w, &id) {
-                w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::NewData(ty)));
             }
         }
         MenuButton::Source => {

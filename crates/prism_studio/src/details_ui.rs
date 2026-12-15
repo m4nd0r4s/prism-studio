@@ -861,10 +861,6 @@ pub enum MenuButton {
     /// Apply an instance's overrides to a link of its chain (the scope is the `ApplyScope` beside
     /// it).
     Apply,
-    /// Choose the type of a new data asset (S9, the asset browser's New row).
-    NewData,
-    /// Choose VFX, UI document or style sheet to make (the asset browser's New row, F2).
-    NewMore,
     /// Choose the parent of the data asset in the document view (S9).
     DataParent,
     /// The Hierarchy's `Source ▾` (PM1).
@@ -3314,6 +3310,39 @@ pub fn open_below(world: &mut World, target: Entity, items: Vec<MenuItem>, searc
             search,
         },
         MenuOrigin::Below(rect),
+        None,
+    );
+}
+
+/// Opens `items` under `target` with the menu's **right edge** on the target's right edge, at least
+/// `width` wide: the menus of a control at the right of an area stay inside it instead of drawing
+/// over the neighbour (UX1b).
+pub fn open_below_end(
+    world: &mut World,
+    target: Entity,
+    items: Vec<MenuItem>,
+    search: bool,
+    width: f32,
+) {
+    let rect = {
+        let (Some(c), Some(t)) = (
+            world.get::<ComputedNode>(target),
+            world.get::<UiGlobalTransform>(target),
+        ) else {
+            return;
+        };
+        screen_rect(c, t)
+    };
+    let width = width.max(rect.width());
+    let anchor = Rect::new(rect.max.x - width, rect.min.y, rect.max.x, rect.max.y);
+    open_menu(
+        world,
+        target,
+        MenuSpec {
+            items: Arc::new(items),
+            search,
+        },
+        MenuOrigin::Below(anchor),
         None,
     );
 }

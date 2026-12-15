@@ -98,6 +98,7 @@ mod k2fixvolley;
 mod k3;
 mod k4;
 mod k5;
+mod layout2;
 mod perf;
 mod pkgassets;
 mod play;
@@ -1837,6 +1838,14 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=layout2: the default layout, the Assets toolbar, narrow windows and
+    // tab overflow (UX1b), on a copy of Volley.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("layout2") {
+        layout2::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=i2: the I2 steps that need no Volley build, alone.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("i2") {
         i2::tools(&mut p, &shots, &root);
@@ -2025,6 +2034,8 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
 
     // PRISM_STUDIO_CHECK_ONLY=welcome: the Welcome screen, the samples and the tour (S17).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("welcome") {
+        // (the tour frames the side docks: a window under about 700 px folds them away)
+        vpbar::resize(&mut p, "welcome", 1440.0, 900.0, false);
         welcome::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
@@ -2178,6 +2189,8 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     }
     // PRISM_STUDIO_CHECK_ONLY=hierarchy: Hierarchy II and typed drag and drop (H1) alone.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("hierarchy") {
+        // (a window under 960 px folds the Hierarchy away: the rows are clicked on a wide one)
+        vpbar::resize(&mut p, "hierarchy", 1440.0, 900.0, false);
         h1::run(&mut p, &root);
         p.palette("Close project", "studio.close_project", |w, r| {
             r.ok(!studio(w).is_open(), "Close project goes back to the hub");

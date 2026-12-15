@@ -435,7 +435,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         r.ok(saved.tour_done, "…on disk, in the config folder");
     });
     // Help re-opens it
-    p.act(2, "Tour: Help ▸ Take the tour", |w, r| {
+    p.act(2, "Tour: Help > Take the tour", |w, r| {
         let tree = crate::menu::tree(&[], &[]).iter().any(|m| {
             m.title == "Help"
                 && m.items.iter().any(|n| matches!(n, crate::menu::Node::Item(e) if e.title == "Take the tour"))

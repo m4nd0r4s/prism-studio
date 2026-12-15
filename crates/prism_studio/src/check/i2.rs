@@ -1,7 +1,7 @@
 //! The scripted check of **integration round 2 (I2)**: Properties, Prism's tools as dock tabs,
 //! the Add Component dialog, the Game view's size, the debugger, and components from code.
 
-use prism_studio_core::dock::{Dock, Layout};
+use prism_studio_core::dock::Dock;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -110,7 +110,7 @@ pub fn tools(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         p.act(2, "the tool's tab", move |w, r| {
             let d = w.resource::<DockState>();
             let path = d.layout.find(&c);
-            let dock = path.as_deref().and_then(Layout::dock_of);
+            let dock = path.as_deref().and_then(|p| d.layout.dock_of(p));
             let want = if prism_studio_core::dock::tool_is_bottom(&c) {
                 Dock::Bottom
             } else {

@@ -18,7 +18,7 @@ use prism_studio_core::check::Severity;
 
 use super::*;
 use crate::data_model::DataCmd;
-use crate::details_ui::{DATA_ID, MenuButton, SceneField};
+use crate::details_ui::{DATA_ID, SceneField};
 
 const BASE: &str = "assets/data/weapon_base.data.ron";
 const FAST: &str = "assets/data/weapon_fast.data.ron";
@@ -587,10 +587,10 @@ pub fn s9(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         "the New row offers Data, with the registry's types",
         |w, r| {
             acmd(w, AssetCmd::GoTo("data".into()));
-            let buttons: Vec<MenuButton> = w.query::<&MenuButton>().iter(w).copied().collect();
+            let new = w.query::<&crate::assets_bar::NewButton>().iter(w).count();
             r.ok(
-                buttons.contains(&MenuButton::NewData),
-                "the asset browser's New row has a Data button (a type menu)",
+                new == 1,
+                "the asset browser's toolbar has New, whose menu offers Data (a type menu)",
             );
             let path = {
                 let registry = w.resource::<AppTypeRegistry>().read();

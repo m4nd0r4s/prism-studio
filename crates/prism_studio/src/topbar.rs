@@ -207,6 +207,7 @@ pub fn key(world: &World) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let dock = world.resource::<DockState>();
     dock.rev.hash(&mut h);
+    dock.squeeze_key().hash(&mut h);
     let studio = world.resource::<Studio>();
     match studio.session() {
         None => 0u8.hash(&mut h),
@@ -241,7 +242,12 @@ pub fn build(world: &mut World, bar: Entity) {
     let (shows, preset) = {
         let st = world.resource::<DockState>();
         (
-            [Dock::Left, Dock::Bottom, Dock::Right].map(|d| st.layout.shows(d)),
+            [Dock::Left, Dock::Bottom, Dock::Right].map(|d| {
+                (
+                    st.layout.shows(d) && !st.auto_collapsed(d),
+                    st.auto_collapsed(d),
+                )
+            }),
             st.layout.preset.clone(),
         )
     };
@@ -272,7 +278,7 @@ pub fn build(world: &mut World, bar: Entity) {
         TopBarRoot,
     ));
     ui::build(world, |c, theme| {
-        let group = |c: &mut Commands, grow: bool, end: bool| {
+        let group = |c: &mut Commands, grow: bool, _end: bool| {
             c.spawn((
                 Node {
                     flex_grow: if grow { 1.0 } else { 0.0 },
@@ -280,11 +286,10 @@ pub fn build(world: &mut World, bar: Entity) {
                     flex_shrink: if grow { 1.0 } else { 0.0 },
                     min_width: Val::Px(0.0),
                     align_items: AlignItems::Center,
-                    justify_content: if end {
-                        JustifyContent::FlexEnd
-                    } else {
-                        JustifyContent::FlexStart
-                    },
+                    // (the end group packs to the start and its first child takes the free space as
+                    // a margin: when the window is too narrow the clip cuts the last controls, not
+                    // the dock toggles)
+                    justify_content: JustifyContent::FlexStart,
                     column_gap: Val::Px(6.0),
                     overflow: Overflow::clip(),
                     ..default()
@@ -398,6 +403,7 @@ pub fn build(world: &mut World, bar: Entity) {
         .into_iter()
         .zip(shows)
         {
+            let (on, folded) = on;
             let b = ui::button(
                 c,
                 theme,
@@ -415,6 +421,18 @@ pub fn build(world: &mut World, bar: Entity) {
                 true,
             );
             c.entity(b).insert(DockToggle(dock));
+            if dock == Dock::Left {
+                c.queue(move |w: &mut World| {
+                    if let Some(mut n) = w.get_mut::<Node>(b) {
+                        n.margin.left = Val::Auto;
+                    }
+                });
+            }
+            if folded {
+                c.entity(b).insert(Tooltip::new(
+                    "Open, but folded away: the window is too narrow. Click to bring it back.",
+                ));
+            }
         }
         let l = ui::button(
             c,

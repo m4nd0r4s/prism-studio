@@ -458,7 +458,7 @@ pub fn build_tour(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: 
         card,
         TextRole::Caption,
         token::TEXT_TERTIARY,
-        "Help \u{25b8} Take the tour shows it again.",
+        "Help > Take the tour shows it again.",
     );
 }
 
@@ -479,6 +479,9 @@ pub fn rect_of(world: &mut World, name: &str) -> Option<(f32, f32, f32, f32)> {
         })
 }
 
+/// The step whose panel was opened for the frame (`-1`: none).
+static TOUR_OPENED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
 /// Sizes the frame of the tour step to its panel, and keeps the card off it.
 pub fn follow(world: &mut World) {
     let frames: Vec<(Entity, &'static str)> = world
@@ -493,6 +496,20 @@ pub fn follow(world: &mut World) {
         .map_or(1280.0, |w| w.width());
     for (e, target) in frames {
         let rect = rect_of(world, target).filter(|r| r.2 > 1.0 && r.3 > 1.0);
+        // a panel that is not on screen (a tab behind another, a dock folded away on a narrow
+        // window) is opened once for its step, so that there is something to frame
+        if rect.is_none()
+            && let Some(id) = target.strip_prefix("studio panel ")
+        {
+            let step = world
+                .resource::<Studio>()
+                .welcome
+                .tour
+                .map_or(-1, |i| i as i64);
+            if TOUR_OPENED.swap(step, std::sync::atomic::Ordering::Relaxed) != step {
+                world.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(id.into())));
+            }
+        }
         if let Some(mut n) = world.get_mut::<Node>(e) {
             match rect {
                 Some((x, y, w, h)) => {

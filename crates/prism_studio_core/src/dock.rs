@@ -143,16 +143,21 @@ pub enum Dock {
     Right,
 }
 
-impl Dock {
-    /// Where the dock sits in the tree: child indices from the root.
-    pub fn path(self) -> &'static [usize] {
-        match self {
-            Dock::Left => &[0],
-            Dock::Bottom => &[1, 1],
-            Dock::Right => &[2],
-        }
-    }
+/// The two shapes of the skeleton the docks hang from.
+///
+/// `Wide` (UX1b, every preset) is a vertical split `[[left, docs, right], bottom]`: the bottom dock
+/// spans the whole window. `Side` (what a layout saved before UX1b holds) is a horizontal split
+/// `[left, [docs, bottom], right]`: the bottom dock sits under the centre only. Both are read and
+/// drawn; nothing converts one to the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skeleton {
+    /// Bottom dock under the centre only.
+    Side,
+    /// Bottom dock across the window.
+    Wide,
+}
 
+impl Dock {
     /// Smallest and largest size, logical px (the bottom's smallest is its tab bar).
     pub fn limits(self) -> (f32, f32) {
         match self {
@@ -173,13 +178,82 @@ impl Dock {
 }
 
 /// The presets of *Layout ▾*, in menu order.
-pub const PRESETS: [&str; 5] = [
-    "Default",
-    "Tall viewport",
-    "Assets bottom",
-    "Debug",
-    "Focus",
-];
+pub const PRESETS: [&str; 5] = ["Default", "Assets left", "Tall viewport", "Debug", "Focus"];
+
+/// The default left dock's width, logical px.
+pub const DEFAULT_LEFT: f32 = 280.0;
+/// The default right dock's width, logical px.
+pub const DEFAULT_RIGHT: f32 = 372.0;
+/// The default bottom dock's height, logical px.
+pub const DEFAULT_BOTTOM: f32 = 252.0;
+
+/// The narrowest the centre (the documents) may get before a side dock gives way, logical px.
+pub const CENTRE_MIN: f32 = 480.0;
+/// A splitter's thickness (`kit::split::HANDLE`), logical px.
+pub const HANDLE_W: f32 = 4.0;
+
+/// How a side dock is drawn in the room there is. The user's saved size and open state are never
+/// touched: this is recomputed from them whenever the window changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fit {
+    /// The saved width.
+    Normal,
+    /// Narrower than saved, logical px.
+    Width(f32),
+    /// Out of the way until there is room (or the user asks for it).
+    Collapsed,
+}
+
+/// The least a side dock shrinks to before it collapses, logical px.
+pub fn side_floor(dock: Dock) -> f32 {
+    match dock {
+        Dock::Right => 280.0,
+        _ => 200.0,
+    }
+}
+
+/// What the side docks that show (`sides`: dock and saved width) get in a window `window_w` wide:
+/// they shrink toward their floors first and collapse one by one, before the centre goes under
+/// [`CENTRE_MIN`]. The dock `keep` collapses last; with no preference the left one goes first.
+/// The result has an entry for every dock in `sides`.
+pub fn fit_sides(window_w: f32, sides: &[(Dock, f32)], keep: Option<Dock>) -> Vec<(Dock, Fit)> {
+    let mut order: Vec<Dock> = sides.iter().map(|(d, _)| *d).collect();
+    // collapse order: the kept dock last, otherwise the left one first
+    order.sort_by_key(|d| match (Some(*d) == keep, *d == Dock::Left) {
+        (true, _) => 2,
+        (false, true) => 0,
+        (false, false) => 1,
+    });
+    let saved = |d: Dock| sides.iter().find(|(x, _)| *x == d).map_or(0.0, |(_, w)| *w);
+    let mut live: Vec<Dock> = sides.iter().map(|(d, _)| *d).collect();
+    let mut out: Vec<(Dock, Fit)> = Vec::new();
+    loop {
+        let room = window_w - CENTRE_MIN - HANDLE_W * live.len() as f32;
+        let total: f32 = live.iter().map(|d| saved(*d)).sum();
+        let floors: f32 = live.iter().map(|d| side_floor(*d).min(saved(*d))).sum();
+        if total <= room || live.is_empty() {
+            out.extend(live.iter().map(|d| (*d, Fit::Normal)));
+            break;
+        }
+        if floors <= room {
+            let t = ((room - floors) / (total - floors)).clamp(0.0, 1.0);
+            for d in &live {
+                let (s, f) = (saved(*d), side_floor(*d).min(saved(*d)));
+                out.push((*d, Fit::Width((f + t * (s - f)).round())));
+            }
+            break;
+        }
+        // the first of the collapse order that is still live goes
+        let gone = order
+            .iter()
+            .copied()
+            .find(|d| live.contains(d))
+            .unwrap_or(Dock::Left);
+        live.retain(|d| *d != gone);
+        out.push((gone, Fit::Collapsed));
+    }
+    out
+}
 
 /// The window's layout.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -221,16 +295,17 @@ fn child(size: Size, node: Node) -> Child {
     Child { size, node }
 }
 
+/// `[[left, docs, right], bottom]`: the bottom dock across the window.
 fn skeleton(left: Child, bottom: Child, right_px: f32) -> Node {
     Node::Split {
-        axis: Axis::Horizontal,
+        axis: Axis::Vertical,
         children: vec![
-            left,
             child(
                 Size::Fill,
                 Node::Split {
-                    axis: Axis::Vertical,
+                    axis: Axis::Horizontal,
                     children: vec![
+                        left,
                         child(
                             Size::Fill,
                             Node::Tabs {
@@ -239,11 +314,11 @@ fn skeleton(left: Child, bottom: Child, right_px: f32) -> Node {
                                 panels: vec![DOCS.to_string()],
                             },
                         ),
-                        bottom,
+                        child(Size::Px(right_px), tabs(&[PROPERTIES])),
                     ],
                 },
             ),
-            child(Size::Px(right_px), tabs(&[PROPERTIES])),
+            bottom,
         ],
     }
 }
@@ -283,35 +358,25 @@ impl Layout {
                 },
             )
         };
+        let hierarchy = |px: f32| child(Size::Px(px), tabs(&["studio.hierarchy"]));
+        let assets_first: Vec<&str> = std::iter::once("studio.assets").chain(BOTTOM).collect();
         let (root, bottom_collapsed, focus) = match name {
+            "Assets left" => (
+                skeleton(
+                    both_left(312.0),
+                    child(Size::Px(272.0), tabs(&BOTTOM)),
+                    DEFAULT_RIGHT,
+                ),
+                false,
+                false,
+            ),
             "Tall viewport" => (
                 skeleton(
                     both_left(260.0),
                     child(Size::Px(272.0), tabs(&BOTTOM)),
-                    372.0,
+                    DEFAULT_RIGHT,
                 ),
                 true,
-                false,
-            ),
-            "Assets bottom" => (
-                skeleton(
-                    child(Size::Px(312.0), tabs(&["studio.hierarchy"])),
-                    child(
-                        Size::Px(272.0),
-                        tabs(&[
-                            "studio.assets",
-                            "studio.console",
-                            "studio.build",
-                            "studio.problems",
-                            "studio.profiler",
-                            "studio.debugger",
-                            "studio.repl",
-                            "studio.tests",
-                        ]),
-                    ),
-                    372.0,
-                ),
-                false,
                 false,
             ),
             "Debug" => (
@@ -329,25 +394,27 @@ impl Layout {
                             "studio.problems",
                         ]),
                     ),
-                    372.0,
+                    DEFAULT_RIGHT,
                 ),
                 false,
                 false,
             ),
             "Focus" => (
                 skeleton(
-                    both_left(312.0),
-                    child(Size::Px(272.0), tabs(&BOTTOM)),
-                    372.0,
+                    hierarchy(DEFAULT_LEFT),
+                    child(Size::Px(DEFAULT_BOTTOM), tabs(&assets_first)),
+                    DEFAULT_RIGHT,
                 ),
                 false,
                 true,
             ),
+            // The default (UX1b): Hierarchy left, the scene in the centre, Properties right, and
+            // Assets across the bottom as the open tab of the dock the Console lives in.
             _ => (
                 skeleton(
-                    both_left(312.0),
-                    child(Size::Px(272.0), tabs(&BOTTOM)),
-                    372.0,
+                    hierarchy(DEFAULT_LEFT),
+                    child(Size::Px(DEFAULT_BOTTOM), tabs(&assets_first)),
+                    DEFAULT_RIGHT,
                 ),
                 false,
                 false,
@@ -367,6 +434,37 @@ impl Layout {
             focus,
             bottom_collapsed,
             state: BTreeMap::new(),
+        }
+    }
+
+    /// Which skeleton the tree has: a vertical split at the root is [`Skeleton::Wide`].
+    pub fn skeleton(&self) -> Skeleton {
+        match &self.root {
+            Node::Split {
+                axis: Axis::Vertical,
+                ..
+            } => Skeleton::Wide,
+            _ => Skeleton::Side,
+        }
+    }
+
+    /// Where `dock` sits in the tree: child indices from the root (see [`Skeleton`]).
+    pub fn dock_path(&self, dock: Dock) -> &'static [usize] {
+        match (self.skeleton(), dock) {
+            (Skeleton::Side, Dock::Left) => &[0],
+            (Skeleton::Side, Dock::Bottom) => &[1, 1],
+            (Skeleton::Side, Dock::Right) => &[2],
+            (Skeleton::Wide, Dock::Left) => &[0, 0],
+            (Skeleton::Wide, Dock::Bottom) => &[1],
+            (Skeleton::Wide, Dock::Right) => &[0, 2],
+        }
+    }
+
+    /// The path of the group that holds the documents.
+    pub fn docs_path(&self) -> &'static [usize] {
+        match self.skeleton() {
+            Skeleton::Side => &[1, 0],
+            Skeleton::Wide => &[0, 1],
         }
     }
 
@@ -408,10 +506,7 @@ impl Layout {
         let Some((last, parent)) = path.split_last() else {
             return false;
         };
-        let limits = [Dock::Left, Dock::Bottom, Dock::Right]
-            .into_iter()
-            .find(|d| d.path() == path)
-            .map(Dock::limits);
+        let limits = self.dock_at(path).map(Dock::limits);
         let size = match (size, limits) {
             (Size::Px(p), Some((lo, hi))) => Size::Px(p.clamp(lo, hi)),
             (Size::Px(p), None) => Size::Px(p.max(40.0)),
@@ -479,7 +574,7 @@ impl Layout {
         if panels.get(*active).map(String::as_str) != Some(panel) {
             return false;
         }
-        match Layout::dock_of(&path) {
+        match self.dock_at(&path) {
             Some(d) => self.shows(d) && !(d == Dock::Bottom && self.bottom_collapsed),
             None => true,
         }
@@ -507,10 +602,17 @@ impl Layout {
     }
 
     /// The dock a group path lies in.
-    pub fn dock_of(path: &[usize]) -> Option<Dock> {
+    pub fn dock_of(&self, path: &[usize]) -> Option<Dock> {
         [Dock::Left, Dock::Bottom, Dock::Right]
             .into_iter()
-            .find(|d| path.starts_with(d.path()))
+            .find(|d| path.starts_with(self.dock_path(*d)))
+    }
+
+    /// The dock whose own node is exactly `path` (a split handle's target).
+    pub fn dock_at(&self, path: &[usize]) -> Option<Dock> {
+        [Dock::Left, Dock::Bottom, Dock::Right]
+            .into_iter()
+            .find(|d| self.dock_path(*d) == path)
     }
 
     /// `dock.open`: makes `panel` the shown tab of its group, shows its dock (leaving focus
@@ -547,7 +649,7 @@ impl Layout {
         {
             *active = i;
         }
-        if let Some(dock) = Self::dock_of(&path) {
+        if let Some(dock) = self.dock_of(&path) {
             self.focus = false;
             self.hidden.retain(|d| *d != dock);
             if dock == Dock::Bottom {
@@ -659,17 +761,18 @@ impl Layout {
         }
         rename(&mut self.root);
         for d in [Dock::Left, Dock::Bottom, Dock::Right] {
-            if let Some(Size::Px(p)) = self.size(d.path()) {
-                self.set_size(d.path(), Size::Px(p));
+            let at = self.dock_path(d);
+            if let Some(Size::Px(p)) = self.size(at) {
+                self.set_size(at, Size::Px(p));
             }
         }
         self.hidden.dedup();
         self.version = VERSION;
         // The docks need the skeleton: anything else is a layout this Studio cannot draw.
-        if self.node(Dock::Left.path()).is_none()
-            || self.node(Dock::Right.path()).is_none()
-            || self.node(Dock::Bottom.path()).is_none()
-            || self.find(DOCS).is_none()
+        if [Dock::Left, Dock::Right, Dock::Bottom]
+            .iter()
+            .any(|d| self.node(self.dock_path(*d)).is_none())
+            || self.find(DOCS).as_deref() != Some(self.docs_path())
         {
             *self = Layout::default();
         }
@@ -780,18 +883,112 @@ mod tests {
         for name in PRESETS {
             let l = Layout::preset(name);
             assert_eq!(l.preset, name);
+            assert_eq!(l.skeleton(), Skeleton::Wide, "{name}");
             for d in [Dock::Left, Dock::Bottom, Dock::Right] {
-                assert!(l.node(d.path()).is_some(), "{name}: {d:?}");
+                assert!(l.node(l.dock_path(d)).is_some(), "{name}: {d:?}");
             }
-            assert_eq!(l.find(DOCS), Some(vec![1, 0]));
+            assert_eq!(l.find(DOCS).as_deref(), Some(l.docs_path()));
             let text = ron::ser::to_string_pretty(&l, ron::ser::PrettyConfig::default()).unwrap();
             assert_eq!(ron::from_str::<Layout>(&text).unwrap(), l, "{name}");
         }
+    }
+
+    #[test]
+    fn the_default_has_assets_across_the_bottom() {
+        let l = Layout::default();
+        assert_eq!(l.find("studio.hierarchy"), Some(vec![0, 0]));
+        assert_eq!(l.find(PROPERTIES), Some(vec![0, 2]));
+        assert_eq!(l.find(DOCS), Some(vec![0, 1]));
+        // Assets is the open tab of the bottom dock, with the Console and the rest beside it
+        let at = l.find("studio.assets").unwrap();
+        assert_eq!(at, vec![1]);
+        assert_eq!(l.find("studio.console"), Some(at.clone()));
+        let Some(Node::Tabs { active, panels, .. }) = l.node(&at) else {
+            panic!()
+        };
+        assert_eq!((*active, panels[0].as_str()), (0, "studio.assets"));
+        assert!(l.visible("studio.assets") && !l.visible("studio.console"));
+        // the old default is a preset
+        let old = Layout::preset("Assets left");
+        assert_eq!(old.find("studio.assets"), Some(vec![0, 0, 1]));
+    }
+
+    /// A layout saved before UX1b has the bottom dock under the centre only. It is still read,
+    /// drawn and addressed; nothing converts it.
+    #[test]
+    fn a_layout_with_the_old_skeleton_keeps_working() {
+        let old = r#"(version: 2, preset: "Custom", root: Split(axis: Horizontal, children: [
+            (size: Px(312.0), node: Tabs(panels: ["studio.hierarchy"])),
+            (size: Fill, node: Split(axis: Vertical, children: [
+                (size: Fill, node: Tabs(kind: Docs, panels: ["studio.docs"])),
+                (size: Px(272.0), node: Tabs(panels: ["studio.assets", "studio.console"])),
+            ])),
+            (size: Px(372.0), node: Tabs(panels: ["studio.properties"])),
+        ]))"#;
+        let mut l: Layout = ron::from_str(old).unwrap();
+        l.sanitize();
+        assert_eq!(l.skeleton(), Skeleton::Side);
+        assert_eq!(l.preset, "Custom");
+        assert_eq!(l.dock_path(Dock::Bottom), &[1, 1]);
+        assert_eq!(l.find("studio.assets"), Some(vec![1, 1]));
+        assert_eq!(l.dock_of(&[1, 1]), Some(Dock::Bottom));
+        assert_eq!(l.dock_at(&[2]), Some(Dock::Right));
+        assert_eq!(l.size(l.dock_path(Dock::Left)), Some(Size::Px(312.0)));
+        assert!(l.open("studio.console") && l.visible("studio.console"));
+    }
+
+    fn fit(w: f32, keep: Option<Dock>) -> Vec<(Dock, Fit)> {
+        let mut v = fit_sides(w, &[(Dock::Left, 280.0), (Dock::Right, 372.0)], keep);
+        v.sort_by_key(|(d, _)| *d == Dock::Right);
+        v
+    }
+
+    #[test]
+    fn side_docks_shrink_then_collapse_before_the_centre_is_under_480() {
+        use Fit::*;
+        let get = |v: &[(Dock, Fit)], d| v.iter().find(|(x, _)| *x == d).unwrap().1;
+        // room: nothing changes
+        let v = fit(1728.0, None);
+        assert_eq!(
+            (get(&v, Dock::Left), get(&v, Dock::Right)),
+            (Normal, Normal)
+        );
+        // tighter: both shrink, the centre stays at 480 or more
+        let v = fit(1100.0, None);
+        let (Width(l), Width(r)) = (get(&v, Dock::Left), get(&v, Dock::Right)) else {
+            panic!("{v:?}")
+        };
         assert!(
-            Layout::preset("Assets bottom")
-                .find("studio.assets")
-                .unwrap()
-                .starts_with(&[1, 1])
+            l < 280.0 && l >= 200.0 && r < 372.0 && r >= 280.0,
+            "{l} {r}"
+        );
+        assert!(1100.0 - l - r - 2.0 * HANDLE_W >= CENTRE_MIN - 1.0);
+        // half a screen: the left dock collapses, the right keeps its width
+        let v = fit(864.0, None);
+        assert_eq!(
+            (get(&v, Dock::Left), get(&v, Dock::Right)),
+            (Collapsed, Normal)
+        );
+        // the user asked for the left one: the right gives way instead
+        let v = fit(864.0, Some(Dock::Left));
+        assert_eq!(
+            (get(&v, Dock::Left), get(&v, Dock::Right)),
+            (Normal, Collapsed)
+        );
+        // a very narrow window: both are out of the way
+        let v = fit(600.0, None);
+        assert_eq!(
+            (get(&v, Dock::Left), get(&v, Dock::Right)),
+            (Collapsed, Collapsed)
+        );
+        // one dock only
+        assert_eq!(
+            fit_sides(800.0, &[(Dock::Right, 372.0)], None),
+            vec![(Dock::Right, Fit::Width(316.0))]
+        );
+        assert_eq!(
+            fit_sides(700.0, &[(Dock::Right, 372.0)], None),
+            vec![(Dock::Right, Fit::Collapsed)]
         );
     }
 
@@ -833,11 +1030,11 @@ mod tests {
     #[test]
     fn tools_join_their_home_and_leave_on_close() {
         let mut l = Layout::default();
-        assert_eq!(l.find(PROPERTIES), Some(vec![2]));
+        assert_eq!(l.find(PROPERTIES), Some(vec![0, 2]));
         assert!(l.open("prism.Materials"));
         assert_eq!(
             l.find("prism.Materials"),
-            Some(vec![2]),
+            Some(vec![0, 2]),
             "next to Properties"
         );
         assert!(l.open("prism.Errors"));
@@ -867,20 +1064,21 @@ mod tests {
         let mut l = Layout::default();
         let p = l.find("studio.build").unwrap();
         l.open("studio.build");
-        assert!(l.reorder(&p, 1, 3));
+        assert!(l.reorder(&p, 2, 4));
         let Some(Node::Tabs { active, panels, .. }) = l.node(&p) else {
             panic!()
         };
-        assert_eq!(panels[3], "studio.build");
-        assert_eq!(*active, 3);
+        assert_eq!(panels[4], "studio.build");
+        assert_eq!(*active, 4);
         assert!(!l.reorder(&p, 9, 0));
     }
 
     #[test]
     fn sizes_are_clamped_and_a_bad_file_is_set_aside() {
         let mut l = Layout::default();
-        l.set_size(Dock::Left.path(), Size::Px(9999.0));
-        assert_eq!(l.size(Dock::Left.path()), Some(Size::Px(560.0)));
+        let left = l.dock_path(Dock::Left);
+        l.set_size(left, Size::Px(9999.0));
+        assert_eq!(l.size(left), Some(Size::Px(560.0)));
         let d = tmp("bad");
         fs::write(d.join(LAYOUT_FILE), "this is not ron (").unwrap();
         let (l, notice) = Layout::load(&d);

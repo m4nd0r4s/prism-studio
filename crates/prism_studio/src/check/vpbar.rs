@@ -78,14 +78,14 @@ fn shown(r: Option<Rect>) -> Option<Rect> {
     r.filter(|r| r.width() > 1.0 && r.height() > 1.0)
 }
 
-fn overlap(a: Rect, b: Rect) -> bool {
+pub(super) fn overlap(a: Rect, b: Rect) -> bool {
     a.min.x < b.max.x - 0.5
         && b.min.x < a.max.x - 0.5
         && a.min.y < b.max.y - 0.5
         && b.min.y < a.max.y - 0.5
 }
 
-fn inside(a: Rect, outer: Rect) -> bool {
+pub(super) fn inside(a: Rect, outer: Rect) -> bool {
     a.min.x >= outer.min.x - 1.0
         && a.min.y >= outer.min.y - 1.0
         && a.max.x <= outer.max.x + 1.0
@@ -165,7 +165,7 @@ fn escape(p: &mut Prog) {
 }
 
 /// Sets the window's logical size and waits for the stage to follow.
-fn resize(p: &mut Prog, tag: &'static str, width: f32, height: f32, maximize: bool) {
+pub(super) fn resize(p: &mut Prog, tag: &'static str, width: f32, height: f32, maximize: bool) {
     // A maximised window ignores a new size, and the window manager answers some time later:
     // leave the maximised state first, then ask for the size, and wait until the window has kept
     // it for two seconds (Bevy shows the size it was given until the window manager answers).
