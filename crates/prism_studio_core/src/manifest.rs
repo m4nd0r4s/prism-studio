@@ -34,6 +34,9 @@ pub struct Manifest {
     pub studio: StudioSection,
     #[serde(default)]
     pub targets: BTreeMap<String, Target>,
+    /// How `prism export` packages the game (S14).
+    #[serde(default)]
+    pub export: ExportSection,
     #[serde(default)]
     pub checks: ChecksSection,
     /// The packages the project asks for (K1): id to version requirement, or a linked folder.
@@ -160,6 +163,47 @@ pub struct Target {
     pub profile: String,
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// Cargo features of the game for this build profile (S14). `studio` is refused: the link
+    /// to the Studio never ships.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+}
+
+/// `[export]`: what the packaged game is called and carries (S14).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct ExportSection {
+    /// The name of the app (`Halflight.app`); default: the project's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The bundle identifier (`com.studio.halflight`); default `dev.prism.<name>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identifier: Option<String>,
+    /// The marketing version (`1.2.0`); default: the Cargo package's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The build number: a whole number that only goes up. Exporting with `--bump` (or the
+    /// dialog's box) adds one and writes it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<u32>,
+    /// A PNG, project-relative or an asset path (512 px or more).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The Mac App Store category (`public.app-category.games`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// The build profile exported by default (a `[targets.<name>]`); default `release`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Asset path globs that always ship (what the reference graph cannot see: a path built at run
+    /// time).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<String>,
+    /// Asset path globs that never ship.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    /// An asset bigger than this many megabytes is warned about (default 8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oversize_mb: Option<f64>,
 }
 
 fn default_profile() -> String {
@@ -399,7 +443,11 @@ enum Known {
     Named(&'static Known),
 }
 
-static TARGET: Known = Known::Table(&[("profile", Known::Leaf), ("platforms", Known::Leaf)]);
+static TARGET: Known = Known::Table(&[
+    ("profile", Known::Leaf),
+    ("platforms", Known::Leaf),
+    ("features", Known::Leaf),
+]);
 
 static SCHEMA: Known = Known::Table(&[
     ("format", Known::Leaf),
@@ -433,6 +481,21 @@ static SCHEMA: Known = Known::Table(&[
         ]),
     ),
     ("targets", Known::Named(&TARGET)),
+    (
+        "export",
+        Known::Table(&[
+            ("title", Known::Leaf),
+            ("identifier", Known::Leaf),
+            ("version", Known::Leaf),
+            ("build", Known::Leaf),
+            ("icon", Known::Leaf),
+            ("category", Known::Leaf),
+            ("target", Known::Leaf),
+            ("include", Known::Leaf),
+            ("exclude", Known::Leaf),
+            ("oversize_mb", Known::Leaf),
+        ]),
+    ),
     ("packages", Known::Named(&Known::Leaf)),
     (
         "checks",

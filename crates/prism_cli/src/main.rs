@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod export;
 mod pkg;
 
 use clap::{Parser, Subcommand};
@@ -70,6 +71,48 @@ enum Command {
         #[arg(long)]
         strict: bool,
     },
+    /// Package the game as a macOS `.app` (S14): check, cook the referenced assets and the scripts,
+    /// build in release without the Studio's link, bundle, report. Exit 1: the check found errors.
+    Export {
+        /// A directory or file inside the project (default: the current directory).
+        path: Option<PathBuf>,
+        /// The build profile (`[targets.<name>]`: `release`, `debug`, …); default `[export] target`, else `release`.
+        #[arg(long)]
+        target: Option<String>,
+        /// Where the `.app` goes (default `dist/<target>` in the project).
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// Also write a zip of the bundle.
+        #[arg(long)]
+        zip: bool,
+        /// Ship every asset, referenced or not.
+        #[arg(long)]
+        no_prune: bool,
+        /// Add one to the build number and write it back to Prism.toml (after a successful export).
+        #[arg(long)]
+        bump: bool,
+        /// The build number to use (CI); not written back.
+        #[arg(long, value_name = "N", conflicts_with = "bump")]
+        build_number: Option<u32>,
+        /// The version to use instead of `[export] version`.
+        #[arg(long, value_name = "X.Y.Z")]
+        version: Option<String>,
+        /// Check and plan only: print what would ship and what would be dropped.
+        #[arg(long)]
+        dry_run: bool,
+        /// The platform to export; only the host's is built (`--platform windows-x86_64` explains why not).
+        #[arg(long, value_name = "OS-ARCH")]
+        platform: Option<String>,
+        /// `CARGO_TARGET_DIR` of the build.
+        #[arg(long, value_name = "DIR")]
+        target_dir: Option<PathBuf>,
+        /// Package this binary instead of building (a build done elsewhere).
+        #[arg(long, value_name = "FILE")]
+        binary: Option<PathBuf>,
+        /// Print the result as JSON (progress goes to stderr).
+        #[arg(long)]
+        json: bool,
+    },
     /// Packages: asset packs, material packs, UI kits and script libraries (the local registry is
     /// `~/.prism`, or `$PRISM_HOME`).
     Pkg {
@@ -95,6 +138,35 @@ fn main() -> ExitCode {
             fix,
             strict,
         } => run_check(path.as_deref().unwrap_or(Path::new(".")), json, fix, strict),
+        Command::Export {
+            path,
+            target,
+            out,
+            zip,
+            no_prune,
+            bump,
+            build_number,
+            version,
+            dry_run,
+            platform,
+            target_dir,
+            binary,
+            json,
+        } => export::run(export::Args {
+            path: path.unwrap_or_else(|| PathBuf::from(".")),
+            target,
+            out,
+            zip,
+            no_prune,
+            bump,
+            build_number,
+            version,
+            dry_run,
+            platform,
+            target_dir,
+            binary,
+            json,
+        }),
         Command::Pkg { command } => pkg::run(command),
     }
 }

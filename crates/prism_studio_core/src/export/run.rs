@@ -1,0 +1,851 @@
+//! The export pipeline on a background thread (S14): events, cancel, the five stages.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use super::bundle::{self, PlistInfo};
+use super::plan::Item;
+use super::{Validation, human_bytes};
+use crate::build::{BuildEvent, BuildRunner, BuildState, CargoOptions, Outcome};
+use crate::check::{Problem, Severity};
+use crate::kind::KindRegistry;
+use crate::project::Project;
+use crate::wake::Waker;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stage {
+    Check,
+    Cook,
+    Compile,
+    Package,
+    Report,
+}
+
+impl Stage {
+    pub const ALL: [Stage; 5] = [
+        Stage::Check,
+        Stage::Cook,
+        Stage::Compile,
+        Stage::Package,
+        Stage::Report,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Stage::Check => "Check",
+            Stage::Cook => "Cook",
+            Stage::Compile => "Compile",
+            Stage::Package => "Package",
+            Stage::Report => "Report",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LogLine {
+    pub level: LogLevel,
+    pub text: String,
+}
+
+/// What to export and how.
+#[derive(Clone, Debug)]
+pub struct ExportOptions {
+    /// The build profile (`[targets.<name>]`): `release`, `debug`, …
+    pub target: String,
+    /// Where the `.app` goes (default `<project>/dist/<target>`).
+    pub out: Option<PathBuf>,
+    /// Also write `<title>-<version>-<build>-<platform>.zip`.
+    pub zip: bool,
+    /// Drop the assets nothing references (default on).
+    pub prune: bool,
+    /// The build number to write (default: `[export] build`, or 1).
+    pub build: Option<u32>,
+    /// The version to write (default: `[export] version`, else Cargo's).
+    pub version: Option<String>,
+    /// `CARGO_TARGET_DIR` of the build.
+    pub target_dir: Option<PathBuf>,
+    /// The `cargo` to run.
+    pub cargo: Option<PathBuf>,
+    /// Environment for the Cargo build.
+    pub env: Vec<(String, String)>,
+    /// Stop after the first stage and report the plan.
+    pub dry_run: bool,
+    /// Package this binary instead of building (tests, and a build done elsewhere).
+    pub prebuilt: Option<PathBuf>,
+    /// The platform asked for (`windows-x86_64`): anything but the host fails with the cross-compile note.
+    pub platform: Option<String>,
+    pub wake: Option<Waker>,
+}
+
+impl ExportOptions {
+    pub fn new(target: &str) -> Self {
+        Self {
+            target: target.to_string(),
+            out: None,
+            zip: false,
+            prune: true,
+            build: None,
+            version: None,
+            target_dir: None,
+            cargo: None,
+            env: Vec::new(),
+            dry_run: false,
+            prebuilt: None,
+            platform: None,
+            wake: None,
+        }
+    }
+}
+
+/// What the report says (also written as JSON next to the bundle).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ExportReport {
+    pub title: String,
+    pub version: String,
+    pub build: u32,
+    pub target: String,
+    pub platform: String,
+    pub binary_bytes: u64,
+    pub bundle_bytes: u64,
+    pub zip_bytes: Option<u64>,
+    pub kept: usize,
+    pub kept_bytes: u64,
+    pub by_kind: BTreeMap<String, (usize, u64)>,
+    pub dropped: Vec<Item>,
+    pub dropped_bytes: u64,
+    pub scripts_files: usize,
+    pub scripts_bytes: u64,
+    pub warnings: Vec<String>,
+    /// `(stage, seconds)`.
+    pub timings: Vec<(String, f64)>,
+    /// The binary was searched for the Studio's link and has none.
+    pub studio_free: bool,
+}
+
+impl ExportReport {
+    /// The report as text, for the console and the Export panel.
+    pub fn render(&self) -> String {
+        let mut o = String::new();
+        o.push_str(&format!(
+            "{} {} (build {}) · {} · profile {}\n",
+            self.title, self.version, self.build, self.platform, self.target
+        ));
+        o.push_str(&format!(
+            "bundle {} (binary {}, assets {} in {} files, scripts {} in {} files){}\n",
+            human_bytes(self.bundle_bytes),
+            human_bytes(self.binary_bytes),
+            human_bytes(self.kept_bytes),
+            self.kept,
+            human_bytes(self.scripts_bytes),
+            self.scripts_files,
+            self.zip_bytes
+                .map(|z| format!(", zip {}", human_bytes(z)))
+                .unwrap_or_default()
+        ));
+        o.push_str("\nassets by kind:\n");
+        let mut kinds: Vec<_> = self.by_kind.iter().collect();
+        kinds.sort_by_key(|(_, (_, b))| std::cmp::Reverse(*b));
+        for (k, (n, b)) in kinds {
+            o.push_str(&format!("  {k:<14} {n:>4} files  {:>9}\n", human_bytes(*b)));
+        }
+        o.push_str(&format!(
+            "\ndropped {} files, {}:\n",
+            self.dropped.len(),
+            human_bytes(self.dropped_bytes)
+        ));
+        for d in &self.dropped {
+            o.push_str(&format!(
+                "  {}  ({}, {})\n",
+                d.path,
+                human_bytes(d.size),
+                d.reason
+            ));
+        }
+        if !self.warnings.is_empty() {
+            o.push_str("\nwarnings:\n");
+            for w in &self.warnings {
+                o.push_str(&format!("  {w}\n"));
+            }
+        }
+        o.push_str("\ntimings:");
+        for (s, t) in &self.timings {
+            o.push_str(&format!(" {s} {t:.1}s"));
+        }
+        o.push_str(&format!(
+            "\nthe Studio's link is {} the binary\n",
+            if self.studio_free { "not in" } else { "IN (!)" }
+        ));
+        o
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportOutput {
+    pub app: PathBuf,
+    pub zip: Option<PathBuf>,
+    pub report: ExportReport,
+    pub report_json: PathBuf,
+    pub report_txt: PathBuf,
+    pub version: String,
+    pub build: u32,
+    /// The binary inside the bundle.
+    pub binary: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExportOutcome {
+    Success(Box<ExportOutput>),
+    /// `dry_run`: the plan, nothing built.
+    Planned(Box<ExportReport>),
+    /// Errors of the first stage (they are in the state's problems).
+    Blocked,
+    Failed(String),
+    Cancelled,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExportEvent {
+    Stage(Stage),
+    Log(LogLine),
+    Problems(Vec<Problem>),
+    /// Cargo's events during the Compile stage.
+    Build(Box<BuildEvent>),
+    /// Files copied of a total (Cook).
+    Progress {
+        done: usize,
+        total: usize,
+    },
+    /// Always the last.
+    Finished(Box<ExportOutcome>),
+}
+
+/// What a panel renders: fold every event into it.
+#[derive(Clone, Debug)]
+pub struct ExportState {
+    pub stage: Option<Stage>,
+    pub done: Vec<(Stage, Duration)>,
+    pub log: Vec<LogLine>,
+    pub problems: Vec<Problem>,
+    pub build: BuildState,
+    pub copied: (usize, usize),
+    pub outcome: Option<ExportOutcome>,
+    pub started: Instant,
+    stage_started: Instant,
+}
+
+impl Default for ExportState {
+    fn default() -> Self {
+        let now = Instant::now();
+        Self {
+            stage: None,
+            done: Vec::new(),
+            log: Vec::new(),
+            problems: Vec::new(),
+            build: BuildState::default(),
+            copied: (0, 0),
+            outcome: None,
+            started: now,
+            stage_started: now,
+        }
+    }
+}
+
+impl ExportState {
+    pub fn apply(&mut self, e: &ExportEvent) {
+        match e {
+            ExportEvent::Stage(s) => {
+                if let Some(prev) = self.stage {
+                    self.done.push((prev, self.stage_started.elapsed()));
+                }
+                self.stage = Some(*s);
+                self.stage_started = Instant::now();
+            }
+            ExportEvent::Log(l) => self.log.push(l.clone()),
+            ExportEvent::Problems(p) => self.problems = p.clone(),
+            ExportEvent::Build(b) => self.build.apply(b),
+            ExportEvent::Progress { done, total } => self.copied = (*done, *total),
+            ExportEvent::Finished(o) => {
+                if let Some(prev) = self.stage {
+                    self.done.push((prev, self.stage_started.elapsed()));
+                }
+                self.outcome = Some((**o).clone());
+            }
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.outcome.is_none()
+    }
+
+    pub fn succeeded(&self) -> bool {
+        matches!(self.outcome, Some(ExportOutcome::Success(_)))
+    }
+
+    pub fn output(&self) -> Option<&ExportOutput> {
+        match &self.outcome {
+            Some(ExportOutcome::Success(o)) => Some(o),
+            _ => None,
+        }
+    }
+
+    /// 0..1 over the five stages; Compile uses Cargo's own progress.
+    pub fn fraction(&self) -> f32 {
+        let Some(stage) = self.stage else { return 0.0 };
+        if self.outcome.is_some() {
+            return 1.0;
+        }
+        let within = match stage {
+            Stage::Compile => self.build.progress.fraction().unwrap_or(0.0),
+            Stage::Cook if self.copied.1 > 0 => self.copied.0 as f32 / self.copied.1 as f32,
+            _ => 0.0,
+        };
+        // Compile is most of the time
+        let (from, span) = match stage {
+            Stage::Check => (0.0, 0.05),
+            Stage::Cook => (0.05, 0.05),
+            Stage::Compile => (0.10, 0.80),
+            Stage::Package => (0.90, 0.08),
+            Stage::Report => (0.98, 0.02),
+        };
+        (from + span * within).clamp(0.0, 1.0)
+    }
+}
+
+pub struct ExportHandle {
+    rx: Receiver<ExportEvent>,
+    cancel: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ExportHandle {
+    pub fn events(&self) -> &Receiver<ExportEvent> {
+        &self.rx
+    }
+
+    /// Stops the build and removes the partial bundle. The outcome arrives as an event.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::SeqCst)
+    }
+
+    /// Block until it ends.
+    pub fn wait(mut self) -> ExportState {
+        let mut state = ExportState::default();
+        for e in self.rx.iter() {
+            state.apply(&e);
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        state
+    }
+}
+
+impl Drop for ExportHandle {
+    fn drop(&mut self) {
+        if !self.is_finished() {
+            self.cancel();
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+struct Ctx {
+    tx: Sender<ExportEvent>,
+    cancel: Arc<AtomicBool>,
+    wake: Option<Waker>,
+}
+
+impl Ctx {
+    fn send(&self, e: ExportEvent) {
+        let _ = self.tx.send(e);
+        if let Some(w) = &self.wake {
+            w.wake();
+        }
+    }
+
+    fn log(&self, level: LogLevel, text: impl Into<String>) {
+        self.send(ExportEvent::Log(LogLine {
+            level,
+            text: text.into(),
+        }));
+    }
+
+    fn info(&self, text: impl Into<String>) {
+        self.log(LogLevel::Info, text);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+}
+
+/// Start an export. `registry` builds on the thread (the builtin kinds).
+pub fn start(project: Project, options: ExportOptions) -> ExportHandle {
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
+    let ctx = Ctx {
+        tx,
+        cancel: cancel.clone(),
+        wake: options.wake.clone(),
+    };
+    let done = finished.clone();
+    let thread = thread::spawn(move || {
+        let outcome = pipeline(&project, &options, &ctx);
+        done.store(true, Ordering::SeqCst);
+        ctx.send(ExportEvent::Finished(Box::new(outcome)));
+    });
+    ExportHandle {
+        rx,
+        cancel,
+        finished,
+        thread: Some(thread),
+    }
+}
+
+fn find_in_bytes(hay: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || hay.len() < needle.len() {
+        return false;
+    }
+    let first = needle[0];
+    let mut i = 0;
+    while let Some(p) = hay[i..hay.len() - needle.len() + 1]
+        .iter()
+        .position(|b| *b == first)
+    {
+        let at = i + p;
+        if &hay[at..at + needle.len()] == needle {
+            return true;
+        }
+        i = at + 1;
+    }
+    false
+}
+
+/// Whether the binary carries the Studio's link (its crate name is in every build that links it).
+pub fn binary_has_studio_link(binary: &Path) -> std::io::Result<bool> {
+    let bytes = fs::read(binary)?;
+    Ok(find_in_bytes(&bytes, b"prism_studio_link"))
+}
+
+struct Timer(Vec<(String, f64)>, Instant);
+
+impl Timer {
+    fn lap(&mut self, name: &str) {
+        self.0
+            .push((name.to_string(), self.1.elapsed().as_secs_f64()));
+        self.1 = Instant::now();
+    }
+}
+
+fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
+    let mut timer = Timer(Vec::new(), Instant::now());
+    // ---- 1 Check
+    ctx.send(ExportEvent::Stage(Stage::Check));
+    if let Some(p) = &o.platform
+        && *p != super::host_platform()
+    {
+        let why = super::NOT_YET
+            .iter()
+            .find(|(n, _)| n == p)
+            .map_or("unknown platform", |(_, w)| *w);
+        return ExportOutcome::Failed(format!(
+            "{p} is not supported yet ({why}); this machine exports {}",
+            super::host_platform()
+        ));
+    }
+    let registry = KindRegistry::builtin();
+    ctx.info(format!("checking the project for `{}`…", o.target));
+    let v = super::validate(project, &registry, &o.target, o.prune);
+    ctx.send(ExportEvent::Problems(v.problems.clone()));
+    for p in v.problems.iter().filter(|p| p.severity != Severity::Info) {
+        ctx.log(
+            if p.severity == Severity::Error {
+                LogLevel::Error
+            } else {
+                LogLevel::Warn
+            },
+            p.render(),
+        );
+    }
+    ctx.info(format!(
+        "check: {} errors, {} warnings; {} assets ship, {} dropped ({})",
+        v.errors(),
+        v.warnings(),
+        v.plan.kept.len(),
+        v.plan.dropped.len(),
+        human_bytes(v.plan.dropped_bytes())
+    ));
+    timer.lap("check");
+    if v.blocked() {
+        ctx.log(LogLevel::Error, "export blocked: fix the errors above");
+        return ExportOutcome::Blocked;
+    }
+    let Some(profile) = v.profile.clone() else {
+        return ExportOutcome::Blocked;
+    };
+    let mut settings = v.settings.clone();
+    if let Some(b) = o.build {
+        settings.build = b;
+    }
+    if let Some(version) = &o.version {
+        settings.version = version.clone();
+    }
+    let mut report = ExportReport {
+        title: settings.title.clone(),
+        version: settings.version.clone(),
+        build: settings.build,
+        target: o.target.clone(),
+        platform: super::host_platform(),
+        kept: v.plan.kept.len(),
+        kept_bytes: v.plan.kept_bytes(),
+        by_kind: v.plan.kept_by_kind(),
+        dropped: v.plan.dropped.clone(),
+        dropped_bytes: v.plan.dropped_bytes(),
+        scripts_files: v.scripts.0,
+        scripts_bytes: v.scripts.1,
+        warnings: v
+            .problems
+            .iter()
+            .filter(|p| p.severity == Severity::Warning)
+            .map(Problem::render)
+            .collect(),
+        ..ExportReport::default()
+    };
+    if o.dry_run {
+        return ExportOutcome::Planned(Box::new(report));
+    }
+    if ctx.cancelled() {
+        return ExportOutcome::Cancelled;
+    }
+
+    let out = o
+        .out
+        .clone()
+        .unwrap_or_else(|| super::default_out(project, &o.target));
+    let app = bundle::app_dir(&out, &settings.title);
+    let tmp = out.join(format!(".{}.app.partial", settings.title));
+    let cleanup = |tmp: &Path| {
+        let _ = fs::remove_dir_all(tmp);
+    };
+    if let Err(e) = fs::create_dir_all(&out) {
+        return ExportOutcome::Failed(format!("{}: {e}", out.display()));
+    }
+    cleanup(&tmp);
+    let resources = tmp.join("Contents/Resources");
+    let macos = tmp.join("Contents/MacOS");
+
+    // ---- 2 Cook
+    ctx.send(ExportEvent::Stage(Stage::Cook));
+    if let Err(e) = cook(project, &v, &resources, ctx) {
+        cleanup(&tmp);
+        return e;
+    }
+    timer.lap("cook");
+
+    // ---- 3 Compile
+    ctx.send(ExportEvent::Stage(Stage::Compile));
+    let binary = match &o.prebuilt {
+        Some(b) => {
+            ctx.info(format!("using the binary {}", b.display()));
+            b.clone()
+        }
+        None => match compile(project, o, &profile, &settings.bin, ctx) {
+            Ok(b) => b,
+            Err(e) => {
+                cleanup(&tmp);
+                return e;
+            }
+        },
+    };
+    timer.lap("compile");
+
+    // ---- 4 Package
+    ctx.send(ExportEvent::Stage(Stage::Package));
+    match binary_has_studio_link(&binary) {
+        Ok(false) => report.studio_free = true,
+        Ok(true) => {
+            cleanup(&tmp);
+            return ExportOutcome::Failed(format!(
+                "{} carries the Studio's link (`prism_studio_link`): the `studio` feature must not be on in an export. Check `[features] default` and the profile's features",
+                binary.display()
+            ));
+        }
+        Err(e) => {
+            cleanup(&tmp);
+            return ExportOutcome::Failed(format!("{}: {e}", binary.display()));
+        }
+    }
+    report.binary_bytes = fs::metadata(&binary).map_or(0, |m| m.len());
+    let result = package(
+        &tmp, &macos, &resources, &binary, &settings, &v, &report, ctx,
+    );
+    if let Err(e) = result {
+        cleanup(&tmp);
+        return e;
+    }
+    if ctx.cancelled() {
+        cleanup(&tmp);
+        return ExportOutcome::Cancelled;
+    }
+    let _ = fs::remove_dir_all(&app);
+    if let Err(e) = fs::rename(&tmp, &app) {
+        cleanup(&tmp);
+        return ExportOutcome::Failed(format!("{}: {e}", app.display()));
+    }
+    if cfg!(target_os = "macos")
+        && let Err(e) = bundle::sign_adhoc(&app)
+    {
+        ctx.log(LogLevel::Warn, format!("not signed: {e}"));
+        report
+            .warnings
+            .push(format!("the bundle is not signed: {e}"));
+    }
+    report.bundle_bytes = bundle::dir_bytes(&app);
+    let mut zip = None;
+    if o.zip {
+        let name = format!(
+            "{}-{}-{}-{}.zip",
+            settings.title.replace(' ', "-"),
+            settings.version,
+            settings.build,
+            super::host_platform()
+        );
+        let path = out.join(name);
+        ctx.info(format!("zipping to {}", path.display()));
+        match bundle::zip(&app, &path) {
+            Ok(()) => {
+                report.zip_bytes = fs::metadata(&path).ok().map(|m| m.len());
+                zip = Some(path);
+            }
+            Err(e) => {
+                return ExportOutcome::Failed(format!("zip failed: {e}"));
+            }
+        }
+    }
+    timer.lap("package");
+
+    // ---- 5 Report
+    ctx.send(ExportEvent::Stage(Stage::Report));
+    timer.lap("report");
+    report.timings = timer.0.clone();
+    let base = out.join(format!("{}.report", settings.title.replace(' ', "-")));
+    let (report_json, report_txt) = (base.with_extension("json"), base.with_extension("txt"));
+    let _ = fs::write(
+        &report_json,
+        serde_json::to_string_pretty(&report).unwrap_or_default(),
+    );
+    let _ = fs::write(&report_txt, report.render());
+    ctx.info(format!(
+        "exported {} ({})",
+        app.display(),
+        human_bytes(report.bundle_bytes)
+    ));
+    let binary_in_bundle = app.join("Contents/MacOS").join(&settings.bin);
+    ExportOutcome::Success(Box::new(ExportOutput {
+        app,
+        zip,
+        report,
+        report_json,
+        report_txt,
+        version: settings.version,
+        build: settings.build,
+        binary: binary_in_bundle,
+    }))
+}
+
+/// Stage stages the files: the assets of the plan, laid out as in the project, and the scripts.
+fn cook(
+    project: &Project,
+    v: &Validation,
+    resources: &Path,
+    ctx: &Ctx,
+) -> Result<(), ExportOutcome> {
+    let roots = project.asset_roots();
+    let total = v.plan.kept.len();
+    ctx.info(format!(
+        "cook: {total} assets, {} scripts (source)",
+        v.scripts.0
+    ));
+    for (n, item) in v.plan.kept.iter().enumerate() {
+        if ctx.cancelled() {
+            return Err(ExportOutcome::Cancelled);
+        }
+        let root_name = v.root_of.get(&item.path).cloned().unwrap_or_default();
+        let Some(root) = roots.iter().find(|r| r.name == root_name) else {
+            continue;
+        };
+        let from = root.file(&item.path);
+        let to = resources.join(&root.name).join(&item.path);
+        let fail = |e: std::io::Error| ExportOutcome::Failed(format!("{}: {e}", from.display()));
+        fs::create_dir_all(to.parent().unwrap_or(resources)).map_err(fail)?;
+        fs::copy(&from, &to).map_err(fail)?;
+        if n % 25 == 0 || n + 1 == total {
+            ctx.send(ExportEvent::Progress { done: n + 1, total });
+        }
+    }
+    let scripts = project.scripts_root();
+    if scripts.is_dir() {
+        let rel = scripts.strip_prefix(project.root()).unwrap_or(&scripts);
+        let dst = resources.join(rel);
+        let cancel = || ctx.cancelled();
+        match bundle::copy_tree(&scripts, &dst, &super::script_skipped, &cancel) {
+            Ok((n, b)) => ctx.info(format!("scripts: {n} files, {}", human_bytes(b))),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                return Err(ExportOutcome::Cancelled);
+            }
+            Err(e) => {
+                return Err(ExportOutcome::Failed(format!("{}: {e}", scripts.display())));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Stage 3: `cargo build`; returns the binary.
+fn compile(
+    project: &Project,
+    o: &ExportOptions,
+    profile: &super::BuildProfile,
+    bin: &str,
+    ctx: &Ctx,
+) -> Result<PathBuf, ExportOutcome> {
+    let cargo = super::cargo_info(project).map_err(ExportOutcome::Failed)?;
+    let mut opts = CargoOptions::build();
+    opts.profile = Some(profile.cargo_profile.clone());
+    opts.bin = Some(bin.to_string());
+    opts.target_dir = o.target_dir.clone();
+    opts.cargo = o.cargo.clone();
+    opts.env = o.env.clone();
+    // the `studio` feature never ships, even when the game makes it a default
+    let mut features = profile.features.clone();
+    if cargo
+        .default_features
+        .iter()
+        .any(|f| super::is_studio_feature(f))
+    {
+        opts.no_default_features = true;
+        features.extend(
+            cargo
+                .default_features
+                .iter()
+                .filter(|f| !super::is_studio_feature(f))
+                .cloned(),
+        );
+    }
+    features.sort();
+    features.dedup();
+    opts.features = features;
+    let handle = BuildRunner::spawn(project, opts)
+        .map_err(|e| ExportOutcome::Failed(format!("cannot run cargo: {e}")))?;
+    let mut state = BuildState::default();
+    loop {
+        if ctx.cancelled() {
+            handle.cancel();
+        }
+        match handle.events().recv_timeout(Duration::from_millis(100)) {
+            Ok(ev) => {
+                state.apply(&ev);
+                let last = matches!(ev, BuildEvent::Finished(_));
+                ctx.send(ExportEvent::Build(Box::new(ev)));
+                if last {
+                    break;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let outcome = state.finished.as_ref().map(|f| f.outcome);
+    match outcome {
+        Some(Outcome::Success) => {}
+        Some(Outcome::Cancelled) => return Err(ExportOutcome::Cancelled),
+        _ => {
+            return Err(ExportOutcome::Failed(format!(
+                "cargo build failed ({} errors; see the Build panel)",
+                state.errors()
+            )));
+        }
+    }
+    let bin_path = state
+        .executables()
+        .find(|p| p.file_name().is_some_and(|n| n == bin))
+        .map(Path::to_path_buf);
+    bin_path.ok_or_else(|| ExportOutcome::Failed(format!("cargo built no binary named `{bin}`")))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn package(
+    tmp: &Path,
+    macos: &Path,
+    resources: &Path,
+    binary: &Path,
+    s: &super::Settings,
+    v: &Validation,
+    report: &ExportReport,
+    ctx: &Ctx,
+) -> Result<(), ExportOutcome> {
+    let fail =
+        |what: &str, e: &dyn std::fmt::Display| ExportOutcome::Failed(format!("{what}: {e}"));
+    fs::create_dir_all(macos).map_err(|e| fail("MacOS", &e))?;
+    fs::create_dir_all(resources).map_err(|e| fail("Resources", &e))?;
+    fs::copy(binary, macos.join(&s.bin)).map_err(|e| fail("binary", &e))?;
+    let mut icon = false;
+    if let Some(png) = &s.icon {
+        let scratch = tmp.join("icon-scratch");
+        match bundle::make_icns(png, &resources.join("AppIcon.icns"), &scratch) {
+            Ok(()) => icon = true,
+            Err(e) => ctx.log(LogLevel::Warn, format!("no icon: {e}")),
+        }
+        let _ = fs::remove_dir_all(&scratch);
+    }
+    let plist = bundle::info_plist(&PlistInfo {
+        executable: s.bin.clone(),
+        title: s.title.clone(),
+        identifier: s.identifier.clone(),
+        version: s.version.clone(),
+        build: s.build,
+        icon,
+        category: s.category.clone(),
+    });
+    fs::write(tmp.join("Contents/Info.plist"), plist).map_err(|e| fail("Info.plist", &e))?;
+    let manifest = serde_json::json!({
+        "title": s.title,
+        "version": s.version,
+        "build": s.build,
+        "target": report.target,
+        "platform": report.platform,
+        "assets": v.plan.kept.len(),
+        "dropped": v.plan.dropped.len(),
+    });
+    fs::write(
+        resources.join("prism-export.json"),
+        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+    )
+    .map_err(|e| fail("prism-export.json", &e))?;
+    Ok(())
+}

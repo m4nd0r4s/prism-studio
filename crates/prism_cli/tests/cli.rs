@@ -910,3 +910,36 @@ fn a_runtime_package_asks_for_confirmation_regenerates_the_crate_and_goes_cleanl
     let cargo = fs::read_to_string(p.join(".prism/gen/prism_packages/Cargo.toml")).unwrap();
     assert!(!cargo.contains("me_spin"), "{cargo}");
 }
+
+#[test]
+fn export_dry_run_lists_the_plan_and_blocks_on_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = new_project(tmp.path(), "shipme");
+    put(&dir, "audio/unused.wav", "xxxx");
+    prism()
+        .args(["export", "--dry-run", "--json"])
+        .current_dir(&dir)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"dry_run\":true"))
+        .stdout(predicate::str::contains("audio/unused.wav"));
+    // a dangling reference blocks: exit 1, no build started
+    put(
+        &dir,
+        "materials/m.mat.ron",
+        "(parent: \"textures/gone.png\")",
+    );
+    prism()
+        .args(["export", "--dry-run"])
+        .current_dir(&dir)
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("blocked"));
+    // another platform: exit 2 with the reason
+    prism()
+        .args(["export", "--platform", "windows-x86_64"])
+        .current_dir(&dir)
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("not supported yet"));
+}

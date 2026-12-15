@@ -55,6 +55,7 @@ pub mod document;
 pub mod editor;
 pub mod embed;
 pub mod error;
+pub mod export;
 pub mod ext;
 pub mod graph_edit;
 pub mod highlight;
