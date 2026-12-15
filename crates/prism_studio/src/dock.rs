@@ -446,6 +446,7 @@ pub fn plugin(app: &mut App) {
                 keys,
                 sync,
                 responsive,
+                responsive_bottom,
                 zone_width,
                 persist,
                 session_sync,
@@ -889,6 +890,49 @@ fn responsive(world: &mut World) {
         .resource_mut::<DockState>()
         .bypass_change_detection()
         .applied = now;
+}
+
+/// The bottom dock gives way on a short window (rpd): its node's height is the saved one while the
+/// centre keeps [`prism_studio_core::dock::CENTRE_MIN_H`], else what is left (not under
+/// [`prism_studio_core::dock::BOTTOM_FLOOR`]). The saved height is never touched.
+fn responsive_bottom(world: &mut World) {
+    if !world.resource::<Studio>().is_open() {
+        return;
+    }
+    let (height, saved) = {
+        let st = world.resource::<DockState>();
+        if st.layout.maximised.is_some()
+            || st.layout.bottom_collapsed
+            || !st.layout.shows(Dock::Bottom)
+        {
+            return;
+        }
+        let Some(c) = world.get::<ComputedNode>(st.root) else {
+            return;
+        };
+        let height = c.size.y * c.inverse_scale_factor;
+        let Some(Size::Px(saved)) = st.layout.size(st.layout.dock_path(Dock::Bottom)) else {
+            return;
+        };
+        (height, saved)
+    };
+    if height <= 1.0 {
+        return;
+    }
+    let want = Val::Px(prism_studio_core::dock::fit_bottom(height, saved));
+    let slots: Vec<Entity> = world
+        .query::<(Entity, &DockSlot)>()
+        .iter(world)
+        .filter(|(_, s)| s.0 == Dock::Bottom)
+        .map(|(e, _)| e)
+        .collect();
+    for e in slots {
+        if let Some(mut n) = world.get_mut::<Node>(e)
+            && n.height != want
+        {
+            n.height = want;
+        }
+    }
 }
 
 /// The shell's zone width follows the tree after a preset or a load, and the zone never

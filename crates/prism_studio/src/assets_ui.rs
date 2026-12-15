@@ -70,6 +70,9 @@ use crate::previews::{GpuJob, Previews};
 use crate::ui;
 
 /// The grid's cell and thumbnail sizes for a thumbnail width: `(cell w, cell h, tile w, tile h)`.
+/// The least a thumbnail shrinks to in a very narrow panel, px.
+const THUMB_FLOOR: f32 = 32.0;
+
 fn dims(thumb: f32) -> (f32, f32, f32, f32) {
     let tile_h = (thumb * 0.78).round();
     (thumb + 12.0, tile_h + 44.0, thumb, tile_h)
@@ -2034,7 +2037,11 @@ fn update_list(
         ListKind::Tree => (b.tree.len(), Mode::List, false),
     };
     let bar = 8.0;
-    let thumb = b.thumb_size();
+    // a side dock narrower than one cell: the thumbnail shrinks to the width, never cut
+    let thumb = b
+        .thumb_size()
+        .min((vw - 2.0 * PAD - bar - 12.0).floor())
+        .max(THUMB_FLOOR);
     let (grid_w, grid_h, _, _) = dims(thumb);
     let (cols, stride_h, cell_w, pad) = match (kind, mode) {
         (ListKind::Content, Mode::Grid) => (

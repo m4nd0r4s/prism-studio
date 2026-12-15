@@ -189,6 +189,24 @@ pub const DEFAULT_BOTTOM: f32 = 252.0;
 
 /// The narrowest the centre (the documents) may get before a side dock gives way, logical px.
 pub const CENTRE_MIN: f32 = 480.0;
+/// The shortest the centre (tabs, toolbar and a usable viewport) may get before the bottom dock
+/// gives way, logical px.
+pub const CENTRE_MIN_H: f32 = 300.0;
+/// The least height the bottom dock shrinks to (its tab strip, a toolbar and a few rows).
+pub const BOTTOM_FLOOR: f32 = 150.0;
+
+/// The height the bottom dock takes in a window `window_h` tall when its saved height is `saved`:
+/// the saved one while the centre keeps [`CENTRE_MIN_H`], else what is left, never under
+/// [`BOTTOM_FLOOR`] (and never more than saved).
+pub fn fit_bottom(window_h: f32, saved: f32) -> f32 {
+    let room = window_h - CENTRE_MIN_H;
+    if room >= saved {
+        saved
+    } else {
+        room.max(BOTTOM_FLOOR).min(saved)
+    }
+}
+
 /// A splitter's thickness (`kit::split::HANDLE`), logical px.
 pub const HANDLE_W: f32 = 4.0;
 
@@ -869,6 +887,17 @@ impl SessionFile {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bottom_dock_gives_way_on_a_short_window() {
+        use super::*;
+        // a tall window: the saved height
+        assert_eq!(fit_bottom(985.0, 252.0), 252.0);
+        // a short one: what the centre leaves, not under the floor
+        assert_eq!(fit_bottom(480.0, 252.0), 180.0);
+        assert_eq!(fit_bottom(400.0, 252.0), BOTTOM_FLOOR);
+        // never more than saved
+        assert_eq!(fit_bottom(2000.0, 100.0), 100.0);
+    }
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
