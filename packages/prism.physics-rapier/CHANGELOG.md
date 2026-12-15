@@ -2,4 +2,11 @@
 
 ## 1.0.0
 
-- First release.
+- Reflected components `RapierBody`, `Collider`, `RapierFriction`, `RapierRestitution`, `RapierVelocity`,
+  `RapierGroups`, `RapierCcd`, `Joint`, `KinematicCharacterController` (Add Component > Physics (Rapier)).
+- The `rapier::` Gobo API: `raycast`, `raycast_all`, `shapecast`, `overlap`, `sensed`, velocities, impulses,
+  forces, `move_and_slide`, gravity, timestep, `set_active`, `debug_draw`; the events `EnterSensor`,
+  `ExitSensor`, `CollisionStarted`, `CollisionEnded`.
+- Collision layers: `*.layers.ron` (names and an optional matrix) generates `rapier::Layer`.
+- Studio: collider shapes over the viewport, Fit collider to mesh, a layers editor, a debug-draw switch for Play.
+- On `bevy_rapier3d` 0.37 (Bevy 0.20).

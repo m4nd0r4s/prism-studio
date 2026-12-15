@@ -15,6 +15,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use crate::code::testing as ed;
 use crate::ext_ui::{Arg, ExtCmd, ExtState};
 
 use super::volley::{copy_dir, find};
@@ -23,6 +24,8 @@ use super::*;
 const ID: &str = "prism.physics-rapier";
 const SCENE: &str = "assets/levels/k4.scene.ron";
 const LAYERS: &str = "assets/volley.layers.ron";
+const PROBE: &str = "scripts/k4probe.gobo";
+const PROBE_TEXT: &str = "use ecs::Entity\nuse math::Vec3\nuse rapier::{Filter, Layer}\n\nfn probe(e: Entity) {\n    let h = rapier::raycast(Vec3::zero(), Vec3::zero(), 5.0, Filter { groups: [Layer::Player] })\n}\n";
 
 const SCENE_TEXT: &str = r#"(
     version: 1,
@@ -282,6 +285,57 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 "host.goboi still has the rest of the interface",
             );
         }
+    });
+
+    // ---- the script editor: completion and hover of `rapier::` -------------------------------------
+    p.act(2, "K4: open a script that uses the module", {
+        let dir = dir.clone();
+        move |w, _| {
+            let _ = fs::write(dir.join(PROBE), PROBE_TEXT);
+            w.write_message(StudioCommand::OpenDocument {
+                rel: PROBE.into(),
+                line: None,
+            });
+        }
+    });
+    p.until("K4: the editor shows it, analysed", 30, |w| {
+        ed::rel(w).as_deref() == Some(PROBE) && ed::analysed(w, PROBE)
+    });
+    p.act(10, "K4: `rapier::raycast`, `Filter` and the project's `Layer` resolve", |w, r| {
+        let d = ed::diags(w, PROBE);
+        // (the copy has no `scripts/pkg` links, so tween-extras' `Bob` is said twice: not this package's)
+        r.ok(
+            d.iter().all(|(_, _, m)| m.contains("Bob::")),
+            format!("no diagnostic about `rapier`: the package's interface and the project's `Layer::Player` agree ({d:?})"),
+        );
+        ed::focus(w);
+        let at = PROBE_TEXT.find("rapier::raycast").map_or(0, |i| i + "rapier::raycast".len());
+        ed::set_caret(w, PROBE, at);
+    });
+    p.act(2, "K4: type `rapier::` in the body", |w, _| {
+        ed::enter(w, PROBE);
+        ed::type_text(w, PROBE, "\n    rapier::");
+    });
+    p.until("K4: `rapier::` completes the module's functions", 20, |w| {
+        ed::completion(w).is_some_and(|c| {
+            ["raycast", "raycast_all", "shapecast", "overlap", "move_and_slide"]
+                .iter()
+                .all(|f| c.0.iter().any(|l| l == f))
+        })
+    });
+    p.keys(&[], KeyCode::Escape, 2);
+    p.act(2, "K4: put the probe back and hover", |w, _| {
+        ed::set_text(w, PROBE, PROBE_TEXT);
+        let at = PROBE_TEXT.find("rapier::raycast").unwrap() + 10;
+        ed::hover(w, PROBE, at);
+    });
+    p.until("K4: hover shows the function's doc", 20, |w| ed::popups(w).1.is_some());
+    p.act(2, "K4: the tooltip is the package's doc", |w, r| {
+        let tip = ed::popups(w).1.unwrap_or_default();
+        r.ok(
+            tip.contains("nearest collider"),
+            format!("hover tells what `raycast` does ({:?})", tip.lines().next()),
+        );
     });
 
     // ---- the Play switch ---------------------------------------------------------------------------

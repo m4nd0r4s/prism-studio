@@ -11,7 +11,8 @@ Studio and CLI generate a crate at `<project>/.prism/gen/prism_packages`:
 - one path dependency per runtime package, pointing at its `crate/` in the registry cache
   (`~/.prism`);
 - one `PrismPackagesPlugin` that adds every package's plugin (`[rust] plugin` in `package.toml`,
-  default `PrismPackagePlugin`).
+  default `PrismPackagePlugin`). `[rust] category = "Physics (Rapier)"` names the Add Component
+  category of the crate's components (default `Game (<crate>)`).
 
 It lives under `.prism/` so it is clearly tool-owned, and is git-ignored because it holds
 machine-specific absolute paths. It is regenerated on install, remove, update and project open

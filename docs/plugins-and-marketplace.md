@@ -57,7 +57,7 @@ Physics is **not** a locked common interface. Each backend is its own package wi
   - Wraps bevy_rapier.
   - Exposes `rapier::` in Gobo: bodies, colliders, queries, events, character controller, joints, and the full feature set.
   - Its components are reflected, so the Studio's Properties and Add Component work through the generic path.
-  - Collider gizmos and tools come as the plugin's own editor extension, through the K2 API.
+  - Collider gizmos and tools come as the plugin's own editor extension, through the K2 API (three small generic additions made for it: `editor::overlay`, `editor::play_call`, `editor::file_exists`, and `[rust] category` in `package.toml` for the Add Component menu).
 - **`prism.physics-avian` (later).** The same idea, with its own `avian::` API.
 - **The Studio stays generic.** Nothing in the Studio core is physics-specific; everything comes from the plugin.
 - **Why:**
@@ -70,7 +70,7 @@ Physics is **not** a locked common interface. Each backend is its own package wi
 1. **K1:** package format, local registry, content packs, Marketplace panel, lockfile.
 2. **K2:** Gobo editor extensions: commands, panels, tools, asset kinds, permissions.
 3. **K3:** runtime packages (Rust plus Gobo) and the generated `prism_packages` crate (done; no provider interface, see `docs/runtime-packages.md`).
-4. **K4:** the Rapier physics plugin (`rapier::` Gobo API, editor gizmos), with Volley collisions moved onto it. Avian comes later as its own plugin.
+4. **K4:** the Rapier physics plugin (`rapier::` Gobo API, editor gizmos), with Volley collisions moved onto it. Avian comes later as its own plugin. **Done 2026-12-15**: `packages/prism.physics-rapier` (README: API, components, layers, "Choosing a physics backend"); Volley's hits are sensors and events, Halflight's beam solver casts with `rapier::raycast`. Events reach Gobo as `@on(event)` with an `EnterSensor`-style argument; the `@on(enter_sensor)` hook form needs a Gobo hook kind.
 5. **K5:** first-party plugins as proofs of the API: Array/formation tool, Dungeon generator, Tilemap, a material pack.
 6. **Later:**
    - out-of-process native extensions;
