@@ -94,8 +94,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         p.act(2, "I1: open a copy of Volley", move |w, _| {
             copy_dir(&src.join("assets"), &dir.join("assets"));
             copy_dir(&src.join("scripts"), &dir.join("scripts"));
-            let _ = fs::copy(src.join("Prism.toml"), dir.join("Prism.toml"));
-            let _ = fs::copy(src.join("prism.lock"), dir.join("prism.lock"));
+            super::volley::copy_manifests(&src, &dir);
             let _ = fs::write(
                 dir.join("Cargo.toml"),
                 "[package]\nname = \"volley\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",

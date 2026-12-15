@@ -110,8 +110,7 @@ pub fn run(p: &mut Prog, _shots: &Option<PathBuf>, tmp: &Path) {
         p.act(2, "perf: open a copy of Volley's content", move |w, _| {
             copy_dir(&src.join("assets"), &dir.join("assets"));
             copy_dir(&src.join("scripts"), &dir.join("scripts"));
-            let _ = std::fs::copy(src.join("Prism.toml"), dir.join("Prism.toml"));
-            let _ = std::fs::copy(src.join("prism.lock"), dir.join("prism.lock"));
+            super::volley::copy_manifests(&src, &dir);
             let _ = std::fs::write(
                 dir.join("Cargo.toml"),
                 "[package]\nname = \"volley\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",

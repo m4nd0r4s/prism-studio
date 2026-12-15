@@ -59,6 +59,25 @@ pub(super) fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// `Prism.toml` and `prism.lock` of Volley into a copy: a linked package is a path from the project
+/// (`../prism-studio/packages/..`), which the copy in a temp folder makes the real folder.
+pub(super) fn copy_manifests(src: &Path, dir: &Path) {
+    for f in ["Prism.toml", "prism.lock"] {
+        let text = fs::read_to_string(src.join(f)).unwrap_or_default();
+        let _ = fs::write(dir.join(f), relink(&text));
+    }
+}
+
+/// The path link to the rapier package made absolute.
+pub(super) fn relink(text: &str) -> String {
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/prism.physics-rapier");
+    let pkg = pkg.canonicalize().unwrap_or(pkg);
+    text.replace(
+        "../prism-studio/packages/prism.physics-rapier",
+        &pkg.display().to_string(),
+    )
+}
+
 fn path(p: &str) -> Vec<String> {
     p.split('.').map(str::to_string).collect()
 }
@@ -138,8 +157,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         p.act(2, "copy Volley's content", move |w, r| {
             copy_dir(&src.join("assets"), &dir.join("assets"));
             copy_dir(&src.join("scripts"), &dir.join("scripts"));
-            let _ = fs::copy(src.join("Prism.toml"), dir.join("Prism.toml"));
-            let _ = fs::copy(src.join("prism.lock"), dir.join("prism.lock"));
+            copy_manifests(&src, &dir);
             // a project is a Cargo package; the copy needs no code, only the manifest's name
             let _ = fs::write(
                 dir.join("Cargo.toml"),
@@ -218,9 +236,9 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             format!("nothing failed to spawn ({:?})", s.spawn.problems),
         );
         r.ok(
-            s.spawn.foreign.len() == 45,
+            s.spawn.foreign.len() == 168,
             format!(
-                "the game's own components (40 Enemy, the ship's Pad, the Ship and Director behaviours, the camera marker) are kept and counted, not reported ({})",
+                "the game's own components (40 Enemy, the ship's Pad, the Ship and Director behaviours, the camera marker, and the Rapier body, collider and groups of 40 enemies and the ship: the copy has no package code) are kept and counted, not reported ({})",
                 s.spawn.foreign.len()
             ),
         );

@@ -1954,7 +1954,6 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=k3: runtime packages (K3), on a copy of Volley built for real.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("k3") {
         k3::run(&mut p, &shots, &root);
-        k4::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }
@@ -2674,6 +2673,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     k2::run(&mut p, &shots, &root);
     k2fix::run(&mut p, &shots, &root);
     k3::run(&mut p, &shots, &root);
+    k4::run(&mut p, &shots, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
     h1::run(&mut p, &root);

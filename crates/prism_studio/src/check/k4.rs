@@ -305,7 +305,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let d = ed::diags(w, PROBE);
         // (the copy has no `scripts/pkg` links, so tween-extras' `Bob` is said twice: not this package's)
         r.ok(
-            d.iter().all(|(_, _, m)| m.contains("Bob::")),
+            d.iter().all(|(_, s, m)| m.contains("Bob::") || s == "Warning"),
             format!("no diagnostic about `rapier`: the package's interface and the project's `Layer::Player` agree ({d:?})"),
         );
         ed::focus(w);

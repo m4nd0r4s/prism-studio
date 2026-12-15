@@ -115,7 +115,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 }
                 // without the package: Prism.toml, prism.lock, and the scripts that use it
                 for f in ["Prism.toml", "prism.lock"] {
-                    let text = fs::read_to_string(dir.join(f)).unwrap_or_default();
+                    let text =
+                        super::volley::relink(&fs::read_to_string(dir.join(f)).unwrap_or_default());
                     let text = text.replace("\n[[package]]", "\u{1}[[package]]");
                     let kept: Vec<&str> = text
                         .split('\u{1}')
@@ -155,8 +156,8 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             move |_, r| {
                 r.ok(!lock(&dir).contains(ID), "prism.lock does not have it");
                 r.ok(
-                    !dir.join(native::GEN_DIR).join("Cargo.toml").exists(),
-                    "there is no generated crate yet",
+                    !gen_cargo(&dir).contains("prism_tween_extras"),
+                    "the generated crate (Volley's other runtime package, the Rapier one) does not have it",
                 );
             }
         },
@@ -191,7 +192,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
                 "it lists what the crate depends on",
             );
             r.ok(
-                !lock(&dir).contains(ID) && !dir.join(native::GEN_DIR).join("Cargo.toml").exists(),
+                !lock(&dir).contains(ID) && !gen_cargo(&dir).contains("prism_tween_extras"),
                 "nothing was installed or written before the yes",
             );
         }
