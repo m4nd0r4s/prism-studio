@@ -101,6 +101,7 @@ mod k5;
 mod perf;
 mod pkgassets;
 mod play;
+mod prefabs;
 mod s11;
 mod s12;
 mod s13;
@@ -1941,6 +1942,14 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         return p.0;
     }
 
+    // PRISM_STUDIO_CHECK_ONLY=prefabs: the prefab asset type (F2): New Prefab, Make prefab from
+    // selection, Prefab mode, drag a prefab / a scene, Used by.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("prefabs") {
+        prefabs::run(&mut p, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
     // PRISM_STUDIO_CHECK_ONLY=welcome: the Welcome screen, the samples and the tour (S17).
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("welcome") {
         welcome::run(&mut p, &shots, &root);
@@ -2709,6 +2718,7 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     k4::run(&mut p, &shots, &root);
     k5::run(&mut p, &shots, &root);
     pkgassets::run(&mut p, &shots, &root);
+    prefabs::run(&mut p, &root);
 
     // ---- 9k. Hierarchy II and typed drag and drop (H1) -------------------------------------------
     h1::run(&mut p, &root);

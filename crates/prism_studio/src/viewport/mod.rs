@@ -1178,6 +1178,14 @@ struct PrefabEnvLight;
 const LEVEL_CLEAR: Color = Color::srgb(0.16, 0.17, 0.2);
 const PREFAB_CLEAR: Color = Color::srgb(0.30, 0.32, 0.36);
 
+/// How many Prefab-mode key lights the Edit World has (the scripted check reads it).
+pub fn prefab_light_count(world: &mut World) -> usize {
+    world
+        .query_filtered::<Entity, With<PrefabEnvLight>>()
+        .iter(world)
+        .count()
+}
+
 /// Whether the scene shown is a prefab (`.prefab.ron`): Prefab mode.
 pub fn prefab_mode(studio: &Studio) -> bool {
     studio
