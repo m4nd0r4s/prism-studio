@@ -216,6 +216,8 @@ pub struct Studio {
     pub debug: crate::debug_ui::DebugUi,
     /// The Build output's filter, selection and folds (SH2).
     pub build_ui: crate::build_ui::BuildUi,
+    /// The Export panel's choices (S14).
+    pub export_ui: crate::export_ui::ExportUi,
     /// What the bridge knows of each hosted document (S6): the document view shows it.
     pub hosted: std::collections::HashMap<String, crate::hosted::HostedInfo>,
     /// Files that changed on disk (from outside, or saved by the Studio) that the Edit World may
@@ -280,6 +282,7 @@ impl Studio {
             play_view: Default::default(),
             profiler: Default::default(),
             build_ui: Default::default(),
+            export_ui: Default::default(),
             debug: Default::default(),
             hosted: Default::default(),
             reload_assets: Vec::new(),

@@ -40,6 +40,8 @@ pub const DOCUMENT: &str = "studio.document";
 pub const HISTORY: &str = "studio.history";
 /// The Marketplace panel (K1): the local registry, the packages of the project.
 pub const MARKETPLACE: &str = "studio.marketplace";
+/// The Export panel (S14): the build profile, the check, the stages, the report.
+pub const EXPORT: &str = "studio.export";
 /// A Prism tool's panel id is this followed by the page id (`prism.Materials`): it joins a dock
 /// when opened from *Window ▸ Prism* or the palette, and leaves it when closed.
 pub const TOOL_PREFIX: &str = "prism.";
@@ -52,7 +54,12 @@ pub fn is_tool(id: &str) -> bool {
 /// Whether a panel joins and leaves its dock on demand (Prism's tools, the Document panel, and the
 /// panels of editor extensions, `ext.<package>.<panel>`).
 pub fn is_dynamic(id: &str) -> bool {
-    is_tool(id) || id == DOCUMENT || id == HISTORY || id == MARKETPLACE || id.starts_with("ext.")
+    is_tool(id)
+        || id == DOCUMENT
+        || id == HISTORY
+        || id == MARKETPLACE
+        || id == EXPORT
+        || id.starts_with("ext.")
 }
 
 /// Prism's tools that are logs or timelines open in the bottom dock, the others in the right one.

@@ -76,6 +76,7 @@ pub fn classify(c: &StudioCommand) -> Undo {
         C::GraphTab(c) => graph_table(c),
         C::Game(c) => game_table(c),
         C::BuildOut(c) => build_table(c),
+        C::Export(c) => export_table(c),
         C::Dock(c) => dock_table(c),
         C::Console(c) => console_table(c),
         C::Profiler(c) => profiler_table(c),
@@ -96,6 +97,7 @@ use crate::build_ui::BuildCmd;
 use crate::data_model::DataCmd;
 use crate::debug_ui::DebugCmd;
 use crate::dock::DockCmd;
+use crate::export_ui::ExportCmd;
 use crate::game_view::GameCmd;
 use crate::graph_tab::GraphTabCmd;
 use crate::history_ui::HistoryCmd;
@@ -151,6 +153,7 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::Pause => Undo::Not(RUN),
     StudioCommand::Step => Undo::Not(RUN),
     StudioCommand::BuildOut(..) => Undo::Delegates,
+    StudioCommand::Export(..) => Undo::Delegates,
     StudioCommand::ShowGame => Undo::Not(VIEW),
     StudioCommand::GameCapture(..) => Undo::Not(VIEW),
     StudioCommand::Game(..) => Undo::Delegates,
@@ -458,6 +461,19 @@ table!(recover_table, RECOVER, crate::history_ui::RecoverCmd, {
     RecoverCmd::Later => Undo::Not(VIEW),
 });
 
+table!(export_table, EXPORT, crate::export_ui::ExportCmd, {
+    ExportCmd::Show => Undo::Not(VIEW),
+    ExportCmd::Target(..) => Undo::Not(VIEW),
+    ExportCmd::Zip(..) => Undo::Not(VIEW),
+    ExportCmd::Bump(..) => Undo::Not(VIEW),
+    ExportCmd::Prune(..) => Undo::Not(VIEW),
+    ExportCmd::Start => Undo::Not(RUN),
+    ExportCmd::Cancel => Undo::Not(RUN),
+    ExportCmd::Reveal => Undo::Not(RUN),
+    ExportCmd::Run => Undo::Not(RUN),
+    ExportCmd::EditManifest => Undo::Not(VIEW),
+});
+
 table!(market_table, MARKET, crate::market_ui::MarketCmd, {
     MarketCmd::Tab(..) => Undo::Not(VIEW),
     MarketCmd::Search(..) => Undo::Not(VIEW),
@@ -493,6 +509,7 @@ pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("HistoryCmd", HISTORY),
     ("RecoverCmd", RECOVER),
     ("MarketCmd", MARKET),
+    ("ExportCmd", EXPORT),
 ];
 
 /// An extension edits through the document manager inside one call: one group of the documents it

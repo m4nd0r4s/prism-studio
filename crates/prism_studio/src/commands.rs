@@ -121,6 +121,8 @@ pub enum StudioCommand {
     Step,
     /// Something on the Build output (SH2).
     BuildOut(crate::build_ui::BuildCmd),
+    /// Something on the Export panel (S14).
+    Export(crate::export_ui::ExportCmd),
     /// Activate the pinned Game tab (SH3).
     ShowGame,
     /// The Game view captures input (`true`) or releases it (`false`, `Esc`).
@@ -366,6 +368,7 @@ impl Studio {
             }
             C::PlayLastGood => self.play_last_good(fx),
             C::BuildOut(c) => self.run_build_out(c, fx),
+            C::Export(c) => self.run_export(c, fx),
             C::OpenPalette => fx.push(Effect::Ui(InspectorUiCommand::Palette(true))),
             C::ShowConsole => fx.push(Effect::Ui(InspectorUiCommand::Show(pages::CONSOLE))),
             C::ShowHostedPanel => {
@@ -995,6 +998,7 @@ impl Studio {
                     self.revs.bar += 1;
                     self.build_changed(fx);
                 }
+                SessionEvent::Export => self.export_changed(fx),
                 SessionEvent::Play(ch) => self.play_changed(&ch, fx),
                 SessionEvent::FilesChanged => self.revs.pages += 1,
                 SessionEvent::LibraryReady => {

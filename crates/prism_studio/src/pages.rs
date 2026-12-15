@@ -28,6 +28,8 @@ pub const ASSETS: Panel = Panel::new("studio.assets");
 pub const HIERARCHY: Panel = Panel::new("studio.hierarchy");
 /// The Cargo build.
 pub const BUILD: Panel = Panel::new("studio.build");
+/// Build and export (S14).
+pub const EXPORT: Panel = Panel::new("studio.export");
 /// The console (S7).
 pub const CONSOLE: Panel = Panel::new("studio.console");
 /// The profiler (I8).
@@ -61,7 +63,8 @@ pub const VOID: Panel = Panel::new("studio.void");
 pub const ALL: [Panel; 1] = [VOID];
 
 /// The Studio's panels the dock tree draws: not pages of the shell.
-pub const DOCK_PANELS: [Panel; 12] = [
+pub const DOCK_PANELS: [Panel; 13] = [
+    EXPORT,
     HIERARCHY,
     ASSETS,
     CONSOLE,
@@ -151,6 +154,12 @@ pub fn register(app: &mut App) {
             "Ctrl+Shift+M",
             "packages,install,registry,store,plugins,kits,libraries",
         ),
+        (
+            EXPORT,
+            "Export",
+            "",
+            "build,package,app,bundle,release,ship,zip,macos",
+        ),
         (ASSETS, "Assets", "Ctrl+Shift+A", "files,browser,project"),
         (
             HIERARCHY,
@@ -218,6 +227,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         DOCUMENT => crate::hosted_ui::build_page(world, body),
         HISTORY => crate::history_ui::build_page(world, body),
         MARKETPLACE => crate::market_ui::build_page(world, body),
+        EXPORT => crate::export_ui::build_page(world, body),
         BUILD => crate::build_ui::build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
         PROFILER => crate::profiler_ui::build_page(world, body),

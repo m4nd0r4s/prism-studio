@@ -36,6 +36,7 @@ pub mod details_ui;
 pub mod dialogs;
 pub mod dock;
 pub mod drag;
+pub mod export_ui;
 pub mod ext_ui;
 pub mod game_ui;
 pub mod game_view;
@@ -252,6 +253,7 @@ fn ui_plugin(app: &mut App) {
     profiler_ui::plugin(app);
     topbar::plugin(app);
     build_ui::plugin(app);
+    export_ui::plugin(app);
     debug_ui::plugin(app);
     viewport::plugin(app);
     ui_editor::plugin(app);

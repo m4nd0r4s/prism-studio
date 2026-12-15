@@ -312,6 +312,12 @@ fn base_tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 item("build.build", "Build", Some("Cmd+B"), C::Build),
                 item("build.check", "Check", Some("Cmd+Shift+B"), C::Check),
                 item("build.cancel", "Cancel", Some("Cmd+Period"), C::CancelBuild),
+                item(
+                    "build.export",
+                    "Export…",
+                    None,
+                    C::Export(crate::export_ui::ExportCmd::Show),
+                ),
                 Sep,
                 item("build.play", "Play (debug)", Some("Cmd+R"), C::TogglePlay),
                 item(
@@ -421,6 +427,7 @@ fn base_tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 panel("window.document", "Document", "studio.document"),
                 panel("window.history", "History", "studio.history"),
                 panel("window.marketplace", "Marketplace", "studio.marketplace"),
+                panel("window.export", "Export", "studio.export"),
                 Sep,
                 sub("Prism", prism_menu()),
             ],

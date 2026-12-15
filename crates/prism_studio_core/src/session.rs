@@ -39,6 +39,8 @@ pub enum SessionEvent {
     Doc(DocEvent),
     /// The build produced events (the state changed).
     Build,
+    /// The export produced events (S14).
+    Export,
     /// Files appeared, vanished or were renamed in the project (a file list is stale).
     FilesChanged,
     /// The asset library finished loading (the first scan of the project).
@@ -103,6 +105,10 @@ pub struct Session {
     watcher: Mutex<Option<ProjectWatcher>>,
     build: Mutex<Option<BuildHandle>>,
     build_state: BuildState,
+    /// The export that runs (S14), and what the Export panel shows of the last one.
+    export: Mutex<Option<crate::export::ExportHandle>>,
+    export_state: crate::export::ExportState,
+    export_revision: u64,
     /// A build was started at least once in this session.
     built: bool,
     /// Source changed after the last build started.
@@ -280,6 +286,9 @@ impl Session {
             watcher: Mutex::new(Some(watcher)),
             build: Mutex::new(None),
             build_state: BuildState::default(),
+            export: Mutex::new(None),
+            export_state: crate::export::ExportState::default(),
+            export_revision: 0,
             built: false,
             source_stale: false,
             build_started: None,
@@ -527,6 +536,92 @@ impl Session {
         self.build_started = Some(std::time::SystemTime::now());
         self.build_revision += 1;
         Ok(())
+    }
+
+    // ---- export (S14) ----
+
+    /// What the Export panel shows: the stages, the log, Cargo's output and the outcome.
+    pub fn export_state(&self) -> &crate::export::ExportState {
+        &self.export_state
+    }
+
+    /// Changes whenever [`Session::export_state`] does.
+    pub fn export_revision(&self) -> u64 {
+        self.export_revision
+    }
+
+    pub fn export_running(&self) -> bool {
+        self.export
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// Whether an export ran in this session.
+    pub fn has_exported(&self) -> bool {
+        self.export_state.stage.is_some()
+    }
+
+    /// Starts an export on a background thread. `Err` if one is already running.
+    pub fn start_export(&mut self, mut options: crate::export::ExportOptions) -> io::Result<()> {
+        if self.export_running() {
+            return Err(io::Error::other("an export is already running"));
+        }
+        options.wake = self.wake.clone();
+        if options.target_dir.is_none() {
+            options.target_dir = self.target_dir.clone();
+        }
+        let handle = crate::export::start(self.project.clone(), options);
+        *self.export.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+        self.export_state = crate::export::ExportState::default();
+        self.export_revision += 1;
+        Ok(())
+    }
+
+    /// Stops the export (Cargo, the copy) and removes the partial bundle. The outcome arrives as
+    /// an event.
+    pub fn cancel_export(&self) {
+        if let Some(h) = self
+            .export
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            h.cancel();
+        }
+    }
+
+    /// Writes the build number of an export back to `Prism.toml` (`[export] build`). It follows
+    /// the export; it is not a step of the undo stack.
+    pub fn set_export_build(&mut self, build: u32) -> std::result::Result<(), String> {
+        self.project
+            .manifest_doc_mut()
+            .set(&["export", "build"], i64::from(build))
+            .map_err(|e| e.to_string())?;
+        self.project.save_manifest().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn poll_export(&mut self) -> bool {
+        let mut guard = self.export.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(handle) = guard.as_ref() else {
+            return false;
+        };
+        let mut changed = false;
+        let mut done = false;
+        for event in handle.events().try_iter() {
+            done |= matches!(event, crate::export::ExportEvent::Finished(_));
+            self.export_state.apply(&event);
+            changed = true;
+        }
+        if done {
+            *guard = None;
+        }
+        drop(guard);
+        if changed {
+            self.export_revision += 1;
+        }
+        changed
     }
 
     // ---- play ----
@@ -862,6 +957,9 @@ impl Session {
         }
         if self.poll_build() {
             events.push(SessionEvent::Build);
+        }
+        if self.poll_export() {
+            events.push(SessionEvent::Export);
         }
         let mut play = self.play.poll();
         play.console |= !play_notes.is_empty();
@@ -1428,6 +1526,7 @@ impl Session {
         *self.watcher.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Dropping an unfinished handle cancels and joins it.
         *self.build.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.export.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.build_state.running = false;
     }
 }
