@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+* A dungeon written as a prefab is now `prefabs/<name>.prefab.ron` (the Studio's prefab asset type, one root entity), not a `.scene.ron` with role Prefab. A level is still `levels/<name>.scene.ron`.
+
 ## 1.2.0
 
 * **The Prototype grid look is back** (a sixth look). The package ships its own shader and materials (`dungeon_grid.wesl`, `grid.mat.ron` and a floor, a wall and a pillar variant). The Studio copies them into the project, in `assets/packages/prism_dungeon_gen/materials/`, when the package is installed, so the shader path is the project's own and it loads. The blocks of this look carry a `DynamicMaterial3d` that names those files. The five colour looks are unchanged.

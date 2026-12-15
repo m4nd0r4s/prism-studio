@@ -1,5 +1,5 @@
 // The player: it moves with WASD, aims and fires with the arrow keys. The numbers are `export`s: Details shows them and the
-// prefab (assets/scenes/prefabs/player.scene.ron) sets them.
+// prefab (assets/scenes/prefabs/player.prefab.ron) sets them.
 use math
 use scene
 use asset
@@ -42,7 +42,7 @@ impl Player {
             self.cooldown = self.fire_gap
             let at = Vec3::new(x, t.translation.y, z)
             // the shot's direction is an override of the `shot::Shot` component the prefab carries
-            let _s = scene::instantiate_with(asset::prefab("scenes/prefabs/shot.scene.ron"), at, {
+            let _s = scene::instantiate_with(asset::prefab("scenes/prefabs/shot.prefab.ron"), at, {
                 "root:shot::Shot.dx": "{aim.x:0.000}",
                 "root:shot::Shot.dz": "{-aim.y:0.000}",
             })

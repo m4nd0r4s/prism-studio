@@ -35,7 +35,7 @@ impl Director {
         // a point on the edge of the arena
         let a = rand::float() * 6.2831855
         let at = Vec3::new(math::cos(a) * 11.0, 0.5, math::sin(a) * 6.8)
-        let d = scene::instantiate(asset::prefab("scenes/prefabs/drone.scene.ron"), at)
+        let d = scene::instantiate(asset::prefab("scenes/prefabs/drone.prefab.ron"), at)
         // prism.tween-extras (a runtime package): the drone pops in
         tweenx::pop(d, 0.0, 0.3)
     }

@@ -291,12 +291,12 @@ fn strips(h: int, flag: [bool], p: Plan, st: Style, height: float, y: float) -> 
 
 // A file that does not exist yet: `levels/dungeon`, then `levels/dungeon_2` ... A new dungeon never
 // overwrites the one before it (undo takes the new one away).
-fn free_path(stem: string) -> string {
+fn free_path(stem: string, ext: string) -> string {
     let root = editor::asset_root()
-    var path = "{stem}.scene.ron"
+    var path = "{stem}.{ext}"
     var n = 2
     while editor::file_exists("{root}/{path}") and n < 1000 {
-        path = "{stem}_{n}.scene.ron"
+        path = "{stem}_{n}.{ext}"
         n += 1
     }
     path
@@ -306,9 +306,11 @@ fn write_dungeon(p: Plan) {
     let lay = layout(p)
     let scene = editor::new_scene("Dungeon")
     var folder = "levels"
+    var ext = "scene.ron"
     if p.prefab {
         editor::scene_role(scene, "prefab")
         folder = "prefabs"
+        ext = "prefab.ron"
     }
     let root = editor::scene_entity(scene, "Dungeon", "", Vec3::new(0.0, 0.0, 0.0))
     let floors = editor::scene_entity(scene, "Floor", root, Vec3::new(0.0, 0.0, 0.0))
@@ -338,7 +340,7 @@ fn write_dungeon(p: Plan) {
     if name.len() == 0 { name = "dungeon" }
     var stem = "{folder}/{name}"
     if name.contains("/") { stem = name }
-    let path = free_path(stem)
+    let path = free_path(stem, ext)
     editor::scene_write(scene, path, true)
     editor::toast("{lay.rooms.len()} rooms, {count} blocks, {p.width} x {p.depth}")
 }

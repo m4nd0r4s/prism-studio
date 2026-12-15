@@ -15,7 +15,7 @@ use bevy::Transform
 use math::Vec3
 use editor::{@range, @unit}
 
-// The tag the crates' colliders carry (assets/scenes/prefabs/crate.scene.ron).
+// The tag the crates' colliders carry (assets/scenes/prefabs/crate.prefab.ron).
 fn crate_tag() -> int { 1 }
 
 @behaviour

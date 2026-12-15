@@ -33,7 +33,7 @@
             "Transform": ( translation: (11.1, 0.3, 0.0) ),
             "PrimitiveMesh": ( shape: Cuboid(0.2, 0.6, 14.0), color: (0.35, 0.45, 0.7) ),
         } ),
-        ( id: "player", name: "Player", of: "scenes/prefabs/player.scene.ron", at: ( translation: (0.0, 0.5, 0.0) ) ),
+        ( id: "player", name: "Player", of: "scenes/prefabs/player.prefab.ron", at: ( translation: (0.0, 0.5, 0.0) ) ),
         ( id: "director", name: "Director", components: {
             "director::Director": ( first_gap: 1.5, min_gap: 0.45 ),
         } ),

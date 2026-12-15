@@ -1,6 +1,6 @@
 [package]
 id = "prism.dungeon-gen"
-version = "1.2.0"
+version = "1.3.0"
 name = "Dungeon generator"
 description = "Rooms and corridors from a seed (binary space partition), written as a level scene or a prefab. A panel with the numbers, a live preview over the viewport, six looks (five plain colours and a Prototype grid with its own shader materials), one undo step. Needs no other package."
 authors = ["Prism"]
