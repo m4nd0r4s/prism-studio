@@ -13,12 +13,11 @@ publish = false
 
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "bevy_feathers", "reflect_documentation"] }
-# TEMPORARY path: the v0.8 shell lives on Prism's `ux/v0.8` branch (a git worktree). When v0.8
-# merges to Prism's main, point this at ../prism.
-bevy_prism = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b4b5f5/crates/bevy_prism", features = ["inspector"] }
-prism_asset = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b4b5f5/crates/prism_asset" }
-prism_inspector = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b4b5f5/crates/prism_inspector" }
-prism_test = { path = "/Users/diogoleite/.t3/worktrees/prism/ux-v0.8-f911e74d80b4b5f5/crates/prism_test" }
+# Prism main (v0.8 merged): the v0.8 shell is there.
+bevy_prism = { path = "../prism/crates/bevy_prism", features = ["inspector"] }
+prism_asset = { path = "../prism/crates/prism_asset" }
+prism_inspector = { path = "../prism/crates/prism_inspector" }
+prism_test = { path = "../prism/crates/prism_test" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ron = "=0.12.3"
