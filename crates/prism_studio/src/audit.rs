@@ -319,6 +319,7 @@ table!(asset_table, ASSET, crate::browser::AssetCmd, {
     AssetCmd::NewScript => Undo::Not(ASKS),
     AssetCmd::NewInput => Undo::Not(ASKS),
     AssetCmd::NewGraph => Undo::Not(ASKS),
+    AssetCmd::NewPostGraph => Undo::Not(ASKS),
     AssetCmd::NewVariant(..) => Undo::Not(ASKS),
     AssetCmd::NewData(..) => Undo::Not(ASKS),
     AssetCmd::NewDataChild(..) => Undo::Not(ASKS),

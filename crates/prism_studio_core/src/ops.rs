@@ -831,6 +831,19 @@ impl Assets<'_> {
         )
     }
 
+    /// A new post-process graph `name` (`.pgraph` is added if missing) in `parent`: a `kind: Post` graph that passes the screen through,
+    /// tracked in the catalog. It becomes a camera effect once a `PostProcessMaterial` names it (`#[post(shader = ..)]`).
+    pub fn create_post_graph(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            ".pgraph",
+            crate::kind::kinds::SHADER_GRAPH,
+            "post graph",
+            crate::graph_edit::template_post,
+        )
+    }
+
     /// A new Gobo script `name` (`.gobo` is added if missing) in `parent`: a behaviour with one
     /// exported field and an `update`, tracked in the catalog.
     pub fn create_script(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {

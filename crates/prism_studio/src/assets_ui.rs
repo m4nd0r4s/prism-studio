@@ -823,6 +823,13 @@ fn build_crumbs(c: &mut Commands, theme: &PrismTheme, parent: Entity, studio: &S
             AssetCmd::NewGraph,
             "New shader graph (nodes and wires, edited in a tab) in materials/",
         ),
+        (
+            Icon::Nodes,
+            "studio.assets.new_post_graph",
+            "Post",
+            AssetCmd::NewPostGraph,
+            "New post-process graph (a camera effect written as nodes) in post/",
+        ),
     ] {
         let btn = ui::button(
             c,
@@ -3640,6 +3647,14 @@ pub fn build_prompt(
                     "Create",
                     format!(
                         "in {} (the .pgraph is added)",
+                        if parent.is_empty() { "assets" } else { parent }
+                    ),
+                ),
+                NameAction::NewPostGraph { parent } => (
+                    "New post-process graph".to_string(),
+                    "Create",
+                    format!(
+                        "in {} (the .pgraph is added; a camera effect names it)",
                         if parent.is_empty() { "assets" } else { parent }
                     ),
                 ),

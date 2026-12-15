@@ -35,6 +35,26 @@ pub fn template(name: &str) -> String {
     prism_nodes::write(&g)
 }
 
+/// A new **post** graph of `name` (the post pass of a camera): a `kind: Post` graph with its `PostOutput`, wired from the screen's colour so it
+/// starts as "the image unchanged". `host` is the `PostProcessMaterial` type whose `#[param]`s it reads (`Fill from host` declares them);
+/// it starts as the graph's own name. As the text of a file.
+pub fn template_post(name: &str) -> String {
+    let mut g = Graph::new(name, Kind::Post);
+    g.host = Some(name.to_string());
+    let mut colour = Node::new("screen", Op::Input("color".to_string()));
+    colour.at = (0.0, 0.0);
+    let mut out = Node::new("out", Op::PostOutput).with("color", Wire::from("screen"));
+    out.at = (320.0, 0.0);
+    g.nodes.push(colour);
+    g.nodes.push(out);
+    prism_nodes::write(&g)
+}
+
+/// Is this graph a post pass (`kind: Post`)?
+pub fn is_post(g: &Graph) -> bool {
+    matches!(g.kind, Kind::Post)
+}
+
 /// Reads the text of a `.pgraph`.
 pub fn read(text: &str) -> Result<Graph, String> {
     prism_nodes::parse(text).map_err(|e| e.to_string())
@@ -487,5 +507,43 @@ mod tests {
             hits.len()
         );
         assert!(search(&items, "zzzzqqq").is_empty());
+    }
+
+    #[test]
+    fn a_new_post_graph_is_a_post_pass_that_passes_the_screen_through() {
+        let g = read(&template_post("grade")).unwrap();
+        assert!(is_post(&g) && !is_post(&read(&template("x")).unwrap()));
+        assert_eq!(g.name, "grade");
+        assert_eq!(
+            g.host.as_deref(),
+            Some("grade"),
+            "the host is the PostProcessMaterial of the same name"
+        );
+        let k = Know::default();
+        let snap = snapshot(&g, &k);
+        assert_eq!(snap.nodes.len(), 2, "the screen colour and the output");
+        assert_eq!(snap.wires.len(), 1);
+        assert!(
+            snap.wires[0].ok && snap.nodes.iter().all(|n| n.error.is_none()),
+            "{:?}",
+            snap.nodes
+        );
+        // the palette of a post graph has its own output and the screen's nodes, and no surface output
+        let items = palette(&g, &k);
+        assert!(
+            !items.iter().any(|i| i.key.contains("SurfaceOutput")),
+            "a surface output in a post graph"
+        );
+        assert!(
+            items.iter().any(|i| i.key == "op:Mix"),
+            "the basic nodes are there (the screen's own come from the library the editor loads)"
+        );
+        // an edit round-trips: a mix of two colours into the output
+        let mut g = g;
+        let m = add_node(&mut g, &k, "op:Mix", (160.0, 0.0)).unwrap();
+        connect(&mut g, &k, "screen", "out", &m, "a").unwrap();
+        connect(&mut g, &k, "screen", "out", &m, "b").unwrap();
+        let again = read(&prism_nodes::write(&g)).unwrap();
+        assert!(is_post(&again) && again.node(&m).is_some());
     }
 }

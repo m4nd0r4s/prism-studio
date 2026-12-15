@@ -1363,6 +1363,15 @@ impl Session {
         self.asset_op(|a, _| a.create_graph(parent, name))
     }
 
+    /// A new post-process graph in `parent`.
+    pub fn create_post_graph(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_post_graph(parent, name))
+    }
+
     /// A new Gobo script in `parent`.
     pub fn create_script(
         &mut self,

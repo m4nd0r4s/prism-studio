@@ -92,6 +92,8 @@ pub enum AssetCmd {
     NewInput,
     /// Ask for the name of a new shader graph (`.pgraph`, I7).
     NewGraph,
+    /// Ask for the name of a new post-process graph (`.pgraph` of `kind: Post`, H2).
+    NewPostGraph,
     /// Ask for the name of a new variant of this prefab (a scene with a `base:`).
     NewVariant(String),
     /// Ask for the name of a new data asset of this type (a type path or name), S9.
@@ -170,6 +172,11 @@ pub enum NameAction {
     },
     /// A new shader graph in `parent`.
     NewGraph {
+        /// The folder it goes in.
+        parent: String,
+    },
+    /// A new post-process graph in `parent`.
+    NewPostGraph {
         /// The folder it goes in.
         parent: String,
     },
@@ -1001,6 +1008,16 @@ impl Studio {
                 };
                 self.ask_name(NameAction::NewGraph { parent }, "glow".into())
             }
+            A::NewPostGraph => {
+                // post passes live in `post/` next to the effects' own shaders
+                let here = self.browser.dir.clone();
+                let parent = if here.is_empty() {
+                    "post".to_string()
+                } else {
+                    here
+                };
+                self.ask_name(NameAction::NewPostGraph { parent }, "grade".into())
+            }
             A::NewVariant(base) => {
                 let stem = base
                     .rsplit('/')
@@ -1196,6 +1213,7 @@ impl Studio {
             NameAction::NewScript { parent } => s.create_script(parent, &name),
             NameAction::NewInput { parent } => s.create_input_map(parent, &name),
             NameAction::NewGraph { parent } => s.create_graph(parent, &name),
+            NameAction::NewPostGraph { parent } => s.create_post_graph(parent, &name),
             NameAction::NewVariant { parent, base } => s.create_variant(parent, &name, base),
             NameAction::NewData {
                 parent,
@@ -1244,6 +1262,14 @@ impl Studio {
                         join(parent, &file)
                     }
                     NameAction::NewGraph { parent } => {
+                        let file = if name.ends_with(".pgraph") {
+                            name.clone()
+                        } else {
+                            format!("{name}.pgraph")
+                        };
+                        join(parent, &file)
+                    }
+                    NameAction::NewPostGraph { parent } => {
                         let file = if name.ends_with(".pgraph") {
                             name.clone()
                         } else {

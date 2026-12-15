@@ -82,6 +82,7 @@ pub fn on_volley(p: &mut Prog, _shots: &Option<PathBuf>) {
     console(p);
     profiler(p);
     graph(p);
+    post_graph(p);
 }
 
 // ---- the Console -----------------------------------------------------------------------------
@@ -688,5 +689,112 @@ pub fn graph(p: &mut Prog) {
     });
     p.until("I8: Sphere", 20, |w| {
         w.resource::<MaterialPreview>().scene == PreviewScene::Sphere
+    });
+}
+
+// ---- a post graph (H2) -----------------------------------------------------------------------
+
+const POST: &str = "assets/post/grade.pgraph";
+const POST_ASSET: &str = "post/grade.pgraph";
+
+fn post_boxes_ok(w: &World, n: usize) -> bool {
+    studio(w).view.mode == crate::model::ViewMode::Graph && gt::shown(w) && boxes(w) == n
+}
+
+fn post_on_disk(w: &World) -> String {
+    studio(w)
+        .session()
+        .map(|s| s.project().root().join(POST))
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default()
+}
+
+/// The Post button makes a `kind: Post` graph in `post/` that opens on the same canvas, passes the screen through, takes the screen's nodes,
+/// saves, and has no material picture (a post node works on a camera pixel).
+pub fn post_graph(p: &mut Prog) {
+    p.act(2, "H2: a new post graph", |w, _| {
+        w.write_message(StudioCommand::Dock(DockCmd::Reset));
+        w.write_message(bevy_prism::inspector::InspectorUiCommand::Show(
+            crate::pages::ASSETS,
+        ));
+    });
+    p.act(4, "H2: the new-post-graph prompt (in post/)", |w, _| {
+        w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::GoTo(
+            String::new(),
+        )));
+        w.write_message(StudioCommand::Assets(
+            crate::browser::AssetCmd::NewPostGraph,
+        ));
+    });
+    name_prompt(p, "grade");
+    p.keys(&[], KeyCode::Enter, 2);
+    p.until("H2: the post graph is on disk", 60, |w| {
+        !post_on_disk(w).is_empty()
+    });
+    p.act(
+        2,
+        "H2: it is a post graph that passes the screen through",
+        |w, r| {
+            let text = post_on_disk(w);
+            r.ok(text.contains("kind: Post"), "kind: Post");
+            r.ok(
+                text.contains("PostOutput") && text.contains("Input(\"color\")"),
+                "the screen's colour goes to PostOutput",
+            );
+            r.ok(
+                text.contains("host: \"grade\""),
+                "its host is the PostProcessMaterial `grade`",
+            );
+            w.write_message(StudioCommand::Assets(crate::browser::AssetCmd::Open(
+                POST_ASSET.into(),
+            )));
+            w.write_message(StudioCommand::Dock(DockCmd::Open("studio.console".into())));
+            for d in [
+                prism_studio_core::dock::Dock::Left,
+                prism_studio_core::dock::Dock::Right,
+            ] {
+                if w.resource::<crate::dock::DockState>().layout.shows(d) {
+                    w.write_message(StudioCommand::Dock(DockCmd::Toggle(d)));
+                }
+            }
+        },
+    );
+    p.until(
+        "H2: the graph tab draws the screen and the output",
+        120,
+        |w| post_boxes_ok(w, 2),
+    );
+    p.act(
+        2,
+        "H2: it is the editable canvas, and Sample Source is in the palette",
+        |w, r| {
+            let canvas = gt::canvas(w);
+            r.ok(
+                canvas.is_some_and(|c| {
+                    w.get::<NodeCanvas>(c)
+                        .is_some_and(|n| n.active && !n.read_only)
+                }),
+                "Prism's NodeCanvas, editable",
+            );
+            r.ok(
+                w.resource::<GraphEditor>().current_path() == Some(POST_ASSET),
+                "it shows the document's session",
+            );
+            w.write_message(NodesPanelCommand::AddNode {
+                key: "call:bevy_prism::post::sample_source".into(),
+                at: (40.0, 200.0),
+                from: None,
+            });
+        },
+    );
+    p.until(
+        "H2: Sample Source is a box and the document has it",
+        60,
+        |w| post_boxes_ok(w, 3) && doc_text(w, POST).contains("sample_source"),
+    );
+    p.keys(&[COMMAND], KeyCode::KeyS, 1);
+    p.until("H2: saved, and still a post graph on disk", 80, |w| {
+        let on_disk = post_on_disk(w);
+        on_disk.contains("sample_source") && on_disk.contains("kind: Post")
     });
 }
