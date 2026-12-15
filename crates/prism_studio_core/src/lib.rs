@@ -57,6 +57,7 @@ pub mod embed;
 pub mod error;
 pub mod export;
 pub mod ext;
+pub mod fields;
 pub mod graph_edit;
 pub mod highlight;
 pub mod history;

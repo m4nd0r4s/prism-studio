@@ -745,6 +745,7 @@ fn check_prefabs(
     file_of: &dyn Fn(&str) -> String,
 ) {
     let roots = project.asset_roots();
+    let schema = crate::fields::Schema::load(project.root());
     for (path, f) in &scan.files {
         if f.kind != crate::kind::kinds::PREFAB && f.kind != crate::kind::kinds::SCENE {
             continue;
@@ -764,6 +765,11 @@ fn check_prefabs(
             &f.kind,
             &text,
         ));
+        if let Some(schema) = &schema {
+            report
+                .problems
+                .extend(schema.problems(&file_of(path), &text));
+        }
     }
 }
 
