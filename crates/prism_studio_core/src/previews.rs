@@ -121,7 +121,7 @@ pub fn plan(lib: &Library, path: &str) -> Option<Plan> {
                 How::Icon("a typed material: drawn by its game, not here".into())
             }
         }
-        k if *k == kinds::SCENE => How::Scene,
+        k if *k == kinds::SCENE || *k == kinds::PREFAB => How::Scene,
         k if *k == kinds::MODEL => How::Model,
         k if *k == kinds::UI => How::Ui,
         k if *k == kinds::DATA => How::Data,
@@ -494,6 +494,7 @@ pub fn is_previewable(kind: &KindId) -> bool {
         kinds::TEXTURE,
         kinds::MATERIAL,
         kinds::SCENE,
+        kinds::PREFAB,
         kinds::MODEL,
         kinds::UI,
         kinds::DATA,

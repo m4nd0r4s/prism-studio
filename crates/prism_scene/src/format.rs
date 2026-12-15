@@ -383,6 +383,29 @@ fn patch_lines(patch: &Patch, indent: usize) -> Vec<String> {
     lines
 }
 
+/// A new, empty prefab file (`.prefab.ron`): the scene format with `role: Prefab` and the one root
+/// entity a prefab must have (`root_name` is its display name).
+pub fn prefab_template(name: &str) -> String {
+    let id = Scene::default().unique_id(name);
+    format!(
+        "// A prefab: one root entity (and what is under it), made to be instanced (Prism Studio).\n\
+         (\n    version: {VERSION},\n    role: Prefab,\n    name: {},\n    entities: [\n        ( id: {}, name: {}, components: {{\n            \"Transform\": (),\n        }} ),\n    ],\n)\n",
+        quote(name),
+        quote(&id),
+        quote(name)
+    )
+}
+
+/// The ids of the entities with no parent: a prefab must have exactly one.
+pub fn roots(scene: &Scene) -> Vec<&str> {
+    scene
+        .entities
+        .iter()
+        .filter(|e| e.parent.is_none())
+        .map(|e| e.id.as_str())
+        .collect()
+}
+
 /// A new variant of the prefab at `base`: a base and an empty patch (§1.8).
 pub fn variant_template(name: &str, base: &str) -> String {
     format!(

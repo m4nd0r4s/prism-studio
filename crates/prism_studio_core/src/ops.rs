@@ -775,7 +775,7 @@ impl Assets<'_> {
         )
     }
 
-    /// A new variant `name` of the prefab `base` (a scene with `base:` and an empty patch).
+    /// A new variant `name` of the prefab `base` (a prefab with `base:` and an empty patch).
     pub fn create_variant(
         &mut self,
         parent: &str,
@@ -785,10 +785,23 @@ impl Assets<'_> {
         self.create_from_template(
             parent,
             name,
-            ".scene.ron",
-            crate::kind::kinds::SCENE,
+            crate::prefab::EXT,
+            crate::kind::kinds::PREFAB,
             "variant",
             |stem| prism_scene::format::variant_template(stem, base),
+        )
+    }
+
+    /// A new prefab `name` (`.prefab.ron` is added if missing) in `parent`: one root entity with a
+    /// Transform, tracked in the catalog.
+    pub fn create_prefab(&mut self, parent: &str, name: &str) -> Result<Applied, OpError> {
+        self.create_from_template(
+            parent,
+            name,
+            crate::prefab::EXT,
+            crate::kind::kinds::PREFAB,
+            "prefab",
+            prism_scene::format::prefab_template,
         )
     }
 
@@ -1917,6 +1930,35 @@ mod tests {
             "the folders it made go too"
         );
         assert!(exists(&project, "textures/moss.png"));
+    }
+
+    #[test]
+    fn a_new_prefab_has_one_root_a_kind_of_its_own_and_a_variant_is_a_prefab_too() {
+        let (_g, project, mut lib, reg) = fixture();
+        let mut undo = ProjectUndo::default();
+        let mut a = Assets {
+            project: &project,
+            registry: &reg,
+            lib: &mut lib,
+            undo: &mut undo,
+        };
+        a.create_prefab("prefabs", "Crate").unwrap();
+        let text = read(&project, "prefabs/Crate.prefab.ron");
+        let s = prism_scene::format::read(&text).unwrap();
+        assert_eq!(prism_scene::format::roots(&s).len(), 1, "{text}");
+        assert_eq!(
+            a.lib
+                .get("prefabs/Crate.prefab.ron")
+                .map(|f| f.kind.clone()),
+            Some(crate::kind::kinds::PREFAB)
+        );
+        a.create_variant("prefabs", "Big", "prefabs/Crate.prefab.ron")
+            .unwrap();
+        assert!(exists(&project, "prefabs/Big.prefab.ron"));
+        assert!(a.create_prefab("prefabs", "Crate").is_err(), "no overwrite");
+        a.undo_last().unwrap();
+        a.undo_last().unwrap();
+        assert!(!exists(&project, "prefabs/Crate.prefab.ron"));
     }
 
     #[test]

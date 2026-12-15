@@ -117,7 +117,10 @@ pub fn attachments(
     let mut out = Vec::new();
     for path in scan.files.keys() {
         let kind = registry.kind_of(path);
-        if kind.as_ref() != Some(&kinds::SCENE) && kind.as_ref() != Some(&kinds::UI) {
+        if kind.as_ref() != Some(&kinds::SCENE)
+            && kind.as_ref() != Some(&kinds::PREFAB)
+            && kind.as_ref() != Some(&kinds::UI)
+        {
             continue;
         }
         let Some(text) = read_asset(project, scan, path) else {

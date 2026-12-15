@@ -1326,6 +1326,15 @@ impl Session {
         self.asset_op(|a, _| a.create_variant(parent, name, base))
     }
 
+    /// A new prefab (one root entity).
+    pub fn create_prefab(
+        &mut self,
+        parent: &str,
+        name: &str,
+    ) -> std::result::Result<Applied, OpError> {
+        self.asset_op(|a, _| a.create_prefab(parent, name))
+    }
+
     /// A new empty scene.
     pub fn create_scene(
         &mut self,

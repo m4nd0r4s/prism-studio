@@ -735,6 +735,38 @@ fn check_data_assets(
     }
 }
 
+/// The prefabs (F2): a `.prefab.ron` has one root entity and the Prefab role, and a `.scene.ron`
+/// that says it is a prefab should be renamed. Files of installed packages are not the project's
+/// to change, so they are left out.
+fn check_prefabs(
+    project: &Project,
+    scan: &Scan,
+    report: &mut CheckReport,
+    file_of: &dyn Fn(&str) -> String,
+) {
+    let roots = project.asset_roots();
+    for (path, f) in &scan.files {
+        if f.kind != crate::kind::kinds::PREFAB && f.kind != crate::kind::kinds::SCENE {
+            continue;
+        }
+        if roots.get(f.root).is_none_or(|r| r.is_readonly()) {
+            continue;
+        }
+        let Some(abs) = project.resolve_asset(path) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&abs) else {
+            continue;
+        };
+        report.problems.extend(crate::prefab::problems(
+            path,
+            &file_of(path),
+            &f.kind,
+            &text,
+        ));
+    }
+}
+
 fn check_references(
     project: &Project,
     registry: &KindRegistry,
@@ -782,6 +814,7 @@ fn check_references(
         );
     }
     check_data_assets(project, scan, index, report, &file_of);
+    check_prefabs(project, scan, report, &file_of);
     for (path, message) in index.unreadable() {
         report.problems.push(
             Problem::new(

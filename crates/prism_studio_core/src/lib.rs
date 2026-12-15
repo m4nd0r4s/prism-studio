@@ -73,6 +73,7 @@ pub mod onboarding;
 pub mod ops;
 pub mod pkg;
 pub mod play;
+pub mod prefab;
 pub mod previews;
 pub mod project;
 pub mod reload;

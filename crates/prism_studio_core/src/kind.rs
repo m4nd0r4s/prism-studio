@@ -47,6 +47,8 @@ pub mod kinds {
     pub const SHADER: KindId = KindId::from_static("Shader");
     pub const VFX: KindId = KindId::from_static("Vfx");
     pub const SCENE: KindId = KindId::from_static("Scene");
+    /// A prefab (`.prefab.ron`): the scene format with one root entity, made to be instanced (F2).
+    pub const PREFAB: KindId = KindId::from_static("Prefab");
     pub const DATA: KindId = KindId::from_static("Data");
     pub const SCRIPT: KindId = KindId::from_static("Script");
     pub const TEXTURE: KindId = KindId::from_static("Texture");
@@ -177,6 +179,13 @@ impl KindRegistry {
             KindSpec::new(
                 kinds::SCENE,
                 &[".scene.ron"],
+                Refs::Reader(Arc::new(SceneReader)),
+            ),
+            // A prefab is the same format with exactly one root entity; it has its own kind so the
+            // browser, the editor mode and the Gobo APIs tell it from a level.
+            KindSpec::new(
+                kinds::PREFAB,
+                &[".prefab.ron"],
                 Refs::Reader(Arc::new(SceneReader)),
             ),
             KindSpec::new(kinds::DATA, &[".data.ron"], reader(&ron)),
@@ -651,6 +660,9 @@ mod tests {
             reg.kind_of("scenes/levels/hall.scene.ron"),
             Some(kinds::SCENE)
         );
+        // F2: a prefab is its own kind, told from a level by the extension
+        assert_eq!(reg.kind_of("prefabs/crate.prefab.ron"), Some(kinds::PREFAB));
+        assert_eq!(reg.split_name("crate.prefab.ron"), ("crate", ".prefab.ron"));
         assert_eq!(reg.kind_of("textures/moss.png"), Some(kinds::TEXTURE));
         assert_eq!(reg.kind_of("pipelines.ron"), Some(kinds::PIPELINES));
         assert_eq!(reg.kind_of("sub/pipelines.ron"), Some(kinds::PIPELINES));

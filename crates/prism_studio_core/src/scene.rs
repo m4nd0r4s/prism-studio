@@ -72,10 +72,18 @@ pub enum Place {
     Before(String),
 }
 
-/// Whether the document is a scene: a `.scene.ron`, or a UI document (`.ui.ron`, a scene of UI nodes
-/// that the Hierarchy, Details and every operation here treat the same way).
+/// Whether the document is a scene: a `.scene.ron`, a prefab (`.prefab.ron`, the same format with
+/// one root entity) or a UI document (`.ui.ron`, a scene of UI nodes that the Hierarchy, Details and
+/// every operation here treat the same way).
 pub fn is_scene(doc: &Document) -> bool {
-    doc.kind() == Some(&kinds::SCENE) || doc.kind() == Some(&kinds::UI)
+    doc.kind() == Some(&kinds::SCENE)
+        || doc.kind() == Some(&kinds::PREFAB)
+        || doc.kind() == Some(&kinds::UI)
+}
+
+/// Whether the document is a prefab (`.prefab.ron`): opening it enters Prefab mode.
+pub fn is_prefab(doc: &Document) -> bool {
+    doc.kind() == Some(&kinds::PREFAB)
 }
 
 /// Reads the scene from the document's text.
