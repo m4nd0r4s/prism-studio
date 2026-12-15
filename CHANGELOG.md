@@ -5,6 +5,48 @@ the *Script* milestone (S11 to S13: the code editor, the debugger and the test r
 
 ## Unreleased
 
+### The Game tab's preview, the Problems panel and the stale Play checks (UX1c)
+
+* **The Game tab, when no game runs, shows the open scene through its own camera** (projection,
+  FOV, HDR, bloom and tone mapping as the Edit World draws them), with a small **Preview** label so
+  it is never taken for the running game. It follows edits to the scene and to the camera live and
+  has the running game's resolution menu and aspect handling. With several cameras the main one
+  (the lowest `order`) draws and a camera menu picks another or goes back to *Always the main
+  camera*. With no camera the tab says so and **Add camera** adds one (one Undo takes it away); with
+  no scene open it offers the project's main scene. No grid, gizmo or icon is in it, and it costs
+  nothing while the Game tab is not on screen (the scene cameras are off and no frame is drawn).
+  Play takes the tab over and Stop gives the preview back. `game_preview.rs`; scenario
+  `gamepreview` (86 checks, with a pixel read-back and a real Play/Stop).
+* **Problems (`B3`) is one real panel** in the bottom dock (`Ctrl+Shift+E`, *Window > Problems*,
+  the status bar). It lists the errors and warnings of the **build** (Cargo, `file:line`), the Gobo
+  **scripts**, the open **scene** (a broken reference, a bad parent, a component that did not
+  spawn), the **data assets** and **extensions**, the **shaders** (the editor's compile, and
+  Prism's pipeline errors), **graphs**, jobs, GPU errors and assets that did not load. Each row has a
+  severity icon, the message, its source and `file:line`; rows are grouped by file (a chip turns it
+  into a flat list). A click opens the file at the line (the script at the column) or selects the
+  entity, and opens the row's card: the whole diagnostic, *Open*, *External editor*, the graph's
+  fix, *Select node* / *Open graph*, *Restore* for a quarantined material, *Copy*. Filters: severity
+  chips (with counts), a source menu, a text field. A problem that is fixed leaves the list by
+  itself; an empty list says so. The tab and the status bar show the count (red with an error,
+  amber with only warnings); the status counter opens the panel. `problems_ui.rs`; scenario
+  `problems` (88 checks, real pointer).
+* **The old Errors tab and the Problems stub are gone.** Prism's *Errors* page is no longer a tool
+  you can open (Window > Prism, the palette); anything that asked for it (a toast's *Open*, the
+  palette's *Show Problems*) opens the Problems panel and selects the row. Prism's own counter in
+  the status bar (it counts only its own log) is hidden; the Studio's takes its place. *Clear*
+  empties Prism's error log, as it did.
+* **Stale checks fixed** (`57d`, `0fu`): `s13` and `i1` expected Volley to boot into its round, but
+  the K3 scenario cleared `VOLLEY_NO_MENU` for the rest of the full run; both set it themselves now.
+  `i1` waits 90 s (not 900) for a copy's game to stream and ends the wait at once if the game
+  crashed or did not build. The Game tab check in `stage` expects the preview, not the old card.
+  Other steps that UX1b left stale in the full run follow the new layout: the asset browser's
+  kind filter is driven by its command (the chips are in the Type menu), `play` reads the live
+  Hierarchy row on a window wide enough for the left dock, `i2` no longer expects `prism.Errors`;
+  two flaky steps wait for their condition (the undo in the document check, the refused drop's
+  toast, after dismissing the error toasts earlier scenarios leave).
+* New scenario `review1c` takes the pictures of the screen review; findings are in
+  `docs/ux-review-2026-12.md`.
+
 ### The default layout, the Assets toolbar and short windows (UX1b)
 
 * **New default layout**: Hierarchy left, Scene/Game centre, Properties right, and **Assets across
