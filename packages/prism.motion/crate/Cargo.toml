@@ -1,0 +1,16 @@
+[package]
+name = "prism_motion"
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.motion: recorded motion on any humanoid, the motion Gobo module and its plugin"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its copy with
+# `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["bevy_mesh", "bevy_asset", "bevy_log"] }
+bevy_gobo = "0.0"
+gobo = "0.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

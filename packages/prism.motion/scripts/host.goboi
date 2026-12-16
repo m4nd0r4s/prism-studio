@@ -1,0 +1,30 @@
+// The interface of prism.motion (made by `cargo test` in crate/): the motion module, its enums and its event.
+/// The clips that come with the package.
+@module("motion") enum Clip { CrouchFwd, CrouchIdle, Dance, Death01, FixingKneeling, HitChest, HitHead, Idle, IdleTalking, IdleTorch, Interact, JogFwd, JumpLand, Jump, JumpStart, PickUpTable, PunchCross, PunchEnter, PunchJab, Push, Roll, SittingEnter, SittingExit, SittingIdle, SittingTalking, SpellSimpleEnter, SpellSimpleExit, SpellSimpleIdle, SpellSimpleShoot, Sprint, SwimFwd, SwimIdle, SwordAttack, SwordIdle, WalkFormal, Walk, ChestOpen, Consume, FarmHarvest, FarmPlantSeed, FarmWatering, HitKnockback, IdleFoldArms, IdleLantern, IdleNo, IdleRailCall, IdleRail, IdleShieldBreak, IdleShield, LayToIdle, MeleeHook, MeleeHookRec, OverhandThrow, ShieldOneShot, SlideExit, Slide, SlideStart, SwordBlock, SwordRegularA, SwordRegularARec, SwordRegularB, SwordRegularBRec, SwordRegularC, SwordRegularCombo, TreeChopping, WalkCarry, Yes, ZombieIdle, ZombieWalkFwd }
+/// Which part of the body an action moves. With `UpperBody` the legs go on walking.
+@module("motion") enum Layer { Full, UpperBody }
+/// A moment of a clip: a strike lands (`Hit`), a foot comes down, an action is over (`End`).
+@module("motion") enum Mark { Hit, StepLeft, StepRight, End }
+/// Sent to the entity whose clip went by a mark.
+@event @module("motion") struct MotionMark { mark: Mark, clip: Clip }
+module motion
+/// The legs follow this speed over the ground, in metres per second: they stand, walk, jog or sprint. It does not move the entity.
+fn move_at(body: Entity, speed: float)
+/// What the body does when it neither walks nor acts.
+fn idle(body: Entity, clip: Clip)
+/// Does an action once, over what the body is doing. `speed` 1 is as recorded.
+fn play(body: Entity, clip: Clip, layer: Layer, speed: float)
+/// The same, but the last pose stays until `stop` or another action: a fall, a block.
+fn hold(body: Entity, clip: Clip, layer: Layer, speed: float)
+/// Ends the action and gives the body back to walking or standing.
+fn stop(body: Entity)
+/// Is an action going on?
+fn is_acting(body: Entity) -> bool
+/// Seconds a clip lasts as recorded.
+fn length(clip: Clip) -> float
+/// The face follows `target`, as far as a neck turns.
+fn look_at(body: Entity, target: Entity)
+/// The face looks ahead again.
+fn look_ahead(body: Entity)
+/// Also sends `MotionMark` with `StepLeft` and `StepRight`, for footsteps.
+fn tell_steps(body: Entity, on: bool)
