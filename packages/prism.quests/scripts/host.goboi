@@ -4,6 +4,8 @@ module quests
 fn begin(path: string, step: int)
 /// Is there a step to do?
 fn active() -> bool
+/// Was every step of the quest done? False while it loads.
+fn done() -> bool
 /// Something happened. True when that ended a step.
 fn tell(goal: string) -> bool
 /// The number of the step, to save.

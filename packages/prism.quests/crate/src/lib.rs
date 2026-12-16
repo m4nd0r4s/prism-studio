@@ -153,6 +153,10 @@ impl QuestsApi {
     pub fn active(ctx: &mut HostCtx) -> bool {
         step(ctx, |_, _| true)
     }
+    /// Was every step of the quest done? False while it loads.
+    pub fn done(ctx: &mut HostCtx) -> bool {
+        current(ctx, |quest, progress| progress.step >= quest.steps.len())
+    }
     /// Something happened. True when that ended a step.
     pub fn tell(ctx: &mut HostCtx, goal: String) -> bool {
         current(ctx, |quest, progress| progress.tell(quest, &goal))
