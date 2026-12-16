@@ -51,6 +51,7 @@ fn drawn(turn: f32, goal: Option<Vec2>, pins: &[(Vec2, PinLook)]) -> Canvas {
         pins,
         goal,
         route: &[],
+        compass: false,
         now: 0.0,
     }
     .draw(&mut canvas);

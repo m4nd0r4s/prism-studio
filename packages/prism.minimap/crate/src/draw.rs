@@ -14,8 +14,16 @@ const FOE: Colour = [0xff, 0x40, 0x30];
 const PERSON: Colour = [0xe8, 0xd8, 0xb8];
 const PLACE: Colour = [0x70, 0xf4, 0xff];
 
-/// A letter for the north, a row per line.
-const NORTH: [&str; 5] = ["#..#", "##.#", "#.##", "#..#", "#..#"];
+/// The letters of the compass, a row per line, and where each one lies in the world (x, z).
+const LETTERS: [([&str; 5], Vec2); 4] = [
+    (["#...#", "##..#", "#.#.#", "#..##", "#...#"], Vec2::new(0.0, -1.0)),
+    (["####", "#...", "###.", "#...", "####"], Vec2::new(1.0, 0.0)),
+    ([".###", "#...", ".##.", "...#", "###."], Vec2::new(0.0, 1.0)),
+    (["#...#", "#...#", "#.#.#", "##.##", "#...#"], Vec2::new(-1.0, 0.0)),
+];
+/// Texels the ring of the compass takes around the map.
+const COMPASS: f32 = 9.0;
+const RING: Colour = [0x2a, 0x22, 0x1e];
 
 pub struct Scene<'a> {
     pub picture: &'a MapPicture,
@@ -31,6 +39,8 @@ pub struct Scene<'a> {
     pub pins: &'a [(Vec2, PinLook)],
     pub goal: Option<Vec2>,
     pub route: &'a [Vec2],
+    /// Draw the ring with the four letters of the compass.
+    pub compass: bool,
     /// Seconds, for what blinks.
     pub now: f32,
 }
@@ -109,7 +119,7 @@ impl Scene<'_> {
 
     pub fn draw(&self, canvas: &mut Canvas) {
         let (middle, side) = (canvas.middle(), canvas.side);
-        let radius = middle - 3.0;
+        let radius = middle - 3.0 - if self.compass { COMPASS } else { 0.0 };
         let centre = Vec2::splat(middle);
         let (s, c) = self.turn.sin_cos();
         let metres = self.reach / radius;
@@ -125,17 +135,16 @@ impl Scene<'_> {
                         .unwrap_or(BEYOND);
                     canvas.put(x, y, colour);
                 } else if far <= middle {
-                    canvas.put(
-                        x,
-                        y,
-                        if far - radius < 1.0 {
-                            INK
-                        } else if far - radius < 2.0 {
-                            RIM_LIGHT
-                        } else {
-                            RIM
-                        },
-                    );
+                    let colour = if far - radius < 1.0 {
+                        INK
+                    } else if self.compass && far < middle - 2.0 {
+                        RING
+                    } else if far > middle - 1.0 {
+                        RIM
+                    } else {
+                        RIM_LIGHT
+                    };
+                    canvas.put(x, y, colour);
                 }
             }
         }
@@ -164,18 +173,6 @@ impl Scene<'_> {
                 }
             }
         }
-        let north = self
-            .to_map(self.centre - Vec2::Y, radius)
-            .normalize_or_zero()
-            * (radius - 4.0)
-            + centre;
-        for (j, row) in NORTH.iter().enumerate() {
-            for (i, _) in row.bytes().enumerate().filter(|b| b.1 == b'#') {
-                let (x, y) = (north.x as i32 - 2 + i as i32, north.y as i32 - 2 + j as i32);
-                canvas.put(x + 1, y + 1, INK);
-                canvas.put(x, y, RIM_LIGHT);
-            }
-        }
         if let Some(goal) = self.goal {
             let at = self.to_map(goal, radius);
             let beat = (self.now * 5.0).sin() > 0.0;
@@ -189,6 +186,9 @@ impl Scene<'_> {
                 canvas.diamond(centre + at, if beat { 4 } else { 3 }, GOLD);
             }
         }
+        if self.compass {
+            self.draw_compass(canvas, centre, radius + COMPASS * 0.5);
+        }
         let way = self
             .to_map(
                 self.centre + Vec2::new(self.heading.sin(), self.heading.cos()),
@@ -197,6 +197,25 @@ impl Scene<'_> {
             .normalize_or_zero();
         canvas.arrow(centre, way, 6.0, INK);
         canvas.arrow(centre, way, 4.0, HERO);
+    }
+
+    /// Four letters and the marks between them. They turn with the camera, so the letter at the top is where the screen looks.
+    fn draw_compass(&self, canvas: &mut Canvas, centre: Vec2, at: f32) {
+        let place = |way: Vec2| centre + self.to_map(self.centre + way, 1.0).normalize_or_zero() * at;
+        for k in (0..16).filter(|k| k % 4 != 0) {
+            let mark = place(Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0));
+            canvas.dot(mark, if k % 2 == 0 { 1.0 } else { 0.5 }, RIM_LIGHT);
+        }
+        for (k, (rows, way)) in LETTERS.iter().enumerate() {
+            let middle = place(*way);
+            let wide = rows[0].len() as i32;
+            let (left, top) = ((middle.x - wide as f32 * 0.5).round() as i32, (middle.y - 2.5).round() as i32);
+            for (j, row) in rows.iter().enumerate() {
+                for (i, _) in row.bytes().enumerate().filter(|b| b.1 == b'#') {
+                    canvas.put(left + i as i32, top + j as i32, if k == 0 { GOLD } else { HERO });
+                }
+            }
+        }
     }
 
     /// Dots at equal distances, counted from the goal, so they stand still on the ground while one walks.

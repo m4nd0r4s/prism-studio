@@ -25,6 +25,8 @@ pub struct Minimap {
     pub texels: u32,
     /// Metres from the middle to the rim.
     pub reach: f32,
+    /// Show the compass around the map. A game can keep it for those who carry one.
+    pub compass: bool,
 }
 
 impl Default for Minimap {
@@ -32,6 +34,7 @@ impl Default for Minimap {
         Minimap {
             texels: 104,
             reach: 60.0,
+            compass: true,
         }
     }
 }
@@ -248,6 +251,7 @@ fn redraw(
             pins: &pins,
             goal: guide.goal.map(|g| g.xz()),
             route: if guide.shows(Way::Map) { &guide.route } else { &[] },
+            compass: map.compass,
             now: time.elapsed_secs(),
         }
         .draw(&mut canvas);
@@ -292,6 +296,13 @@ impl MinimapApi {
         let world = ctx.world();
         for mut map in world.query::<&mut Minimap>().iter_mut(world) {
             map.reach = metres as f32;
+        }
+    }
+    /// Shows or hides the compass around the map.
+    pub fn compass(ctx: &mut HostCtx, shown: bool) {
+        let world = ctx.world();
+        for mut map in world.query::<&mut Minimap>().iter_mut(world) {
+            map.compass = shown;
         }
     }
     /// Shows or hides the pin of an entity that has a `MapPin`.

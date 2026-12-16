@@ -12,5 +12,7 @@ fn distance() -> float
 fn show_way(way: Way, shown: bool)
 /// Metres from the middle of the map to its rim.
 fn reach(metres: float)
+/// Shows or hides the compass around the map.
+fn compass(shown: bool)
 /// Shows or hides the pin of an entity that has a `MapPin`.
 fn show_pin(pin: Entity, shown: bool)
