@@ -47,6 +47,8 @@ pub enum Binding {
     Pad(String),
     PadAxis(String),
     Stick(String),
+    /// The mouse wheel, `"Y"` or `"X"`: notches turned this frame.
+    Wheel(String),
     KeyAxis {
         neg: Vec<String>,
         pos: Vec<String>,
@@ -283,6 +285,7 @@ pub const PAD_AXES: &[&str] = &[
     "RightZ",
 ];
 pub const STICKS: &[&str] = &["Left", "Right"];
+pub const WHEELS: &[&str] = &["Y", "X"];
 
 /// The full name of a key: `W` and `KeyW` are one key, `1` and `Digit1` too.
 pub fn key_id(name: &str) -> String {
@@ -355,6 +358,7 @@ pub fn check_binding(b: &Binding) -> Result<(), String> {
         Binding::Pad(n) => from(PAD_BUTTONS, n, "a gamepad button"),
         Binding::PadAxis(n) => from(PAD_AXES, n, "a gamepad axis"),
         Binding::Stick(n) => from(STICKS, n, "a stick (Left or Right)"),
+        Binding::Wheel(n) => from(WHEELS, n, "a direction of the wheel (X or Y)"),
         Binding::KeyAxis { neg, pos } => neg.iter().chain(pos).try_for_each(key),
         Binding::Keys {
             up,
@@ -414,6 +418,7 @@ pub fn describe(b: &Binding) -> String {
         Binding::Pad(n) => format!("Pad {}", spaced(n)),
         Binding::PadAxis(n) => format!("Pad axis {}", spaced(n)),
         Binding::Stick(n) => format!("{n} stick"),
+        Binding::Wheel(n) => wheel_label(n).into(),
         Binding::KeyAxis { neg, pos } => format!("Keys {} | {}", keys(neg), keys(pos)),
         Binding::Keys {
             up,
@@ -428,6 +433,15 @@ pub fn describe(b: &Binding) -> String {
             keys(right)
         ),
         Binding::Chord { mods, key } => chord_label(mods, key),
+    }
+}
+
+/// The wheel as it reads on screen.
+pub fn wheel_label(n: &str) -> &'static str {
+    if n == "X" {
+        "Mouse wheel, sideways"
+    } else {
+        "Mouse wheel"
     }
 }
 
@@ -455,6 +469,7 @@ pub fn inputs_of(b: &Binding) -> Vec<String> {
         Binding::Pad(n) => vec![format!("pad:{n}")],
         Binding::PadAxis(n) => vec![format!("padaxis:{n}")],
         Binding::Stick(n) => vec![format!("stick:{n}")],
+        Binding::Wheel(n) => vec![format!("wheel:{n}")],
         Binding::KeyAxis { neg, pos } => {
             let mut v: Vec<String> = keys(neg);
             v.extend(keys(pos));
@@ -816,6 +831,7 @@ pub fn render_binding(b: &Binding) -> String {
         Binding::Pad(n) => format!("Pad({})", q(n)),
         Binding::PadAxis(n) => format!("PadAxis({})", q(n)),
         Binding::Stick(n) => format!("Stick({})", q(n)),
+        Binding::Wheel(n) => format!("Wheel({})", q(n)),
         Binding::KeyAxis { neg, pos } => {
             format!("KeyAxis(neg: {}, pos: {})", list(neg), list(pos))
         }
@@ -1260,6 +1276,8 @@ pub fn evaluate_with(a: &Action, d: &Devices, taken: &[String]) -> (f32, f32, bo
             Binding::PadAxis(n) => axis(n),
             Binding::KeyAxis { neg, pos } => f(any(pos)) - f(any(neg)),
             Binding::Stick(n) => stick(n).0,
+            // it is over in one frame: there is nothing to show as held
+            Binding::Wheel(_) => 0.0,
             Binding::Keys { left, right, .. } => f(any(right)) - f(any(left)),
             Binding::Chord { mods, key } => f(chord_down(mods, key)),
         }

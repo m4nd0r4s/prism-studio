@@ -461,7 +461,7 @@ impl Device {
     pub fn of(b: &Binding) -> Device {
         match b {
             Binding::Key(_) | Binding::Chord { .. } => Device::Keyboard,
-            Binding::Mouse(_) => Device::Mouse,
+            Binding::Mouse(_) | Binding::Wheel(_) => Device::Mouse,
             Binding::Pad(_) => Device::Pad,
             Binding::PadAxis(_) | Binding::Stick(_) => Device::Axis,
             Binding::Keys { .. } | Binding::KeyAxis { .. } => Device::Composite,
@@ -1063,6 +1063,16 @@ fn binding_card(
                 format!("{n} stick"),
             );
         }
+        Binding::Wheel(n) => {
+            ui::label(
+                c,
+                theme,
+                top,
+                TextRole::Body,
+                name_color,
+                im::wheel_label(n),
+            );
+        }
         Binding::Keys { .. } => {
             ui::label(
                 c,
@@ -1448,7 +1458,13 @@ fn add_panel(c: &mut Commands, theme: &PrismTheme, col: Entity, studio: &Studio,
         "Type a key name: Space, F5, W, ArrowUp. Shift+W is a chord.",
     );
     // mouse
-    let items: Vec<String> = im::MOUSE.iter().map(|m| m.to_lowercase()).collect();
+    let wheels: &[&str] = if im::has_analog(a.kind) {
+        im::WHEELS
+    } else {
+        &[]
+    };
+    let mut items: Vec<String> = im::MOUSE.iter().map(|m| m.to_lowercase()).collect();
+    items.extend(wheels.iter().map(|w| im::wheel_label(w).to_lowercase()));
     let g = group(c, "Mouse", &items);
     let gr = grid(c, g);
     for m in im::MOUSE {
@@ -1459,6 +1475,16 @@ fn add_panel(c: &mut Commands, theme: &PrismTheme, col: Entity, studio: &Studio,
             format!("studio.input.add.mouse.{m}"),
             m,
             Binding::Mouse((*m).into()),
+        );
+    }
+    for w in wheels {
+        item(
+            c,
+            gr,
+            "Mouse",
+            format!("studio.input.add.wheel.{w}"),
+            im::wheel_label(w),
+            Binding::Wheel((*w).into()),
         );
     }
     // gamepad buttons

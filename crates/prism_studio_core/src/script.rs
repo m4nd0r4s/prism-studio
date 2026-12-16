@@ -266,7 +266,15 @@ impl ScriptHost {
     /// The `.gobo` files under the root, sorted.
     pub fn files(&self) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        walk(&self.root, 0, &mut out);
+        walk(&self.root, 0, &["gobo"], &mut out);
+        out.sort();
+        out
+    }
+
+    /// What an analysis reads: the scripts and the `.goboi` interfaces under the root, sorted.
+    pub(crate) fn sources(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        walk(&self.root, 0, &["gobo", "goboi"], &mut out);
         out.sort();
         out
     }
@@ -650,7 +658,7 @@ pub fn migrate_scene(text: &str, table: &ScriptTable) -> Option<(String, Vec<Ren
     Some((out, notes))
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn walk(dir: &Path, depth: usize, kinds: &[&str], out: &mut Vec<PathBuf>) {
     if depth > 8 {
         return;
     }
@@ -661,9 +669,9 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             if !e.file_name().to_string_lossy().starts_with('.') {
-                walk(&p, depth + 1, out);
+                walk(&p, depth + 1, kinds, out);
             }
-        } else if p.extension().is_some_and(|x| x == "gobo") {
+        } else if p.extension().is_some_and(|x| kinds.iter().any(|k| x == *k)) {
             out.push(p);
         }
     }

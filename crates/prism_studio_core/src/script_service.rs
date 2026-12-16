@@ -234,8 +234,9 @@ fn is_shader(file: &Path) -> bool {
 
 type Finger = Vec<(PathBuf, Option<SystemTime>, u64)>;
 
+/// The scripts and the interfaces (`.goboi`: the game writes its own again at every run).
 fn fingerprint(host: &ScriptHost) -> Finger {
-    host.files()
+    host.sources()
         .into_iter()
         .map(|f| {
             let m = std::fs::metadata(&f).ok();
@@ -355,7 +356,14 @@ impl Service for ScriptService {
                 // Files that changed on disk (an editor outside, a `git checkout`, a new file).
                 let now = fingerprint(host);
                 if now != self.finger {
-                    for (f, ..) in now.iter().chain(self.finger.iter()) {
+                    let gone = self.finger.iter().filter(|o| !now.contains(o));
+                    let new = now.iter().filter(|n| !self.finger.contains(n));
+                    for (f, ..) in gone.chain(new) {
+                        // The analysis keeps every file open; only the editor's copy wins over
+                        // the disk.
+                        if !self.texts.contains_key(f) {
+                            host.close(f);
+                        }
                         host.file_changed(f);
                     }
                     self.finger = now;
@@ -588,5 +596,47 @@ mod tests {
         w.query(HOVER, ScriptQuery::Hover { file, offset: 40 });
         let r = wait(&mut w, HOVER);
         assert!(matches!(r[0].answer, ScriptAnswer::Hover(_)));
+    }
+
+    /// What the game writes while the Studio is open, and scripts edited or deleted outside it.
+    #[test]
+    fn what_changes_on_disk_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |f: &str, t: &str| std::fs::write(dir.path().join(f), t).unwrap();
+        write("gobo.toml", "");
+        write("host.goboi", "module game\nfn old()\n");
+        write("a.gobo", "use game\nfn a() { game::fresh() }\n");
+        write("b.gobo", "fn b() { nothing() }\n");
+        write(
+            "c.gobo",
+            "use ecs::{@behaviour}\n@behaviour\nstruct C { var n: int = 0 }\n",
+        );
+        let mut w = ScriptService::spawn(Arc::new(AtomicU64::new(0)));
+        let mut look = || {
+            w.query(
+                ANALYSE,
+                ScriptQuery::Refresh {
+                    root: dir.path().to_path_buf(),
+                    force: false,
+                    tag: BTreeMap::new(),
+                },
+            );
+            let mut r = wait(&mut w, ANALYSE);
+            let ScriptAnswer::Refreshed(a) = r.remove(0).answer else {
+                panic!("a refresh")
+            };
+            let a = a.analysis.expect("an analysis");
+            let errors: Vec<usize> = a.reports.iter().map(|r| r.1.errors()).collect();
+            (errors, a.table.behaviours.len())
+        };
+        let (errors, _) = look();
+        assert!(errors[0] > 0 && errors[1] > 0, "{errors:?}");
+        // the game ran and wrote its interface again
+        write("host.goboi", "module game\nfn fresh()\n");
+        assert_eq!(look().0[0], 0);
+        // a script fixed by another editor, and one deleted
+        write("b.gobo", "fn b() {}\n");
+        std::fs::remove_file(dir.path().join("c.gobo")).unwrap();
+        assert_eq!(look(), (vec![0, 0], 0));
     }
 }
