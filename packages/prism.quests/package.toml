@@ -1,0 +1,17 @@
+[package]
+id = "prism.quests"
+version = "1.0.0"
+name = "Quests"
+description = "Quests made of steps, written as data assets: a script tells what happened and asks what comes next."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["gameplay", "quest", "tutorial", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

@@ -1,0 +1,12 @@
+// The interface of prism.minimap (made by `cargo test` in crate/): the minimap module.
+module minimap
+/// Marks where to go. Far away, the mark stays on the rim and points there.
+fn goal(at: Vec3)
+/// Nowhere to go any more.
+fn clear_goal()
+/// Metres left to the goal, along the route when there is one. 0 without a goal.
+fn distance() -> float
+/// Metres from the middle of the map to its rim.
+fn reach(metres: float)
+/// Shows or hides the pin of an entity that has a `MapPin`.
+fn show_pin(pin: Entity, shown: bool)

@@ -1,0 +1,22 @@
+// The interface of prism.quests (made by `cargo test` in crate/): the quests module.
+module quests
+/// Starts a quest (a `.data.ron` of type `Quest`) from a step: 0, or what `step()` was when the game was saved.
+fn begin(path: string, step: int)
+/// Is there a step to do?
+fn active() -> bool
+/// Something happened. True when that ended a step.
+fn tell(goal: string) -> bool
+/// The number of the step, to save.
+fn step() -> int
+fn title() -> string
+/// What to do now, with how many are done when the step asks for more than one.
+fn text() -> string
+fn hint() -> string
+/// What has to be told next.
+fn goal() -> string
+/// The name of where to go.
+fn place() -> string
+/// What somebody says when the step ends. Ask before `tell`.
+fn says() -> string
+/// What the step is worth. Ask before `tell`.
+fn reward() -> int
