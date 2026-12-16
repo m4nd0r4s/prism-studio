@@ -40,6 +40,10 @@ fn struck(var self, event: MotionMark) {
 Give the entity a mesh skinned to `prism_motion::bone::NAMES` in its rest pose, and a `Motion::new(Arc::new(Rig::new(joints, holds, library())))`.
 The package adds the bones and places them in `MotionSet` (`PostUpdate`). The entity must not hang from a parent that moves.
 
+## Animals and the rest
+
+`ChildBones(names: ["body", "head", ..])` skins a mesh to named entities under it. Their `Transform` in the scene is the rest; a script moves them.
+
 ## The clips
 
 66 clips of the [Universal Animation Library 1](https://opengameart.org/content/universal-animation-library) and
@@ -48,4 +52,4 @@ The package adds the bones and places them in `MotionSet` (`PostUpdate`). The en
 
 ## Not yet
 
-Your own clips from a `.glb` in the Studio, a preview, marks on a timeline, and animals with four legs.
+Your own clips from a `.glb` in the Studio, a preview, marks on a timeline, and recorded clips for animals with four legs.
