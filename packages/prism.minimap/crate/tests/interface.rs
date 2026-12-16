@@ -86,13 +86,27 @@ fn the_distance_follows_the_route() {
     let straight = MapGuide {
         goal,
         route: vec![],
+        ..default()
     };
     let around = MapGuide {
         goal,
         route: vec![Vec2::ZERO, Vec2::new(30.0, 0.0), Vec2::new(30.0, 40.0)],
+        ..default()
     };
     assert_eq!(
         (straight.distance(Vec3::ZERO), around.distance(Vec3::ZERO)),
         (50.0, 70.0)
     );
+}
+
+#[test]
+fn the_trail_stands_still_while_one_walks() {
+    let guide = |from: f32| MapGuide {
+        goal: Some(Vec3::new(30.0, 0.0, 40.0)),
+        route: vec![Vec2::new(from, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 40.0)],
+        ..default()
+    };
+    let (before, after) = (guide(0.0).trail(2.0, 10.0), guide(1.0).trail(2.0, 10.0));
+    assert!(before.len() == 6 && before[0].distance(Vec2::ZERO) < 1e-3);
+    assert!(after[0].distance(before[1]) < 1e-3);
 }

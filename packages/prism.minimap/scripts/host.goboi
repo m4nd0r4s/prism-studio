@@ -1,4 +1,6 @@
 // The interface of prism.minimap (made by `cargo test` in crate/): the minimap module.
+/// Where the way to the goal shows: dots on the map, a trail on the ground, a mark at the edge of the screen.
+@module("minimap") enum Way { Map, Ground, Edge }
 module minimap
 /// Marks where to go. Far away, the mark stays on the rim and points there.
 fn goal(at: Vec3)
@@ -6,6 +8,8 @@ fn goal(at: Vec3)
 fn clear_goal()
 /// Metres left to the goal, along the route when there is one. 0 without a goal.
 fn distance() -> float
+/// Shows or hides the way on the map, on the ground or at the edge of the screen: a choice for the settings of the game.
+fn show_way(way: Way, shown: bool)
 /// Metres from the middle of the map to its rim.
 fn reach(metres: float)
 /// Shows or hides the pin of an entity that has a `MapPin`.

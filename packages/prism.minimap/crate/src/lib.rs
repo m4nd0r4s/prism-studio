@@ -119,9 +119,53 @@ pub struct MapView {
 pub struct MapGuide {
     pub goal: Option<Vec3>,
     pub route: Vec<Vec2>,
+    /// Where the player does not want to see the way.
+    pub hidden: HiddenWays,
 }
 
+/// The places that can show the way. The package draws the one on the map; the ground and the edge belong to the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Map,
+    Ground,
+    Edge,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HiddenWays([bool; 3]);
+
+impl HiddenWays {
+    pub fn set(&mut self, way: Way, hidden: bool) {
+        self.0[way as usize] = hidden;
+    }
+}
+
+const TYPES: &str = "/// Where the way to the goal shows: dots on the map, a trail on the ground, a mark at the edge of the screen.\n\
+     @module(\"minimap\") enum Way { Map, Ground, Edge }\n";
+
 impl MapGuide {
+    pub fn shows(&self, way: Way) -> bool {
+        self.goal.is_some() && !self.hidden.0[way as usize]
+    }
+
+    /// Points `step` metres apart along the route, the closest to its start first, for at most `reach` metres. They are counted
+    /// from the goal, so they stand still on the ground while one walks.
+    pub fn trail(&self, step: f32, reach: f32) -> Vec<Vec2> {
+        let mut points = Vec::new();
+        let (mut left, mut walked) = (step, 0.0);
+        for pair in self.route.windows(2).rev() {
+            let (from, to) = (pair[1], pair[0]);
+            let length = from.distance(to);
+            while left <= length {
+                points.push((walked + left, from.lerp(to, left / length.max(1e-4))));
+                left += step;
+            }
+            left -= length;
+            walked += length;
+        }
+        points.iter().rev().take_while(|p| walked - p.0 <= reach).map(|p| p.1).collect()
+    }
+
     /// Metres left along the route, or in a straight line without one.
     pub fn distance(&self, from: Vec3) -> f32 {
         match self.goal {
@@ -203,7 +247,7 @@ fn redraw(
             dots: &dots.0,
             pins: &pins,
             goal: guide.goal.map(|g| g.xz()),
-            route: &guide.route,
+            route: if guide.shows(Way::Map) { &guide.route } else { &[] },
             now: time.elapsed_secs(),
         }
         .draw(&mut canvas);
@@ -227,13 +271,21 @@ impl MinimapApi {
     }
     /// Nowhere to go any more.
     pub fn clear_goal(ctx: &mut HostCtx) {
-        *ctx.world().resource_mut::<MapGuide>() = MapGuide::default();
+        let mut guide = ctx.world().resource_mut::<MapGuide>();
+        guide.goal = None;
+        guide.route.clear();
     }
     /// Metres left to the goal, along the route when there is one. 0 without a goal.
     pub fn distance(ctx: &mut HostCtx) -> f64 {
         let world = ctx.world();
         let from = world.resource::<MapView>().centre;
         world.resource::<MapGuide>().distance(from) as f64
+    }
+    /// Shows or hides the way on the map, on the ground or at the edge of the screen: a choice for the settings of the game.
+    #[gobo(sig = "(way: Way, shown: bool)")]
+    pub fn show_way(ctx: &mut HostCtx, way: i64, shown: bool) {
+        let way = [Way::Map, Way::Ground, Way::Edge][way.clamp(0, 2) as usize];
+        ctx.world().resource_mut::<MapGuide>().hidden.set(way, !shown);
     }
     /// Metres from the middle of the map to its rim.
     pub fn reach(ctx: &mut HostCtx, metres: f64) {
@@ -260,6 +312,7 @@ impl Plugin for PrismPackagePlugin {
             error!("prism.minimap: add `PrismPackagesPlugin` after `GoboPlugin`");
             return;
         };
+        scripts.add_interface(TYPES);
         scripts.add_module(MinimapApi::module());
         app.register_type::<Minimap>()
             .register_type::<MapPin>()
@@ -275,7 +328,7 @@ impl Plugin for PrismPackagePlugin {
 /// The text of `scripts/host.goboi`: the interface of `minimap` for the language server.
 pub fn interface() -> String {
     format!(
-        "// The interface of prism.minimap (made by `cargo test` in crate/): the minimap module.\n{}",
+        "// The interface of prism.minimap (made by `cargo test` in crate/): the minimap module.\n{TYPES}{}",
         MinimapApi::module().goboi()
     )
 }
