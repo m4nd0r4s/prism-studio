@@ -9,8 +9,10 @@ use bevy::prelude::*;
 pub enum Hold {
     /// Turns with the hand (a blade). The turn is from the item at rest to a hand in the T-pose.
     Hand(Quat),
-    /// Stays upright and turns only with the chest (a staff, a shield, a lute).
+    /// Stays upright and turns only with the chest (a shield, a lute).
     Chest(Quat),
+    /// Upright like `Chest` until a clip strikes with it, then it turns like `Hand` (a staff, a spear).
+    Staff { upright: Quat, struck: Quat },
 }
 
 impl Hold {
@@ -61,9 +63,12 @@ impl Rig {
             turn[i] = if i < MOVED {
                 frame.turn[i] * self.align[i]
             } else {
+                let hand = |q: Quat| frame.turn[bone::PARENT[i].unwrap()] * q;
+                let chest = |q: Quat| Quat::IDENTITY.slerp(frame.turn[bone::CHEST], 0.6) * q;
                 match self.holds[i - MOVED] {
-                    Hold::Hand(q) => frame.turn[bone::PARENT[i].unwrap()] * q,
-                    Hold::Chest(q) => Quat::IDENTITY.slerp(frame.turn[bone::CHEST], 0.6) * q,
+                    Hold::Hand(q) => hand(q),
+                    Hold::Chest(q) => chest(q),
+                    Hold::Staff { upright, struck } => chest(upright).slerp(hand(struck), frame.swing),
                 }
             };
             at[i] = match bone::PARENT[i] {

@@ -12,6 +12,8 @@ pub struct Frame {
     /// Height of the lower foot over the ground, in hip heights.
     pub clear: f32,
     pub turn: [Quat; MOVED],
+    /// 0 to 1: how much a staff leaves its upright place and follows the hand.
+    pub swing: f32,
 }
 
 impl Frame {
@@ -26,6 +28,7 @@ impl Frame {
             hips: self.hips.lerp(other.hips, hips),
             clear: self.clear + (other.clear - self.clear) * hips,
             turn: std::array::from_fn(|i| self.turn[i].slerp(other.turn[i], k(i))),
+            swing: self.swing + (other.swing - self.swing) * k(bone::HAND_R),
         }
     }
 
@@ -81,6 +84,11 @@ pub struct Clip {
 }
 
 impl Clip {
+    /// Does the hand strike with what it carries?
+    pub fn swings(&self) -> bool {
+        ["Sword_Regular", "Sword_Attack", "TreeChopping"].iter().any(|name| self.name.starts_with(name))
+    }
+
     /// Its name in scripts: `Sword_Regular_A` is `SwordRegularA`, `Walk_Loop` is `Walk`.
     pub fn script_name(&self) -> String {
         self.name
@@ -124,7 +132,7 @@ impl Library {
                     let part = |i: usize| i16::from_le_bytes([q[i * 2], q[i * 2 + 1]]) as f32 / 32767.0;
                     turn[*bone] = Quat::from_xyzw(part(0), part(1), part(2), part(3)).normalize();
                 }
-                Frame { hips: Vec3::new(float(0), float(1), float(2)), clear: float(3), turn }
+                Frame { hips: Vec3::new(float(0), float(1), float(2)), clear: float(3), turn, swing: 0.0 }
             })
             .collect();
         Some(Library { clips: head.clips, frames, reference: head.reference })
@@ -144,7 +152,9 @@ impl Library {
         };
         let i = (x as usize).min(c.frames - 1);
         let next = if c.looped { (i + 1) % c.frames } else { (i + 1).min(c.frames - 1) };
-        self.frames[c.first + i].mix(&self.frames[c.first + next], x.fract())
+        let mut frame = self.frames[c.first + i].mix(&self.frames[c.first + next], x.fract());
+        frame.swing = if c.swings() { 1.0 } else { 0.0 };
+        frame
     }
 }
 
