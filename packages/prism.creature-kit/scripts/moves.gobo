@@ -331,6 +331,11 @@ coro wait_to_return(creature: Entity) {
         unseen = core.return_unseen
         home = core.home
     }
+    // a negative time: it never comes back by itself (whoever made it, a spawner, takes the body away)
+    if seconds < 0.0 {
+        wait_until { mood(creature) != Mood::Dead }
+        return
+    }
     wait(seconds)
     wait_until { flat_distance(home, quarry_position()) > unseen }
 }

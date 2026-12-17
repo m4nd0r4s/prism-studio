@@ -1,0 +1,16 @@
+// Makes the creatures the director asks for (the rules and the map are in the Rust crate; a prefab can only be made from Gobo).
+// Use it once, from any script of the game: `use pkg::prism_spawns::director`.
+use ecs::{@system}
+use math::Vec3
+use scene
+use asset
+use spawns
+
+@system(Update)
+fn make_what_was_asked() {
+    while spawns::next() {
+        let at = Vec3::new(spawns::at_x(), 0.0, spawns::at_z())
+        let made = scene::instantiate(asset::prefab(spawns::prefab()), at)
+        spawns::bind(spawns::ticket(), made)
+    }
+}

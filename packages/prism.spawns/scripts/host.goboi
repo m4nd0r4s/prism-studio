@@ -1,0 +1,48 @@
+// The interface of prism.spawns (made by `cargo test` in crate/): the spawns and regions modules.
+module spawns
+/// Loads the region map (a `.regions.ron`).
+fn regions(path: string)
+/// Takes the `spawn` section of a creature asset as a rule. Its id is the name of the file (`moss_boar` for `data/creatures/moss_boar.data.ron`).
+fn rules(path: string)
+/// Are the map and every rule loaded?
+fn ready() -> bool
+/// Turns a condition on or off (`rain`, `shadow`): rules read them in `needs` and `factors`.
+fn set_condition(name: string, on: bool)
+fn condition(name: string) -> bool
+/// The game's own multiplier of the density in a zone (its pressure): 1 leaves it, 0 empties the zone.
+fn set_factor(zone: string, factor: float)
+fn factor(zone: string) -> float
+/// Takes the next thing the director wants made; false when there is none. Then `ticket`, `prefab`, `at_x`, `at_z` say what.
+fn next() -> bool
+fn ticket() -> int
+fn prefab() -> string
+fn at_x() -> float
+fn at_z() -> float
+/// A creature that was summoned: it does not go away when the player does.
+fn pinned() -> bool
+/// The game made the creature of this ticket.
+fn bind(ticket: int, e: Entity)
+/// A creature of the director fell: its place is filled again after the rule's delay.
+fn died(e: Entity)
+/// Makes a creature of this rule at a point, whatever the density says (a tutorial boar). It stays until it is gone by hand or it falls.
+fn summon(rule: string, x: float, z: float) -> bool
+/// The id of the zone a creature was made in, or empty.
+fn zone_of(e: Entity) -> string
+/// The id of the rule a creature was made by, or empty.
+fn rule_of(e: Entity) -> string
+/// How many of a rule are alive now.
+fn alive(rule: string) -> int
+
+module regions
+/// The id of the zone at a point, or empty where the map names none.
+fn zone(x: float, z: float) -> string
+/// The name of a zone, for the screen.
+fn name(zone: string) -> string
+/// The x of a named point of the map (`first_glade`), 0 when there is none.
+fn spot_x(id: string) -> float
+/// The z of a named point of the map.
+fn spot_z(id: string) -> float
+/// Is the feature (`water`, `trail`) on this square?
+fn has(x: float, z: float, feature: string) -> bool
+/// Is the feature on a square within this many metres?
+fn near(x: float, z: float, feature: string, within: float) -> bool

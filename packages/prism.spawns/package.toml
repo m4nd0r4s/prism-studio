@@ -1,0 +1,17 @@
+[package]
+id = "prism.spawns"
+version = "0.1.0"
+name = "Spawns"
+description = "Where creatures appear: a painted region map (zones and features like water and trails) and per-creature spawn rules (zone, place, density, packs, conditions, what keeps them away, respawn delay, nothing pops in view)."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["world", "creatures", "spawn", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
