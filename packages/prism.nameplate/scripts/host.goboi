@@ -19,5 +19,7 @@ fn show(e: Entity, shown: bool)
 fn pulse(e: Entity)
 /// A line of text that rises from a point in the world and fades in about a second: a damage number, a gain.
 fn popup(at: Vec3, text: string, colour: Vec3, size: float)
+/// Plates keep out of this part of the screen (fractions 0 to 1 from the top left): the slot bar, the quest text. Call it once at the start.
+fn keep_clear(left: float, top: float, right: float, bottom: float)
 /// Where the player is. Call it once a frame.
 fn focus(at: Vec3)

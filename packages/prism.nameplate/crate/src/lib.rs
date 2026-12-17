@@ -37,6 +37,10 @@ impl Default for Nameplate {
 pub struct NameplateTag(pub String);
 
 /// Where the player is: plates of things near this show.
+/// Screen rectangles (left, top, right, bottom as fractions of the screen) that plates keep out of: the game's HUD.
+#[derive(Resource, Default)]
+pub struct NameplateClear(Vec<[f32; 4]>);
+
 #[derive(Resource, Default)]
 pub struct NameplateFocus {
     pub at: Option<Vec3>,
@@ -118,6 +122,7 @@ fn place(
     mut commands: Commands,
     time: Res<Time<Real>>,
     focus: Res<NameplateFocus>,
+    clear: Res<NameplateClear>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut owners: Query<(&mut Nameplate, Option<&NameplateTag>, &GlobalTransform, &mut Plate, &PlateRoot)>,
     mut nodes: Query<&mut Node>,
@@ -142,7 +147,11 @@ fn place(
         let wanted = np.shown && (np.fraction < 0.999 || np.awake > 0.0 || near);
         let ndc = camera.world_to_ndc(camera_at, anchor).filter(|n| n.x.abs() <= 1.05 && n.y.abs() <= 1.05 && n.z > 0.0);
         let Ok(mut visible) = visibility.get_mut(root.0) else { continue };
-        let Some(ndc) = ndc.filter(|_| wanted) else {
+        let under_hud = ndc.is_some_and(|n| {
+            let (x, y) = (n.x * 0.5 + 0.5, 0.5 - n.y * 0.5);
+            clear.0.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
+        });
+        let Some(ndc) = ndc.filter(|_| wanted && !under_hud) else {
             visible.set_if_neq(Visibility::Hidden);
             continue;
         };
@@ -288,6 +297,10 @@ impl NameplateApi {
             Visibility::Hidden,
         ));
     }
+    /// Plates keep out of this part of the screen (fractions 0 to 1 from the top left): the slot bar, the quest text. Call it once at the start.
+    pub fn keep_clear(ctx: &mut HostCtx, left: f64, top: f64, right: f64, bottom: f64) {
+        ctx.world().resource_mut::<NameplateClear>().0.push([left as f32, top as f32, right as f32, bottom as f32]);
+    }
     /// Where the player is. Call it once a frame.
     #[gobo(values, sig = "(at: Vec3)")]
     pub fn focus(ctx: &mut HostCtx, at: Value) {
@@ -308,6 +321,7 @@ impl Plugin for PrismPackagePlugin {
         app.world_mut().resource_mut::<GoboRuntime>().add_module(NameplateApi::module());
         app.register_gobo_reflected::<Nameplate>()
             .init_resource::<NameplateFocus>()
+            .init_resource::<NameplateClear>()
             .add_systems(Update, spawn)
             .add_systems(PostUpdate, (place, popups).after(TransformSystems::Propagate));
     }

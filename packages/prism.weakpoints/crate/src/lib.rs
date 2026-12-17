@@ -224,6 +224,31 @@ impl Lore {
         anatomy.facets.iter().find(|f| f.id == facet)?.steps.iter().find(|s| s.at == now)
     }
 
+    /// The player used this kind of damage on the species: true the first time (the notebook now shows how the species takes it).
+    pub fn try_kind(&mut self, species: &str, kind: &str) -> bool {
+        let count = self.counts.entry(key(species, &format!("tried:{kind}"))).or_insert(0);
+        *count += 1;
+        *count == 1
+    }
+
+    /// What the player knows of how this species takes the kinds of damage tried on it: "fire weak".
+    pub fn tried(&self, anatomy: &Anatomy) -> Vec<String> {
+        let prefix = key(&anatomy.species, "tried:");
+        self.counts
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .map(|kind| {
+                let how = match anatomy.nature.iter().find(|n| n.kind == kind) {
+                    Some(n) if n.scale <= 0.0 => "does not feel it",
+                    Some(n) if n.scale > 1.0 => "weak",
+                    Some(n) if n.scale < 1.0 => "resists",
+                    _ => "normal",
+                };
+                format!("{kind} {how}")
+            })
+            .collect()
+    }
+
     /// Does the player know what `reveals` names, in any facet?
     pub fn knows(&self, anatomy: &Anatomy, reveals: &str) -> bool {
         anatomy.facets.iter().any(|f| f.steps.iter().any(|s| s.reveals == reveals && self.count(&anatomy.species, &f.id) >= s.at))
@@ -258,6 +283,10 @@ impl Lore {
             if let Some(next) = facet.steps.iter().find(|s| count < s.at) {
                 lines.push(format!("  ... {count}/{}", next.at));
             }
+        }
+        let tried = self.tried(anatomy);
+        if !tried.is_empty() {
+            lines.push(format!("Tried: {}", tried.join(", ")));
         }
         lines.join("\n")
     }
@@ -423,6 +452,14 @@ impl Api {
     pub fn experience(ctx: &mut HostCtx, e: EntityId, facet: String) -> i64 {
         let world = ctx.world();
         anatomy(world, entity_of(e)).map_or(0, |(_, a)| i64::from(world.resource::<Lore>().count(&a.species, &facet)))
+    }
+    /// The player used this kind of damage on the creature. The word its nature gives it ("weak", "resists", "normal") the first time, empty after.
+    pub fn try_kind(ctx: &mut HostCtx, e: EntityId, kind: String) -> String {
+        let world = ctx.world();
+        let Some((_, a)) = anatomy(world, entity_of(e)) else { return String::new() };
+        let (species, how) = (a.species.clone(), a.nature.iter().find(|n| n.kind == kind).map(|n| if n.scale > 1.0 { "weak" } else if n.scale <= 0.0 { "does not feel it" } else if n.scale < 1.0 { "resists" } else { "normal" }));
+        let first = world.resource_mut::<Lore>().try_kind(&species, &kind);
+        if first { how.unwrap_or("normal").to_string() } else { String::new() }
     }
     /// Does the player know what `reveals` names ("side", "opening", "hidden") of this creature?
     pub fn knows(ctx: &mut HostCtx, e: EntityId, reveals: String) -> bool {

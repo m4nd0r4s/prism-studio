@@ -48,8 +48,9 @@ fn ailment_named(name: string) -> Ailment {
 fn lay(creature: Entity, path: string, at: Vec3) {
     let prefab = creaturekit::text(creature, "{path}.prefab")
     if prefab == "" { return }
-    let made = scene::instantiate(asset::prefab(prefab), Vec3::new(at.x, 0.0, at.z))
+    let made = scene::instantiate(asset::prefab(prefab), at)
     let effect = creaturekit::text(creature, "{path}.ailment")
+    print("FX patch laid {path} at {at.x:.1},{at.y:.2},{at.z:.1}")
     made.insert(Patch {
         owner: creature,
         radius: creaturekit::number(creature, "{path}.radius"),
@@ -69,11 +70,14 @@ fn lay(creature: Entity, path: string, at: Vec3) {
 
 /// Fire touches the ground at `at`: every patch that burns within `reach` catches.
 fn ignite(at: Vec3, reach: float) {
+    var lit = 0
     for (patch, t) in query<mut Patch, Transform>() {
         if patch.flammable > 0.0 and patch.burning <= 0.0 and flat_distance(at, t.translation) < reach + patch.radius {
             patch.burning = patch.flammable
+            lit += 1
         }
     }
+    print("FX ignite {lit} patches")
 }
 
 /// Ages the patches, tells the quarry what standing in one does, and lets fire run along them.
@@ -130,7 +134,7 @@ fn tend(dt: float) {
                     who.trigger(Ailed { attacker: patch.owner, ailment: patch.ailment, seconds: patch.effect, strength: patch.strength })
                 }
                 // it says it again in half a second, for as long as the quarry stands there
-                patch.inside = math::max(patch.delay - 0.5, 0.0)
+                patch.inside = patch.delay - 0.5
             }
         } else {
             patch.inside = 0.0

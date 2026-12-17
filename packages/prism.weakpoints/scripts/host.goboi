@@ -35,6 +35,8 @@ fn nature_word(e: Entity, kind: string) -> string
 fn crit_scale(e: Entity) -> float
 /// One more of experience in a facet of this creature ("body": a critical hit). The text of the step reached, or empty.
 fn learn(e: Entity, facet: string) -> string
+/// Using a kind of damage on a creature teaches how it takes it: the word ("weak", "resists", "normal") the first time, empty after.
+fn try_kind(e: Entity, kind: string) -> string
 /// How much experience the player has in a facet of this creature.
 fn experience(e: Entity, facet: string) -> int
 /// Does the player know what `reveals` names ("side", "opening", "hidden") of this creature?
