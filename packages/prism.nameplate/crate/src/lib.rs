@@ -32,6 +32,10 @@ impl Default for Nameplate {
     }
 }
 
+/// The name shown before the level ("Moss Boar"). Empty shows only the level.
+#[derive(Component, Default, Clone, Debug)]
+pub struct NameplateName(pub String);
+
 /// The word beside the gem (a grade, a rank). A string does not cross into Gobo, so it lives apart from `Nameplate`.
 #[derive(Component, Default, Clone, Debug)]
 pub struct NameplateTag(pub String);
@@ -124,7 +128,7 @@ fn place(
     focus: Res<NameplateFocus>,
     clear: Res<NameplateClear>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    mut owners: Query<(&mut Nameplate, Option<&NameplateTag>, &GlobalTransform, &mut Plate, &PlateRoot)>,
+    mut owners: Query<(&mut Nameplate, Option<&NameplateTag>, Option<&NameplateName>, &GlobalTransform, &mut Plate, &PlateRoot)>,
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
     mut colours: Query<&mut TextColor>,
@@ -140,7 +144,7 @@ fn place(
         }
     }
     let Some((camera, camera_at)) = camera.iter().find(|(c, _)| c.is_active) else { return };
-    for (mut np, tag, at, mut plate, root) in &mut owners {
+    for (mut np, tag, name, at, mut plate, root) in &mut owners {
         np.awake = (np.awake - dt).max(0.0);
         let anchor = at.translation() + Vec3::Y * np.height;
         let near = focus.at.is_some_and(|f| f.distance(at.translation()) <= np.within);
@@ -162,7 +166,10 @@ fn place(
         }
         let colour = Color::srgb(np.colour.x, np.colour.y, np.colour.z);
         if let Ok(mut t) = texts.get_mut(plate.level) {
-            let s = format!("Lv {}", np.level);
+            let s = match name.map(|n| n.0.as_str()).filter(|n| !n.is_empty()) {
+                Some(n) => format!("{n}  Lv {}", np.level),
+                None => format!("Lv {}", np.level),
+            };
             if t.0 != s {
                 t.0 = s;
             }
@@ -259,6 +266,12 @@ impl NameplateApi {
             np.colour = colour;
         }
         owner.insert(NameplateTag(tag));
+    }
+    /// The name shown before the level ("Moss Boar").
+    pub fn name(ctx: &mut HostCtx, e: EntityId, name: String) {
+        if let Ok(mut owner) = ctx.world().get_entity_mut(entity_of(e)) {
+            owner.insert(NameplateName(name));
+        }
     }
     /// Health of the plate's entity, 0 to 1.
     pub fn health(ctx: &mut HostCtx, e: EntityId, fraction: f64) {

@@ -11,6 +11,8 @@
 module nameplate
 /// Sets the level, the tag beside the gem and the colour (red green blue, 0 to 1) of a plate.
 fn describe(e: Entity, level: int, tag: string, colour: Vec3)
+/// The name shown before the level ("Moss Boar").
+fn name(e: Entity, name: string)
 /// Health of the plate's entity, 0 to 1.
 fn health(e: Entity, fraction: float)
 /// Shows or hides the plate whatever its distance (a dead creature has none).
