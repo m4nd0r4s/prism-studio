@@ -1,0 +1,196 @@
+//! `prism.sheets`: a runtime package. It adds
+//!
+//! * [`Sheet`], a small RGBA picture you draw on (rectangles, lines, text in a TTF, the ink stamp of a picture),
+//! * [`Sheets`], a resource that keeps sheets by name, each with the `Image` a material can sample (filtered `nearest`), and
+//! * the Gobo host module `sheet`.
+mod draw;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use ab_glyph::FontArc;
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy_gobo::{GoboRuntime, HostCtx};
+
+pub use draw::{Sheet, hash, parse_colour};
+
+/// A picture of the assets, read once: its size and RGBA bytes.
+pub struct Picture {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+}
+
+struct Entry {
+    sheet: Sheet,
+    handle: Handle<Image>,
+    dirty: bool,
+}
+
+/// The sheets of a game by name, and what they need to draw: a font and the folder of the assets.
+#[derive(Resource, Default)]
+pub struct Sheets {
+    pub font: Option<FontArc>,
+    /// The folder `ink` reads its pictures from (the game's `assets`).
+    pub root: PathBuf,
+    items: HashMap<String, Entry>,
+    pictures: HashMap<String, Picture>,
+}
+
+fn blank(sheet: &Sheet) -> Image {
+    let mut image = Image::new(
+        Extent3d { width: sheet.w, height: sheet.h, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        sheet.px.clone(),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = ImageSampler::nearest();
+    image
+}
+
+impl Sheets {
+    /// The font every `text` uses (a TTF).
+    pub fn set_font(&mut self, bytes: Vec<u8>) {
+        self.font = FontArc::try_from_vec(bytes).ok();
+    }
+
+    /// A sheet of this name, empty (transparent) and of this size, to draw on (it uploads at the end of the frame). One of the same name is cleared; the `Image` handle stays the same.
+    pub fn make(&mut self, images: &mut Assets<Image>, name: &str, w: u32, h: u32) -> &mut Sheet {
+        let sheet = Sheet::new(w.clamp(1, 2048), h.clamp(1, 2048));
+        match self.items.get_mut(name) {
+            Some(entry) => {
+                if let Some(mut image) = images.get_mut(&entry.handle) {
+                    *image = blank(&sheet);
+                }
+                entry.sheet = sheet;
+                entry.dirty = true;
+            }
+            None => {
+                let handle = images.add(blank(&sheet));
+                self.items.insert(name.to_string(), Entry { sheet, handle, dirty: true });
+            }
+        }
+        &mut self.items.get_mut(name).unwrap().sheet
+    }
+
+    /// The sheet of this name, to draw on (it uploads at the end of the frame).
+    pub fn sheet(&mut self, name: &str) -> Option<&mut Sheet> {
+        let entry = self.items.get_mut(name)?;
+        entry.dirty = true;
+        Some(&mut entry.sheet)
+    }
+
+    /// The image of the sheet, for a material.
+    pub fn handle(&self, name: &str) -> Option<Handle<Image>> {
+        self.items.get(name).map(|e| e.handle.clone())
+    }
+
+    /// The size of a sheet.
+    pub fn size(&self, name: &str) -> Option<(u32, u32)> {
+        self.items.get(name).map(|e| (e.sheet.w, e.sheet.h))
+    }
+
+    /// A picture of the assets (`ui/board/moss_boar.png`), read once.
+    pub fn picture(&mut self, path: &str) -> Option<&Picture> {
+        if !self.pictures.contains_key(path) {
+            let bytes = std::fs::read(self.root.join(path)).ok()?;
+            let image = Image::from_buffer(&bytes, ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::nearest(), RenderAssetUsages::default()).ok()?;
+            let rgba = image.data.clone()?;
+            self.pictures.insert(path.to_string(), Picture { w: image.width(), h: image.height(), rgba });
+        }
+        self.pictures.get(path)
+    }
+}
+
+fn upload(mut sheets: ResMut<Sheets>, mut images: ResMut<Assets<Image>>) {
+    for entry in sheets.items.values_mut().filter(|e| e.dirty) {
+        entry.dirty = false;
+        if let Some(mut image) = images.get_mut(&entry.handle) {
+            image.data = Some(entry.sheet.px.clone());
+        }
+    }
+}
+
+/// The `sheet` module: what scripts can call. Colours are `#rrggbb` or `#rrggbbaa`.
+pub struct SheetApi;
+#[gobo::module(name = "sheet", ctx = HostCtx)]
+impl SheetApi {
+    /// A new transparent sheet of this size (it clears one of the same name).
+    pub fn new(ctx: &mut HostCtx, name: String, width: i64, height: i64) {
+        let world = ctx.world();
+        world.resource_scope(|world, mut sheets: Mut<Sheets>| {
+            let mut images = world.resource_mut::<Assets<Image>>();
+            sheets.make(&mut images, &name, width.max(1) as u32, height.max(1) as u32);
+        });
+    }
+    /// Covers the whole sheet with a colour.
+    pub fn fill(ctx: &mut HostCtx, name: String, colour: String) {
+        if let Some(mut sheets) = ctx.world().get_resource_mut::<Sheets>()
+            && let Some(sheet) = sheets.sheet(&name)
+        {
+            sheet.fill(parse_colour(&colour));
+        }
+    }
+    /// A filled rectangle.
+    pub fn rect(ctx: &mut HostCtx, name: String, x: i64, y: i64, width: i64, height: i64, colour: String) {
+        if let Some(mut sheets) = ctx.world().get_resource_mut::<Sheets>()
+            && let Some(sheet) = sheets.sheet(&name)
+        {
+            sheet.rect(x as i32, y as i32, width as i32, height as i32, parse_colour(&colour));
+        }
+    }
+    /// A line one pixel thick.
+    pub fn line(ctx: &mut HostCtx, name: String, x0: i64, y0: i64, x1: i64, y1: i64, colour: String) {
+        if let Some(mut sheets) = ctx.world().get_resource_mut::<Sheets>()
+            && let Some(sheet) = sheets.sheet(&name)
+        {
+            sheet.line(x0 as i32, y0 as i32, x1 as i32, y1 as i32, parse_colour(&colour));
+        }
+    }
+    /// Writes text in the font of the game, wrapped at `wrap` pixels (0: no wrap), the top left of the first line at (x, y). Gives the y just under the last line.
+    pub fn text(ctx: &mut HostCtx, name: String, text: String, x: i64, y: i64, size: f64, colour: String, wrap: i64) -> i64 {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let Some(font) = sheets.font.clone() else { return y };
+        match sheets.sheet(&name) {
+            Some(sheet) => sheet.text(&font, &text, x as i32, y as i32, size as f32, parse_colour(&colour), wrap as i32) as i64,
+            None => y,
+        }
+    }
+    /// How wide this text is, in pixels, on one line.
+    pub fn text_width(ctx: &mut HostCtx, text: String, size: f64) -> i64 {
+        let sheets = ctx.world().resource::<Sheets>();
+        sheets.font.as_ref().map_or(0, |f| draw::text_width(f, &text, size as f32)) as i64
+    }
+    /// Stamps a picture of the assets as ink: dark parts are solid, middle ones dither, light ones and the empty are left alone, and the edge is outlined.
+    pub fn ink(ctx: &mut HostCtx, name: String, path: String, x: i64, y: i64, width: i64, height: i64, colour: String) {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let Some(picture) = sheets.picture(&path).map(|p| Picture { w: p.w, h: p.h, rgba: p.rgba.clone() }) else { return };
+        if let Some(sheet) = sheets.sheet(&name) {
+            sheet.ink(&picture, x as i32, y as i32, width as i32, height as i32, parse_colour(&colour));
+        }
+    }
+}
+
+/// The plugin the generated `prism_packages` crate adds (after `GoboPlugin`).
+#[derive(Default)]
+pub struct PrismPackagePlugin;
+
+impl Plugin for PrismPackagePlugin {
+    fn build(&self, app: &mut App) {
+        let Some(mut scripts) = app.world_mut().get_resource_mut::<GoboRuntime>() else {
+            error!("prism.sheets: add `PrismPackagesPlugin` after `GoboPlugin`");
+            return;
+        };
+        scripts.add_module(SheetApi::module());
+        app.init_resource::<Sheets>().add_systems(PostUpdate, upload);
+    }
+}
+
+/// The text of `scripts/host.goboi`: the interface of `sheet` for the language server.
+pub fn interface() -> String {
+    format!("// The interface of prism.sheets (made by `cargo test` in crate/): the sheet module.\n{}", SheetApi::module().goboi())
+}

@@ -1,0 +1,17 @@
+[package]
+id = "prism.sheets"
+version = "0.1.0"
+name = "Sheets"
+description = "Small pictures drawn from code: text in a pixel font, rectangles, lines and ink stamps of a picture, kept as images a material can sample. For paper, signs and boards that live in the world."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["texture", "text", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

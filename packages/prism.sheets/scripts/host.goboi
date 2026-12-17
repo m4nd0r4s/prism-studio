@@ -1,0 +1,16 @@
+// The interface of prism.sheets (made by `cargo test` in crate/): the sheet module.
+module sheet
+/// A new transparent sheet of this size (it clears one of the same name).
+fn new(name: string, width: int, height: int)
+/// Covers the whole sheet with a colour.
+fn fill(name: string, colour: string)
+/// A filled rectangle.
+fn rect(name: string, x: int, y: int, width: int, height: int, colour: string)
+/// A line one pixel thick.
+fn line(name: string, x0: int, y0: int, x1: int, y1: int, colour: string)
+/// Writes text in the font of the game, wrapped at `wrap` pixels (0: no wrap), the top left of the first line at (x, y). Gives the y just under the last line.
+fn text(name: string, text: string, x: int, y: int, size: float, colour: string, wrap: int) -> int
+/// How wide this text is, in pixels, on one line.
+fn text_width(text: string, size: float) -> int
+/// Stamps a picture of the assets as ink: dark parts are solid, middle ones dither, light ones and the empty are left alone, and the edge is outlined.
+fn ink(name: string, path: string, x: int, y: int, width: int, height: int, colour: string)
