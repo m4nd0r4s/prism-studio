@@ -362,17 +362,94 @@ pub struct Appetite {
     /// It eats the drops of life it finds on the ground (the game does the eating), within `reach` metres.
     pub eats_drops: bool,
     pub reach: f32,
-    /// Below this share of the stomach it is hungry; from `full_at` on it is full.
+    /// The stomach grows with the level (`stomach_per_level`: the share of `stomach` each level adds) and is `stomach_grade` times bigger for each tier crossed.
+    /// Digestion does the same (`digest_per_level`, `digest_grade`), so a high creature, whose levels cost more, can still climb.
+    pub stomach_per_level: f32,
+    pub stomach_grade: f32,
+    pub digest_per_level: f32,
+    pub digest_grade: f32,
+    /// Below this share of the stomach it is hungry (`starving_below`: very hungry); from `full_at` on it is fed (`stuffed_at`: it can hold no more).
     pub hungry_below: f32,
+    pub starving_below: f32,
     pub full_at: f32,
-    /// Hungry: how many times faster it walks, how many times sooner it gets angry, how many times farther it roams and chases.
-    pub hungry_pace: f32,
-    pub hungry_temper: f32,
-    pub hungry_range: f32,
-    /// Full (and digesting a tier): how many times faster it walks, and how many times later it gets angry (and how far it takes drops from the ground).
-    pub full_pace: f32,
-    pub full_temper: f32,
-    pub full_reach: f32,
+    pub stuffed_at: f32,
+    /// A life drop that has lain this many seconds on the ground draws it from `lure_range` metres (only for a creature that `eats_drops`).
+    pub lure_after: f32,
+    pub lure_range: f32,
+    /// How it behaves in each state (and the substates inside). `normal` is its usual self; `protecting_children` and `in_band` are declared for later.
+    /// A creature that grows needs its own `hungry` or `fed`.
+    pub states: States,
+}
+
+/// The parent states of a creature and what each does to it.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct States {
+    pub normal: Manner,
+    pub hungry: Manner,
+    pub fed: Manner,
+    pub protecting_children: Manner,
+    pub in_band: Manner,
+}
+
+/// What a trigger of a substate looks at.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Trigger {
+    /// No trigger: the manner of the state itself (or a substate that only the game picks).
+    #[default]
+    Always,
+    /// The stomach is nearly empty (below `starving_below`).
+    Starving,
+    /// The stomach is nearly full (from `stuffed_at`).
+    Stuffed,
+    /// It holds enough to cross to the next tier (a grade).
+    Crossing,
+    /// It has lost more than half of its health.
+    Wounded,
+}
+
+/// What a creature does while it is in a state or a substate.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Behaviour {
+    /// What the species does.
+    #[default]
+    Usual,
+    /// It goes to the deepest part of its zone and stays there, digesting (when calm).
+    Withdraw,
+    /// It runs from the quarry instead of fighting.
+    Flee,
+}
+
+/// The way of a state or of a substate. Numbers multiply what the data has in `body`, `roam` and `senses` (1 changes nothing).
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Manner {
+    /// Substates only: its name, and when it is on (the first one that holds wins).
+    pub id: String,
+    pub when: Trigger,
+    /// Walking pace.
+    pub pace: f32,
+    /// How many times later it gets angry at who crowds it.
+    pub temper: f32,
+    /// How far it roams from home.
+    pub range: f32,
+    /// How far from home it chases before it gives up.
+    pub chase: f32,
+    /// How long it stays still when it roams.
+    pub stay: f32,
+    /// How far it takes a drop from the ground.
+    pub reach: f32,
+    /// The way it fights, for the species to read (`appetite::style`); empty: as always.
+    pub style: String,
+    pub behaviour: Behaviour,
+    /// The substates (only in a parent state).
+    pub subs: Vec<Manner>,
+}
+
+impl Default for Manner {
+    fn default() -> Self {
+        Manner { id: String::new(), when: Trigger::Always, pace: 1.0, temper: 1.0, range: 1.0, chase: 1.0, stay: 1.0, reach: 1.0, style: String::new(), behaviour: Behaviour::Usual, subs: Vec::new() }
+    }
 }
 
 impl Default for Appetite {
@@ -390,14 +467,17 @@ impl Default for Appetite {
             bigger: 0.012,
             eats_drops: false,
             reach: 2.5,
+            stomach_per_level: 0.12,
+            stomach_grade: 2.2,
+            digest_per_level: 0.2,
+            digest_grade: 2.2,
             hungry_below: 0.1,
+            starving_below: 0.02,
             full_at: 0.6,
-            hungry_pace: 1.35,
-            hungry_temper: 0.5,
-            hungry_range: 1.4,
-            full_pace: 0.7,
-            full_temper: 2.0,
-            full_reach: 2.0,
+            stuffed_at: 0.9,
+            lure_after: 20.0,
+            lure_range: 40.0,
+            states: States::default(),
         }
     }
 }
@@ -478,8 +558,30 @@ pub fn read(text: &str) -> Result<Kit, String> {
             check_beats(&m.id, phase, beats)?;
         }
     }
+    check_states(&kit.appetite)?;
     kit.json = serde_json::to_value(&kit).map_err(|e| e.to_string())?;
     Ok(kit)
+}
+
+/// A creature that grows has a way of its own when it is hungry or when it is fed (its Normal is the species itself); a substate has a name.
+fn check_states(a: &Appetite) -> Result<(), String> {
+    if a.greed > 0.0 && a.states.hungry == Manner::default() && a.states.fed == Manner::default() {
+        return Err("`appetite.states` needs a `hungry` or a `fed` of its own (a creature that grows behaves differently when it is hungry or fed)".into());
+    }
+    for (name, parent) in [("normal", &a.states.normal), ("hungry", &a.states.hungry), ("fed", &a.states.fed), ("protecting_children", &a.states.protecting_children), ("in_band", &a.states.in_band)] {
+        for (i, sub) in parent.subs.iter().enumerate() {
+            if sub.id.is_empty() {
+                return Err(format!("substate {i} of `{name}` has no `id`"));
+            }
+            if parent.subs.iter().take(i).any(|other| other.id == sub.id) {
+                return Err(format!("two substates of `{name}` are called `{}`", sub.id));
+            }
+            if !sub.subs.is_empty() {
+                return Err(format!("`{}` is a substate: it cannot have substates", sub.id));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default, TypePath)]

@@ -59,3 +59,18 @@ The kit says what happened; the game reacts to the events `Loaded`, `Cue`, `Warn
 ## Known limits
 
 The `Cone` warning is drawn as a circle. Stun is `slow` for now.
+
+## States
+
+A creature that grows is in a state set from its stomach: Normal, Hungry (nearly empty), Fed (full, or holding a whole tier). `appetite.states` has a manner for each and, inside, substates with a trigger:
+
+```ron
+appetite: ( greed: 1.0, stomach: 8.0, digest: 0.012,
+    states: (
+        hungry: ( pace: 1.35, range: 1.5, style: "ravenous", subs: [ ( id: "starving", when: Starving, style: "frenzy" ) ] ),
+        fed: ( pace: 0.7, style: "heavy", subs: [ ( id: "digesting", when: Crossing, behaviour: Withdraw ), ( id: "stuffed", when: Stuffed, style: "sluggish" ) ] ),
+    ),
+),
+```
+
+Numbers are factors on `body`, `roam` and `senses`; `style` is read by the species (`appetite::styled(entity, "heavy")`); `behaviour` is `Withdraw` (hide deep in its zone) or `Flee`. A creature that grows needs its own `hungry` or `fed`. The stomach and digestion grow with level and tier (`stomach_per_level`, `stomach_grade`, `digest_per_level`, `digest_grade`).

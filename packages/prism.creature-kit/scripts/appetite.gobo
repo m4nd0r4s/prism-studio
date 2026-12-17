@@ -1,8 +1,11 @@
 // Growing from what a creature takes. The game says what was taken (`Fed`: from the quarry, from a kill, from a drop on the ground, from a thief's drink);
 // it goes into a STOMACH of limited size and is digested at a steady pace, and only the digested life becomes experience. The kit levels the creature
 // up and, after `max_level`, tells the game it has crossed to the next tier (`Grew.crossed`): what a tier is (a grade, a rank) stays the game's.
-// What is in the stomach changes how it behaves (hungry, full, and digesting a whole tier, when it withdraws to a refuge the game names).
-// The data is the `appetite` section of the creature (`stomach`, `digest`, `greed`, `per_level`, `dearer`, `grade_cost`, `max_level`, `stronger`...).
+// What is in the stomach changes its STATE: Normal, Hungry or Fed (ProtectingChildren and InBand are declared, nothing sets them yet). Each state, and the substates inside it,
+// has a manner in the data (`appetite.states`): numbers that change how it walks, roams and chases, a `style` the species reads when it fights, and a `behaviour`
+// (`Withdraw`: hide deep in its zone and digest; `Flee`: run instead of fighting). Holding enough to cross a tier is a substate of Fed that withdraws unless the data says otherwise.
+// Stomach and digestion grow with the level and the tier (`stomach_per_level`, `stomach_grade`, `digest_per_level`, `digest_grade`), so a high creature can still climb.
+// The data is the `appetite` section of the creature (`stomach`, `digest`, `greed`, `per_level`, `dearer`, `grade_cost`, `max_level`, `stronger`, `states`...).
 use ecs::{query, res, Entity, @component, @event, @resource, @system}
 use creaturekit
 use math
@@ -23,15 +26,27 @@ struct Grew {
     crossed: bool,
 }
 
-/// How its stomach makes it behave.
-enum Stomach {
-    /// Empty: it roams farther, chases farther and is angry sooner.
+/// What the creature wants now.
+enum CreatureState {
+    /// Neither hungry nor fed: the species as it is.
+    Normal,
+    /// The stomach is nearly empty.
     Hungry,
-    Fine,
-    /// Past `full_at`: slower, calmer, and it takes what lies on the ground.
-    Full,
-    /// What it holds is enough to cross a tier: it hides in its `refuge` and digests.
-    Digesting,
+    /// The stomach is full, or holds a whole tier.
+    Fed,
+    /// Declared for later: it has young nearby.
+    ProtectingChildren,
+    /// Declared for later: it goes with others.
+    InBand,
+}
+
+/// What the creature does in a state or substate, besides the numbers.
+enum Behaviour {
+    Usual,
+    /// Hides deep in its zone and digests (when calm).
+    Withdraw,
+    /// Runs from the quarry instead of fighting.
+    Flee,
 }
 
 /// How fast digestion goes in this game: 1 normally, more to see it in a test.
@@ -50,18 +65,44 @@ struct Appetite {
     fed: bool = false,
     /// Levels it has gained here.
     grown: int = 0,
-    /// Tiers it has crossed since it was made (the game may set the tier it was born in): each makes a level dearer.
+    /// Tiers it has crossed since it was made (the game may set the tier it was born in): each makes a level dearer, the stomach bigger and digestion faster.
     tier: int = 0,
-    state: Stomach = Stomach::Fine,
+    state: CreatureState = CreatureState::Normal,
+    /// The substate it is in: its place in the `subs` of the state in the data (-1: only the state). `hides`: no substate of its own in the data, so the kit's default (hide and digest) is on.
+    sub: int = -1,
+    hides: bool = false,
+    behaviour: Behaviour = Behaviour::Usual,
+    /// How far it takes a drop from the ground now, as a factor.
+    reach: float = 1.0,
     /// Where it hides while it digests a tier (the game says; `has_refuge` is false until it does).
     refuge: Vec3,
     has_refuge: bool = false,
+    /// A drop of life on the ground that draws it (the game says, and clears it when the drop is gone).
+    lure: Vec3,
+    has_lure: bool = false,
+    /// Its first state has been settled.
+    settled: bool = false,
+    /// What did not fit of the last meal, in days (the game leaves it on the ground), and whether the last look at itself (`feel`) changed its state.
+    left: float = 0.0,
+    changed: bool = false,
 }
 
 /// Days to digest to go up from this level, in this tier.
 fn cost_of(creature: Entity, level: int, tier: int) -> float {
     let level_cost = creaturekit::number(creature, "appetite.per_level") * (1.0 + creaturekit::number(creature, "appetite.dearer") * (level - 1) as float)
     level_cost * math::pow(creaturekit::number(creature, "appetite.grade_cost"), tier as float)
+}
+
+/// Days the stomach holds at this level and tier: it grows with both.
+fn capacity(creature: Entity, level: int, tier: int) -> float {
+    let base = creaturekit::number(creature, "appetite.stomach") * (1.0 + creaturekit::number(creature, "appetite.stomach_per_level") * (level - 1) as float)
+    base * math::pow(creaturekit::number(creature, "appetite.stomach_grade"), tier as float)
+}
+
+/// Days of life digested each second at this level and tier.
+fn digest_rate(creature: Entity, level: int, tier: int) -> float {
+    let base = creaturekit::number(creature, "appetite.digest") * (1.0 + creaturekit::number(creature, "appetite.digest_per_level") * (level - 1) as float)
+    base * math::pow(creaturekit::number(creature, "appetite.digest_grade"), tier as float)
 }
 
 /// Does this creature eat at all?
@@ -73,45 +114,179 @@ fn top_level(creature: Entity) -> int {
     if creaturekit::number(creature, "appetite.max_level") > 0.0 { creaturekit::number(creature, "appetite.max_level") as int } else { 20 }
 }
 
+fn level_of(creature: Entity) -> int {
+    if let Some(core) = creature.get<Creature>() { return core.level }
+    1
+}
+
+fn tier_of(creature: Entity) -> int {
+    if let Some(own) = creature.get<Appetite>() { return own.tier }
+    0
+}
+
+/// The stomach it has now, in days.
+fn size_of(creature: Entity) -> float {
+    capacity(creature, level_of(creature), tier_of(creature))
+}
+
 /// How much more it could hold now, in days.
 fn room(creature: Entity, stomach: float) -> float {
-    math::max(creaturekit::number(creature, "appetite.stomach") - stomach, 0.0)
+    math::max(size_of(creature) - stomach, 0.0)
 }
 
 /// Does it hide to digest (calm, with a refuge to go to)?
 fn withdrawing(creature: Entity) -> bool {
-    if let Some(own) = creature.get<Appetite>() { return own.state == Stomach::Digesting and own.has_refuge }
+    if let Some(own) = creature.get<Appetite>() { return own.behaviour == Behaviour::Withdraw and own.has_refuge }
     false
+}
+
+/// Does it run from the quarry instead of fighting?
+fn fleeing(creature: Entity) -> bool {
+    if let Some(own) = creature.get<Appetite>() { return own.behaviour == Behaviour::Flee }
+    false
+}
+
+/// A drop of life draws it, and there is room for it.
+fn lured(creature: Entity) -> bool {
+    if let Some(own) = creature.get<Appetite>() { return own.has_lure and room(creature, own.stomach) > 0.5 }
+    false
+}
+
+/// The place of the drop that draws it.
+fn lure_place(creature: Entity) -> Vec3 {
+    if let Some(own) = creature.get<Appetite>() { return own.lure }
+    Vec3::zero()
+}
+
+/// The name of the substate it is in ("" when only the state).
+fn sub_name(creature: Entity) -> string {
+    if let Some(own) = creature.get<Appetite>() {
+        if own.hides { return "digesting" }
+        if own.sub >= 0 { return creaturekit::text(creature, "{state_path(own.state)}.subs.{own.sub}.id") }
+    }
+    ""
+}
+
+/// The way it fights now: what the data says of the state, and of the substate over it ("" when as always). The species reads it.
+fn style(creature: Entity) -> string {
+    if let Some(own) = creature.get<Appetite>() {
+        let parent = state_path(own.state)
+        if own.sub >= 0 {
+            let own_style = creaturekit::text(creature, "{parent}.subs.{own.sub}.style")
+            if own_style != "" { return own_style }
+        }
+        return creaturekit::text(creature, "{parent}.style")
+    }
+    ""
+}
+
+/// Is it fighting in this style?
+fn styled(creature: Entity, wanted: string) -> bool {
+    style(creature) == wanted
 }
 
 /// How full the stomach is, 0 to 1.
 fn fullness(creature: Entity, stomach: float) -> float {
-    let cap = creaturekit::number(creature, "appetite.stomach")
+    let cap = size_of(creature)
     if cap <= 0.0 { 0.0 } else { math::min(stomach / cap, 1.0) }
 }
 
-/// What the stomach makes of it now.
-fn state_of(creature: Entity, own: Appetite, level: int) -> Stomach {
+/// Does it hold enough to pass the last level of this tier?
+fn crossing(creature: Entity, own: Appetite, level: int) -> bool {
     let greed = creaturekit::number(creature, "appetite.greed")
-    // holding enough to pass the last level of this tier
-    if level >= top_level(creature) and own.xp + own.stomach * greed >= cost_of(creature, level, own.tier) { return Stomach::Digesting }
-    let share = fullness(creature, own.stomach)
-    if share >= creaturekit::number(creature, "appetite.full_at") { return Stomach::Full }
-    if share < creaturekit::number(creature, "appetite.hungry_below") { return Stomach::Hungry }
-    Stomach::Fine
+    level >= top_level(creature) and own.xp + own.stomach * greed >= cost_of(creature, level, own.tier)
 }
 
-impl Appetite {
-    /// Takes a meal into the stomach. Only what fits goes in: the rest is lost to it.
-    fn take(var self, entity: Entity, days: float, notable: bool) {
-        if creaturekit::number(entity, "appetite.greed") <= 0.0 { return }
-        let fits = math::min(days, room(entity, self.stomach))
-        self.stomach += fits
-        if notable and fits > 0.0 { self.fed = true }
+/// Does the trigger of a substate hold now?
+fn holds(creature: Entity, path: string, own: Appetite, health_share: float) -> bool {
+    let share = fullness(creature, own.stomach)
+    match creaturekit::text(creature, "{path}.when") {
+        "Starving" => share < creaturekit::number(creature, "appetite.starving_below"),
+        "Stuffed" => share >= creaturekit::number(creature, "appetite.stuffed_at"),
+        "Crossing" => crossing(creature, own, level_of(creature)),
+        "Wounded" => health_share < 0.5,
+        _ => true,
     }
 }
 
-/// Digests, levels up, and changes how the creature moves and how soon it is angry by what the stomach holds.
+fn state_path(state: CreatureState) -> string {
+    match state {
+        CreatureState::Normal => "appetite.states.normal",
+        CreatureState::Hungry => "appetite.states.hungry",
+        CreatureState::Fed => "appetite.states.fed",
+        CreatureState::ProtectingChildren => "appetite.states.protecting_children",
+        CreatureState::InBand => "appetite.states.in_band",
+    }
+}
+
+fn behaviour_named(name: string) -> Behaviour {
+    match name {
+        "Withdraw" => Behaviour::Withdraw,
+        "Flee" => Behaviour::Flee,
+        _ => Behaviour::Usual,
+    }
+}
+
+impl Appetite {
+    /// Takes a meal into the stomach. Only what fits goes in; what did not fit stays in `left` (the game leaves it on the ground).
+    fn take(var self, entity: Entity, days: float, notable: bool) {
+        self.left = 0.0
+        if creaturekit::number(entity, "appetite.greed") <= 0.0 { return }
+        let fits = math::min(days, room(entity, self.stomach))
+        self.stomach += fits
+        self.left = days - fits
+        if notable and fits > 0.0 { self.fed = true }
+    }
+
+    /// Looks at the stomach and at itself and settles its state and substate; `changed` says whether they changed.
+    fn feel(var self, entity: Entity, level: int, health_share: float) {
+        self.changed = false
+        let share = fullness(entity, self.stomach)
+        let tier_ready = crossing(entity, self, level)
+        var now = CreatureState::Normal
+        if tier_ready or share >= creaturekit::number(entity, "appetite.full_at") { now = CreatureState::Fed }
+        else if share < creaturekit::number(entity, "appetite.hungry_below") { now = CreatureState::Hungry }
+        let parent = state_path(now)
+        var sub = -1
+        for i in 0..creaturekit::count(entity, "{parent}.subs") {
+            if sub < 0 and holds(entity, "{parent}.subs.{i}", self, health_share) { sub = i }
+        }
+        // holding a whole tier: unless the data says what it does then, it hides deep in its zone and digests
+        let hides = now == CreatureState::Fed and tier_ready and sub < 0
+        if self.settled and now == self.state and sub == self.sub and hides == self.hides { return }
+        self.settled = true
+        self.state = now
+        self.sub = sub
+        self.hides = hides
+        var behaviour = behaviour_named(creaturekit::text(entity, "{parent}.behaviour"))
+        var reach = creaturekit::number(entity, "{parent}.reach")
+        if sub >= 0 {
+            let own_behaviour = behaviour_named(creaturekit::text(entity, "{parent}.subs.{sub}.behaviour"))
+            if own_behaviour != Behaviour::Usual { behaviour = own_behaviour }
+            reach = reach * creaturekit::number(entity, "{parent}.subs.{sub}.reach")
+        }
+        if hides { behaviour = Behaviour::Withdraw }
+        self.behaviour = behaviour
+        self.reach = reach
+        if behaviour != Behaviour::Withdraw { self.has_refuge = false }
+        self.changed = true
+    }
+}
+
+/// A factor of the state and of the substate it is in, from the data (`pace`, `temper`, `range`, `chase`, `stay`).
+fn factor(entity: Entity, own: Appetite, name: string) -> float {
+    let parent = state_path(own.state)
+    var value = creaturekit::number(entity, "{parent}.{name}")
+    if own.sub >= 0 {
+        let sub = creaturekit::number(entity, "{parent}.subs.{own.sub}.{name}")
+        if sub > 0.0 { value = value * sub }
+    }
+    // holding a whole tier with no substate of its own in the data: it hides calmly and ignores whoever crowds it
+    if own.hides and name == "temper" { value = value * 8.0 }
+    value
+}
+
+/// Digests, levels up, and changes how the creature moves and how soon it is angry by its state.
 @system(Update)
 fn digest(dt: float) {
     let pace = res<Digestion>().pace
@@ -119,7 +294,7 @@ fn digest(dt: float) {
         if not creature.loaded or creature.mood == Mood::Dead or creature.mood == Mood::Ally { continue }
         let greed = creaturekit::number(entity, "appetite.greed")
         if greed <= 0.0 { continue }
-        let moved = math::min(own.stomach, creaturekit::number(entity, "appetite.digest") * pace * dt)
+        let moved = math::min(own.stomach, digest_rate(entity, creature.level, own.tier) * pace * dt)
         own.stomach -= moved
         own.xp += moved * greed
         // one level at most each frame
@@ -141,38 +316,17 @@ fn digest(dt: float) {
             own.grown += 1
             entity.trigger(Grew { level: creature.level, crossed: crossed })
         }
-        let now = state_of(entity, own, creature.level)
-        if now == own.state { continue }
-        own.state = now
-        if now != Stomach::Digesting { own.has_refuge = false }
-        var walk = 1.0
-        var temper = 1.0
-        var range = 1.0
-        var stay = 1.0
-        match now {
-            Stomach::Hungry => {
-                walk = creaturekit::number(entity, "appetite.hungry_pace")
-                temper = creaturekit::number(entity, "appetite.hungry_temper")
-                range = creaturekit::number(entity, "appetite.hungry_range")
-            }
-            Stomach::Full => {
-                walk = creaturekit::number(entity, "appetite.full_pace")
-                temper = creaturekit::number(entity, "appetite.full_temper")
-                stay = 1.5
-            }
-            // it ignores whoever crowds it: it only wants to hide
-            Stomach::Digesting => {
-                walk = creaturekit::number(entity, "appetite.full_pace")
-                temper = 8.0
-            }
-            Stomach::Fine => {}
-        }
+        own.feel(entity, creature.level, creature.fraction())
+        if not own.changed { continue }
+        let walk = factor(entity, own, "pace")
+        let range = factor(entity, own, "range")
+        let stay = factor(entity, own, "stay")
         body.walk = creaturekit::number(entity, "body.walk") * walk
         roam.walk = creaturekit::number(entity, "roam.walk") * walk
         roam.far = creaturekit::number(entity, "roam.far") * range
         roam.stay_min = creaturekit::number(entity, "roam.stay_min") * stay
         roam.stay_max = creaturekit::number(entity, "roam.stay_max") * stay
-        senses.crowd_time = creaturekit::number(entity, "senses.crowd_time") * temper
-        senses.territory = creaturekit::number(entity, "senses.territory") * range
+        senses.crowd_time = creaturekit::number(entity, "senses.crowd_time") * factor(entity, own, "temper")
+        senses.territory = creaturekit::number(entity, "senses.territory") * factor(entity, own, "chase")
     }
 }

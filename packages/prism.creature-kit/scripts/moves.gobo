@@ -409,8 +409,8 @@ fn turn_to(creature: Entity, place: Vec3) {
 coro withdraw(creature: Entity) {
     var place = here(creature)
     if let Some(own) = creature.get<Appetite>() { place = own.refuge }
-    var pace = 1.0
-    if let Some(mover) = creature.get<Mover>() { pace = mover.walk }
+    // a steady trot, whatever the state does to its walk: the refuge may be far
+    let pace = creaturekit::number(creature, "body.walk")
     pose_to(creature, "head_down", 0.1)
     walk_at(creature, pace)
     race {
@@ -423,6 +423,24 @@ coro withdraw(creature: Entity) {
     walk_at(creature, 0.0)
     pose_to(creature, "head_down", 0.9)
     loop { wait(1.0) }
+}
+
+/// Walks to a place and stops within `within` metres of it, or after `seconds`. The caller decides what to do there.
+coro go_to(creature: Entity, place: Vec3, within: float, seconds: float) {
+    pose_to(creature, "head_down", 0.1)
+    walk_at(creature, creaturekit::number(creature, "body.walk"))
+    race {
+        wait_until { flat_distance(here(creature), place) < within }
+        wait(seconds)
+        loop {
+            turn_to(creature, place)
+            wait(0.4)
+        }
+    }
+    walk_at(creature, 0.0)
+    pose_to(creature, "head_down", 0.6)
+    // it stays a moment: the game eats the drop when it is near, or it gives up
+    wait(2.0)
 }
 
 coro graze(creature: Entity) {

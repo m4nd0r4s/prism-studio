@@ -57,11 +57,45 @@ fn scripts_read_by_path() {
 
 #[test]
 fn appetite_is_data() {
-    let kit = read(&BOAR.replace("values: ( kit: (", "values: ( kit: ( appetite: ( greed: 0.5, per_level: 4.0, eats_drops: true ),")).unwrap();
+    let kit = read(&BOAR.replace("values: ( kit: (", "values: ( kit: ( appetite: ( greed: 0.5, per_level: 4.0, eats_drops: true, states: ( fed: ( pace: 0.7 ) ) ),")).unwrap();
     assert_eq!(kit.appetite.greed, 0.5);
     assert_eq!(kit.appetite.max_level, 20, "the default");
     assert!(kit.appetite.eats_drops);
     let get = |path: &str| lookup(&kit.json, path).filter(|v| !v.is_null());
     assert_eq!(get("appetite.per_level").and_then(|v| v.as_f64()), Some(4.0));
     assert_eq!(read(BOAR).unwrap().appetite.greed, 0.0, "a creature without the section never grows");
+}
+
+const STATES: &str = "appetite: ( greed: 1.0, states: ( hungry: ( pace: 1.4, style: \"ravenous\", subs: [ ( id: \"starving\", when: Starving, pace: 1.2 ) ] ), fed: ( behaviour: Flee, subs: [ ( id: \"digesting\", when: Crossing, behaviour: Withdraw ) ] ) ) ),";
+
+#[test]
+fn states_are_data_with_substates() {
+    let kit = read(&BOAR.replace("values: ( kit: (", &format!("values: ( kit: ( {STATES}"))).unwrap();
+    let get = |path: &str| lookup(&kit.json, path).filter(|v| !v.is_null());
+    assert!((get("appetite.states.hungry.pace").and_then(|v| v.as_f64()).unwrap() - 1.4).abs() < 1e-5);
+    assert_eq!(get("appetite.states.hungry.temper").and_then(|v| v.as_f64()), Some(1.0), "what the data does not say changes nothing");
+    assert_eq!(get("appetite.states.hungry.subs.starving.when").and_then(|v| v.as_str()), Some("Starving"));
+    assert_eq!(get("appetite.states.fed.subs.digesting.behaviour").and_then(|v| v.as_str()), Some("Withdraw"));
+    assert_eq!(get("appetite.states.fed.behaviour").and_then(|v| v.as_str()), Some("Flee"));
+    assert_eq!(get("appetite.states.normal.pace").and_then(|v| v.as_f64()), Some(1.0));
+}
+
+#[test]
+fn a_creature_that_grows_needs_a_hungry_or_a_fed_of_its_own() {
+    let with = |appetite: &str| read(&BOAR.replace("values: ( kit: (", &format!("values: ( kit: ( {appetite}")));
+    assert!(with("appetite: ( greed: 1.0 ),").is_err());
+    assert!(with("appetite: ( greed: 1.0, states: ( normal: ( pace: 2.0 ) ) ),").is_err(), "Normal alone is not a state of hunger");
+    assert!(with("appetite: ( greed: 0.0 ),").is_ok(), "a creature that never grows has no states to give");
+    assert!(with("appetite: ( greed: 1.0, states: ( hungry: ( pace: 1.4 ) ) ),").is_ok());
+    assert!(with("appetite: ( greed: 1.0, states: ( hungry: ( subs: [ ( pace: 2.0 ) ] ) ) ),").is_err(), "a substate has a name");
+    assert!(with("appetite: ( greed: 1.0, states: ( hungry: ( pace: 1.4, subs: [ ( id: \"a\" ), ( id: \"a\" ) ] ) ) ),").is_err(), "two substates with one name");
+    assert!(with("appetite: ( greed: 1.0, states: ( fed: ( pace: 0.7, subs: [ ( id: \"a\", subs: [ ( id: \"b\" ) ] ) ] ) ) ),").is_err(), "no substates of substates");
+}
+
+#[test]
+fn stomach_and_digestion_grow_with_level_and_grade_as_data() {
+    let kit = read(&BOAR.replace("values: ( kit: (", "values: ( kit: ( appetite: ( greed: 1.0, stomach: 8.0, stomach_per_level: 0.2, stomach_grade: 2.0, states: ( fed: ( pace: 0.7 ) ) ),")).unwrap();
+    assert_eq!(kit.appetite.stomach_per_level, 0.2);
+    assert_eq!(kit.appetite.stomach_grade, 2.0);
+    assert!(kit.appetite.digest_grade > 1.0, "digestion grows with the grade by default");
 }

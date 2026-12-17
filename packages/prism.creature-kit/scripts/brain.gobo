@@ -1,7 +1,8 @@
 // The dispatcher: a species says what it does when it is calm and when it fights, the kit does the rest by mood.
 //     impl Brain for MossBoar { coro fight(self) { .. } coro roam(self) { .. } }
 //     impl MossBoar { @on(run) coro live(var self) { brain::live(self, self.entity) } }
-// A creature that holds enough life to cross a tier goes to the refuge the game named and stays there while it digests (`appetite.gobo`).
+// A creature whose state is Withdraw (holding enough life to cross a tier) goes to the refuge the game named and stays there while it digests; one whose state is Flee runs instead of fighting;
+// a calm one that is lured by a drop of life on the ground goes to it (`appetite.gobo`).
 // A species brain keeps no state of its own: what changes lives in the pieces (`Creature`, `Mover`, `Pose`, ..), which the moves and the systems share.
 use ecs::Entity
 use pkg::prism_creature_kit::appetite
@@ -27,16 +28,32 @@ coro live<T: Brain>(brain: T, creature: Entity) {
                         moves::withdraw(creature)
                         wait_until { moves::mood(creature) != Mood::Calm or not appetite::withdrawing(creature) }
                     }
+                } else if appetite::lured(creature) {
+                    // a drop of life has lain on the ground long enough: it goes and eats it (the game does the eating once it is near)
+                    race {
+                        moves::go_to(creature, appetite::lure_place(creature), 1.5, 25.0)
+                        wait_until { moves::mood(creature) != Mood::Calm or not appetite::lured(creature) or appetite::withdrawing(creature) }
+                    }
                 } else {
                     race {
                         brain.roam()
-                        wait_until { moves::mood(creature) != Mood::Calm or appetite::withdrawing(creature) }
+                        wait_until { moves::mood(creature) != Mood::Calm or appetite::withdrawing(creature) or appetite::lured(creature) }
                     }
                 }
             }
-            Mood::Angry => race {
-                brain.fight()
-                wait_until { moves::mood(creature) != Mood::Angry }
+            Mood::Angry => {
+                // a creature whose state says it runs does not fight: it bolts, and turns round once it is away
+                if appetite::fleeing(creature) {
+                    race {
+                        moves::flee(creature)
+                        wait_until { moves::mood(creature) != Mood::Angry or not appetite::fleeing(creature) }
+                    }
+                } else {
+                    race {
+                        brain.fight()
+                        wait_until { moves::mood(creature) != Mood::Angry or appetite::fleeing(creature) }
+                    }
+                }
             }
             Mood::Scared => race {
                 moves::flee(creature)
