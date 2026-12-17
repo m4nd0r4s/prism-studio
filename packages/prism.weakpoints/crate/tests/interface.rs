@@ -70,3 +70,23 @@ fn blows_in_a_row_make_a_point() {
     assert!(!prism_weakpoints::strike_chain(&mut chain, "impact", 3, 2.0));
     assert_eq!(chain.1, 1);
 }
+
+#[test]
+fn the_notebook_shows_only_what_was_explored() {
+    let mut boar = read(BOAR).unwrap();
+    boar.facets.push(prism_weakpoints::Facet {
+        id: "habit".into(),
+        name: "Habit".into(),
+        steps: vec![prism_weakpoints::Step { at: 3, reveals: "temper".into(), text: "It grumbles first.".into(), crit: 0.0 }],
+    });
+    let mut lore = Lore::default();
+    let page = lore.page(&boar);
+    assert!(page.contains("Habit ???  0/3"), "{page}");
+    assert!(!page.contains("It grumbles first."), "{page}");
+    for _ in 0..3 {
+        lore.learn(&boar, "habit");
+    }
+    let page = lore.page(&boar);
+    assert!(page.contains("Habit 1/1") && page.contains("It grumbles first."), "{page}");
+    assert!(lore.knows(&boar, "temper"));
+}

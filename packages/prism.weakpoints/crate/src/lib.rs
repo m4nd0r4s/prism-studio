@@ -198,6 +198,8 @@ pub struct Weak {
     pub open: Vec<(String, f32)>,
     /// The blows in a row so far: the kind, how many and the seconds left to land the next.
     pub chain: (String, u32, f32),
+    /// Seconds of watching so far, towards the next bit of experience (see `weakpoints::watch`).
+    pub watched: f32,
 }
 
 /// What the player has learned: the experience of each facet of each species, and the species as far as the game has met them.
@@ -269,13 +271,19 @@ impl Lore {
         self.counts = text.split(';').filter_map(|pair| pair.split_once('=')).filter_map(|(k, v)| Some((k.to_string(), v.parse().ok()?))).collect();
     }
 
-    /// The notebook page of a species: what is known of each facet, and how much is still hidden.
+    /// The notebook page of a species: what is known of each facet. A facet with no experience yet is `???` with the progress to its first step;
+    /// a facet with some shows only the steps reached and the progress to the next.
     pub fn page(&self, anatomy: &Anatomy) -> String {
         let mut lines = vec![];
         for facet in anatomy.facets.iter().filter(|f| !f.steps.is_empty()) {
             let count = self.count(&anatomy.species, &facet.id);
             let name = if facet.name.is_empty() { &facet.id } else { &facet.name };
             let known = facet.steps.iter().filter(|s| count >= s.at).count();
+            if known == 0 {
+                let first = facet.steps.iter().map(|s| s.at).min().unwrap_or(0);
+                lines.push(format!("{name} ???  {count}/{first}"));
+                continue;
+            }
             lines.push(format!("{name} {known}/{}", facet.steps.len()));
             for step in facet.steps.iter().filter(|s| count >= s.at) {
                 lines.push(format!("  {}", step.text));
@@ -342,7 +350,7 @@ impl Api {
     pub fn attach(ctx: &mut HostCtx, e: EntityId, path: String) {
         let handle = ctx.world().resource::<AssetServer>().load::<Anatomy>(path);
         if let Ok(mut owner) = ctx.world().get_entity_mut(entity_of(e)) {
-            owner.insert(Weak { anatomy: handle, open: vec![], chain: (String::new(), 0, 0.0) });
+            owner.insert(Weak { anatomy: handle, open: vec![], chain: (String::new(), 0, 0.0), watched: 0.0 });
         }
     }
     /// The name of the creature's species ("Moss Boar"), empty until its data has loaded.
@@ -460,6 +468,22 @@ impl Api {
         let (species, how) = (a.species.clone(), a.nature.iter().find(|n| n.kind == kind).map(|n| if n.scale > 1.0 { "weak" } else if n.scale <= 0.0 { "does not feel it" } else if n.scale < 1.0 { "resists" } else { "normal" }));
         let first = world.resource_mut::<Lore>().try_kind(&species, &kind);
         if first { how.unwrap_or("normal").to_string() } else { String::new() }
+    }
+    /// The creature was watched for `dt` seconds (unnoticed, followed...): every `every` seconds is one more of experience in the facet. The text of the step reached, or empty.
+    pub fn watch(ctx: &mut HostCtx, e: EntityId, facet: String, dt: f64, every: f64) -> String {
+        let entity = entity_of(e);
+        let Some(mut weak) = ctx.world().get_mut::<Weak>(entity) else { return String::new() };
+        weak.watched += dt as f32;
+        if f64::from(weak.watched) < every {
+            return String::new();
+        }
+        weak.watched = 0.0;
+        Self::learn(ctx, e, facet)
+    }
+    /// A blow of `kind` was used on the creature. When its nature has something to say about that kind (weak, resists, does not feel it) it is one more of experience in `nature`: the text of the step reached, or empty.
+    pub fn felt(ctx: &mut HostCtx, e: EntityId, kind: String) -> String {
+        let cares = anatomy(ctx.world(), entity_of(e)).is_some_and(|(_, a)| a.nature.iter().any(|n| n.kind == kind));
+        if cares { Self::learn(ctx, e, "nature".to_string()) } else { String::new() }
     }
     /// Does the player know what `reveals` names ("side", "opening", "hidden") of this creature?
     pub fn knows(ctx: &mut HostCtx, e: EntityId, reveals: String) -> bool {

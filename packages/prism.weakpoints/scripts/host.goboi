@@ -35,10 +35,14 @@ fn nature_word(e: Entity, kind: string) -> string
 fn crit_scale(e: Entity) -> float
 /// One more of experience in a facet of this creature ("body": a critical hit). The text of the step reached, or empty.
 fn learn(e: Entity, facet: string) -> string
-/// Using a kind of damage on a creature teaches how it takes it: the word ("weak", "resists", "normal") the first time, empty after.
-fn try_kind(e: Entity, kind: string) -> string
 /// How much experience the player has in a facet of this creature.
 fn experience(e: Entity, facet: string) -> int
+/// The player used this kind of damage on the creature. The word its nature gives it ("weak", "resists", "normal") the first time, empty after.
+fn try_kind(e: Entity, kind: string) -> string
+/// The creature was watched for `dt` seconds (unnoticed, followed...): every `every` seconds is one more of experience in the facet. The text of the step reached, or empty.
+fn watch(e: Entity, facet: string, dt: float, every: float) -> string
+/// A blow of `kind` was used on the creature. When its nature has something to say about that kind (weak, resists, does not feel it) it is one more of experience in `nature`: the text of the step reached, or empty.
+fn felt(e: Entity, kind: string) -> string
 /// Does the player know what `reveals` names ("side", "opening", "hidden") of this creature?
 fn knows(e: Entity, reveals: string) -> bool
 /// The species met so far, and a notebook page for each.
