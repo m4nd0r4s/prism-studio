@@ -2,6 +2,8 @@
 module weakpoints
 /// Gives a creature its anatomy (a `.data.ron` of type `Creature`).
 fn attach(e: Entity, path: string)
+/// The name of the creature's species ("Moss Boar"), empty until its data has loaded.
+fn name(e: Entity) -> string
 /// The creature is open at `opening` for the time its data says.
 fn open(e: Entity, opening: string)
 /// The creature is open at `opening` for this many seconds (renews it when it is on).

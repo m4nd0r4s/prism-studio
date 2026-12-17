@@ -283,6 +283,10 @@ impl Api {
             owner.insert(Weak { anatomy: handle, open: vec![] });
         }
     }
+    /// The name of the creature's species ("Moss Boar"), empty until its data has loaded.
+    pub fn name(ctx: &mut HostCtx, e: EntityId) -> String {
+        anatomy(ctx.world(), entity_of(e)).map(|(_, a)| a.name.clone()).unwrap_or_default()
+    }
     /// The creature is open at `opening` for the time its data says.
     pub fn open(ctx: &mut HostCtx, e: EntityId, opening: String) {
         let seconds = anatomy(ctx.world(), entity_of(e)).and_then(|(_, a)| a.openings.iter().find(|o| o.id == opening)).map_or(1.0, |o| o.seconds);
