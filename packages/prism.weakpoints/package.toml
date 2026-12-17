@@ -1,0 +1,17 @@
+[package]
+id = "prism.weakpoints"
+version = "0.1.0"
+name = "Weak points"
+description = "Weak points by side and opening, critical hits, what a creature fears, and what a player learns of it by playing: all in a creature data asset."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["gameplay", "combat", "creature", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

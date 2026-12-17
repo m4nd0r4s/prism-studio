@@ -1,0 +1,39 @@
+// prism.weakpoints: what a blow does to a creature with an anatomy. A project writes
+//     use pkg::prism_weakpoints::judge
+// and calls `judge::judge(creature, "fire", facing, to_attacker, luck)`.
+use ecs::Entity
+use math::Vec3
+use rand
+use weakpoints
+
+enum Crit {
+    Plain,
+    /// The dice: the chance of the attacker.
+    Lucky,
+    /// The blow landed on an open weak point.
+    Earned,
+}
+
+/// What a blow is worth. `scale` multiplies the damage (critical and nature together); `point` names the weak point when it was earned.
+struct Verdict {
+    crit: Crit,
+    scale: float,
+    point: string,
+    /// The small word of the nature ("weak", "resists"), or empty when the creature does not care about this kind of damage.
+    word: string,
+    nature: float,
+}
+
+/// `facing`: where the creature looks. `to_attacker`: from the creature to who strikes. `luck`: 0 to 1, the chance of a lucky critical hit; `lucky_scale` what it multiplies by.
+fn judge(creature: Entity, kind: string, facing: Vec3, to_attacker: Vec3, luck: float, lucky_scale: float) -> Verdict {
+    let nature = weakpoints::nature_scale(creature, kind)
+    let word = weakpoints::nature_word(creature, kind)
+    let point = weakpoints::point_hit(creature, facing, to_attacker)
+    if point != "" {
+        return Verdict { crit: Crit::Earned, scale: weakpoints::crit_scale(creature) * nature, point: point, word: word, nature: nature }
+    }
+    if rand::float() < luck {
+        return Verdict { crit: Crit::Lucky, scale: lucky_scale * nature, point: "", word: word, nature: nature }
+    }
+    Verdict { crit: Crit::Plain, scale: nature, point: "", word: word, nature: nature }
+}

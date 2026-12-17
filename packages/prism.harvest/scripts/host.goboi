@@ -1,0 +1,31 @@
+// The interface of prism.harvest (made by `cargo test` in crate/): the harvest module.
+module harvest
+/// Gives a creature a body to open (a `.data.ron` of type `Creature`).
+fn attach(e: Entity, path: string)
+/// Seconds the body stays, from its data (180 until it has loaded).
+fn stay(e: Entity) -> float
+/// The creature was hurt by a `kind` of damage ("fire", "cut", "impact"), on a weak `point` ("" if not).
+fn wound(e: Entity, kind: string, point: string)
+/// The creature fell: what each part is like is decided now.
+fn settle(e: Entity)
+/// The creature is whole again (it came back): forget how it was hurt.
+fn reset(e: Entity)
+/// How many parts there are, and for part `i`: its id, the item it gives, the state it is in ("whole", "burnt"), the label
+/// ("Burnt Moss Boar hide"), where to cut on the body view (fractions), how long the cut takes and how wide its good moment is.
+fn part_count(e: Entity) -> int
+fn part_id(e: Entity, i: int) -> string
+fn part_item(e: Entity, i: int) -> string
+fn part_state(e: Entity, i: int) -> string
+fn part_label(e: Entity, i: int) -> string
+fn part_x(e: Entity, i: int) -> float
+fn part_y(e: Entity, i: int) -> float
+fn part_seconds(e: Entity, i: int) -> float
+fn part_sweet(e: Entity, i: int) -> float
+/// Is the part taken, or gone for good?
+fn part_taken(e: Entity, i: int) -> bool
+/// Is the part gone from the start (its state is worth nothing)?
+fn part_lost(e: Entity, i: int) -> bool
+/// How many parts are still on the body.
+fn left(e: Entity) -> int
+/// Cuts part `i`. `good` is whether the cut was made at the right moment. Returns the label of what came off, empty when nothing did.
+fn cut(e: Entity, i: int, good: bool) -> string

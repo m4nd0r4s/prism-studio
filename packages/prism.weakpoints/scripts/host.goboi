@@ -1,0 +1,44 @@
+// The interface of prism.weakpoints (made by `cargo test` in crate/): the weakpoints module.
+module weakpoints
+/// Gives a creature its anatomy (a `.data.ron` of type `Creature`).
+fn attach(e: Entity, path: string)
+/// The creature is open at `opening` for the time its data says.
+fn open(e: Entity, opening: string)
+/// The creature is open at `opening` for this many seconds (renews it when it is on).
+fn open_for(e: Entity, opening: string, seconds: float)
+/// The opening is over.
+fn close(e: Entity, opening: string)
+/// Closes every opening (the creature fell, or ran).
+fn close_all(e: Entity)
+/// Is this opening on?
+fn is_open(e: Entity, opening: string) -> bool
+/// The point a blow from `to_attacker` lands on, when the creature looks along `facing` (flat directions): its id, or empty.
+fn point_hit(e: Entity, facing: Vec3, to_attacker: Vec3) -> string
+/// The name of a point.
+fn point_name(e: Entity, point: string) -> string
+/// Where a point is in the world.
+fn point_at(e: Entity, point: string) -> Vec3
+/// How many points the creature has, and the id, whether it is ready now and whether it is secret, of each.
+fn point_count(e: Entity) -> int
+fn point_id(e: Entity, i: int) -> string
+fn point_ready(e: Entity, i: int) -> bool
+fn point_hidden(e: Entity, i: int) -> bool
+/// What `kind` of damage ("fire", "impact") does to this creature: a factor, 1 when its nature does not care.
+fn nature_scale(e: Entity, kind: string) -> float
+/// The small word to show with the number: "weak", "resists", or empty.
+fn nature_word(e: Entity, kind: string) -> string
+/// What a hit on an open point multiplies the damage by, for what the player knows of this creature.
+fn crit_scale(e: Entity) -> float
+/// One more of experience in a facet of this creature ("body": a critical hit). The text of the step reached, or empty.
+fn learn(e: Entity, facet: string) -> string
+/// How much experience the player has in a facet of this creature.
+fn experience(e: Entity, facet: string) -> int
+/// Does the player know what `reveals` names ("side", "opening", "hidden") of this creature?
+fn knows(e: Entity, reveals: string) -> bool
+/// The species met so far, and a notebook page for each.
+fn species_count() -> int
+fn species_name(i: int) -> string
+fn species_page(i: int) -> string
+/// What the player knows, as text to keep in a save, and the way back.
+fn dump_lore() -> string
+fn restore_lore(text: string)

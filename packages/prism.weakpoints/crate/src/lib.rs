@@ -1,0 +1,440 @@
+//! `prism.weakpoints`: a runtime package. What a creature is weak to is a data asset (`type: "Creature"`, section `anatomy`):
+//! the weak points of its body (a side and an opening), what its nature fears or resists, and what a player learns about it
+//! by playing. The game says what happened (`weakpoints::open(e, "head_low")` when the creature leaves its head open; a blow
+//! asks `point_hit` and `nature_scale`); the package holds the openings, the knowledge and the numbers.
+use bevy::asset::{AssetLoader, LoadContext, io::Reader};
+use bevy::prelude::*;
+use bevy_gobo::{GoboRuntime, HostCtx};
+use gobo::EntityId;
+use gobo::core::schema::Value;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// Where an attacker has to stand, seen from the creature.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    #[default]
+    Any,
+    Front,
+    Flank,
+    Back,
+}
+
+impl Side {
+    /// `facing` and `to_attacker` are flat directions: where the creature looks, and where the attacker is.
+    pub fn allows(self, facing: Vec3, to_attacker: Vec3) -> bool {
+        let dot = facing.normalize_or_zero().dot(to_attacker.normalize_or_zero());
+        match self {
+            Side::Any => true,
+            Side::Front => dot >= 0.35,
+            Side::Back => dot <= -0.35,
+            Side::Flank => dot.abs() < 0.5,
+        }
+    }
+}
+
+/// A place on the body that hurts more when it is open.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Point {
+    pub id: String,
+    pub name: String,
+    pub side: Side,
+    /// The opening that has to be on for the point to count.
+    pub opening: String,
+    /// Where it is, in metres from the creature: right, up, forward.
+    pub at: (f32, f32, f32),
+    /// Not shown to a player who has not learned of it (see the knowledge steps that reveal `hidden`).
+    pub hidden: bool,
+}
+
+/// A moment when the creature is open. The creature's own script says when it starts (`open`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Opening {
+    pub id: String,
+    /// How long it stays open, unless the script says otherwise.
+    pub seconds: f32,
+    /// In words, what makes it happen (for people who write the data).
+    pub after: String,
+}
+
+impl Default for Opening {
+    fn default() -> Self {
+        Opening { id: String::new(), seconds: 1.0, after: String::new() }
+    }
+}
+
+/// What a kind of damage does to this creature.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Nature {
+    pub kind: String,
+    /// 1.5 is weak to it, 0.75 resists, 0 does not feel it.
+    pub scale: f32,
+    /// The small word shown with the number: "weak", "resists".
+    pub word: String,
+}
+
+impl Default for Nature {
+    fn default() -> Self {
+        Nature { kind: String::new(), scale: 1.0, word: String::new() }
+    }
+}
+
+/// What one more of the experience of a facet reveals.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Step {
+    /// The count of the facet where this step is learned.
+    pub at: u32,
+    /// What it reveals: "side", "opening", "hidden", "bigger", or any name the game understands.
+    pub reveals: String,
+    pub text: String,
+    /// When set, the earned critical hit of this creature becomes this much (best known wins).
+    pub crit: f32,
+}
+
+/// A way of knowing a creature (body, nature, habit, interior, blows), growing with its own experience.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Facet {
+    pub id: String,
+    /// Short name for the notebook.
+    pub name: String,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Asset, TypePath, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Anatomy {
+    pub species: String,
+    pub name: String,
+    /// What a hit on an open point multiplies the damage by.
+    pub earned: f32,
+    pub points: Vec<Point>,
+    pub openings: Vec<Opening>,
+    pub nature: Vec<Nature>,
+    pub facets: Vec<Facet>,
+}
+
+impl Default for Anatomy {
+    fn default() -> Self {
+        Anatomy { species: String::new(), name: String::new(), earned: 1.75, points: vec![], openings: vec![], nature: vec![], facets: vec![] }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Values {
+    anatomy: Anatomy,
+}
+
+#[derive(Deserialize)]
+#[serde(rename = "Data")]
+struct File {
+    #[allow(dead_code)]
+    version: u32,
+    r#type: String,
+    values: Values,
+}
+
+/// Reads the text of a `.data.ron` of type `Creature`: its `anatomy` section.
+pub fn read(text: &str) -> Result<Anatomy, String> {
+    let file: File = ron::from_str(text).map_err(|e| e.to_string())?;
+    if file.r#type != "Creature" {
+        return Err(format!("its type is `{}`, not `Creature`", file.r#type));
+    }
+    let anatomy = file.values.anatomy;
+    if anatomy.species.is_empty() {
+        return Err("a creature needs an `anatomy` section with a `species`".into());
+    }
+    for point in &anatomy.points {
+        if !point.opening.is_empty() && !anatomy.openings.iter().any(|o| o.id == point.opening) {
+            return Err(format!("point `{}` names the opening `{}`, which is not listed", point.id, point.opening));
+        }
+    }
+    Ok(anatomy)
+}
+
+#[derive(Default, TypePath)]
+struct AnatomyLoader;
+
+impl AssetLoader for AnatomyLoader {
+    type Asset = Anatomy;
+    type Settings = ();
+    type Error = std::io::Error;
+    async fn load(&self, reader: &mut dyn Reader, _: &(), _: &mut LoadContext<'_>) -> Result<Anatomy, std::io::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        read(&String::from_utf8_lossy(&bytes)).map_err(std::io::Error::other)
+    }
+}
+
+/// On a creature: its anatomy and which openings are on now (id, seconds left).
+#[derive(Component, Debug)]
+pub struct Weak {
+    pub anatomy: Handle<Anatomy>,
+    pub open: Vec<(String, f32)>,
+}
+
+/// What the player has learned: the experience of each facet of each species, and the species as far as the game has met them.
+#[derive(Resource, Default)]
+pub struct Lore {
+    counts: BTreeMap<String, u32>,
+    species: BTreeMap<String, Anatomy>,
+}
+
+fn key(species: &str, facet: &str) -> String {
+    format!("{species}/{facet}")
+}
+
+impl Lore {
+    pub fn count(&self, species: &str, facet: &str) -> u32 {
+        self.counts.get(&key(species, facet)).copied().unwrap_or(0)
+    }
+
+    /// One more of experience. The step reached, when there is one.
+    pub fn learn<'a>(&mut self, anatomy: &'a Anatomy, facet: &str) -> Option<&'a Step> {
+        let count = self.counts.entry(key(&anatomy.species, facet)).or_insert(0);
+        *count += 1;
+        let now = *count;
+        anatomy.facets.iter().find(|f| f.id == facet)?.steps.iter().find(|s| s.at == now)
+    }
+
+    /// Does the player know what `reveals` names, in any facet?
+    pub fn knows(&self, anatomy: &Anatomy, reveals: &str) -> bool {
+        anatomy.facets.iter().any(|f| f.steps.iter().any(|s| s.reveals == reveals && self.count(&anatomy.species, &f.id) >= s.at))
+    }
+
+    /// The earned critical hit of this creature for this player.
+    pub fn crit_scale(&self, anatomy: &Anatomy) -> f32 {
+        let known = anatomy.facets.iter().flat_map(|f| f.steps.iter().filter(|s| s.crit > 0.0 && self.count(&anatomy.species, &f.id) >= s.at));
+        known.map(|s| s.crit).fold(anatomy.earned, f32::max)
+    }
+
+    /// `species/facet=count;...`, to keep in a save.
+    pub fn dump(&self) -> String {
+        self.counts.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";")
+    }
+
+    pub fn restore(&mut self, text: &str) {
+        self.counts = text.split(';').filter_map(|pair| pair.split_once('=')).filter_map(|(k, v)| Some((k.to_string(), v.parse().ok()?))).collect();
+    }
+
+    /// The notebook page of a species: what is known of each facet, and how much is still hidden.
+    pub fn page(&self, anatomy: &Anatomy) -> String {
+        let mut lines = vec![];
+        for facet in anatomy.facets.iter().filter(|f| !f.steps.is_empty()) {
+            let count = self.count(&anatomy.species, &facet.id);
+            let name = if facet.name.is_empty() { &facet.id } else { &facet.name };
+            let known = facet.steps.iter().filter(|s| count >= s.at).count();
+            lines.push(format!("{name} {known}/{}", facet.steps.len()));
+            for step in facet.steps.iter().filter(|s| count >= s.at) {
+                lines.push(format!("  {}", step.text));
+            }
+            if let Some(next) = facet.steps.iter().find(|s| count < s.at) {
+                lines.push(format!("  ... {count}/{}", next.at));
+            }
+        }
+        lines.join("\n")
+    }
+}
+
+fn anatomy(world: &World, e: Entity) -> Option<(&Weak, &Anatomy)> {
+    let weak = world.get::<Weak>(e)?;
+    Some((weak, world.resource::<Assets<Anatomy>>().get(&weak.anatomy)?))
+}
+
+fn entity_of(id: EntityId) -> Entity {
+    Entity::from_bits(id.0)
+}
+
+fn vec3(value: &Value) -> Vec3 {
+    let number = |v: &Value| match v {
+        Value::Float(x) => *x as f32,
+        Value::Int(x) => *x as f32,
+        _ => 0.0,
+    };
+    match value {
+        Value::Vec(v) if v.len() >= 3 => Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32),
+        Value::Struct(fields) if fields.len() >= 3 => Vec3::new(number(&fields[0].1), number(&fields[1].1), number(&fields[2].1)),
+        _ => Vec3::ZERO,
+    }
+}
+
+fn value(v: Vec3) -> Value {
+    Value::Vec(vec![f64::from(v.x), f64::from(v.y), f64::from(v.z)])
+}
+
+/// Is a point ready: is its opening on (a point with no opening always is)?
+fn ready(weak: &Weak, point: &Point) -> bool {
+    point.opening.is_empty() || weak.open.iter().any(|(id, _)| *id == point.opening)
+}
+
+/// The `weakpoints` module: what scripts can call.
+pub struct Api;
+#[gobo::module(name = "weakpoints", ctx = HostCtx)]
+impl Api {
+    /// Gives a creature its anatomy (a `.data.ron` of type `Creature`).
+    pub fn attach(ctx: &mut HostCtx, e: EntityId, path: String) {
+        let handle = ctx.world().resource::<AssetServer>().load::<Anatomy>(path);
+        if let Ok(mut owner) = ctx.world().get_entity_mut(entity_of(e)) {
+            owner.insert(Weak { anatomy: handle, open: vec![] });
+        }
+    }
+    /// The creature is open at `opening` for the time its data says.
+    pub fn open(ctx: &mut HostCtx, e: EntityId, opening: String) {
+        let seconds = anatomy(ctx.world(), entity_of(e)).and_then(|(_, a)| a.openings.iter().find(|o| o.id == opening)).map_or(1.0, |o| o.seconds);
+        Self::open_for(ctx, e, opening, f64::from(seconds));
+    }
+    /// The creature is open at `opening` for this many seconds (renews it when it is on).
+    pub fn open_for(ctx: &mut HostCtx, e: EntityId, opening: String, seconds: f64) {
+        let Some(mut weak) = ctx.world().get_mut::<Weak>(entity_of(e)) else { return };
+        weak.open.retain(|(id, _)| *id != opening);
+        weak.open.push((opening, seconds as f32));
+    }
+    /// The opening is over.
+    pub fn close(ctx: &mut HostCtx, e: EntityId, opening: String) {
+        if let Some(mut weak) = ctx.world().get_mut::<Weak>(entity_of(e)) {
+            weak.open.retain(|(id, _)| *id != opening);
+        }
+    }
+    /// Closes every opening (the creature fell, or ran).
+    pub fn close_all(ctx: &mut HostCtx, e: EntityId) {
+        if let Some(mut weak) = ctx.world().get_mut::<Weak>(entity_of(e)) {
+            weak.open.clear();
+        }
+    }
+    /// Is this opening on?
+    pub fn is_open(ctx: &mut HostCtx, e: EntityId, opening: String) -> bool {
+        ctx.world().get::<Weak>(entity_of(e)).is_some_and(|w| w.open.iter().any(|(id, _)| *id == opening))
+    }
+    /// The point a blow from `to_attacker` lands on, when the creature looks along `facing` (flat directions): its id, or empty.
+    #[gobo(values, sig = "(e: Entity, facing: Vec3, to_attacker: Vec3) -> string")]
+    pub fn point_hit(ctx: &mut HostCtx, e: EntityId, facing: Value, to_attacker: Value) -> String {
+        let (facing, from) = (vec3(&facing), vec3(&to_attacker));
+        let Some((weak, a)) = anatomy(ctx.world(), entity_of(e)) else { return String::new() };
+        a.points.iter().find(|p| ready(weak, p) && p.side.allows(facing, from)).map(|p| p.id.clone()).unwrap_or_default()
+    }
+    /// The name of a point.
+    pub fn point_name(ctx: &mut HostCtx, e: EntityId, point: String) -> String {
+        anatomy(ctx.world(), entity_of(e)).and_then(|(_, a)| a.points.iter().find(|p| p.id == point)).map(|p| p.name.clone()).unwrap_or_default()
+    }
+    /// Where a point is in the world.
+    #[gobo(sig = "(e: Entity, point: string) -> Vec3")]
+    pub fn point_at(ctx: &mut HostCtx, e: EntityId, point: String) -> Value {
+        let e = entity_of(e);
+        let world = ctx.world();
+        let Some(at) = anatomy(world, e).and_then(|(_, a)| a.points.iter().find(|p| p.id == point)).map(|p| Vec3::new(p.at.0, p.at.1, p.at.2)) else { return value(Vec3::ZERO) };
+        let Some(t) = world.get::<Transform>(e) else { return value(Vec3::ZERO) };
+        value(t.transform_point(at))
+    }
+    /// How many points the creature has, and the id, whether it is ready now and whether it is secret, of each.
+    pub fn point_count(ctx: &mut HostCtx, e: EntityId) -> i64 {
+        anatomy(ctx.world(), entity_of(e)).map_or(0, |(_, a)| a.points.len() as i64)
+    }
+    pub fn point_id(ctx: &mut HostCtx, e: EntityId, i: i64) -> String {
+        anatomy(ctx.world(), entity_of(e)).and_then(|(_, a)| a.points.get(i as usize)).map(|p| p.id.clone()).unwrap_or_default()
+    }
+    pub fn point_ready(ctx: &mut HostCtx, e: EntityId, i: i64) -> bool {
+        anatomy(ctx.world(), entity_of(e)).and_then(|(w, a)| a.points.get(i as usize).map(|p| ready(w, p))).unwrap_or(false)
+    }
+    pub fn point_hidden(ctx: &mut HostCtx, e: EntityId, i: i64) -> bool {
+        anatomy(ctx.world(), entity_of(e)).and_then(|(_, a)| a.points.get(i as usize)).is_some_and(|p| p.hidden)
+    }
+    /// What `kind` of damage ("fire", "impact") does to this creature: a factor, 1 when its nature does not care.
+    pub fn nature_scale(ctx: &mut HostCtx, e: EntityId, kind: String) -> f64 {
+        anatomy(ctx.world(), entity_of(e)).and_then(|(_, a)| a.nature.iter().find(|n| n.kind == kind)).map_or(1.0, |n| f64::from(n.scale))
+    }
+    /// The small word to show with the number: "weak", "resists", or empty.
+    pub fn nature_word(ctx: &mut HostCtx, e: EntityId, kind: String) -> String {
+        anatomy(ctx.world(), entity_of(e)).and_then(|(_, a)| a.nature.iter().find(|n| n.kind == kind)).map(|n| n.word.clone()).unwrap_or_default()
+    }
+    /// What a hit on an open point multiplies the damage by, for what the player knows of this creature.
+    pub fn crit_scale(ctx: &mut HostCtx, e: EntityId) -> f64 {
+        let world = ctx.world();
+        let Some((_, a)) = anatomy(world, entity_of(e)) else { return 1.0 };
+        f64::from(world.resource::<Lore>().crit_scale(a))
+    }
+    /// One more of experience in a facet of this creature ("body": a critical hit). The text of the step reached, or empty.
+    pub fn learn(ctx: &mut HostCtx, e: EntityId, facet: String) -> String {
+        ctx.world().resource_scope(|world, mut lore: Mut<Lore>| {
+            let Some((_, a)) = anatomy(world, entity_of(e)) else { return String::new() };
+            lore.learn(a, &facet).map(|s| s.text.clone()).unwrap_or_default()
+        })
+    }
+    /// How much experience the player has in a facet of this creature.
+    pub fn experience(ctx: &mut HostCtx, e: EntityId, facet: String) -> i64 {
+        let world = ctx.world();
+        anatomy(world, entity_of(e)).map_or(0, |(_, a)| i64::from(world.resource::<Lore>().count(&a.species, &facet)))
+    }
+    /// Does the player know what `reveals` names ("side", "opening", "hidden") of this creature?
+    pub fn knows(ctx: &mut HostCtx, e: EntityId, reveals: String) -> bool {
+        let world = ctx.world();
+        anatomy(world, entity_of(e)).is_some_and(|(_, a)| world.resource::<Lore>().knows(a, &reveals))
+    }
+    /// The species met so far, and a notebook page for each.
+    pub fn species_count(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<Lore>().species.len() as i64
+    }
+    pub fn species_name(ctx: &mut HostCtx, i: i64) -> String {
+        ctx.world().resource::<Lore>().species.values().nth(i as usize).map(|a| a.name.clone()).unwrap_or_default()
+    }
+    pub fn species_page(ctx: &mut HostCtx, i: i64) -> String {
+        let lore = ctx.world().resource::<Lore>();
+        lore.species.values().nth(i as usize).map(|a| lore.page(a)).unwrap_or_default()
+    }
+    /// What the player knows, as text to keep in a save, and the way back.
+    pub fn dump_lore(ctx: &mut HostCtx) -> String {
+        ctx.world().resource::<Lore>().dump()
+    }
+    pub fn restore_lore(ctx: &mut HostCtx, text: String) {
+        ctx.world().resource_mut::<Lore>().restore(&text);
+    }
+}
+
+fn tick(time: Res<Time>, mut creatures: Query<&mut Weak>) {
+    let dt = time.delta_secs();
+    for mut weak in &mut creatures {
+        if weak.open.is_empty() {
+            continue;
+        }
+        weak.open.retain_mut(|(_, left)| {
+            *left -= dt;
+            *left > 0.0
+        });
+    }
+}
+
+/// Lets the notebook know a species as soon as its data has loaded.
+fn meet(assets: Res<Assets<Anatomy>>, creatures: Query<&Weak, Added<Weak>>, mut lore: ResMut<Lore>, mut waiting: Local<Vec<Handle<Anatomy>>>) {
+    waiting.extend(creatures.iter().map(|w| w.anatomy.clone()));
+    waiting.retain(|handle| match assets.get(handle) {
+        Some(a) => {
+            lore.species.insert(a.species.clone(), a.clone());
+            false
+        }
+        None => true,
+    });
+}
+
+/// The plugin the generated `prism_packages` crate adds (after `GoboPlugin`).
+#[derive(Default)]
+pub struct PrismPackagePlugin;
+
+impl Plugin for PrismPackagePlugin {
+    fn build(&self, app: &mut App) {
+        let Some(mut scripts) = app.world_mut().get_resource_mut::<GoboRuntime>() else {
+            error!("prism.weakpoints: add `PrismPackagesPlugin` after `GoboPlugin`");
+            return;
+        };
+        scripts.add_module(Api::module());
+        app.init_asset::<Anatomy>().init_asset_loader::<AnatomyLoader>().init_resource::<Lore>().add_systems(Update, (tick, meet));
+    }
+}
+
+/// The text of `scripts/host.goboi`: the interface of `weakpoints` for the language server.
+pub fn interface() -> String {
+    format!("// The interface of prism.weakpoints (made by `cargo test` in crate/): the weakpoints module.\n{}", Api::module().goboi())
+}

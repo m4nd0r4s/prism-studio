@@ -1,0 +1,15 @@
+[package]
+name = "prism_weakpoints"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "prism.weakpoints: weak points, critical hits and knowing a creature, as data and a Gobo module"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its copy with
+# `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["bevy_asset", "bevy_log"] }
+bevy_gobo = "0.0"
+gobo = "0.0"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }

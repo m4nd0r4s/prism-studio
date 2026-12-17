@@ -1,0 +1,17 @@
+[package]
+id = "prism.harvest"
+version = "0.1.0"
+name = "Harvest"
+description = "Opening a creature body: parts to cut, and what each part is like after the fight (burnt, torn, broken, lost), all from a creature data asset."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["gameplay", "crafting", "creature", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
