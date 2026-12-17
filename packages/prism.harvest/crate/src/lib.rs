@@ -47,13 +47,15 @@ pub struct Part {
     pub seconds: f32,
     /// How wide the good moment of the cut is, 0 to 1 of the time.
     pub sweet: f32,
+    /// A tag the creature must have been marked with (`mark`) for this part to exist at all: a rare part only the cleverest bodies have. Empty: every body has it.
+    pub needs: String,
     /// The first rule that matches sets the state; none matching, the part is `whole`.
     pub rules: Vec<Rule>,
 }
 
 impl Default for Part {
     fn default() -> Self {
-        Part { id: String::new(), item: String::new(), spot: (0.5, 0.5), seconds: 1.2, sweet: 0.25, rules: vec![] }
+        Part { id: String::new(), item: String::new(), spot: (0.5, 0.5), seconds: 1.2, sweet: 0.25, needs: String::new(), rules: vec![] }
     }
 }
 
@@ -144,7 +146,7 @@ impl Body {
         self.states = carcass
             .parts
             .iter()
-            .map(|part| part.rules.iter().find(|r| self.tags.get(&r.tag).copied().unwrap_or(0) >= r.at_least.max(1)).map_or("whole".to_string(), |r| r.state.clone()))
+            .map(|part| if !part.needs.is_empty() && self.tags.get(&part.needs).copied().unwrap_or(0) == 0 { "lost".to_string() } else { part.rules.iter().find(|r| self.tags.get(&r.tag).copied().unwrap_or(0) >= r.at_least.max(1)).map_or("whole".to_string(), |r| r.state.clone()) })
             .collect();
         self.taken = self.states.iter().map(|state| carcass.state(state).worth <= 0.0).collect();
     }
@@ -202,6 +204,11 @@ impl Api {
         let Some(mut b) = ctx.world().get_mut::<Body>(entity_of(e)) else { return };
         *b.tags.entry(kind).or_insert(0) += 1;
         b.last_point = point;
+    }
+    /// Marks the creature with a tag (no wound): what parts that `need` it ask for.
+    pub fn mark(ctx: &mut HostCtx, e: EntityId, tag: String) {
+        let Some(mut b) = ctx.world().get_mut::<Body>(entity_of(e)) else { return };
+        *b.tags.entry(tag).or_insert(0) += 1;
     }
     /// The creature fell: what each part is like is decided now.
     pub fn settle(ctx: &mut HostCtx, e: EntityId) {

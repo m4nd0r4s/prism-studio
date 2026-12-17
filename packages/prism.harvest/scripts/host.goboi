@@ -6,6 +6,8 @@ fn attach(e: Entity, path: string)
 fn stay(e: Entity) -> float
 /// The creature was hurt by a `kind` of damage ("fire", "cut", "impact"), on a weak `point` ("" if not).
 fn wound(e: Entity, kind: string, point: string)
+/// Marks the creature with a tag (no wound): what parts that `need` it ask for.
+fn mark(e: Entity, tag: string)
 /// The creature fell: what each part is like is decided now.
 fn settle(e: Entity)
 /// The creature is whole again (it came back): forget how it was hurt.

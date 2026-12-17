@@ -16,9 +16,12 @@ enum Mood {
     Ally,
 }
 
-/// What creatures hunt (the player): a game adds it to its player.
+/// What creatures hunt (the player): a game adds it to its player. A clever creature reads how much breath it has left (the game says: 0 to 1).
 @component
 struct Quarry {
+    breath: float = 1.0,
+    /// 0 to 1 when the game pins the breath it tells (a test); negative: the real one.
+    pinned: float = -1.0,
 }
 
 /// Creatures notice the quarry only while this is on (a game turns it off on its menus).
@@ -311,6 +314,12 @@ fn has_quarry() -> bool {
 fn quarry_position() -> Vec3 {
     for (_quarry, place) in query<Quarry, Transform>() { return place.translation }
     Vec3::zero()
+}
+
+/// How much breath the quarry has left, 0 to 1 (a clever creature reads it to know when to press).
+fn quarry_breath() -> float {
+    for quarry in query<Quarry>() { return if quarry.pinned >= 0.0 { quarry.pinned } else { quarry.breath } }
+    1.0
 }
 
 fn quarry_entity() -> Entity? {

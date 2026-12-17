@@ -1,0 +1,75 @@
+// What a cleverer creature does in a fight, besides choosing moves: it feints, it reads the quarry's breath, it comes from the side, it backs off to mend.
+// Species scripts call these from `fight` when `appetite::clever(self.entity)` (complex species, from the grade `appetite.clever_from`); the moves stay data.
+use creaturekit
+use ecs::Entity
+use math
+use pkg::prism_creature_kit::appetite::Appetite
+use pkg::prism_creature_kit::core::{Creature, Mood, flat_distance, quarry_breath, quarry_position}
+use pkg::prism_creature_kit::moves
+use rand
+use time::wait
+
+/// The quarry is out of breath (a heavy blow or a dodge would leave it open).
+fn winded(creature: Entity) -> bool {
+    quarry_breath() < 0.3
+}
+
+/// Shows the first `beats` beats of the windup of a move (the head goes down, the dust rises, the lane may flash) and then stops: nothing lands.
+/// Whoever dodges early is caught by what comes next.
+coro feint(creature: Entity, id: string, beats: int) {
+    print("FX tactic feint {id}")
+    for i in 0..beats {
+        // a beat that repeats (the dust rising) shows twice at most: the lane stays up long enough to be read
+        let again = math::min(creaturekit::number(creature, "moves.{id}.windup.{i}.repeat") as int, 2)
+        for _once in 0..math::max(again, 1) { moves::play_beat(creature, id, "moves.{id}.windup.{i}") }
+    }
+    moves::rest(creature)
+}
+
+/// Walks round the quarry for a moment, to strike from the side.
+coro flank(creature: Entity, seconds: float) {
+    let side = if rand::float() < 0.5 { 1.0 } else { -1.0 }
+    print("FX tactic flank {seconds:.1}s side {side:.0}")
+    moves::circle_around(creature, seconds, side)
+}
+
+/// Is it hurt enough, and has it not mended yet in this fight? (Back to well, it can mend again.)
+fn wants_to_mend(creature: Entity) -> bool {
+    if let Some(core) = creature.get<Creature>() {
+        if let Some(own) = creature.get<mut Appetite>() {
+            if core.fraction() >= 0.9 { own.mended = false }
+            return not own.mended and core.fraction() < 0.4
+        }
+    }
+    false
+}
+
+/// Backs off from the quarry and recovers `share` of its health in `seconds`, standing with the head low. It gives up the rest if the quarry comes within 3 metres.
+coro mend(creature: Entity, seconds: float, share: float) {
+    print("FX tactic mend")
+    if let Some(own) = creature.get<mut Appetite>() { own.mended = true }
+    // away first: a few strides with the back to the quarry
+    moves::walk_at(creature, creaturekit::number(creature, "body.walk") * 1.6)
+    moves::pose_to(creature, "head_down", -0.2)
+    for _stride in 0..3 {
+        moves::turn_to(creature, moves::here(creature) + (moves::here(creature) - quarry_position()))
+        wait(0.6)
+    }
+    moves::walk_at(creature, 0.0)
+    moves::pose_to(creature, "head_down", 0.9)
+    var healed = 0.0
+    var quiet = true
+    for _tick in 0..((seconds / 0.25) as int) {
+        if quiet and flat_distance(moves::here(creature), quarry_position()) <= 3.0 { quiet = false }
+        if quiet {
+            wait(0.25)
+            if let Some(core) = creature.get<mut Creature>() {
+                let more = core.health * share * 0.25 / seconds
+                core.health_left = math::min(core.health_left + more, core.health)
+                healed += more
+            }
+        }
+    }
+    print("FX tactic mended {healed:.1}")
+    moves::rest(creature)
+}

@@ -8,6 +8,7 @@ use bevy::Transform
 use creaturekit
 use math
 use math::Vec3
+use pkg::prism_creature_kit::appetite
 use pkg::prism_creature_kit::appetite::Appetite
 use pkg::prism_creature_kit::core::{Afflictions, Ailed, Blow, Drained, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_position, tempo_of}
 use pkg::prism_creature_kit::patches
@@ -327,7 +328,10 @@ coro cling(creature: Entity, id: string) {
     if let Some(mover) = creature.get<mut Mover>() { mover.speed = 0.0 }
     let opening = creaturekit::text(creature, "latch.opening")
     let pace = tempo(creature)
+    // a state that loosens its grip (`grip` under 1) lets go after that share of one round
+    let grip = appetite::grip_of(creature)
     race {
+        wait(if grip < 1.0 { creaturekit::number(creature, "{at}.every") * grip * pace } else { 100000.0 })
         loop {
             if let Some(quarry) = quarry_entity() { quarry.trigger(Drained { by: creature, days: creaturekit::number(creature, "{at}.days") }) }
             if opening != "" { weakpoints::open_for(creature, opening, 2.0) }

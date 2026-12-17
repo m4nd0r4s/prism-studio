@@ -376,6 +376,15 @@ pub struct Appetite {
     /// A life drop that has lain this many seconds on the ground draws it from `lure_range` metres (only for a creature that `eats_drops`).
     pub lure_after: f32,
     pub lure_range: f32,
+    /// How clever the species is: "simple" (Normal and one state of its own), "medium" (Normal, Hungry and Fed, each with its way of fighting) or "complex"
+    /// (all three, with substates, and a second step from the grade `clever_from` up). Empty: not checked. The game reads it for what the creature drops (`life_factor`).
+    pub cleverness: String,
+    /// The grade (a name the game uses: "Iron") from which a complex species is cleverer (`appetite::clever`); empty: never.
+    pub clever_from: String,
+    /// How many times the life it drops: the cleverer the species, the more.
+    pub life_factor: f32,
+    /// And how many times more again once a complex one has reached `clever_from`.
+    pub clever_life_factor: f32,
     /// How it behaves in each state (and the substates inside). `normal` is its usual self; `protecting_children` and `in_band` are declared for later.
     /// A creature that grows needs its own `hungry` or `fed`.
     pub states: States,
@@ -439,6 +448,8 @@ pub struct Manner {
     pub stay: f32,
     /// How far it takes a drop from the ground.
     pub reach: f32,
+    /// How long a latching creature (a leech) holds on: 1 until it is shaken off; less, it lets go after that share of the `every` of its latch.
+    pub grip: f32,
     /// The way it fights, for the species to read (`appetite::style`); empty: as always.
     pub style: String,
     pub behaviour: Behaviour,
@@ -448,7 +459,7 @@ pub struct Manner {
 
 impl Default for Manner {
     fn default() -> Self {
-        Manner { id: String::new(), when: Trigger::Always, pace: 1.0, temper: 1.0, range: 1.0, chase: 1.0, stay: 1.0, reach: 1.0, style: String::new(), behaviour: Behaviour::Usual, subs: Vec::new() }
+        Manner { id: String::new(), when: Trigger::Always, pace: 1.0, temper: 1.0, range: 1.0, chase: 1.0, stay: 1.0, reach: 1.0, grip: 1.0, style: String::new(), behaviour: Behaviour::Usual, subs: Vec::new() }
     }
 }
 
@@ -477,6 +488,10 @@ impl Default for Appetite {
             stuffed_at: 0.9,
             lure_after: 20.0,
             lure_range: 40.0,
+            cleverness: String::new(),
+            clever_from: String::new(),
+            life_factor: 1.0,
+            clever_life_factor: 1.0,
             states: States::default(),
         }
     }
@@ -568,6 +583,7 @@ fn check_states(a: &Appetite) -> Result<(), String> {
     if a.greed > 0.0 && a.states.hungry == Manner::default() && a.states.fed == Manner::default() {
         return Err("`appetite.states` needs a `hungry` or a `fed` of its own (a creature that grows behaves differently when it is hungry or fed)".into());
     }
+    check_cleverness(a)?;
     for (name, parent) in [("normal", &a.states.normal), ("hungry", &a.states.hungry), ("fed", &a.states.fed), ("protecting_children", &a.states.protecting_children), ("in_band", &a.states.in_band)] {
         for (i, sub) in parent.subs.iter().enumerate() {
             if sub.id.is_empty() {
@@ -582,6 +598,22 @@ fn check_states(a: &Appetite) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// What each level of cleverness asks of the data (vault: Monstros e grades, "Quão esperto é cada bicho").
+fn check_cleverness(a: &Appetite) -> Result<(), String> {
+    let own = |m: &Manner| !m.style.is_empty() || m.behaviour != Behaviour::Usual;
+    let (hungry, fed) = (own(&a.states.hungry), own(&a.states.fed));
+    match a.cleverness.as_str() {
+        "" => Ok(()),
+        "simple" if hungry != fed => Ok(()),
+        "simple" => Err("a simple creature has Normal and ONE state of its own with a `style` (hungry or fed, not both)".into()),
+        "medium" if hungry && fed => Ok(()),
+        "medium" => Err("a medium creature needs a `style` (or a behaviour) in both `hungry` and `fed`".into()),
+        "complex" if hungry && fed && !a.states.hungry.subs.is_empty() && !a.states.fed.subs.is_empty() && !a.clever_from.is_empty() => Ok(()),
+        "complex" => Err("a complex creature needs `hungry` and `fed` with a `style` and substates each, and a `clever_from` grade".into()),
+        other => Err(format!("`cleverness` is simple, medium or complex, not `{other}`")),
+    }
 }
 
 #[derive(Default, TypePath)]

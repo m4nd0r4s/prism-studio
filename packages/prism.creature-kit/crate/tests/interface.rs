@@ -99,3 +99,18 @@ fn stomach_and_digestion_grow_with_level_and_grade_as_data() {
     assert_eq!(kit.appetite.stomach_grade, 2.0);
     assert!(kit.appetite.digest_grade > 1.0, "digestion grows with the grade by default");
 }
+
+#[test]
+fn cleverness_asks_for_what_its_level_promises() {
+    let with = |appetite: &str| read(&BOAR.replace("values: ( kit: (", &format!("values: ( kit: ( {appetite}")));
+    let hungry = "hungry: ( style: \"a\", subs: [ ( id: \"x\" ) ] )";
+    let fed = "fed: ( style: \"b\", subs: [ ( id: \"y\" ) ] )";
+    assert!(with(&format!("appetite: ( greed: 1.0, cleverness: \"simple\", states: ( {hungry} ) ),")).is_ok());
+    assert!(with(&format!("appetite: ( greed: 1.0, cleverness: \"simple\", states: ( {hungry}, {fed} ) ),")).is_err(), "simple has one state of its own, not two");
+    assert!(with(&format!("appetite: ( greed: 1.0, cleverness: \"medium\", states: ( {hungry} ) ),")).is_err(), "medium has both");
+    assert!(with(&format!("appetite: ( greed: 1.0, cleverness: \"medium\", states: ( {hungry}, {fed} ) ),")).is_ok());
+    assert!(with(&format!("appetite: ( greed: 1.0, cleverness: \"complex\", states: ( {hungry}, {fed} ) ),")).is_err(), "complex has a clever step");
+    let kit = with(&format!("appetite: ( greed: 1.0, cleverness: \"complex\", clever_from: \"Iron\", life_factor: 1.5, clever_life_factor: 1.3, states: ( {hungry}, {fed} ) ),")).unwrap();
+    assert_eq!((kit.appetite.clever_from.as_str(), kit.appetite.life_factor, kit.appetite.clever_life_factor), ("Iron", 1.5, 1.3));
+    assert!(with("appetite: ( greed: 1.0, cleverness: \"clever\", states: ( hungry: ( pace: 1.4 ) ) ),").is_err());
+}
