@@ -8,6 +8,7 @@ use bevy::Transform
 use creaturekit
 use math
 use math::Vec3
+use pkg::prism_creature_kit::appetite::Appetite
 use pkg::prism_creature_kit::core::{Afflictions, Ailed, Blow, Drained, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_position, tempo_of}
 use pkg::prism_creature_kit::patches
 use rand
@@ -398,6 +399,30 @@ coro walk_near_home(creature: Entity) {
     walk_at(creature, 0.0)
     pose_to(creature, "head_down", roam.head_down)
     wait(rand::range(roam.stay_min, roam.stay_max))
+}
+
+fn turn_to(creature: Entity, place: Vec3) {
+    if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = heading_to(here(creature), place) }
+}
+
+/// Goes to its refuge (where the game said it hides to digest) and stays there with the head low. The caller stops it when it is time to come out.
+coro withdraw(creature: Entity) {
+    var place = here(creature)
+    if let Some(own) = creature.get<Appetite>() { place = own.refuge }
+    var pace = 1.0
+    if let Some(mover) = creature.get<Mover>() { pace = mover.walk }
+    pose_to(creature, "head_down", 0.1)
+    walk_at(creature, pace)
+    race {
+        wait_until { flat_distance(here(creature), place) < 1.2 }
+        loop {
+            turn_to(creature, place)
+            wait(0.8)
+        }
+    }
+    walk_at(creature, 0.0)
+    pose_to(creature, "head_down", 0.9)
+    loop { wait(1.0) }
 }
 
 coro graze(creature: Entity) {

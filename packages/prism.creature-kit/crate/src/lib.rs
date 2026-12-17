@@ -336,14 +336,23 @@ pub struct React {
 }
 
 /// What a creature does with the life it takes (the game says what is taken; see `scripts/appetite.gobo`). Without it (`greed` 0) a creature never grows.
+/// What it eats goes into a stomach of limited size and is digested at a steady pace; only the digested life becomes experience.
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(default)]
 pub struct Appetite {
-    /// How much of what it takes counts: 1 is normal, 0.5 half as fast, 0 it never grows.
+    /// How much of the life it digests becomes experience: 1 is normal, 0.5 half, 0 it never grows.
     pub greed: f32,
-    /// Days of life to eat to go up from level 1, and how much dearer each next level is (0.25: a quarter more per level).
+    /// Days of life the stomach holds: what does not fit is lost to it.
+    pub stomach: f32,
+    /// Days of life digested each second.
+    pub digest: f32,
+    /// The share of the stomach it is born with.
+    pub start: f32,
+    /// Days of life to digest to go up from level 1, and how much dearer each next level is (0.25: a quarter more per level).
     pub per_level: f32,
     pub dearer: f32,
+    /// How many times dearer every level is for each tier crossed (a grade): 2.5 makes each grade cost two and a half times more.
+    pub grade_cost: f32,
     /// The level after which it crosses to the next tier of its rank (the game decides what a tier is). The level starts again at 1.
     pub max_level: i32,
     /// The share of health and damage each level adds.
@@ -353,11 +362,43 @@ pub struct Appetite {
     /// It eats the drops of life it finds on the ground (the game does the eating), within `reach` metres.
     pub eats_drops: bool,
     pub reach: f32,
+    /// Below this share of the stomach it is hungry; from `full_at` on it is full.
+    pub hungry_below: f32,
+    pub full_at: f32,
+    /// Hungry: how many times faster it walks, how many times sooner it gets angry, how many times farther it roams and chases.
+    pub hungry_pace: f32,
+    pub hungry_temper: f32,
+    pub hungry_range: f32,
+    /// Full (and digesting a tier): how many times faster it walks, and how many times later it gets angry (and how far it takes drops from the ground).
+    pub full_pace: f32,
+    pub full_temper: f32,
+    pub full_reach: f32,
 }
 
 impl Default for Appetite {
     fn default() -> Self {
-        Appetite { greed: 0.0, per_level: 3.0, dearer: 0.25, max_level: 20, stronger: 0.04, bigger: 0.012, eats_drops: false, reach: 2.5 }
+        Appetite {
+            greed: 0.0,
+            stomach: 6.0,
+            digest: 0.01,
+            start: 0.3,
+            per_level: 3.0,
+            dearer: 0.25,
+            grade_cost: 2.5,
+            max_level: 20,
+            stronger: 0.04,
+            bigger: 0.012,
+            eats_drops: false,
+            reach: 2.5,
+            hungry_below: 0.1,
+            full_at: 0.6,
+            hungry_pace: 1.35,
+            hungry_temper: 0.5,
+            hungry_range: 1.4,
+            full_pace: 0.7,
+            full_temper: 2.0,
+            full_reach: 2.0,
+        }
     }
 }
 

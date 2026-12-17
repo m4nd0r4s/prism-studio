@@ -1,8 +1,10 @@
 // The dispatcher: a species says what it does when it is calm and when it fights, the kit does the rest by mood.
 //     impl Brain for MossBoar { coro fight(self) { .. } coro roam(self) { .. } }
 //     impl MossBoar { @on(run) coro live(var self) { brain::live(self, self.entity) } }
+// A creature that holds enough life to cross a tier goes to the refuge the game named and stays there while it digests (`appetite.gobo`).
 // A species brain keeps no state of its own: what changes lives in the pieces (`Creature`, `Mover`, `Pose`, ..), which the moves and the systems share.
 use ecs::Entity
+use pkg::prism_creature_kit::appetite
 use pkg::prism_creature_kit::core::Mood
 use pkg::prism_creature_kit::moves
 
@@ -18,9 +20,19 @@ coro live<T: Brain>(brain: T, creature: Entity) {
     loop {
         moves::rest(creature)
         match moves::mood(creature) {
-            Mood::Calm => race {
-                brain.roam()
-                wait_until { moves::mood(creature) != Mood::Calm }
+            Mood::Calm => {
+                // holding enough to cross a tier, it hides in its refuge to digest
+                if appetite::withdrawing(creature) {
+                    race {
+                        moves::withdraw(creature)
+                        wait_until { moves::mood(creature) != Mood::Calm or not appetite::withdrawing(creature) }
+                    }
+                } else {
+                    race {
+                        brain.roam()
+                        wait_until { moves::mood(creature) != Mood::Calm or appetite::withdrawing(creature) }
+                    }
+                }
             }
             Mood::Angry => race {
                 brain.fight()

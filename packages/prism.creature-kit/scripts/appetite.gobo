@@ -1,10 +1,13 @@
 // Growing from what a creature takes. The game says what was taken (`Fed`: from the quarry, from a kill, from a drop on the ground, from a thief's drink);
-// the kit counts it, levels the creature up and, after `max_level`, tells the game it has crossed to the next tier (`Grew.crossed`): what a tier is
-// (a grade, a rank) stays the game's. The data is the `appetite` section of the creature (`greed`, `per_level`, `dearer`, `max_level`, `stronger`...).
-use ecs::{Entity, @component, @event}
+// it goes into a STOMACH of limited size and is digested at a steady pace, and only the digested life becomes experience. The kit levels the creature
+// up and, after `max_level`, tells the game it has crossed to the next tier (`Grew.crossed`): what a tier is (a grade, a rank) stays the game's.
+// What is in the stomach changes how it behaves (hungry, full, and digesting a whole tier, when it withdraws to a refuge the game names).
+// The data is the `appetite` section of the creature (`stomach`, `digest`, `greed`, `per_level`, `dearer`, `grade_cost`, `max_level`, `stronger`...).
+use ecs::{query, res, Entity, @component, @event, @resource, @system}
 use creaturekit
 use math
-use pkg::prism_creature_kit::core::Creature
+use math::Vec3
+use pkg::prism_creature_kit::core::{Creature, Mood, Mover, Roam, Senses}
 
 /// A creature took `days` of life. `notable` is a feast the quarry should notice (it killed them, or ate a drop): the creature is marked `fed`.
 @event
@@ -20,19 +23,45 @@ struct Grew {
     crossed: bool,
 }
 
+/// How its stomach makes it behave.
+enum Stomach {
+    /// Empty: it roams farther, chases farther and is angry sooner.
+    Hungry,
+    Fine,
+    /// Past `full_at`: slower, calmer, and it takes what lies on the ground.
+    Full,
+    /// What it holds is enough to cross a tier: it hides in its `refuge` and digests.
+    Digesting,
+}
+
+/// How fast digestion goes in this game: 1 normally, more to see it in a test.
+@resource
+struct Digestion {
+    pace: float = 1.0,
+}
+
 @component
 struct Appetite {
-    /// Days eaten towards the next level.
+    /// Days of life in the stomach, not yet digested.
+    stomach: float = 0.0,
+    /// Days digested towards the next level.
     xp: float = 0.0,
     /// It has had a notable meal.
     fed: bool = false,
     /// Levels it has gained here.
     grown: int = 0,
+    /// Tiers it has crossed since it was made (the game may set the tier it was born in): each makes a level dearer.
+    tier: int = 0,
+    state: Stomach = Stomach::Fine,
+    /// Where it hides while it digests a tier (the game says; `has_refuge` is false until it does).
+    refuge: Vec3,
+    has_refuge: bool = false,
 }
 
-/// Days to eat to go up from this level.
-fn cost_of(creature: Entity, level: int) -> float {
-    creaturekit::number(creature, "appetite.per_level") * (1.0 + creaturekit::number(creature, "appetite.dearer") * (level - 1) as float)
+/// Days to digest to go up from this level, in this tier.
+fn cost_of(creature: Entity, level: int, tier: int) -> float {
+    let level_cost = creaturekit::number(creature, "appetite.per_level") * (1.0 + creaturekit::number(creature, "appetite.dearer") * (level - 1) as float)
+    level_cost * math::pow(creaturekit::number(creature, "appetite.grade_cost"), tier as float)
 }
 
 /// Does this creature eat at all?
@@ -40,29 +69,110 @@ fn hungry(creature: Entity) -> bool {
     creaturekit::number(creature, "appetite.greed") > 0.0
 }
 
+fn top_level(creature: Entity) -> int {
+    if creaturekit::number(creature, "appetite.max_level") > 0.0 { creaturekit::number(creature, "appetite.max_level") as int } else { 20 }
+}
+
+/// How much more it could hold now, in days.
+fn room(creature: Entity, stomach: float) -> float {
+    math::max(creaturekit::number(creature, "appetite.stomach") - stomach, 0.0)
+}
+
+/// Does it hide to digest (calm, with a refuge to go to)?
+fn withdrawing(creature: Entity) -> bool {
+    if let Some(own) = creature.get<Appetite>() { return own.state == Stomach::Digesting and own.has_refuge }
+    false
+}
+
+/// How full the stomach is, 0 to 1.
+fn fullness(creature: Entity, stomach: float) -> float {
+    let cap = creaturekit::number(creature, "appetite.stomach")
+    if cap <= 0.0 { 0.0 } else { math::min(stomach / cap, 1.0) }
+}
+
+/// What the stomach makes of it now.
+fn state_of(creature: Entity, own: Appetite, level: int) -> Stomach {
+    let greed = creaturekit::number(creature, "appetite.greed")
+    // holding enough to pass the last level of this tier
+    if level >= top_level(creature) and own.xp + own.stomach * greed >= cost_of(creature, level, own.tier) { return Stomach::Digesting }
+    let share = fullness(creature, own.stomach)
+    if share >= creaturekit::number(creature, "appetite.full_at") { return Stomach::Full }
+    if share < creaturekit::number(creature, "appetite.hungry_below") { return Stomach::Hungry }
+    Stomach::Fine
+}
+
 impl Appetite {
-    /// Counts a meal. A meal that fills it sends `Grew` (one level at most). It sets the new level, health and damage; it does not heal beyond what the growth adds.
-    fn eat(var self, entity: Entity, var creature: Creature, days: float, notable: bool) {
+    /// Takes a meal into the stomach. Only what fits goes in: the rest is lost to it.
+    fn take(var self, entity: Entity, days: float, notable: bool) {
+        if creaturekit::number(entity, "appetite.greed") <= 0.0 { return }
+        let fits = math::min(days, room(entity, self.stomach))
+        self.stomach += fits
+        if notable and fits > 0.0 { self.fed = true }
+    }
+}
+
+/// Digests, levels up, and changes how the creature moves and how soon it is angry by what the stomach holds.
+@system(Update)
+fn digest(dt: float) {
+    let pace = res<Digestion>().pace
+    for (entity, own, creature, body, roam, senses) in query<Entity, mut Appetite, mut Creature, mut Mover, mut Roam, mut Senses>() {
+        if not creature.loaded or creature.mood == Mood::Dead or creature.mood == Mood::Ally { continue }
         let greed = creaturekit::number(entity, "appetite.greed")
-        if greed <= 0.0 { return }
-        if notable { self.fed = true }
-        self.xp += days * greed
-        var top = 20
-        if creaturekit::number(entity, "appetite.max_level") > 0.0 { top = creaturekit::number(entity, "appetite.max_level") as int }
-        // one level at most for each meal: the rest of what it ate waits for the next one
-        let need = cost_of(entity, creature.level)
-        if need <= 0.0 or self.xp < need { return }
-        self.xp -= need
-        var crossed = false
-        if creature.level >= top { crossed = true }
-        if crossed { creature.level = 1 } else { creature.level += 1 }
-        var steps = 1.0
-        if crossed { steps = 4.0 }
-        let more = 1.0 + creaturekit::number(entity, "appetite.stronger") * steps
-        creature.health = creature.health * more
-        creature.health_left = math::min(creature.health_left + creature.health * (more - 1.0), creature.health)
-        creature.damage = creature.damage * more
-        self.grown += 1
-        entity.trigger(Grew { level: creature.level, crossed: crossed })
+        if greed <= 0.0 { continue }
+        let moved = math::min(own.stomach, creaturekit::number(entity, "appetite.digest") * pace * dt)
+        own.stomach -= moved
+        own.xp += moved * greed
+        // one level at most each frame
+        let need = cost_of(entity, creature.level, own.tier)
+        if need > 0.0 and own.xp >= need {
+            own.xp -= need
+            let crossed = creature.level >= top_level(entity)
+            if crossed {
+                creature.level = 1
+                own.tier += 1
+            } else {
+                creature.level += 1
+            }
+            let steps = if crossed { 4.0 } else { 1.0 }
+            let more = 1.0 + creaturekit::number(entity, "appetite.stronger") * steps
+            creature.health = creature.health * more
+            creature.health_left = math::min(creature.health_left + creature.health * (more - 1.0), creature.health)
+            creature.damage = creature.damage * more
+            own.grown += 1
+            entity.trigger(Grew { level: creature.level, crossed: crossed })
+        }
+        let now = state_of(entity, own, creature.level)
+        if now == own.state { continue }
+        own.state = now
+        if now != Stomach::Digesting { own.has_refuge = false }
+        var walk = 1.0
+        var temper = 1.0
+        var range = 1.0
+        var stay = 1.0
+        match now {
+            Stomach::Hungry => {
+                walk = creaturekit::number(entity, "appetite.hungry_pace")
+                temper = creaturekit::number(entity, "appetite.hungry_temper")
+                range = creaturekit::number(entity, "appetite.hungry_range")
+            }
+            Stomach::Full => {
+                walk = creaturekit::number(entity, "appetite.full_pace")
+                temper = creaturekit::number(entity, "appetite.full_temper")
+                stay = 1.5
+            }
+            // it ignores whoever crowds it: it only wants to hide
+            Stomach::Digesting => {
+                walk = creaturekit::number(entity, "appetite.full_pace")
+                temper = 8.0
+            }
+            Stomach::Fine => {}
+        }
+        body.walk = creaturekit::number(entity, "body.walk") * walk
+        roam.walk = creaturekit::number(entity, "roam.walk") * walk
+        roam.far = creaturekit::number(entity, "roam.far") * range
+        roam.stay_min = creaturekit::number(entity, "roam.stay_min") * stay
+        roam.stay_max = creaturekit::number(entity, "roam.stay_max") * stay
+        senses.crowd_time = creaturekit::number(entity, "senses.crowd_time") * temper
+        senses.territory = creaturekit::number(entity, "senses.territory") * range
     }
 }
