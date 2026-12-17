@@ -80,8 +80,12 @@ struct Mover {
     /// In the middle of a charge: it cannot turn and runs until it hits.
     charging: bool = false,
     step: Vec3,
-    /// How high the last frame lifted it (a fallen creature lies on its back, higher than it stands).
+    /// How high the last frame lifted it (a fallen creature lies on its back, higher than it stands; a flying one is up in the air).
     lifted: float = 0.0,
+    /// Flying: metres above the ground it is, where it wants to be and how many metres a second it climbs or sinks.
+    altitude: float = 0.0,
+    wanted_altitude: float = 0.0,
+    climb: float = 3.0,
 }
 
 /// The pose a rig follows (angles in radians, eased by the rig). Whoever leads the creature writes it.
@@ -102,6 +106,10 @@ struct Pose {
     withered: float = 0.0,
     /// 0 to 1: lies on its back, legs in the air.
     fallen: float = 0.0,
+    /// 0 to 1: the wings are spread (flapping is the rig's business).
+    wing: float = 0.0,
+    /// 0 to 1: the body swells (a mantle, a cap, a throat).
+    swell: float = 0.0,
     /// How fast the pose follows.
     haste: float = 8.0,
 }
@@ -115,6 +123,8 @@ impl Pose {
             "rear" => { self.rear = value }
             "twist" => { self.twist = value }
             "scrape" => { self.scrape = value }
+            "wing" => { self.wing = value }
+            "swell" => { self.swell = value }
             "haste" => { self.haste = value }
             _ => {}
         }
@@ -154,6 +164,8 @@ struct Afflictions {
     /// Seconds left of a mark, and the share of the damage it takes on top.
     marked: float = 0.0,
     marked_more: float = 0.0,
+    /// Seconds until it falls apart (what keeps it moving was broken: a motor).
+    failing: float = 0.0,
 }
 
 /// How many times slower it does everything it does to the quarry.
@@ -213,6 +225,44 @@ struct Blow {
     knocks_down: bool,
     /// Seconds the quarry walks slowly afterwards.
     slow: float,
+}
+
+/// What can be wrong with the quarry for a while. The game's rules decide what each one does.
+enum Ailment {
+    Slowed,
+    Marked,
+    Blinded,
+    Frightened,
+}
+
+/// Something wrong with the quarry for `seconds`; `strength` is how much (the share of the pace it keeps, the share of damage it takes on top).
+@event
+struct Ailed {
+    attacker: Entity,
+    ailment: Ailment,
+    seconds: float,
+    strength: float,
+}
+
+/// A creature drinks `days` from the quarry (a thief of life). The quarry's rules decide what it costs, and write what was really taken in the thief's `Thirst`.
+@event
+struct Drained {
+    by: Entity,
+    days: float,
+}
+
+/// What a thief of life has taken from the quarry so far, in days (the game writes it).
+@component
+struct Thirst {
+    drunk: float = 0.0,
+}
+
+/// Holding on to the quarry (a leech): where it sits, in metres from the quarry on the ground, and how high.
+@component
+struct Latch {
+    on: bool = false,
+    around: Vec3,
+    height: float = 0.5,
 }
 
 /// The creature's data has loaded and its pieces are filled.

@@ -5,7 +5,7 @@ use bevy::Transform
 use creaturekit
 use math
 use math::{Quat, Vec3}
-use pkg::prism_creature_kit::core::{Afflictions, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, turn_between}
+use pkg::prism_creature_kit::core::{Afflictions, Latch, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, turn_between}
 use rand
 
 /// Fills a creature's pieces once its data has loaded, and tells it (`Loaded`).
@@ -52,6 +52,7 @@ fn steer(dt: float) {
         body.step = direction_of(body.heading) * (body.speed * dt / tempo_of(afflictions)) + body.knock * dt
         body.knock = body.knock * math::exp(-14.0 * dt)
         body.rolled = math::lerp(body.rolled, pose.fallen, 1.0 - math::exp(-6.0 * dt))
+        body.altitude += math::clamp(body.wanted_altitude - body.altitude, -body.climb * dt, body.climb * dt)
         body.flinch = math::max(body.flinch - dt, 0.0)
         pose.speed = body.speed
         if body.flinch > 0.0 { pose.head_side = math::sin(body.flinch * 40.0) * 0.35 }
@@ -63,9 +64,21 @@ fn steer(dt: float) {
 fn place() {
     for (body, t, _creature) in query<mut Mover, mut Transform, Creature>() {
         let base = t.translation - Vec3::new(0.0, body.lifted, 0.0)
-        body.lifted = body.rolled * 1.3
+        body.lifted = body.rolled * 1.3 + body.altitude
         t.translation = base + body.step + Vec3::new(0.0, body.lifted, 0.0)
         t.rotation = Quat::from_rotation_y(body.heading).mul(Quat::from_rotation_z(body.rolled * 2.6))
+    }
+}
+
+/// A creature that holds on to the quarry (a leech) goes where the quarry goes, whatever walls say.
+@system(Update, after: [place])
+fn hold() {
+    if not has_quarry() { return }
+    for (body, t, latch, _creature) in query<mut Mover, mut Transform, Latch, Creature>() {
+        if not latch.on { continue }
+        let held = quarry_position() + latch.around
+        body.lifted = latch.height
+        t.translation = Vec3::new(held.x, held.y + latch.height, held.z)
     }
 }
 
@@ -89,6 +102,10 @@ fn suffer(dt: float) {
         afflictions.slowed = math::max(afflictions.slowed - dt, 0.0)
         afflictions.marked = math::max(afflictions.marked - dt, 0.0)
         if creature.mood == Mood::Dead { creature.fallen_for += dt }
+        if afflictions.failing > 0.0 and creature.mood != Mood::Dead {
+            afflictions.failing -= dt
+            if afflictions.failing <= 0.0 { creature.hurt(creature.health_left + 1.0) }
+        }
         if afflictions.burning <= 0.0 { continue }
         afflictions.burning -= dt
         creature.hurt(dt * creature.burn_rate)

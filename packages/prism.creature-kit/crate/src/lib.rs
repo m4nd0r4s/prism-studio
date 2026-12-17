@@ -20,6 +20,10 @@ pub enum Kind {
     Swipe,
     Bite,
     Call,
+    /// Falls on the quarry and touches it (a thief): a `strike` with `drain`.
+    Touch,
+    /// Holds on to the quarry and drinks until something makes it let go (`latch`).
+    Latch,
 }
 
 /// The shape of the warning on the ground.
@@ -70,6 +74,8 @@ pub struct Posing {
     pub rear: Option<f32>,
     pub twist: Option<f32>,
     pub scrape: Option<f32>,
+    pub wing: Option<f32>,
+    pub swell: Option<f32>,
     pub haste: Option<f32>,
 }
 
@@ -92,13 +98,18 @@ pub struct Beat {
     pub speed: Option<f32>,
     /// A weak point opening (`anatomy.openings`) that starts now.
     pub opens: String,
+    /// Flying: goes to this many metres above the ground, at `climb_speed` metres a second (0 keeps the speed it has).
+    pub climb: Option<f32>,
+    pub climb_speed: f32,
+    /// Lays the move's `patch` now.
+    pub patch: bool,
     /// Plays this beat that many times.
     pub repeat: u32,
 }
 
 impl Default for Beat {
     fn default() -> Self {
-        Beat { wait: 0.0, face: false, turning: 0.0, pose: Posing::default(), cues: vec![], warn: false, strike: false, speed: None, opens: String::new(), repeat: 1 }
+        Beat { wait: 0.0, face: false, turning: 0.0, pose: Posing::default(), cues: vec![], warn: false, strike: false, speed: None, opens: String::new(), climb: None, climb_speed: 0.0, patch: false, repeat: 1 }
     }
 }
 
@@ -118,11 +129,17 @@ pub struct Strike {
     pub knocks_down: bool,
     /// Seconds the quarry walks slowly afterwards.
     pub slow: f32,
+    /// Days of life it drinks instead of hurting (a thief of life: the game decides what that costs).
+    pub drain: f32,
+    /// Something wrong with the quarry besides (or instead of, with `damage: 0`): `Slowed`, `Marked`, `Blinded` or `Frightened`, for how many seconds, how strong.
+    pub ailment: String,
+    pub ailment_for: f32,
+    pub ailment_strength: f32,
 }
 
 impl Default for Strike {
     fn default() -> Self {
-        Strike { ahead: 0.0, reach: 1.5, damage: 1.0, stamina: 0.0, push: 0.0, push_away: false, knocks_down: false, slow: 0.0 }
+        Strike { ahead: 0.0, reach: 1.5, damage: 1.0, stamina: 0.0, push: 0.0, push_away: false, knocks_down: false, slow: 0.0, drain: 0.0, ailment: String::new(), ailment_for: 0.0, ailment_strength: 0.0 }
     }
 }
 
@@ -148,6 +165,64 @@ impl Default for Run {
     }
 }
 
+/// Something that stays on the ground and does something to whoever stands in it (see `patches.gobo`): a sticky trail, a cloud of spores.
+/// `prefab` is what it looks like; `radius` should match it.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Patch {
+    pub prefab: String,
+    pub radius: f32,
+    /// How long it lies there.
+    pub seconds: f32,
+    /// Metres in front of the creature it is laid.
+    pub ahead: f32,
+    /// What it does to the quarry that stands in it: `Slowed`, `Marked`, `Blinded` or `Frightened` (empty: nothing), how strong, for how many seconds, after how many seconds inside.
+    pub ailment: String,
+    pub strength: f32,
+    pub effect: f32,
+    pub delay: f32,
+    /// Seconds it burns when fire touches it (0: it does not burn).
+    pub flammable: f32,
+}
+
+/// A creature that holds on: what it does to the quarry every so often, and where it holds.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Hold {
+    /// The quarry has to be this close for it to hold on.
+    pub reach: f32,
+    /// Seconds between drinks, and days drunk at each.
+    pub every: f32,
+    pub days: f32,
+    /// Metres from the quarry on the ground, and how high.
+    pub around: f32,
+    pub height: f32,
+}
+
+/// A patch left behind while walking, every `every` metres.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Trail {
+    pub every: f32,
+    pub patch: Patch,
+}
+
+/// A creature that holds on to the quarry: the opening that is on while it does.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Latching {
+    pub opening: String,
+}
+
+/// What keeps a creature moving (a motor): when it is broken the creature falls apart after `falls_in` seconds.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Motor {
+    /// The weak point (`anatomy.points`) that is the motor.
+    pub point: String,
+    pub falls_in: f32,
+}
+
 #[derive(Deserialize, Serialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Move {
@@ -155,6 +230,8 @@ pub struct Move {
     pub kind: Kind,
     pub warn: Warn,
     pub strike: Strike,
+    pub latch: Hold,
+    pub patch: Patch,
     pub run: Run,
     /// Before the blow (and, for a charge, before the run).
     pub windup: Vec<Beat>,
@@ -195,11 +272,13 @@ pub struct Body {
     pub walk: f32,
     pub run_away: f32,
     pub chase_turning: f32,
+    /// How wide the body is, in metres (0: the game's default).
+    pub radius: f32,
 }
 
 impl Default for Body {
     fn default() -> Self {
-        Body { turning: 2.0, walk: 2.6, run_away: 6.5, chase_turning: 2.6 }
+        Body { turning: 2.0, walk: 2.6, run_away: 6.5, chase_turning: 2.6, radius: 0.0 }
     }
 }
 
@@ -252,6 +331,8 @@ pub struct React {
     /// A weak point opening that starts, and whether the body shows it (`withered`).
     pub opens: String,
     pub withers: bool,
+    /// A patch laid where the creature stands (spores of a fungus that is cut).
+    pub patch: Option<Patch>,
 }
 
 /// The `kit` section of a creature asset.
@@ -264,6 +345,9 @@ pub struct Kit {
     pub roam: Roam,
     pub reacts: Vec<React>,
     pub moves: Vec<Move>,
+    pub trail: Option<Trail>,
+    pub latch: Option<Latching>,
+    pub motor: Option<Motor>,
     /// The same data as `serde_json`, which scripts read by path. Made when the file is read.
     #[serde(skip)]
     pub json: serde_json::Value,
@@ -316,7 +400,7 @@ pub fn read(text: &str) -> Result<Kit, String> {
         if m.kind != Kind::Charge && m.run.speed != 0.0 {
             return Err(format!("`{}` has a `run` but is not a Charge", m.id));
         }
-        if m.kind != Kind::Charge && !m.windup.iter().chain(&m.recover).any(|b| b.strike) {
+        if !matches!(m.kind, Kind::Charge | Kind::Latch | Kind::Call) && !m.windup.iter().chain(&m.recover).any(|b| b.strike) {
             return Err(format!("`{}` never strikes: one beat needs `strike: true`", m.id));
         }
         if m.warn.shape == Shape::None && m.windup.iter().any(|b| b.warn) {

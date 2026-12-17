@@ -8,7 +8,8 @@ use bevy::Transform
 use creaturekit
 use math
 use math::Vec3
-use pkg::prism_creature_kit::core::{Afflictions, Blow, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_position, tempo_of}
+use pkg::prism_creature_kit::core::{Afflictions, Ailed, Blow, Drained, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_position, tempo_of}
+use pkg::prism_creature_kit::patches
 use rand
 use time::wait
 use weakpoints
@@ -99,6 +100,8 @@ fn rest(creature: Entity) {
         mover.charging = false
     }
     if let Some(senses) = creature.get<mut Senses>() { senses.crowded = 0.0 }
+    // a mood that changes in the middle of a hold lets go
+    release(creature)
     if let Some(pose) = creature.get<mut Pose>() {
         pose.head_down = 0.0
         pose.head_side = 0.0
@@ -106,6 +109,7 @@ fn rest(creature: Entity) {
         pose.twist = 0.0
         pose.scrape = 0.0
         pose.fallen = 0.0
+        pose.swell = 0.0
         pose.haste = 8.0
     }
     creature.trigger(Warned { shape: Shape::Clear, at: Vec3::zero(), heading: 0.0, length: 0.0, width: 0.0, radius: 0.0, seconds: 0.0 })
@@ -148,7 +152,18 @@ fn deliver(creature: Entity, id: string, centre: Vec3) -> bool {
     if flat_distance(centre, quarry_position()) >= creaturekit::number(creature, "{at}.reach") { return false }
     var damage = 0.0
     if let Some(core) = creature.get<Creature>() { damage = core.damage }
+    // a thief of life does not hurt: it drinks
+    let drink = creaturekit::number(creature, "{at}.drain")
+    if drink > 0.0 {
+        if let Some(quarry) = quarry_entity() { quarry.trigger(Drained { by: creature, days: drink }) }
+        return true
+    }
     let along = if creaturekit::flag(creature, "{at}.push_away") { flat_direction(centre, quarry_position()) } else { direction_of(heading(creature)) }
+    let ailment = creaturekit::text(creature, "{at}.ailment")
+    if ailment != "" {
+        if let Some(quarry) = quarry_entity() { quarry.trigger(Ailed { attacker: creature, ailment: patches::ailment_named(ailment), seconds: creaturekit::number(creature, "{at}.ailment_for"), strength: creaturekit::number(creature, "{at}.ailment_strength") }) }
+    }
+    if creaturekit::number(creature, "{at}.damage") <= 0.0 { return true }
     if let Some(quarry) = quarry_entity() {
         quarry.trigger(Blow { attacker: creature, damage: damage * creaturekit::number(creature, "{at}.damage"), stamina: creaturekit::number(creature, "{at}.stamina"), push: along * creaturekit::number(creature, "{at}.push"), knocks_down: creaturekit::flag(creature, "{at}.knocks_down"), slow: creaturekit::number(creature, "{at}.slow") })
     }
@@ -169,6 +184,8 @@ coro play_beat(creature: Entity, id: string, at: string) {
         if creaturekit::has(creature, "{at}.pose.{channel}") { pose_to(creature, channel, creaturekit::number(creature, "{at}.pose.{channel}")) }
     }
     if creaturekit::flag(creature, "{at}.warn") { warn(creature, id) }
+    if creaturekit::has(creature, "{at}.climb") { fly_to(creature, creaturekit::number(creature, "{at}.climb"), creaturekit::number(creature, "{at}.climb_speed")) }
+    if creaturekit::flag(creature, "{at}.patch") { lay_patch(creature, "moves.{id}.patch") }
     let opening = creaturekit::text(creature, "{at}.opens")
     if opening != "" { weakpoints::open(creature, opening) }
     for i in 0..creaturekit::count(creature, "{at}.cues") { cue_at(creature, "{at}.cues.{i}") }
@@ -234,12 +251,100 @@ coro dash(creature: Entity, id: string) {
     if thrown { play(creature, id, "after_hit") } else if blocked(creature) { play(creature, id, "after_block") }
 }
 
-/// Does the whole move: the warning, the blow (or the charge), the recovery.
+/// Lays the patch of the data at `path` where the data says (`ahead` metres in front of the creature).
+fn lay_patch(creature: Entity, path: string) {
+    patches::lay(creature, path, ahead(creature, creaturekit::number(creature, "{path}.ahead"), 0.0))
+}
+
+/// Flying: goes up or down to `metres` above the ground, at `speed` metres a second.
+fn fly_to(creature: Entity, metres: float, speed: float) {
+    if let Some(mover) = creature.get<mut Mover>() {
+        mover.wanted_altitude = metres
+        if speed > 0.0 { mover.climb = speed }
+    }
+}
+
+fn altitude(creature: Entity) -> float {
+    if let Some(mover) = creature.get<Mover>() { return mover.altitude }
+    0.0
+}
+
+/// Turns a little to either side (a thing that flies crooked).
+fn wobble(creature: Entity) {
+    if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = mover.heading + rand::range(-1.2, 1.2) }
+}
+
+/// Flies up and away, zig-zagging, until it is `metres` above the ground.
+coro climb_away(creature: Entity, metres: float, speed: float) {
+    fly_to(creature, metres, speed)
+    walk_at(creature, 3.0)
+    race {
+        wait_until { altitude(creature) >= metres - 0.2 }
+        loop {
+            wobble(creature)
+            wait(0.3)
+        }
+    }
+    walk_at(creature, 0.0)
+}
+
+/// What a thief of life has drunk (days).
+fn drunk(creature: Entity) -> float {
+    if let Some(thirst) = creature.get<Thirst>() { return thirst.drunk }
+    0.0
+}
+
+// ---- holding on
+
+fn latched(creature: Entity) -> bool {
+    if let Some(latch) = creature.get<Latch>() { return latch.on }
+    false
+}
+
+/// It lets go of the quarry and drops to the ground, thrown a little away. Nothing happens to a creature that does not hold on.
+fn release(creature: Entity) {
+    var held = false
+    if let Some(latch) = creature.get<mut Latch>() {
+        held = latch.on
+        latch.on = false
+    }
+    if not held { return }
+    if let Some(mover) = creature.get<mut Mover>() { mover.knock = flat_direction(quarry_position(), here(creature)) * 4.0 }
+    weakpoints::close(creature, creaturekit::text(creature, "latch.opening"))
+}
+
+/// The leech has reached the quarry: it holds on and drinks every `every` seconds until something makes it let go.
+coro cling(creature: Entity, id: string) {
+    let at = "moves.{id}.latch"
+    if flat_distance(here(creature), quarry_position()) > creaturekit::number(creature, "{at}.reach") { return }
+    let around = flat_direction(quarry_position(), here(creature)) * creaturekit::number(creature, "{at}.around")
+    if let Some(latch) = creature.get<mut Latch>() {
+        latch.on = true
+        latch.around = around
+        latch.height = creaturekit::number(creature, "{at}.height")
+    }
+    if let Some(mover) = creature.get<mut Mover>() { mover.speed = 0.0 }
+    let opening = creaturekit::text(creature, "latch.opening")
+    let pace = tempo(creature)
+    race {
+        loop {
+            if let Some(quarry) = quarry_entity() { quarry.trigger(Drained { by: creature, days: creaturekit::number(creature, "{at}.days") }) }
+            if opening != "" { weakpoints::open_for(creature, opening, 2.0) }
+            wait(creaturekit::number(creature, "{at}.every") * pace)
+        }
+        wait_until { not latched(creature) }
+    }
+    release(creature)
+}
+
+/// Does the whole move: the warning, the blow (or the charge, or the hold), the recovery.
 coro run(creature: Entity, id: string) {
     let pace = tempo(creature)
     print("FX attack {id} tempo={pace:.2}")
     play(creature, id, "windup")
-    if creaturekit::text(creature, "moves.{id}.kind") == "Charge" { dash(creature, id) }
+    let kind = creaturekit::text(creature, "moves.{id}.kind")
+    if kind == "Charge" { dash(creature, id) }
+    if kind == "Latch" { cling(creature, id) }
     play(creature, id, "recover")
 }
 
@@ -345,6 +450,8 @@ coro fall(creature: Entity) {
     if let Some(core) = creature.get<mut Creature>() { core.fallen_for = 0.0 }
     if let Some(afflictions) = creature.get<mut Afflictions>() { afflictions.burning = 0.0 }
     pose_to(creature, "head_down", -0.5)
+    release(creature)
+    fly_to(creature, 0.0, 12.0)
     if let Some(pose) = creature.get<mut Pose>() { pose.fallen = 1.0 }
     cue(creature, "puff", 0.0, 1.0, 0.0, 2.0)
     cue(creature, "shake", 0.0, 0.0, 0.0, 0.1)

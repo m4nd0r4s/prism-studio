@@ -1,0 +1,160 @@
+// Patches: things that lie on the ground for a while and do something to whoever stands in them: a sticky trail that slows, a cloud of spores,
+// a puddle that burns. A creature lays them from its data (`patches::lay(creature, "moves.trail.patch", at)`, or while it walks: `patches::drip`).
+// The patch is an entity of the game's own prefab (what it looks like); the kit gives it its life: it tells the quarry what is wrong (`Ailed`), it
+// burns when fire touches it (`ignite`), the fire runs along neighbours, and it sets creatures that stand in it alight.
+//     patch: ( prefab: "prefabs/fx/honey_trail.prefab.ron", radius: 1.0, seconds: 20.0, ailment: "Slowed", strength: 0.6, effect: 4.0, delay: 0.0, flammable: 3.0 )
+use ecs::{query, Entity, @component, @system}
+use bevy::Transform
+use asset
+use creaturekit
+use math
+use math::Vec3
+use pkg::prism_creature_kit::core::{Afflictions, Ailed, Ailment, Creature, Cue, CueKind, Latch, Mood, Mover, flat_distance, has_quarry, quarry_entity, quarry_position}
+use scene
+
+@component
+struct Patch {
+    /// Who laid it.
+    owner: Entity,
+    radius: float = 1.0,
+    /// Seconds it still lies there.
+    left: float = 20.0,
+    /// What it does to the quarry that stands in it (`has_effect`): the ailment, how strong, for how long, and how long the quarry has to stand there first.
+    has_effect: bool = false,
+    ailment: Ailment = Ailment::Slowed,
+    strength: float = 1.0,
+    effect: float = 3.0,
+    delay: float = 0.0,
+    /// Seconds the quarry has stood in it.
+    inside: float = 0.0,
+    /// Seconds it burns when fire touches it (0: it does not burn).
+    flammable: float = 0.0,
+    burning: float = 0.0,
+    /// The cloud shows itself every so often (seconds until the next puff).
+    puff: float = 0.0,
+    ember: float = 0.0,
+}
+
+fn ailment_named(name: string) -> Ailment {
+    match name {
+        "Marked" => Ailment::Marked,
+        "Blinded" => Ailment::Blinded,
+        "Frightened" => Ailment::Frightened,
+        _ => Ailment::Slowed,
+    }
+}
+
+/// Lays the patch that the data of the creature describes at `path` ("moves.trail.patch", "trail") at a point on the ground.
+fn lay(creature: Entity, path: string, at: Vec3) {
+    let prefab = creaturekit::text(creature, "{path}.prefab")
+    if prefab == "" { return }
+    let made = scene::instantiate(asset::prefab(prefab), Vec3::new(at.x, 0.0, at.z))
+    let effect = creaturekit::text(creature, "{path}.ailment")
+    made.insert(Patch {
+        owner: creature,
+        radius: creaturekit::number(creature, "{path}.radius"),
+        left: creaturekit::number(creature, "{path}.seconds"),
+        has_effect: effect != "",
+        ailment: ailment_named(effect),
+        strength: creaturekit::number(creature, "{path}.strength"),
+        effect: creaturekit::number(creature, "{path}.effect"),
+        delay: creaturekit::number(creature, "{path}.delay"),
+        inside: 0.0,
+        flammable: creaturekit::number(creature, "{path}.flammable"),
+        burning: 0.0,
+        puff: 0.0,
+        ember: 0.0,
+    })
+}
+
+/// Fire touches the ground at `at`: every patch that burns within `reach` catches.
+fn ignite(at: Vec3, reach: float) {
+    for (patch, t) in query<mut Patch, Transform>() {
+        if patch.flammable > 0.0 and patch.burning <= 0.0 and flat_distance(at, t.translation) < reach + patch.radius {
+            patch.burning = patch.flammable
+        }
+    }
+}
+
+/// Ages the patches, tells the quarry what standing in one does, and lets fire run along them.
+@system(Update)
+fn tend(dt: float) {
+    var fire: [Vec3] = []
+    for (entity, patch, t) in query<Entity, mut Patch, Transform>() {
+        patch.left -= dt
+        if patch.burning > 0.0 {
+            patch.burning -= dt
+            patch.left = math::min(patch.left, patch.burning + 0.2)
+            fire.push(t.translation)
+            patch.ember -= dt
+            if patch.ember <= 0.0 {
+                patch.ember = 0.12
+                entity.trigger(Cue { kind: CueKind::Flame, at: t.translation + Vec3::new(0.0, 0.3, 0.0), towards: Vec3::zero(), scale: 0.5 + patch.radius * 0.4 })
+            }
+        } else if patch.has_effect and patch.flammable <= 0.0 {
+            // a cloud shows itself
+            patch.puff -= dt
+            if patch.puff <= 0.0 {
+                patch.puff = 0.3
+                entity.trigger(Cue { kind: CueKind::Puff, at: t.translation + Vec3::new(0.0, 0.8, 0.0), towards: Vec3::zero(), scale: patch.radius * 0.5 })
+            }
+        }
+        if patch.left <= 0.0 { entity.despawn() }
+    }
+    // fire runs on to the patches next to the burning ones, and sets creatures that stand in the burning alight
+    if fire.len() > 0 {
+        for (patch, t) in query<mut Patch, Transform>() {
+            if patch.burning > 0.0 { continue }
+            for place in fire {
+                if patch.flammable > 0.0 and flat_distance(place, t.translation) < patch.radius * 2.4 {
+                    patch.burning = patch.flammable
+                    break
+                }
+            }
+        }
+        for (creature, afflictions, t) in query<Creature, mut Afflictions, Transform>() {
+            if creature.mood == Mood::Dead { continue }
+            for place in fire {
+                if t.translation.y < 2.0 and flat_distance(place, t.translation) < 1.6 { afflictions.burning = math::max(afflictions.burning, 3.0) }
+            }
+        }
+    }
+    if not has_quarry() { return }
+    let quarry = quarry_position()
+    for (patch, t) in query<mut Patch, Transform>() {
+        if not patch.has_effect { continue }
+        if flat_distance(quarry, t.translation) < patch.radius {
+            patch.inside += dt
+            if patch.inside >= patch.delay {
+                if let Some(who) = quarry_entity() {
+                    who.trigger(Ailed { attacker: patch.owner, ailment: patch.ailment, seconds: patch.effect, strength: patch.strength })
+                }
+                // it says it again in half a second, for as long as the quarry stands there
+                patch.inside = math::max(patch.delay - 0.5, 0.0)
+            }
+        } else {
+            patch.inside = 0.0
+        }
+    }
+}
+
+// ---- a trail laid while walking
+
+/// Every `trail.every` metres walked a patch of the `trail` data stays behind.
+@component
+struct Trail {
+    walked: float = 0.0,
+}
+
+@system(Update)
+fn drip(dt: float) {
+    for (entity, trail, body, creature, t) in query<Entity, mut Trail, Mover, Creature, Transform>() {
+        if creature.mood == Mood::Dead or not creaturekit::ready(entity) or not creaturekit::has(entity, "trail") { continue }
+        let step = body.step
+        trail.walked += step.length()
+        if trail.walked >= creaturekit::number(entity, "trail.every") {
+            trail.walked = 0.0
+            lay(entity, "trail.patch", t.translation)
+        }
+    }
+}
