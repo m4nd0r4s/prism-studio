@@ -1,0 +1,68 @@
+// Growing from what a creature takes. The game says what was taken (`Fed`: from the quarry, from a kill, from a drop on the ground, from a thief's drink);
+// the kit counts it, levels the creature up and, after `max_level`, tells the game it has crossed to the next tier (`Grew.crossed`): what a tier is
+// (a grade, a rank) stays the game's. The data is the `appetite` section of the creature (`greed`, `per_level`, `dearer`, `max_level`, `stronger`...).
+use ecs::{Entity, @component, @event}
+use creaturekit
+use math
+use pkg::prism_creature_kit::core::Creature
+
+/// A creature took `days` of life. `notable` is a feast the quarry should notice (it killed them, or ate a drop): the creature is marked `fed`.
+@event
+struct Fed {
+    days: float,
+    notable: bool,
+}
+
+/// It went up to `level`. `crossed`: it went past `max_level` and starts a new tier at level 1.
+@event
+struct Grew {
+    level: int,
+    crossed: bool,
+}
+
+@component
+struct Appetite {
+    /// Days eaten towards the next level.
+    xp: float = 0.0,
+    /// It has had a notable meal.
+    fed: bool = false,
+    /// Levels it has gained here.
+    grown: int = 0,
+}
+
+/// Days to eat to go up from this level.
+fn cost_of(creature: Entity, level: int) -> float {
+    creaturekit::number(creature, "appetite.per_level") * (1.0 + creaturekit::number(creature, "appetite.dearer") * (level - 1) as float)
+}
+
+/// Does this creature eat at all?
+fn hungry(creature: Entity) -> bool {
+    creaturekit::number(creature, "appetite.greed") > 0.0
+}
+
+impl Appetite {
+    /// Counts a meal. A meal that fills it sends `Grew` (one level at most). It sets the new level, health and damage; it does not heal beyond what the growth adds.
+    fn eat(var self, entity: Entity, var creature: Creature, days: float, notable: bool) {
+        let greed = creaturekit::number(entity, "appetite.greed")
+        if greed <= 0.0 { return }
+        if notable { self.fed = true }
+        self.xp += days * greed
+        var top = 20
+        if creaturekit::number(entity, "appetite.max_level") > 0.0 { top = creaturekit::number(entity, "appetite.max_level") as int }
+        // one level at most for each meal: the rest of what it ate waits for the next one
+        let need = cost_of(entity, creature.level)
+        if need <= 0.0 or self.xp < need { return }
+        self.xp -= need
+        var crossed = false
+        if creature.level >= top { crossed = true }
+        if crossed { creature.level = 1 } else { creature.level += 1 }
+        var steps = 1.0
+        if crossed { steps = 4.0 }
+        let more = 1.0 + creaturekit::number(entity, "appetite.stronger") * steps
+        creature.health = creature.health * more
+        creature.health_left = math::min(creature.health_left + creature.health * (more - 1.0), creature.health)
+        creature.damage = creature.damage * more
+        self.grown += 1
+        entity.trigger(Grew { level: creature.level, crossed: crossed })
+    }
+}

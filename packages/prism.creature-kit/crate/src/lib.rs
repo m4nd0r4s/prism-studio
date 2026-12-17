@@ -335,6 +335,32 @@ pub struct React {
     pub patch: Option<Patch>,
 }
 
+/// What a creature does with the life it takes (the game says what is taken; see `scripts/appetite.gobo`). Without it (`greed` 0) a creature never grows.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct Appetite {
+    /// How much of what it takes counts: 1 is normal, 0.5 half as fast, 0 it never grows.
+    pub greed: f32,
+    /// Days of life to eat to go up from level 1, and how much dearer each next level is (0.25: a quarter more per level).
+    pub per_level: f32,
+    pub dearer: f32,
+    /// The level after which it crosses to the next tier of its rank (the game decides what a tier is). The level starts again at 1.
+    pub max_level: i32,
+    /// The share of health and damage each level adds.
+    pub stronger: f32,
+    /// The share of its body each level adds.
+    pub bigger: f32,
+    /// It eats the drops of life it finds on the ground (the game does the eating), within `reach` metres.
+    pub eats_drops: bool,
+    pub reach: f32,
+}
+
+impl Default for Appetite {
+    fn default() -> Self {
+        Appetite { greed: 0.0, per_level: 3.0, dearer: 0.25, max_level: 20, stronger: 0.04, bigger: 0.012, eats_drops: false, reach: 2.5 }
+    }
+}
+
 /// The `kit` section of a creature asset.
 #[derive(Asset, TypePath, Deserialize, Serialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -345,6 +371,7 @@ pub struct Kit {
     pub roam: Roam,
     pub reacts: Vec<React>,
     pub moves: Vec<Move>,
+    pub appetite: Appetite,
     pub trail: Option<Trail>,
     pub latch: Option<Latching>,
     pub motor: Option<Motor>,

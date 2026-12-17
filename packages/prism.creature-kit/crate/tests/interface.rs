@@ -54,3 +54,14 @@ fn scripts_read_by_path() {
     assert_eq!(get("moves.charge.windup").and_then(|v| v.as_array()).map(|a| a.len()), Some(2));
     assert!(get("moves.bite").is_none());
 }
+
+#[test]
+fn appetite_is_data() {
+    let kit = read(&BOAR.replace("values: ( kit: (", "values: ( kit: ( appetite: ( greed: 0.5, per_level: 4.0, eats_drops: true ),")).unwrap();
+    assert_eq!(kit.appetite.greed, 0.5);
+    assert_eq!(kit.appetite.max_level, 20, "the default");
+    assert!(kit.appetite.eats_drops);
+    let get = |path: &str| lookup(&kit.json, path).filter(|v| !v.is_null());
+    assert_eq!(get("appetite.per_level").and_then(|v| v.as_f64()), Some(4.0));
+    assert_eq!(read(BOAR).unwrap().appetite.greed, 0.0, "a creature without the section never grows");
+}

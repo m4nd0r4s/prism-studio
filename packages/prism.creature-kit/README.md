@@ -48,6 +48,10 @@ The `kit` section of a creature asset (`type: "Creature"`):
 
 The file is checked when it loads (`creaturekit::attach`); `cargo test` in `crate/` reads the samples.
 
+## Growing from what it takes
+
+`scripts/appetite.gobo`: the `Appetite` component, the event `Fed { days, notable }` (the game sends it to a creature: it took life from the quarry, from a kill, from a drop on the ground...) and `Grew { level, crossed }`. A creature whose data has an `appetite` section (`greed` above 0, `per_level`, `dearer`, `max_level`, `stronger`, `bigger`, `eats_drops`, `reach`) adds `days * greed` to its experience and goes up one level for each meal that fills the next level's cost; health and damage grow by `stronger`. After `max_level` it starts again at level 1 and `Grew.crossed` is true: what a tier is (a grade) is the game's. The kit never eats a drop itself: the game does (Pavio: `creatures/kit/rules.gobo`).
+
 ## What the game adds
 
 The kit says what happened; the game reacts to the events `Loaded`, `Cue`, `Warned`, `Blow`, `Died`, `Returned` and to the `Watch` resource (who the creatures look for). Grades, what a death drops, how a warning is drawn, class effects and the like stay in the game (see Pavio: `scripts/creatures/rules.gobo`, `afflicted.gobo`, `risen.gobo`, `ground.gobo`). The ground: a system `after: [steer], before: [place]` can push the creature back (walls, slopes).

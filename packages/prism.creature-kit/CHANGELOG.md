@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Appetite: the `appetite` data section, `Appetite`, `Fed` and `Grew` (`scripts/appetite.gobo`): a creature that takes life grows level by level and crosses to a new tier after `max_level`.
 - `stats.return_after` below 0: the creature never comes back by itself (a spawner takes the body away and makes a new one).
 
 ## 0.1.0
