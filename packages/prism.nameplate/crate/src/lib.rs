@@ -1,0 +1,323 @@
+//! `prism.nameplate`: a runtime package. It adds
+//!
+//! * the reflected component [`Nameplate`],
+//! * the Gobo host module `nameplate` (`describe`, `health`, `show`, `pulse`, `focus`), and
+//! * [`PrismPackagePlugin`], the plugin the generated `prism_packages` crate adds.
+use bevy::prelude::*;
+use bevy_gobo::{GoboAppExt, GoboRuntime, HostCtx};
+use gobo::EntityId;
+use gobo::core::schema::Value;
+
+/// A plate over an entity: tag with a gem, level and a health bar.
+#[derive(Component, Reflect, Clone, Debug, PartialEq)]
+#[reflect(Component, Default)]
+pub struct Nameplate {
+    /// Metres above the origin of the entity where the plate stands.
+    pub height: f32,
+    /// The plate shows when the focus is this close (metres).
+    pub within: f32,
+    /// Health, 0 to 1. Below 1 the plate always shows.
+    pub fraction: f32,
+    pub level: i32,
+    /// Colour of the gem and the tag, red green blue from 0 to 1.
+    pub colour: Vec3,
+    pub shown: bool,
+    /// Seconds left of being picked (shows the plate whatever the distance).
+    pub awake: f32,
+}
+
+impl Default for Nameplate {
+    fn default() -> Self {
+        Nameplate { height: 2.0, within: 12.0, fraction: 1.0, level: 1, colour: Vec3::splat(0.8), shown: true, awake: 0.0 }
+    }
+}
+
+/// The word beside the gem (a grade, a rank). A string does not cross into Gobo, so it lives apart from `Nameplate`.
+#[derive(Component, Default, Clone, Debug)]
+pub struct NameplateTag(pub String);
+
+/// Where the player is: plates of things near this show.
+#[derive(Resource, Default)]
+pub struct NameplateFocus {
+    pub at: Option<Vec3>,
+}
+
+#[derive(Component)]
+struct PlateOf(Entity);
+
+#[derive(Component)]
+struct Plate {
+    level: Entity,
+    tag: Entity,
+    gem: Entity,
+    fill: Entity,
+    chip: Entity,
+    trail: f32,
+}
+
+const WIDTH: f32 = 92.0;
+const HEIGHT: f32 = 34.0;
+const BAR: f32 = WIDTH - 10.0;
+
+fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Plate>)>) {
+    for owner in &new {
+        let text = |commands: &mut Commands, size: f32| {
+            commands
+                .spawn((Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }))
+                .id()
+        };
+        let level = text(&mut commands, 21.0);
+        let tag = text(&mut commands, 21.0);
+        let gem = commands
+            .spawn((
+                Node { width: Val::Px(10.0), height: Val::Px(10.0), border: UiRect::all(Val::Px(1.0)), margin: UiRect::horizontal(Val::Px(1.0)), ..default() },
+                BorderColor::all(Color::BLACK),
+                BackgroundColor(Color::WHITE),
+                UiTransform::from_rotation(Rot2::degrees(45.0)),
+            ))
+            .id();
+        let row = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(3.0), ..default() }).add_children(&[gem, level, tag]).id();
+        let chip = commands.spawn((Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), width: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.95, 0.9, 0.8)))).id();
+        let fill = commands.spawn((Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), width: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.82, 0.16, 0.2)))).id();
+        let bar = commands
+            .spawn((
+                Node { width: Val::Px(BAR), height: Val::Px(9.0), border: UiRect::all(Val::Px(1.0)), ..default() },
+                BorderColor::all(Color::BLACK),
+                BackgroundColor(Color::srgb(0.1, 0.05, 0.08)),
+            ))
+            .add_children(&[chip, fill])
+            .id();
+        let root = commands
+            .spawn((
+                PlateOf(owner),
+                Name::new("Nameplate"),
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Px(WIDTH),
+                    margin: UiRect { left: Val::Px(-WIDTH * 0.5), top: Val::Px(-HEIGHT), ..default() },
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(1.0),
+                    ..default()
+                },
+                GlobalZIndex(1),
+                Visibility::Hidden,
+            ))
+            .add_children(&[row, bar])
+            .id();
+        commands.entity(owner).insert(Plate { level, tag, gem, fill, chip, trail: 1.0 });
+        commands.entity(owner).insert(PlateRoot(root));
+    }
+}
+
+#[derive(Component)]
+struct PlateRoot(Entity);
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn place(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    focus: Res<NameplateFocus>,
+    camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    mut owners: Query<(&mut Nameplate, Option<&NameplateTag>, &GlobalTransform, &mut Plate, &PlateRoot)>,
+    mut nodes: Query<&mut Node>,
+    mut texts: Query<&mut Text>,
+    mut colours: Query<&mut TextColor>,
+    mut backgrounds: Query<&mut BackgroundColor>,
+    mut visibility: Query<&mut Visibility>,
+    plates: Query<(Entity, &PlateOf)>,
+    alive: Query<(), With<Nameplate>>,
+) {
+    let dt = time.delta_secs();
+    for (root, of) in &plates {
+        if alive.get(of.0).is_err() {
+            commands.entity(root).despawn();
+        }
+    }
+    let Some((camera, camera_at)) = camera.iter().find(|(c, _)| c.is_active) else { return };
+    for (mut np, tag, at, mut plate, root) in &mut owners {
+        np.awake = (np.awake - dt).max(0.0);
+        let anchor = at.translation() + Vec3::Y * np.height;
+        let near = focus.at.is_some_and(|f| f.distance(at.translation()) <= np.within);
+        let wanted = np.shown && (np.fraction < 0.999 || np.awake > 0.0 || near);
+        let ndc = camera.world_to_ndc(camera_at, anchor).filter(|n| n.x.abs() <= 1.05 && n.y.abs() <= 1.05 && n.z > 0.0);
+        let Ok(mut visible) = visibility.get_mut(root.0) else { continue };
+        let Some(ndc) = ndc.filter(|_| wanted) else {
+            visible.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        visible.set_if_neq(Visibility::Inherited);
+        if let Ok(mut node) = nodes.get_mut(root.0) {
+            node.left = Val::Percent(ndc.x * 50.0 + 50.0);
+            node.top = Val::Percent(50.0 - ndc.y * 50.0);
+        }
+        let colour = Color::srgb(np.colour.x, np.colour.y, np.colour.z);
+        if let Ok(mut t) = texts.get_mut(plate.level) {
+            let s = format!("Lv {}", np.level);
+            if t.0 != s {
+                t.0 = s;
+            }
+        }
+        if let Ok(mut t) = texts.get_mut(plate.tag) {
+            let word = tag.map(|t| t.0.as_str()).unwrap_or("");
+            if t.0 != word {
+                t.0 = word.to_string();
+            }
+        }
+        if let Ok(mut c) = colours.get_mut(plate.tag) {
+            c.0 = colour;
+        }
+        if let Ok(mut c) = backgrounds.get_mut(plate.gem) {
+            c.0 = colour;
+        }
+        let f = np.fraction.clamp(0.0, 1.0);
+        plate.trail = if plate.trail < f { f } else { (plate.trail - dt * 0.6).max(f) };
+        if let Ok(mut n) = nodes.get_mut(plate.fill) {
+            n.width = Val::Percent(f * 100.0);
+        }
+        if let Ok(mut n) = nodes.get_mut(plate.chip) {
+            n.width = Val::Percent(plate.trail * 100.0);
+        }
+    }
+}
+
+/// A line of text that rises from a point in the world and fades.
+#[derive(Component)]
+struct Popup {
+    at: Vec3,
+    age: f32,
+    life: f32,
+    colour: Color,
+}
+
+fn popups(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    mut popups: Query<(Entity, &mut Popup, &mut Node, &mut TextColor, &mut Visibility)>,
+) {
+    let Some((camera, camera_at)) = camera.iter().find(|(c, _)| c.is_active) else { return };
+    for (entity, mut popup, mut node, mut colour, mut visibility) in &mut popups {
+        popup.age += time.delta_secs();
+        let k = popup.age / popup.life;
+        if k >= 1.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let Some(ndc) = camera.world_to_ndc(camera_at, popup.at).filter(|n| n.z > 0.0) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        visibility.set_if_neq(Visibility::Inherited);
+        node.left = Val::Percent(ndc.x * 50.0 + 50.0);
+        let rise = 40.0 * (1.0 - (1.0 - k).powi(2));
+        node.top = Val::Percent(50.0 - ndc.y * 50.0);
+        node.margin.top = Val::Px(-rise - 12.0);
+        colour.0 = popup.colour.with_alpha(1.0 - k.powi(4));
+    }
+}
+
+/// A `Vec3` argument: a script hands one over as a vector, or as a struct with x, y and z (a field of `Transform`).
+fn vec3(value: &Value) -> Vec3 {
+    let number = |v: &Value| match v {
+        Value::Float(x) => *x as f32,
+        Value::Int(x) => *x as f32,
+        _ => 0.0,
+    };
+    match value {
+        Value::Vec(v) if v.len() >= 3 => Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32),
+        Value::Struct(fields) if fields.len() >= 3 => Vec3::new(number(&fields[0].1), number(&fields[1].1), number(&fields[2].1)),
+        _ => Vec3::ONE,
+    }
+}
+
+fn entity_of(id: EntityId) -> Entity {
+    Entity::from_bits(id.0)
+}
+
+/// The `nameplate` module: what scripts can call.
+pub struct NameplateApi;
+#[gobo::module(name = "nameplate", ctx = HostCtx)]
+impl NameplateApi {
+    /// Sets the level, the tag beside the gem and the colour (red green blue, 0 to 1) of a plate.
+    #[gobo(values, sig = "(e: Entity, level: int, tag: string, colour: Vec3)")]
+    pub fn describe(ctx: &mut HostCtx, e: EntityId, level: i64, tag: String, colour: Value) {
+        let id = e;
+        let colour = vec3(&colour);
+        let Ok(mut owner) = ctx.world().get_entity_mut(entity_of(id)) else { return };
+        if let Some(mut np) = owner.get_mut::<Nameplate>() {
+            np.level = level as i32;
+            np.colour = colour;
+        }
+        owner.insert(NameplateTag(tag));
+    }
+    /// Health of the plate's entity, 0 to 1.
+    pub fn health(ctx: &mut HostCtx, e: EntityId, fraction: f64) {
+        if let Some(mut np) = ctx.world().get_mut::<Nameplate>(entity_of(e)) {
+            np.fraction = fraction as f32;
+        }
+    }
+    /// Shows or hides the plate whatever its distance (a dead creature has none).
+    pub fn show(ctx: &mut HostCtx, e: EntityId, shown: bool) {
+        if let Some(mut np) = ctx.world().get_mut::<Nameplate>(entity_of(e)) {
+            np.shown = shown;
+        }
+    }
+    /// The entity is picked or struck: its plate shows for a few seconds.
+    pub fn pulse(ctx: &mut HostCtx, e: EntityId) {
+        if let Some(mut np) = ctx.world().get_mut::<Nameplate>(entity_of(e)) {
+            np.awake = 4.0;
+        }
+    }
+    /// A line of text that rises from a point in the world and fades in about a second: a damage number, a gain.
+    #[gobo(values, sig = "(at: Vec3, text: string, colour: Vec3, size: float)")]
+    pub fn popup(ctx: &mut HostCtx, at: Value, text: String, colour: Value, size: f64) {
+        let v3 = vec3;
+        let colour = v3(&colour);
+        let colour = Color::srgb(colour.x, colour.y, colour.z);
+        ctx.world().spawn((
+            Popup { at: v3(&at), age: 0.0, life: 1.0, colour },
+            Name::new("Popup"),
+            Text::new(text),
+            TextFont { font_size: FontSize::Px(size as f32), ..default() },
+            TextColor(colour),
+            TextLayout::justify(Justify::Center),
+            TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK },
+            Node { position_type: PositionType::Absolute, width: Val::Px(160.0), margin: UiRect::left(Val::Px(-80.0)), ..default() },
+            GlobalZIndex(6),
+            Visibility::Hidden,
+        ));
+    }
+    /// Where the player is. Call it once a frame.
+    #[gobo(values, sig = "(at: Vec3)")]
+    pub fn focus(ctx: &mut HostCtx, at: Value) {
+        ctx.world().resource_mut::<NameplateFocus>().at = Some(vec3(&at));
+    }
+}
+
+/// The plugin the generated `prism_packages` crate adds (after `GoboPlugin`).
+#[derive(Default)]
+pub struct PrismPackagePlugin;
+
+impl Plugin for PrismPackagePlugin {
+    fn build(&self, app: &mut App) {
+        if !app.world().contains_resource::<GoboRuntime>() {
+            error!("prism.nameplate: add `PrismPackagesPlugin` after `GoboPlugin`");
+            return;
+        }
+        app.world_mut().resource_mut::<GoboRuntime>().add_module(NameplateApi::module());
+        app.register_gobo_reflected::<Nameplate>()
+            .init_resource::<NameplateFocus>()
+            .add_systems(Update, spawn)
+            .add_systems(PostUpdate, (place, popups).after(TransformSystems::Propagate));
+    }
+}
+
+/// The text of `scripts/host.goboi`: the interface of `Nameplate` and `nameplate` for the language server.
+pub fn interface() -> String {
+    let mut app = App::new();
+    app.register_type::<Nameplate>();
+    let registry = app.world().resource::<AppTypeRegistry>().read();
+    let np = bevy_gobo::ReflectCodec::goboi_of(&registry, std::any::TypeId::of::<Nameplate>()).expect("Nameplate crosses into Gobo");
+    format!("// The interface of prism.nameplate (made by `cargo test` in crate/): the Nameplate component and the nameplate module.\n{np}{}", NameplateApi::module().goboi())
+}

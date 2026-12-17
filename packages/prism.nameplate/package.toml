@@ -1,0 +1,17 @@
+[package]
+id = "prism.nameplate"
+version = "1.0.0"
+name = "Nameplate"
+description = "A plate above anything in the world: a health bar, a level and a coloured tag with a gem. It shows when the thing is hurt, picked, or near the player."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["ui", "combat", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

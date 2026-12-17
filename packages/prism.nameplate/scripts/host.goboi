@@ -1,0 +1,23 @@
+// The interface of prism.nameplate (made by `cargo test` in crate/): the Nameplate component and the nameplate module.
+@component @module("prism_nameplate") struct Nameplate {
+    height: float,
+    within: float,
+    fraction: float,
+    level: int,
+    colour: Vec3,
+    shown: bool,
+    awake: float,
+}
+module nameplate
+/// Sets the level, the tag beside the gem and the colour (red green blue, 0 to 1) of a plate.
+fn describe(e: Entity, level: int, tag: string, colour: Vec3)
+/// Health of the plate's entity, 0 to 1.
+fn health(e: Entity, fraction: float)
+/// Shows or hides the plate whatever its distance (a dead creature has none).
+fn show(e: Entity, shown: bool)
+/// The entity is picked or struck: its plate shows for a few seconds.
+fn pulse(e: Entity)
+/// A line of text that rises from a point in the world and fades in about a second: a damage number, a gain.
+fn popup(at: Vec3, text: string, colour: Vec3, size: float)
+/// Where the player is. Call it once a frame.
+fn focus(at: Vec3)

@@ -1,0 +1,12 @@
+[package]
+name = "prism_nameplate"
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.nameplate: the Nameplate component, the nameplate Gobo module and its plugin"
+
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["bevy_ui", "bevy_text", "bevy_camera", "bevy_log", "bevy_window"] }
+bevy_gobo = "0.0"
+gobo = "0.0"
