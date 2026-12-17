@@ -277,3 +277,57 @@ fn nothing_without_a_player() {
     d.add_rule("boar", rule(BOAR));
     assert!(spawns(&d.step(0.0, &m, &[], &[])).is_empty());
 }
+
+const RING_MAP: &str = r#"( version: 1, type: "Regions", values: (
+    map: "x.png", corner: (0.0, 0.0), cell: 2.0,
+    features: [], places: [ ( id: "town", at: (20.0, 100.0) ) ],
+    zones: [ ( id: "clearings", name: "Clearings" ) ],
+    rings: ( centre: "town", steps: [
+        ( id: "edge", name: "Edge", from: 0.0, level_bonus: 0, drop: 1.0, weights: [ ("complex", 0.0), ("simple", 1.0) ] ),
+        ( id: "far", name: "Far", from: 60.0, level_bonus: 2, drop: 1.5, weights: [ ("simple", 0.25) ] ),
+    ] ),
+) )"#;
+
+const COMPLEX: &str = r#"( version: 1, type: "Creature", values: ( kit: ( appetite: ( cleverness: "complex" ) ), spawn: (
+    prefab: "prefabs/boar.prefab.ron", homes: [ ( zone: "clearings", density: 20.0 ) ],
+    max_alive: 40, respawn_delay: 100.0, no_pop_within: 10.0,
+) ) )"#;
+
+fn ring_map() -> RegionMap {
+    RegionMap::from_cells(read_header(RING_MAP).unwrap(), 100, 100, vec![1u8; 10_000], vec![0u8; 10_000])
+}
+
+#[test]
+fn rings_count_by_distance_from_the_centre() {
+    let m = ring_map();
+    assert_eq!(m.ring_at(Vec2::new(20.0, 120.0)), Some(0));
+    assert_eq!(m.ring_at(Vec2::new(20.0, 40.0)), Some(1));
+    assert_eq!(m.centre_distance(Vec2::new(20.0, 40.0)), 60.0);
+    assert_eq!(m.weight_at(Vec2::new(20.0, 40.0), "simple"), 0.25);
+    assert_eq!(m.weight_at(Vec2::new(20.0, 40.0), "medium"), 1.0);
+    assert_eq!(m.weight_at(Vec2::new(20.0, 110.0), "complex"), 0.0);
+    // a map without rings has none
+    assert_eq!(map().ring_at(Vec2::new(10.0, 10.0)), None);
+    assert_eq!(map().weight_at(Vec2::new(10.0, 10.0), "complex"), 1.0);
+}
+
+#[test]
+fn a_ring_that_does_not_start_at_zero_is_refused() {
+    let bad = RING_MAP.replace("from: 0.0", "from: 5.0");
+    assert!(read_header(&bad).is_err());
+    let lost = RING_MAP.replace("centre: \"town\"", "centre: \"nowhere\"");
+    assert!(read_header(&lost).is_err());
+}
+
+#[test]
+fn the_tier_comes_from_the_kit_and_complex_creatures_stay_out_of_the_first_ring() {
+    let r = rule(COMPLEX);
+    assert_eq!(r.tier, "complex");
+    let m = ring_map();
+    let mut d = Director::new(7);
+    d.add_rule("boar", r);
+    // the player stands in the first ring (the centre is the town): everything within sight of it that may appear is in the far ring
+    let made = run(&mut d, &m, &[Vec2::new(20.0, 100.0)], &[], 0.0, 120.0);
+    assert!(!made.is_empty(), "the far ring is in the window");
+    assert!(made.iter().all(|p| p.distance(Vec2::new(20.0, 100.0)) >= 60.0), "{made:?}");
+}

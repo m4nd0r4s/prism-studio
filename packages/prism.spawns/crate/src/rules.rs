@@ -85,11 +85,13 @@ pub struct Rule {
     pub no_pop_within: f32,
     /// How long a body lies before it is taken away (once nobody is near it).
     pub body_seconds: f32,
+    /// How clever the species is (`simple`, `medium`, `complex`: the rings of the map say how thick each tier stands). Empty: read from `kit.appetite.cleverness` of the same file.
+    pub tier: String,
 }
 
 impl Default for Rule {
     fn default() -> Self {
-        Rule { prefab: String::new(), homes: vec![], max_alive: 4, pack: Pack::default(), needs: vec![], factors: vec![], avoid: vec![], respawn_delay: 120.0, no_pop_within: 60.0, body_seconds: 240.0 }
+        Rule { prefab: String::new(), homes: vec![], max_alive: 4, pack: Pack::default(), needs: vec![], factors: vec![], avoid: vec![], respawn_delay: 120.0, no_pop_within: 60.0, body_seconds: 240.0, tier: String::new() }
     }
 }
 
@@ -97,6 +99,20 @@ impl Default for Rule {
 #[serde(default)]
 struct Values {
     spawn: Rule,
+    kit: Kit,
+}
+
+/// Only what the spawner reads of the creature kit.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Kit {
+    appetite: Appetite,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Appetite {
+    cleverness: String,
 }
 
 #[derive(Deserialize)]
@@ -115,7 +131,10 @@ pub fn read(text: &str) -> Result<Rule, String> {
     if file.r#type != "Creature" {
         return Err(format!("its type is `{}`, not `Creature`", file.r#type));
     }
-    let rule = file.values.spawn;
+    let mut rule = file.values.spawn;
+    if rule.tier.is_empty() {
+        rule.tier = file.values.kit.appetite.cleverness;
+    }
     if rule.prefab.is_empty() {
         return Err("it has no `spawn` section with a `prefab`".into());
     }

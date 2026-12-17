@@ -1,0 +1,24 @@
+// The rings of difficulty of the region map (`rings` in the `.regions.ron`): what a creature gets from the ring it was born in, and which way is farther from the centre.
+// Use it from the game's script: `use pkg::prism_spawns::rings`. The metres and the numbers are data of the map; nothing here is Pavio's.
+use ecs::Entity
+use math::Vec3
+use regions
+use spawns
+
+/// The levels the ring a creature was born in adds to its species (0 for a creature the director did not make, or a map without rings).
+fn level_bonus(e: Entity) -> int {
+    regions::ring_level_bonus(spawns::ring_of(e))
+}
+
+/// What the creature drops, as a multiple of its species' (1 without rings).
+fn drop_factor(e: Entity) -> float {
+    regions::ring_drop(spawns::ring_of(e))
+}
+
+/// A score for a place to withdraw to: the metres it is farther from the centre than `home` (negative when nearer), and a step more for every ring deeper.
+/// Add it to the score of a refuge and the creature goes outward, to the deeper rings.
+fn outward(home: Vec3, spot: Vec3) -> float {
+    let farther = regions::centre_distance(spot.x, spot.z) - regions::centre_distance(home.x, home.z)
+    let rings = regions::ring(spot.x, spot.z) - regions::ring(home.x, home.z)
+    farther + rings as float * 20.0
+}

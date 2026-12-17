@@ -38,6 +38,8 @@ pub struct Presence {
 pub struct Spawned {
     pub rule: i32,
     pub zone: i32,
+    /// The ring of the map it was made in (`-1` when the map has none).
+    pub ring: i32,
     /// For the game: has it dealt with this creature yet (its pressure level, its plate)?
     pub greeted: bool,
 }
@@ -154,13 +156,14 @@ impl Api {
     }
     /// The game made the creature of this ticket.
     pub fn bind(ctx: &mut HostCtx, ticket: i64, e: EntityId) {
-        let (rule, zone) = {
+        let (rule, zone, born) = {
             let s = spawns(ctx);
             match s.director.tracked.iter().find(|t| t.ticket == ticket as u64) {
-                Some(t) => (t.rule as i32, t.home as i32),
+                Some(t) => (t.rule as i32, t.home as i32, t.pos),
                 None => return,
             }
         };
+        let ring = map_of(ctx).and_then(|m| m.ring_at(born)).map_or(-1, |r| r as i32);
         let zone_index = {
             let home_zone = spawns(ctx).director.rules[rule as usize].homes.get(zone as usize).map(|h| h.zone.clone());
             let map = map_of(ctx);
@@ -168,7 +171,7 @@ impl Api {
         };
         spawns(ctx).director.bind(ticket as u64, e.0);
         if let Ok(mut entity) = ctx.world().get_entity_mut(entity_of(e)) {
-            entity.insert(Spawned { rule, zone: zone_index, greeted: false });
+            entity.insert(Spawned { rule, zone: zone_index, ring, greeted: false });
         }
     }
     /// A creature of the director fell: its place is filled again after the rule's delay.
@@ -190,6 +193,10 @@ impl Api {
     pub fn zone_of(ctx: &mut HostCtx, e: EntityId) -> String {
         let z = ctx.world().get::<Spawned>(entity_of(e)).map_or(-1, |s| s.zone);
         map_of(ctx).and_then(|m| m.zones.get(z.max(0) as usize).filter(|_| z >= 0)).map(|z| z.id.clone()).unwrap_or_default()
+    }
+    /// The ring (from 0) of the map a creature was made in, or -1 when the map has no rings or the creature was not made by the director.
+    pub fn ring_of(ctx: &mut HostCtx, e: EntityId) -> i64 {
+        ctx.world().get::<Spawned>(entity_of(e)).map_or(-1, |s| s.ring as i64)
     }
     /// The id of the rule a creature was made by, or empty.
     pub fn rule_of(ctx: &mut HostCtx, e: EntityId) -> String {
@@ -222,6 +229,30 @@ impl RegionApi {
     /// The z of a named point of the map.
     pub fn spot_z(ctx: &mut HostCtx, id: String) -> f64 {
         map_of(ctx).and_then(|m| m.spot(&id)).map_or(0.0, |p| p.y as f64)
+    }
+    /// How many rings of difficulty the map has (0 when none).
+    pub fn ring_count(ctx: &mut HostCtx) -> i64 {
+        map_of(ctx).map_or(0, |m| m.rings.steps.len() as i64)
+    }
+    /// The ring (from 0) at a point, or -1 when the map has no rings.
+    pub fn ring(ctx: &mut HostCtx, x: f64, z: f64) -> i64 {
+        map_of(ctx).and_then(|m| m.ring_at(Vec2::new(x as f32, z as f32))).map_or(-1, |r| r as i64)
+    }
+    /// The name of a ring, for the screen.
+    pub fn ring_name(ctx: &mut HostCtx, ring: i64) -> String {
+        map_of(ctx).and_then(|m| m.rings.steps.get(ring.max(0) as usize).filter(|_| ring >= 0)).map(|r| r.name.clone()).unwrap_or_default()
+    }
+    /// The levels a creature made in the ring gets over its species (0 for no ring).
+    pub fn ring_level_bonus(ctx: &mut HostCtx, ring: i64) -> i64 {
+        map_of(ctx).and_then(|m| m.rings.steps.get(ring.max(0) as usize).filter(|_| ring >= 0)).map_or(0, |r| r.level_bonus as i64)
+    }
+    /// What a creature made in the ring drops, as a multiple (1 for no ring).
+    pub fn ring_drop(ctx: &mut HostCtx, ring: i64) -> f64 {
+        map_of(ctx).and_then(|m| m.rings.steps.get(ring.max(0) as usize).filter(|_| ring >= 0)).map_or(1.0, |r| r.drop as f64)
+    }
+    /// Metres in a straight line from the centre of the rings (0 when the map has none).
+    pub fn centre_distance(ctx: &mut HostCtx, x: f64, z: f64) -> f64 {
+        map_of(ctx).map_or(0.0, |m| m.centre_distance(Vec2::new(x as f32, z as f32)) as f64)
     }
     /// Is the feature (`water`, `trail`) on this square?
     pub fn has(ctx: &mut HostCtx, x: f64, z: f64, feature: String) -> bool {

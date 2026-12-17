@@ -184,7 +184,7 @@ impl Director {
         let mut wanted = vec![0.0f32; rule.homes.len()];
         for (j, home) in rule.homes.iter().enumerate() {
             let Some(zone) = map.zone_index(&home.zone) else { continue };
-            let area = map.area_in(zone, anchors, window, 4);
+            let area = map.area_in_weighted(zone, anchors, window, 4, |p| map.weight_at(p, &rule.tier));
             wanted[j] = area / 10_000.0 * home.density * self.factor(i, &home.zone);
         }
         let target = (wanted.iter().sum::<f32>().round() as usize).min(rule.max_alive as usize);
@@ -204,7 +204,8 @@ impl Director {
             let (lo, hi) = (rule.no_pop_within.min(window * 0.9), window);
             let r = (lo * lo + self.random() * (hi * hi - lo * lo)).sqrt();
             let p = c + Vec2::new(angle.cos(), angle.sin()) * r;
-            self.fits(&rule, home, zone, map, p, anchors, presences).then_some(p)
+            // the ring says how thick this tier stands here: a point is kept with that chance
+            (self.fits(&rule, home, zone, map, p, anchors, presences) && self.random() < map.weight_at(p, &rule.tier)).then_some(p)
         })?;
         let room = (rule.max_alive as usize - self.alive(i)).max(1) as u32;
         let size = (rule.pack.min + (self.random() * (rule.pack.max - rule.pack.min + 1) as f32) as u32).min(rule.pack.max).min(room);

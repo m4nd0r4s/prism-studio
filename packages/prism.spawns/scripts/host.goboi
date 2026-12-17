@@ -28,6 +28,8 @@ fn died(e: Entity)
 fn summon(rule: string, x: float, z: float) -> bool
 /// The id of the zone a creature was made in, or empty.
 fn zone_of(e: Entity) -> string
+/// The ring (from 0) of the map a creature was made in, or -1 when the map has no rings or the creature was not made by the director.
+fn ring_of(e: Entity) -> int
 /// The id of the rule a creature was made by, or empty.
 fn rule_of(e: Entity) -> string
 /// How many of a rule are alive now.
@@ -42,6 +44,18 @@ fn name(zone: string) -> string
 fn spot_x(id: string) -> float
 /// The z of a named point of the map.
 fn spot_z(id: string) -> float
+/// How many rings of difficulty the map has (0 when none).
+fn ring_count() -> int
+/// The ring (from 0) at a point, or -1 when the map has no rings.
+fn ring(x: float, z: float) -> int
+/// The name of a ring, for the screen.
+fn ring_name(ring: int) -> string
+/// The levels a creature made in the ring gets over its species (0 for no ring).
+fn ring_level_bonus(ring: int) -> int
+/// What a creature made in the ring drops, as a multiple (1 for no ring).
+fn ring_drop(ring: int) -> float
+/// Metres in a straight line from the centre of the rings (0 when the map has none).
+fn centre_distance(x: float, z: float) -> float
 /// Is the feature (`water`, `trail`) on this square?
 fn has(x: float, z: float, feature: string) -> bool
 /// Is the feature on a square within this many metres?
