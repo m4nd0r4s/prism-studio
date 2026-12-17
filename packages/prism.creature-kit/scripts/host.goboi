@@ -1,0 +1,18 @@
+// The interface of prism.creature-kit (made by `cargo test` in crate/): the creaturekit module.
+module creaturekit
+/// Gives a creature its kit data (a `.data.ron` of type `Creature` with a `kit` section).
+fn attach(e: Entity, path: string)
+/// The path the creature's data was attached from (for the other packages that read the same file), empty before `attach`.
+fn path(e: Entity) -> string
+/// Has the data loaded?
+fn ready(e: Entity) -> bool
+/// A number of the data by dotted path (`stats.health`, `moves.charge.run.speed`); 0 when it is not there.
+fn number(e: Entity, path: string) -> float
+/// A word of the data (`stats.rank`, `moves.charge.kind`); empty when it is not there.
+fn text(e: Entity, path: string) -> string
+/// A yes or no of the data.
+fn flag(e: Entity, path: string) -> bool
+/// Is there anything at this path (a channel of a pose that is set, a move)?
+fn has(e: Entity, path: string) -> bool
+/// How many elements a list has (`moves`, `moves.charge.windup`).
+fn count(e: Entity, path: string) -> int

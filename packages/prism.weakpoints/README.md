@@ -16,6 +16,7 @@ A **runtime** package (`crate/`, Rust) with a Gobo module `weakpoints` and a Gob
 ```
 
 * **Points** are on a `side` (`Front`, `Flank`, `Back`, `Any`, seen from the creature) and count only while their `opening` is on. `hidden` ones are secrets.
+* A point can be **made** (`made_by: ( kind: "impact", hits: 3, within: 2.0 )`): it does not exist until that many blows of that kind land in a row on its side (`weakpoints::chain`, called by `judge::judge`); then its `opening` is on for the time the data says.
 * **Openings** are started by the creature's own script, when its animation or its attack reaches the moment: `weakpoints::open(e, "head_low")`.
 * **Nature** is a factor per kind of damage and a small word for the number.
 * **Facets** grow with their own experience (`weakpoints::learn(e, "body")` on every critical hit). A step at `at` reveals a name (`reveals`) the game can ask with `knows`, gives a text for a toast, and may raise the earned critical hit (`crit`).

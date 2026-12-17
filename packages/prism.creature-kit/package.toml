@@ -1,0 +1,17 @@
+[package]
+id = "prism.creature-kit"
+version = "0.1.0"
+name = "Creature kit"
+description = "Creatures built from small pieces: health and mood, a body that moves and turns, senses, afflictions, roaming, and attack moves written as data. A species only decides when to do what."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["gameplay", "combat", "creature", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = { "prism.weakpoints" = "^0.1" }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

@@ -28,6 +28,7 @@ struct Verdict {
 fn judge(creature: Entity, kind: string, facing: Vec3, to_attacker: Vec3, luck: float, lucky_scale: float) -> Verdict {
     let nature = weakpoints::nature_scale(creature, kind)
     let word = weakpoints::nature_word(creature, kind)
+    weakpoints::chain(creature, kind, facing, to_attacker)
     let point = weakpoints::point_hit(creature, facing, to_attacker)
     if point != "" {
         return Verdict { crit: Crit::Earned, scale: weakpoints::crit_scale(creature) * nature, point: point, word: word, nature: nature }

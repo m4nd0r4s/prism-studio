@@ -16,6 +16,8 @@ fn close_all(e: Entity)
 fn is_open(e: Entity, opening: string) -> bool
 /// The point a blow from `to_attacker` lands on, when the creature looks along `facing` (flat directions): its id, or empty.
 fn point_hit(e: Entity, facing: Vec3, to_attacker: Vec3) -> string
+/// A blow of `kind` from `to_attacker`: when blows of the kind a point is made by come in a row, the point opens. Its opening, or empty.
+fn chain(e: Entity, kind: string, facing: Vec3, to_attacker: Vec3) -> string
 /// The name of a point.
 fn point_name(e: Entity, point: string) -> string
 /// Where a point is in the world.

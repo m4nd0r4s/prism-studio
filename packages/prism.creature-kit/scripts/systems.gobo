@@ -1,0 +1,97 @@
+// What the kit does by itself every frame: fills the pieces from the data, steers and places the body, senses the quarry,
+// counts afflictions down. A game that has walls shortens `Mover.step` in a system that runs `after: [steer], before: [place]`.
+use ecs::{query, res, Entity, @system}
+use bevy::Transform
+use creaturekit
+use math
+use math::{Quat, Vec3}
+use pkg::prism_creature_kit::core::{Afflictions, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, turn_between}
+use rand
+
+/// Fills a creature's pieces once its data has loaded, and tells it (`Loaded`).
+@system(Update)
+fn configure() {
+    for (entity, creature, body, senses, roam, t) in query<Entity, mut Creature, mut Mover, mut Senses, mut Roam, Transform>() {
+        if creature.loaded or not creaturekit::ready(entity) { continue }
+        creature.loaded = true
+        creature.home = t.translation
+        creature.health = creaturekit::number(entity, "stats.health")
+        creature.health_left = creature.health
+        creature.damage = creaturekit::number(entity, "stats.damage")
+        creature.level = creaturekit::number(entity, "stats.level") as int
+        creature.return_after = creaturekit::number(entity, "stats.return_after")
+        creature.return_unseen = creaturekit::number(entity, "stats.return_unseen")
+        creature.burn_rate = creaturekit::number(entity, "stats.burn_rate")
+        body.turning = creaturekit::number(entity, "body.turning")
+        body.base_turning = body.turning
+        body.walk = creaturekit::number(entity, "body.walk")
+        body.run_away = creaturekit::number(entity, "body.run_away")
+        body.chase_turning = creaturekit::number(entity, "body.chase_turning")
+        body.heading = rand::range(-math::PI, math::PI)
+        body.wanted_heading = body.heading
+        senses.territory = creaturekit::number(entity, "senses.territory")
+        senses.crowd_range = creaturekit::number(entity, "senses.crowd_range")
+        senses.crowd_time = creaturekit::number(entity, "senses.crowd_time")
+        roam.near = creaturekit::number(entity, "roam.near")
+        roam.far = creaturekit::number(entity, "roam.far")
+        roam.walk = creaturekit::number(entity, "roam.walk")
+        roam.stay_min = creaturekit::number(entity, "roam.stay_min")
+        roam.stay_max = creaturekit::number(entity, "roam.stay_max")
+        roam.head_down = creaturekit::number(entity, "roam.head_down")
+        roam.give_up = creaturekit::number(entity, "roam.give_up")
+        entity.trigger(Loaded {})
+    }
+}
+
+/// Turns the body, works out the step it wants to take, and lets a blow's knock fade.
+@system(Update)
+fn steer(dt: float) {
+    for (body, pose, afflictions, _creature) in query<mut Mover, mut Pose, Afflictions, Creature>() {
+        let turn = turn_between(body.heading, body.wanted_heading)
+        body.heading += math::clamp(turn, -body.turning * dt, body.turning * dt)
+        body.step = direction_of(body.heading) * (body.speed * dt / tempo_of(afflictions)) + body.knock * dt
+        body.knock = body.knock * math::exp(-14.0 * dt)
+        body.rolled = math::lerp(body.rolled, pose.fallen, 1.0 - math::exp(-6.0 * dt))
+        body.flinch = math::max(body.flinch - dt, 0.0)
+        pose.speed = body.speed
+        if body.flinch > 0.0 { pose.head_side = math::sin(body.flinch * 40.0) * 0.35 }
+    }
+}
+
+/// Moves the creature by `step` and lays it on its back when it has fallen.
+@system(Update)
+fn place() {
+    for (body, t, _creature) in query<mut Mover, mut Transform, Creature>() {
+        let base = t.translation - Vec3::new(0.0, body.lifted, 0.0)
+        body.lifted = body.rolled * 1.3
+        t.translation = base + body.step + Vec3::new(0.0, body.lifted, 0.0)
+        t.rotation = Quat::from_rotation_y(body.heading).mul(Quat::from_rotation_z(body.rolled * 2.6))
+    }
+}
+
+/// A calm creature stands someone near for a while, not someone who runs at it.
+@system(Update)
+fn sense(dt: float) {
+    if not res<Watch>().on or not has_quarry() { return }
+    let quarry = quarry_position()
+    for (creature, senses, t) in query<mut Creature, mut Senses, Transform>() {
+        if creature.mood != Mood::Calm { continue }
+        let gap = flat_distance(t.translation, quarry)
+        senses.crowded = if gap < senses.crowd_range { senses.crowded + dt } else { math::max(senses.crowded - dt, 0.0) }
+        if senses.crowded > senses.crowd_time { creature.mood = Mood::Angry }
+    }
+}
+
+/// Counts afflictions down, burns, and counts the time a fallen creature has lain.
+@system(Update)
+fn suffer(dt: float) {
+    for (entity, creature, afflictions, t) in query<Entity, mut Creature, mut Afflictions, Transform>() {
+        afflictions.slowed = math::max(afflictions.slowed - dt, 0.0)
+        afflictions.marked = math::max(afflictions.marked - dt, 0.0)
+        if creature.mood == Mood::Dead { creature.fallen_for += dt }
+        if afflictions.burning <= 0.0 { continue }
+        afflictions.burning -= dt
+        creature.hurt(dt * creature.burn_rate)
+        if rand::float() < dt * 12.0 { entity.trigger(Cue { kind: CueKind::Flame, at: t.translation + Vec3::new(0.0, 1.3, 0.0), towards: Vec3::zero(), scale: 0.35 }) }
+    }
+}

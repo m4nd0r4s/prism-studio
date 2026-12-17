@@ -1,0 +1,365 @@
+// The moves of a creature, played from its data: `moves::run(self.entity, "charge")`.
+// A move is a list of beats (`windup`, `recover`, and for a charge `after_hit` and `after_block`). A beat does its things in this order:
+// turns, poses, shows the warning, opens a weak point, plays its cues, strikes, then waits (at the pace the creature has now).
+// The kit draws nothing: warnings and cues go to the creature as events, a blow goes to the quarry. Also here: the small things every species
+// does between moves (`rest`, `close_in`, `circle_around`, `walk_near_home`, `graze`, `flee`, `fall`).
+use ecs::Entity
+use bevy::Transform
+use creaturekit
+use math
+use math::Vec3
+use pkg::prism_creature_kit::core::{Afflictions, Blow, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_position, tempo_of}
+use rand
+use time::wait
+use weakpoints
+
+// ---- reading the creature
+
+fn here(creature: Entity) -> Vec3 {
+    if let Some(place) = creature.get<Transform>() { return place.translation }
+    Vec3::zero()
+}
+
+fn heading(creature: Entity) -> float {
+    if let Some(mover) = creature.get<Mover>() { return mover.heading }
+    0.0
+}
+
+/// How many times slower it does everything it does to the quarry.
+fn tempo(creature: Entity) -> float {
+    if let Some(afflictions) = creature.get<Afflictions>() { return tempo_of(afflictions) }
+    1.0
+}
+
+fn mood(creature: Entity) -> Mood {
+    if let Some(core) = creature.get<Creature>() { return core.mood }
+    Mood::Dead
+}
+
+fn gap(creature: Entity) -> float {
+    flat_distance(here(creature), quarry_position())
+}
+
+/// A point `metres` in front of the creature, `height` above the ground.
+fn ahead(creature: Entity, metres: float, height: float) -> Vec3 {
+    here(creature) + direction_of(heading(creature)) * metres + Vec3::new(0.0, height, 0.0)
+}
+
+/// Is the quarry behind it (more than a quarter turn from where it looks)?
+fn quarry_behind(creature: Entity) -> bool {
+    let to_quarry = flat_direction(here(creature), quarry_position())
+    to_quarry.dot(direction_of(heading(creature))) < 0.0
+}
+
+/// Has the quarry gone beyond the territory around its home?
+fn lost_interest(creature: Entity) -> bool {
+    if let Some(core) = creature.get<Creature>() {
+        if let Some(senses) = creature.get<Senses>() { return flat_distance(core.home, quarry_position()) > senses.territory }
+    }
+    false
+}
+
+// ---- writing the body
+
+fn walk_at(creature: Entity, speed: float) {
+    if let Some(mover) = creature.get<mut Mover>() { mover.speed = speed }
+}
+
+fn turn_at(creature: Entity, turning: float) {
+    if let Some(mover) = creature.get<mut Mover>() { mover.turning = turning }
+}
+
+fn pose_to(creature: Entity, channel: string, value: float) {
+    if let Some(pose) = creature.get<mut Pose>() { pose.set(channel, value) }
+}
+
+fn set_mood(creature: Entity, mood: Mood) {
+    if let Some(core) = creature.get<mut Creature>() { core.mood = mood }
+}
+
+/// Turns towards the quarry.
+fn face(creature: Entity) {
+    let target = quarry_position()
+    let here_now = here(creature)
+    if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = heading_to(here_now, target) }
+}
+
+/// Aims at a point to the side of the quarry, so that it walks round it.
+fn turn_round(creature: Entity, side: float) {
+    let target = quarry_position()
+    let here_now = here(creature)
+    if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = heading_to(here_now, target) + side * 1.4 }
+}
+
+/// Stands easy: still, the usual turning, no warning on the ground, the pose back to neutral (it keeps its withering).
+fn rest(creature: Entity) {
+    if let Some(mover) = creature.get<mut Mover>() {
+        mover.speed = 0.0
+        mover.turning = mover.base_turning
+        mover.charging = false
+    }
+    if let Some(senses) = creature.get<mut Senses>() { senses.crowded = 0.0 }
+    if let Some(pose) = creature.get<mut Pose>() {
+        pose.head_down = 0.0
+        pose.head_side = 0.0
+        pose.rear = 0.0
+        pose.twist = 0.0
+        pose.scrape = 0.0
+        pose.fallen = 0.0
+        pose.haste = 8.0
+    }
+    creature.trigger(Warned { shape: Shape::Clear, at: Vec3::zero(), heading: 0.0, length: 0.0, width: 0.0, radius: 0.0, seconds: 0.0 })
+}
+
+// ---- telling the game
+
+fn cue(creature: Entity, name: string, metres: float, height: float, fly: float, scale: float) {
+    let kind = match name {
+        "dust" => CueKind::Dust,
+        "puff" => CueKind::Puff,
+        "slash" => CueKind::Slash,
+        "shake" => CueKind::Shake,
+        _ => CueKind::Flame,
+    }
+    creature.trigger(Cue { kind: kind, at: ahead(creature, metres, height), towards: direction_of(heading(creature)) * fly, scale: scale })
+}
+
+fn cue_at(creature: Entity, at: string) {
+    cue(creature, creaturekit::text(creature, "{at}.name"), creaturekit::number(creature, "{at}.ahead"), creaturekit::number(creature, "{at}.height"), creaturekit::number(creature, "{at}.fly"), creaturekit::number(creature, "{at}.scale"))
+}
+
+fn warn(creature: Entity, id: string) {
+    let at = "moves.{id}.warn"
+    let shape = match creaturekit::text(creature, "{at}.shape") {
+        "Lane" => Shape::Lane,
+        "Circle" => Shape::Circle,
+        "Cone" => Shape::Cone,
+        _ => Shape::Clear,
+    }
+    var wanted = heading(creature)
+    if let Some(mover) = creature.get<Mover>() { wanted = mover.wanted_heading }
+    let place = if shape == Shape::Lane { here(creature) } else { ahead(creature, creaturekit::number(creature, "{at}.ahead"), 0.0) }
+    creature.trigger(Warned { shape: shape, at: place, heading: wanted, length: creaturekit::number(creature, "{at}.length"), width: creaturekit::number(creature, "{at}.width"), radius: creaturekit::number(creature, "{at}.radius"), seconds: creaturekit::number(creature, "{at}.seconds") })
+}
+
+/// The blow of a move lands on the quarry, if it is within reach of the point `centre`.
+fn deliver(creature: Entity, id: string, centre: Vec3) -> bool {
+    let at = "moves.{id}.strike"
+    if flat_distance(centre, quarry_position()) >= creaturekit::number(creature, "{at}.reach") { return false }
+    var damage = 0.0
+    if let Some(core) = creature.get<Creature>() { damage = core.damage }
+    let along = if creaturekit::flag(creature, "{at}.push_away") { flat_direction(centre, quarry_position()) } else { direction_of(heading(creature)) }
+    if let Some(quarry) = quarry_entity() {
+        quarry.trigger(Blow { attacker: creature, damage: damage * creaturekit::number(creature, "{at}.damage"), stamina: creaturekit::number(creature, "{at}.stamina"), push: along * creaturekit::number(creature, "{at}.push"), knocks_down: creaturekit::flag(creature, "{at}.knocks_down"), slow: creaturekit::number(creature, "{at}.slow") })
+    }
+    true
+}
+
+fn strike(creature: Entity, id: string) {
+    let _hit = deliver(creature, id, ahead(creature, creaturekit::number(creature, "moves.{id}.strike.ahead"), 0.0))
+}
+
+// ---- playing a move
+
+coro play_beat(creature: Entity, id: string, at: string) {
+    if creaturekit::flag(creature, "{at}.face") { face(creature) }
+    let turning = creaturekit::number(creature, "{at}.turning")
+    if turning > 0.0 { turn_at(creature, turning) }
+    for channel in ["head_down", "head_side", "rear", "twist", "scrape", "haste"] {
+        if creaturekit::has(creature, "{at}.pose.{channel}") { pose_to(creature, channel, creaturekit::number(creature, "{at}.pose.{channel}")) }
+    }
+    if creaturekit::flag(creature, "{at}.warn") { warn(creature, id) }
+    let opening = creaturekit::text(creature, "{at}.opens")
+    if opening != "" { weakpoints::open(creature, opening) }
+    for i in 0..creaturekit::count(creature, "{at}.cues") { cue_at(creature, "{at}.cues.{i}") }
+    if creaturekit::flag(creature, "{at}.strike") { strike(creature, id) }
+    let walking = creaturekit::has(creature, "{at}.speed")
+    if walking { walk_at(creature, creaturekit::number(creature, "{at}.speed")) }
+    let seconds = creaturekit::number(creature, "{at}.wait")
+    if seconds > 0.0 { wait(seconds * tempo(creature)) }
+    if walking { walk_at(creature, 0.0) }
+}
+
+coro play(creature: Entity, id: string, phase: string) {
+    for i in 0..creaturekit::count(creature, "moves.{id}.{phase}") {
+        let at = "moves.{id}.{phase}.{i}"
+        for _again in 0..(creaturekit::number(creature, "{at}.repeat") as int) { play_beat(creature, id, at) }
+    }
+}
+
+/// Is a charging creature stopped by something in its way?
+fn blocked(creature: Entity) -> bool {
+    if let Some(mover) = creature.get<Mover>() { return mover.progress < 0.4 }
+    false
+}
+
+fn charging(creature: Entity) -> bool {
+    if let Some(mover) = creature.get<Mover>() { return mover.charging }
+    false
+}
+
+/// The body of a charging creature reaches the quarry: the blow lands and the charge is over.
+fn run_over(creature: Entity, id: string) -> bool {
+    let chest = ahead(creature, creaturekit::number(creature, "moves.{id}.run.chest"), 0.0)
+    if flat_distance(chest, quarry_position()) > creaturekit::number(creature, "moves.{id}.run.reach") { return false }
+    if let Some(mover) = creature.get<mut Mover>() { mover.charging = false }
+    let _hit = deliver(creature, id, chest)
+    true
+}
+
+/// The run of a charge: straight, without turning, until it hits something, is stopped, or the lane ends. Then whatever the data says follows.
+coro dash(creature: Entity, id: string) {
+    let run = "moves.{id}.run"
+    let speed = creaturekit::number(creature, "{run}.speed")
+    let length = creaturekit::number(creature, "{run}.length")
+    if let Some(mover) = creature.get<mut Mover>() {
+        mover.charging = true
+        mover.progress = 1.0
+    }
+    walk_at(creature, speed)
+    let pace = tempo(creature)
+    race {
+        wait(length / speed * pace)
+        wait_until { blocked(creature) or not charging(creature) or run_over(creature, id) }
+        loop {
+            cue_at(creature, "{run}.dust")
+            wait(creaturekit::number(creature, "{run}.dust_every") * pace)
+        }
+    }
+    let thrown = not charging(creature)
+    if let Some(mover) = creature.get<mut Mover>() { mover.charging = false }
+    walk_at(creature, 0.0)
+    let opening = creaturekit::text(creature, "{run}.opens")
+    if opening != "" { weakpoints::open(creature, opening) }
+    if thrown { play(creature, id, "after_hit") } else if blocked(creature) { play(creature, id, "after_block") }
+}
+
+/// Does the whole move: the warning, the blow (or the charge), the recovery.
+coro run(creature: Entity, id: string) {
+    let pace = tempo(creature)
+    print("FX attack {id} tempo={pace:.2}")
+    play(creature, id, "windup")
+    if creaturekit::text(creature, "moves.{id}.kind") == "Charge" { dash(creature, id) }
+    play(creature, id, "recover")
+}
+
+// ---- between moves
+
+/// Walks up until it is within `reach` of the quarry, or gives up after `seconds`.
+coro close_in(creature: Entity, reach: float, seconds: float) {
+    if let Some(mover) = creature.get<mut Mover>() {
+        mover.speed = mover.walk
+        mover.turning = mover.chase_turning
+    }
+    race {
+        wait_until {
+            face(creature)
+            gap(creature) < reach
+        }
+        wait(seconds)
+    }
+    walk_at(creature, 0.0)
+}
+
+/// Walks around the quarry for `seconds`, keeping its distance: `side` is 1 or -1, the way round.
+coro circle_around(creature: Entity, seconds: float, side: float) {
+    if let Some(mover) = creature.get<mut Mover>() { mover.speed = mover.walk }
+    race {
+        loop {
+            turn_round(creature, side)
+            wait(0.1)
+        }
+        wait(seconds)
+    }
+    walk_at(creature, 0.0)
+}
+
+/// One leg of wandering: picks a place near home, walks there, stays a while with the head down.
+coro walk_near_home(creature: Entity) {
+    var home = Vec3::zero()
+    if let Some(core) = creature.get<Creature>() { home = core.home }
+    var roam = Roam {}
+    if let Some(own) = creature.get<Roam>() { roam = own }
+    let place = home + direction_of(rand::range(-math::PI, math::PI)) * rand::range(roam.near, roam.far)
+    let here_now = here(creature)
+    if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = heading_to(here_now, place) }
+    pose_to(creature, "head_down", 0.1)
+    wait(0.8)
+    walk_at(creature, roam.walk)
+    race {
+        wait_until { flat_distance(here(creature), place) < 0.6 }
+        wait(roam.give_up)
+    }
+    walk_at(creature, 0.0)
+    pose_to(creature, "head_down", roam.head_down)
+    wait(rand::range(roam.stay_min, roam.stay_max))
+}
+
+coro graze(creature: Entity) {
+    loop { walk_near_home(creature) }
+}
+
+/// Runs from the quarry, anywhere but towards it, and turns round angry once it has got away.
+coro flee(creature: Entity) {
+    var home = Vec3::zero()
+    var territory = 30.0
+    if let Some(core) = creature.get<Creature>() { home = core.home }
+    if let Some(senses) = creature.get<Senses>() { territory = senses.territory }
+    if let Some(mover) = creature.get<mut Mover>() {
+        mover.turning = 6.0
+        mover.speed = mover.run_away
+    }
+    pose_to(creature, "head_down", -0.3)
+    for _stretch in 0..4 {
+        let away = heading_to(quarry_position(), here(creature))
+        let back_home = flat_distance(home, here(creature)) > territory * 0.7
+        let way = if back_home { heading_to(here(creature), home) } else { away + rand::range(-0.9, 0.9) }
+        if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = way }
+        wait(0.9)
+    }
+    walk_at(creature, 0.0)
+    wait(0.8)
+    if let Some(core) = creature.get<mut Creature>() { core.mood = Mood::Angry }
+}
+
+coro wait_to_return(creature: Entity) {
+    var seconds = 180.0
+    var unseen = 40.0
+    var home = Vec3::zero()
+    if let Some(core) = creature.get<Creature>() {
+        seconds = core.return_after
+        unseen = core.return_unseen
+        home = core.home
+    }
+    wait(seconds)
+    wait_until { flat_distance(home, quarry_position()) > unseen }
+}
+
+/// Falls on its back, and comes back to its home when its time is up and nobody is looking (unless something else changes its mood first).
+coro fall(creature: Entity) {
+    if let Some(core) = creature.get<mut Creature>() { core.fallen_for = 0.0 }
+    if let Some(afflictions) = creature.get<mut Afflictions>() { afflictions.burning = 0.0 }
+    pose_to(creature, "head_down", -0.5)
+    if let Some(pose) = creature.get<mut Pose>() { pose.fallen = 1.0 }
+    cue(creature, "puff", 0.0, 1.0, 0.0, 2.0)
+    cue(creature, "shake", 0.0, 0.0, 0.0, 0.1)
+    creature.trigger(Died {})
+    race {
+        wait_to_return(creature)
+        wait_until { mood(creature) != Mood::Dead }
+    }
+    if mood(creature) != Mood::Dead { return }
+    var home = Vec3::zero()
+    if let Some(core) = creature.get<mut Creature>() {
+        home = core.home
+        core.health_left = core.health
+    }
+    if let Some(place) = creature.get<mut Transform>() { place.translation = home }
+    if let Some(afflictions) = creature.get<mut Afflictions>() {
+        afflictions.marked = 0.0
+        afflictions.slowed = 0.0
+    }
+    rest(creature)
+    if let Some(core) = creature.get<mut Creature>() { core.mood = Mood::Calm }
+    creature.trigger(Returned {})
+}

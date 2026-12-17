@@ -1,0 +1,438 @@
+//! `prism.creature-kit`: a runtime package. A creature is a few small Gobo pieces (`Creature`, `Body`, `Pose`, `Senses`,
+//! `Afflictions`) and a data asset (`type: "Creature"`, section `kit`): its stats, how it moves, what it senses, how it roams
+//! and, above all, its **moves**: an attack is a list of beats (wait, pose, cue, warning, strike) that the Gobo library
+//! `moves` plays. The species script only says when to do what (`moves::run(e, "charge")`).
+//! Scripts read the data with `creaturekit::number(e, "moves.charge.run.speed")`: a dotted path, where a list is entered by
+//! the `id` of its element (`moves.charge`) or by its number (`moves.charge.windup.0`).
+use bevy::asset::{AssetLoader, LoadContext, io::Reader};
+use bevy::prelude::*;
+use bevy_gobo::{GoboRuntime, HostCtx};
+use gobo::EntityId;
+use serde::{Deserialize, Serialize};
+
+/// What a move is, so the data can be checked. `Charge` runs along a lane (`run`); the others stand and strike.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Strike,
+    Charge,
+    Slam,
+    Swipe,
+    Bite,
+    Call,
+}
+
+/// The shape of the warning on the ground.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    None,
+    Lane,
+    Circle,
+    Cone,
+}
+
+/// A thing to draw or shake at a place near the creature. The game decides what each name looks like.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Cue {
+    /// `dust`, `puff`, `slash`, `shake`, `flame`: see `core::CueKind`.
+    pub name: String,
+    /// Metres in front of the creature (negative: behind), and how high.
+    pub ahead: f32,
+    pub height: f32,
+    /// 1 flies the way the creature faces, -1 the opposite way, 0 everywhere.
+    pub fly: f32,
+    pub scale: f32,
+}
+
+/// The warning on the ground that tells the player where the blow will land.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Warn {
+    pub shape: Shape,
+    /// For a lane: how long and wide it is. For a circle: the radius.
+    pub length: f32,
+    pub width: f32,
+    pub radius: f32,
+    /// Where it is centred, metres in front of the creature.
+    pub ahead: f32,
+    /// How long it takes to fill up.
+    pub seconds: f32,
+}
+
+/// Where a part of the body goes. A channel left out stays as it is; `haste` is how fast the pose follows.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Posing {
+    pub head_down: Option<f32>,
+    pub head_side: Option<f32>,
+    pub rear: Option<f32>,
+    pub twist: Option<f32>,
+    pub scrape: Option<f32>,
+    pub haste: Option<f32>,
+}
+
+/// One moment of a move: it does its things, then waits.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct Beat {
+    /// Seconds to wait afterwards, at the pace the creature has now (slowed by afflictions).
+    pub wait: f32,
+    /// Turns to face the quarry, at this many radians per second (0 keeps the turning it has).
+    pub face: bool,
+    pub turning: f32,
+    pub pose: Posing,
+    pub cues: Vec<Cue>,
+    /// Shows the move's `warn` now.
+    pub warn: bool,
+    /// The blow lands now: the `strike` of the move.
+    pub strike: bool,
+    /// Walks at this pace (metres per second, negative backs away) for the wait.
+    pub speed: Option<f32>,
+    /// A weak point opening (`anatomy.openings`) that starts now.
+    pub opens: String,
+    /// Plays this beat that many times.
+    pub repeat: u32,
+}
+
+impl Default for Beat {
+    fn default() -> Self {
+        Beat { wait: 0.0, face: false, turning: 0.0, pose: Posing::default(), cues: vec![], warn: false, strike: false, speed: None, opens: String::new(), repeat: 1 }
+    }
+}
+
+/// How a blow reaches the quarry: where it lands and what it does.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct Strike {
+    /// The blow reaches `reach` metres around a point this far in front of the creature.
+    pub ahead: f32,
+    pub reach: f32,
+    /// Times the damage of `stats`.
+    pub damage: f32,
+    pub stamina: f32,
+    /// Metres the quarry is thrown, along the way the creature faces, or away from the centre of the blow.
+    pub push: f32,
+    pub push_away: bool,
+    pub knocks_down: bool,
+    /// Seconds the quarry walks slowly afterwards.
+    pub slow: f32,
+}
+
+impl Default for Strike {
+    fn default() -> Self {
+        Strike { ahead: 0.0, reach: 1.5, damage: 1.0, stamina: 0.0, push: 0.0, push_away: false, knocks_down: false, slow: 0.0 }
+    }
+}
+
+/// A charge: the creature cannot turn, and runs in a straight line until it hits something or the lane ends.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct Run {
+    pub speed: f32,
+    pub length: f32,
+    /// The body that hits: a point this far in front of the creature, and how wide.
+    pub chest: f32,
+    pub reach: f32,
+    /// A cue played every `dust_every` seconds along the way.
+    pub dust: Cue,
+    pub dust_every: f32,
+    /// Opening that starts when the run is over.
+    pub opens: String,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        Run { speed: 0.0, length: 0.0, chest: 0.7, reach: 1.25, dust: Cue::default(), dust_every: 0.08, opens: String::new() }
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Move {
+    pub id: String,
+    pub kind: Kind,
+    pub warn: Warn,
+    pub strike: Strike,
+    pub run: Run,
+    /// Before the blow (and, for a charge, before the run).
+    pub windup: Vec<Beat>,
+    /// After the blow, or for a charge after the run when nothing was hit and nothing was in the way.
+    pub recover: Vec<Beat>,
+    /// A charge that threw the quarry, and one that ran into something.
+    pub after_hit: Vec<Beat>,
+    pub after_block: Vec<Beat>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct Stats {
+    pub health: f32,
+    pub damage: f32,
+    pub level: i32,
+    /// A word the game understands (a grade, a tier). The kit keeps it for the game.
+    pub rank: String,
+    /// Seconds a fallen creature is gone before it comes back, and how far the quarry must be so nobody sees it appear.
+    pub return_after: f32,
+    pub return_unseen: f32,
+    /// Health lost each second while burning.
+    pub burn_rate: f32,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Stats { health: 100.0, damage: 10.0, level: 1, rank: String::new(), return_after: 180.0, return_unseen: 40.0, burn_rate: 4.0 }
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct Body {
+    /// Radians per second.
+    pub turning: f32,
+    /// Metres per second of walking towards the quarry, and of running away; the turning while it closes in.
+    pub walk: f32,
+    pub run_away: f32,
+    pub chase_turning: f32,
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        Body { turning: 2.0, walk: 2.6, run_away: 6.5, chase_turning: 2.6 }
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct Senses {
+    /// Beyond this from home it loses interest.
+    pub territory: f32,
+    /// A calm creature stands someone nearer than `crowd_range` for `crowd_time` seconds, and then gets angry.
+    pub crowd_range: f32,
+    pub crowd_time: f32,
+}
+
+impl Default for Senses {
+    fn default() -> Self {
+        Senses { territory: 30.0, crowd_range: 3.4, crowd_time: 1.4 }
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct Roam {
+    /// Picks a place this far from home, walks there (`walk` metres per second), and stays `stay_min` to `stay_max` seconds.
+    pub near: f32,
+    pub far: f32,
+    pub walk: f32,
+    pub stay_min: f32,
+    pub stay_max: f32,
+    /// How low the head hangs while it stays, and how long it walks before it gives up reaching the place.
+    pub head_down: f32,
+    pub give_up: f32,
+}
+
+impl Default for Roam {
+    fn default() -> Self {
+        Roam { near: 1.0, far: 7.0, walk: 0.9, stay_min: 2.0, stay_max: 6.0, head_down: 0.65, give_up: 7.0 }
+    }
+}
+
+/// What a kind of damage does to the creature's behaviour (what its nature says is in `anatomy`): it burns, it runs, something opens.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct React {
+    /// The kind of damage (`fire`).
+    pub id: String,
+    /// Seconds it burns afterwards.
+    pub burn: f32,
+    /// It runs from the quarry.
+    pub flee: bool,
+    /// A weak point opening that starts, and whether the body shows it (`withered`).
+    pub opens: String,
+    pub withers: bool,
+}
+
+/// The `kit` section of a creature asset.
+#[derive(Asset, TypePath, Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Kit {
+    pub stats: Stats,
+    pub body: Body,
+    pub senses: Senses,
+    pub roam: Roam,
+    pub reacts: Vec<React>,
+    pub moves: Vec<Move>,
+    /// The same data as `serde_json`, which scripts read by path. Made when the file is read.
+    #[serde(skip)]
+    pub json: serde_json::Value,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Values {
+    kit: Kit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename = "Data")]
+struct File {
+    #[allow(dead_code)]
+    version: u32,
+    r#type: String,
+    values: Values,
+}
+
+fn check_beats(id: &str, phase: &str, beats: &[Beat]) -> Result<(), String> {
+    for beat in beats {
+        if beat.repeat == 0 {
+            return Err(format!("move `{id}`: a beat of `{phase}` repeats 0 times"));
+        }
+        if beat.wait < 0.0 {
+            return Err(format!("move `{id}`: a beat of `{phase}` waits a negative time"));
+        }
+    }
+    Ok(())
+}
+
+/// Reads the text of a `.data.ron` of type `Creature`: its `kit` section.
+pub fn read(text: &str) -> Result<Kit, String> {
+    let file: File = ron::from_str(text).map_err(|e| e.to_string())?;
+    if file.r#type != "Creature" {
+        return Err(format!("its type is `{}`, not `Creature`", file.r#type));
+    }
+    let mut kit = file.values.kit;
+    for (i, m) in kit.moves.iter().enumerate() {
+        if m.id.is_empty() {
+            return Err(format!("move {i} has no `id`"));
+        }
+        if kit.moves.iter().take(i).any(|other| other.id == m.id) {
+            return Err(format!("two moves are called `{}`", m.id));
+        }
+        if m.kind == Kind::Charge && (m.run.speed <= 0.0 || m.run.length <= 0.0) {
+            return Err(format!("the charge `{}` needs a `run` with a `speed` and a `length`", m.id));
+        }
+        if m.kind != Kind::Charge && m.run.speed != 0.0 {
+            return Err(format!("`{}` has a `run` but is not a Charge", m.id));
+        }
+        if m.kind != Kind::Charge && !m.windup.iter().chain(&m.recover).any(|b| b.strike) {
+            return Err(format!("`{}` never strikes: one beat needs `strike: true`", m.id));
+        }
+        if m.warn.shape == Shape::None && m.windup.iter().any(|b| b.warn) {
+            return Err(format!("`{}` has a beat that shows a warning, but its `warn` has no shape", m.id));
+        }
+        for (phase, beats) in [("windup", &m.windup), ("recover", &m.recover), ("after_hit", &m.after_hit), ("after_block", &m.after_block)] {
+            check_beats(&m.id, phase, beats)?;
+        }
+    }
+    kit.json = serde_json::to_value(&kit).map_err(|e| e.to_string())?;
+    Ok(kit)
+}
+
+#[derive(Default, TypePath)]
+struct KitLoader;
+
+impl AssetLoader for KitLoader {
+    type Asset = Kit;
+    type Settings = ();
+    type Error = std::io::Error;
+    async fn load(&self, reader: &mut dyn Reader, _: &(), _: &mut LoadContext<'_>) -> Result<Kit, std::io::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        read(&String::from_utf8_lossy(&bytes)).map_err(std::io::Error::other)
+    }
+}
+
+/// On a creature: its kit data.
+#[derive(Component, Debug)]
+pub struct KitData {
+    pub handle: Handle<Kit>,
+    pub path: String,
+}
+
+/// Looks a dotted path up in the data. A list is entered by the `id` of an element or by its number.
+pub fn lookup<'a>(json: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    let mut at = json;
+    for step in path.split('.').filter(|s| !s.is_empty()) {
+        at = match at {
+            serde_json::Value::Object(map) => map.get(step)?,
+            serde_json::Value::Array(items) => match step.parse::<usize>() {
+                Ok(i) => items.get(i)?,
+                Err(_) => items.iter().find(|item| item.get("id").and_then(|v| v.as_str()) == Some(step))?,
+            },
+            _ => return None,
+        };
+    }
+    Some(at)
+}
+
+fn kit_of(world: &World, e: EntityId) -> Option<&Kit> {
+    let data = world.get::<KitData>(Entity::from_bits(e.0))?;
+    world.resource::<Assets<Kit>>().get(&data.handle)
+}
+
+fn found<'a>(world: &'a World, e: EntityId, path: &str) -> Option<&'a serde_json::Value> {
+    lookup(&kit_of(world, e)?.json, path).filter(|v| !v.is_null())
+}
+
+/// The `creaturekit` module: what scripts can call.
+pub struct Api;
+#[gobo::module(name = "creaturekit", ctx = HostCtx)]
+impl Api {
+    /// Gives a creature its kit data (a `.data.ron` of type `Creature` with a `kit` section).
+    pub fn attach(ctx: &mut HostCtx, e: EntityId, path: String) {
+        let handle = ctx.world().resource::<AssetServer>().load::<Kit>(path.clone());
+        if let Ok(mut owner) = ctx.world().get_entity_mut(Entity::from_bits(e.0)) {
+            owner.insert(KitData { handle, path });
+        }
+    }
+    /// The path the creature's data was attached from (for the other packages that read the same file), empty before `attach`.
+    pub fn path(ctx: &mut HostCtx, e: EntityId) -> String {
+        ctx.world().get::<KitData>(Entity::from_bits(e.0)).map(|d| d.path.clone()).unwrap_or_default()
+    }
+    /// Has the data loaded?
+    pub fn ready(ctx: &mut HostCtx, e: EntityId) -> bool {
+        kit_of(ctx.world(), e).is_some()
+    }
+    /// A number of the data by dotted path (`stats.health`, `moves.charge.run.speed`); 0 when it is not there.
+    pub fn number(ctx: &mut HostCtx, e: EntityId, path: String) -> f64 {
+        found(ctx.world(), e, &path).and_then(|v| v.as_f64()).unwrap_or(0.0)
+    }
+    /// A word of the data (`stats.rank`, `moves.charge.kind`); empty when it is not there.
+    pub fn text(ctx: &mut HostCtx, e: EntityId, path: String) -> String {
+        found(ctx.world(), e, &path).and_then(|v| v.as_str()).map(str::to_string).unwrap_or_default()
+    }
+    /// A yes or no of the data.
+    pub fn flag(ctx: &mut HostCtx, e: EntityId, path: String) -> bool {
+        found(ctx.world(), e, &path).and_then(|v| v.as_bool()).unwrap_or(false)
+    }
+    /// Is there anything at this path (a channel of a pose that is set, a move)?
+    pub fn has(ctx: &mut HostCtx, e: EntityId, path: String) -> bool {
+        found(ctx.world(), e, &path).is_some()
+    }
+    /// How many elements a list has (`moves`, `moves.charge.windup`).
+    pub fn count(ctx: &mut HostCtx, e: EntityId, path: String) -> i64 {
+        found(ctx.world(), e, &path).and_then(|v| v.as_array()).map_or(0, |a| a.len() as i64)
+    }
+}
+
+/// The plugin the generated `prism_packages` crate adds (after `GoboPlugin`).
+#[derive(Default)]
+pub struct PrismPackagePlugin;
+
+impl Plugin for PrismPackagePlugin {
+    fn build(&self, app: &mut App) {
+        let Some(mut scripts) = app.world_mut().get_resource_mut::<GoboRuntime>() else {
+            error!("prism.creature-kit: add `PrismPackagesPlugin` after `GoboPlugin`");
+            return;
+        };
+        scripts.add_module(Api::module());
+        app.init_asset::<Kit>().init_asset_loader::<KitLoader>();
+    }
+}
+
+/// The text of `scripts/host.goboi`: the interface of `creaturekit` for the language server.
+pub fn interface() -> String {
+    format!("// The interface of prism.creature-kit (made by `cargo test` in crate/): the creaturekit module.\n{}", Api::module().goboi())
+}

@@ -1,0 +1,37 @@
+// The dispatcher: a species says what it does when it is calm and when it fights, the kit does the rest by mood.
+//     impl Brain for MossBoar { coro fight(self) { .. } coro roam(self) { .. } }
+//     impl MossBoar { @on(run) coro live(var self) { brain::live(self, self.entity) } }
+// A species brain keeps no state of its own: what changes lives in the pieces (`Creature`, `Mover`, `Pose`, ..), which the moves and the systems share.
+use ecs::Entity
+use pkg::prism_creature_kit::core::Mood
+use pkg::prism_creature_kit::moves
+
+trait Brain {
+    /// While the creature is angry: it runs until the mood changes, and ends itself by setting the mood back (`Calm`) when it loses interest.
+    coro fight(self)
+    /// While the creature is calm.
+    coro roam(self)
+}
+
+/// The life of a creature: calm, angry, scared (it runs), allied (the game leads it), fallen (and back). Never ends.
+coro live<T: Brain>(brain: T, creature: Entity) {
+    loop {
+        moves::rest(creature)
+        match moves::mood(creature) {
+            Mood::Calm => race {
+                brain.roam()
+                wait_until { moves::mood(creature) != Mood::Calm }
+            }
+            Mood::Angry => race {
+                brain.fight()
+                wait_until { moves::mood(creature) != Mood::Angry }
+            }
+            Mood::Scared => race {
+                moves::flee(creature)
+                wait_until { moves::mood(creature) != Mood::Scared }
+            }
+            Mood::Ally => wait_until { moves::mood(creature) != Mood::Ally },
+            Mood::Dead => moves::fall(creature),
+        }
+    }
+}

@@ -57,3 +57,16 @@ fn experience_reveals_steps_and_a_bigger_crit() {
     assert_eq!(again.count("boar", "body"), 3);
     assert!(lore.page(&boar).contains("body 2/2"));
 }
+
+#[test]
+fn blows_in_a_row_make_a_point() {
+    let mut chain = (String::new(), 0, 0.0);
+    assert!(!prism_weakpoints::strike_chain(&mut chain, "impact", 3, 2.0));
+    assert!(!prism_weakpoints::strike_chain(&mut chain, "impact", 3, 2.0));
+    assert!(prism_weakpoints::strike_chain(&mut chain, "impact", 3, 2.0));
+    // starts over after it opened, and a slow third blow does not count
+    assert!(!prism_weakpoints::strike_chain(&mut chain, "impact", 3, 2.0));
+    chain.2 = 0.0;
+    assert!(!prism_weakpoints::strike_chain(&mut chain, "impact", 3, 2.0));
+    assert_eq!(chain.1, 1);
+}

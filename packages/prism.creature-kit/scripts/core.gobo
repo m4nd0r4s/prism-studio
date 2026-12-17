@@ -1,0 +1,269 @@
+// prism.creature-kit: the pieces of a creature, and what they tell the game.
+// A species behaviour requires the pieces it uses (`requires: [Creature, Mover, Senses, Roam]`) and only decides WHEN to do what.
+// The kit never draws and never knows the game's rules: it sends events to the creature (`Cue`, `Warned`, `Died`, `Returned`, `Loaded`)
+// and to the quarry (`Blow`); a behaviour of the game on the same entity turns them into particles, damage numbers and drops.
+use ecs::{query, Entity, @component, @event, @resource}
+use bevy::Transform
+use math
+use math::Vec3
+
+enum Mood {
+    Calm,
+    Angry,
+    Scared,
+    Dead,
+    /// Fights for someone else: the game decides how.
+    Ally,
+}
+
+/// What creatures hunt (the player): a game adds it to its player.
+@component
+struct Quarry {
+}
+
+/// Creatures notice the quarry only while this is on (a game turns it off on its menus).
+@resource
+struct Watch {
+    on: bool = true,
+}
+
+/// The core of a creature. Filled from its data when it has loaded (`loaded`).
+@component
+struct Creature {
+    mood: Mood = Mood::Calm,
+    health: float = 100.0,
+    health_left: float = 100.0,
+    damage: float = 10.0,
+    level: int = 1,
+    home: Vec3,
+    /// Seconds since it fell, while it lies there.
+    fallen_for: float = 0.0,
+    return_after: float = 180.0,
+    return_unseen: float = 40.0,
+    burn_rate: float = 4.0,
+    loaded: bool = false,
+}
+
+impl Creature {
+    /// Takes health off. It falls when there is none left.
+    fn hurt(var self, amount: float) {
+        self.health_left -= amount
+        print("FX creature health {self.health_left:.1}")
+        if self.health_left <= 0.0 { self.mood = Mood::Dead }
+    }
+
+    fn fraction(self) -> float {
+        math::max(self.health_left, 0.0) / math::max(self.health, 0.001)
+    }
+}
+
+/// Moving and turning. `step` is where the body wants to go this frame: the game may shorten it (a wall) before `place` uses it.
+@component
+struct Mover {
+    speed: float = 0.0,
+    heading: float = 0.0,
+    wanted_heading: float = 0.0,
+    /// Radians per second.
+    turning: float = 2.0,
+    /// The turning it goes back to when it stands easy.
+    base_turning: float = 2.0,
+    walk: float = 2.6,
+    run_away: float = 6.5,
+    chase_turning: float = 2.6,
+    /// Metres per second it is thrown by the last blow, fading at once.
+    knock: Vec3,
+    flinch: float = 0.0,
+    /// 0 to 1: on its back.
+    rolled: float = 0.0,
+    /// How much of the last step it could really take, 0 to 1. The game sets it when it shortens `step`.
+    progress: float = 1.0,
+    /// In the middle of a charge: it cannot turn and runs until it hits.
+    charging: bool = false,
+    step: Vec3,
+    /// How high the last frame lifted it (a fallen creature lies on its back, higher than it stands).
+    lifted: float = 0.0,
+}
+
+/// The pose a rig follows (angles in radians, eased by the rig). Whoever leads the creature writes it.
+@component
+struct Pose {
+    /// Metres per second over the ground.
+    speed: float = 0.0,
+    /// How low the head is (negative: raised).
+    head_down: float = 0.0,
+    head_side: float = 0.0,
+    /// Stands on the hind legs.
+    rear: float = 0.0,
+    /// The body turns over the legs, to show the horns.
+    twist: float = 0.0,
+    /// 1: a front hoof scrapes the ground.
+    scrape: float = 0.0,
+    /// 0 to 1: the moss on the back is gone.
+    withered: float = 0.0,
+    /// 0 to 1: lies on its back, legs in the air.
+    fallen: float = 0.0,
+    /// How fast the pose follows.
+    haste: float = 8.0,
+}
+
+impl Pose {
+    /// Sets a channel by the name the data uses.
+    fn set(var self, channel: string, value: float) {
+        match channel {
+            "head_down" => { self.head_down = value }
+            "head_side" => { self.head_side = value }
+            "rear" => { self.rear = value }
+            "twist" => { self.twist = value }
+            "scrape" => { self.scrape = value }
+            "haste" => { self.haste = value }
+            _ => {}
+        }
+    }
+}
+
+@component
+struct Senses {
+    /// Beyond this from home it loses interest.
+    territory: float = 30.0,
+    /// A calm creature stands someone nearer than `crowd_range` for `crowd_time` seconds, and then gets angry.
+    crowd_range: float = 3.4,
+    crowd_time: float = 1.4,
+    /// Seconds the quarry has been too close.
+    crowded: float = 0.0,
+}
+
+@component
+struct Roam {
+    near: float = 1.0,
+    far: float = 7.0,
+    walk: float = 0.9,
+    stay_min: float = 2.0,
+    stay_max: float = 6.0,
+    head_down: float = 0.65,
+    give_up: float = 7.0,
+}
+
+/// What is wrong with it for a while. The game's rules set them; the kit counts them down and burns.
+@component
+struct Afflictions {
+    /// Seconds left of fire. It loses health and the quarry sees embers.
+    burning: float = 0.0,
+    /// Seconds left of being slowed, and how much of its pace it keeps (it does everything 1 / `pace_kept` times slower).
+    slowed: float = 0.0,
+    pace_kept: float = 1.0,
+    /// Seconds left of a mark, and the share of the damage it takes on top.
+    marked: float = 0.0,
+    marked_more: float = 0.0,
+}
+
+/// How many times slower it does everything it does to the quarry.
+fn tempo_of(afflictions: Afflictions) -> float {
+    return if afflictions.slowed > 0.0 { 1.0 / afflictions.pace_kept } else { 1.0 }
+}
+
+/// What the damage it takes is multiplied by.
+fn weakness_of(afflictions: Afflictions) -> float {
+    return if afflictions.marked > 0.0 { 1.0 + afflictions.marked_more } else { 1.0 }
+}
+
+/// What the game draws or shakes: dust, a puff of spores, a slash, a shake of the screen, a flame.
+enum CueKind {
+    Dust,
+    Puff,
+    Slash,
+    Shake,
+    Flame,
+}
+
+@event
+struct Cue {
+    kind: CueKind,
+    at: Vec3,
+    towards: Vec3,
+    scale: float,
+}
+
+/// The shape of a warning on the ground. `Clear` takes it off.
+enum Shape {
+    Clear,
+    Lane,
+    Circle,
+    Cone,
+}
+
+@event
+struct Warned {
+    shape: Shape,
+    at: Vec3,
+    heading: float,
+    length: float,
+    width: float,
+    radius: float,
+    seconds: float,
+}
+
+/// A blow that reaches the quarry. The quarry's own behaviour decides what it costs.
+@event
+struct Blow {
+    attacker: Entity,
+    damage: float,
+    stamina: float,
+    /// Where it throws the quarry, in metres.
+    push: Vec3,
+    knocks_down: bool,
+    /// Seconds the quarry walks slowly afterwards.
+    slow: float,
+}
+
+/// The creature's data has loaded and its pieces are filled.
+@event
+struct Loaded {
+}
+
+/// It fell, and it came back (to its home, after its time).
+@event
+struct Died {
+}
+
+@event
+struct Returned {
+}
+
+fn heading_to(from: Vec3, to: Vec3) -> float {
+    math::atan2(to.x - from.x, to.z - from.z)
+}
+
+fn direction_of(heading: float) -> Vec3 {
+    Vec3::new(math::sin(heading), 0.0, math::cos(heading))
+}
+
+/// The short way from one heading to another, between -PI and PI.
+fn turn_between(from: float, to: float) -> float {
+    let turns = (to - from) / math::TAU
+    (turns - math::round(turns)) * math::TAU
+}
+
+fn flat_distance(from: Vec3, to: Vec3) -> float {
+    Vec3::new(to.x - from.x, 0.0, to.z - from.z).length()
+}
+
+/// A direction along the ground, of length 1.
+fn flat_direction(from: Vec3, to: Vec3) -> Vec3 {
+    let way = Vec3::new(to.x - from.x, 0.0, to.z - from.z)
+    if way.length() < 0.001 { Vec3::new(0.0, 0.0, 1.0) } else { way.normalize() }
+}
+
+fn has_quarry() -> bool {
+    for (_quarry, _place) in query<Quarry, Transform>() { return true }
+    false
+}
+
+fn quarry_position() -> Vec3 {
+    for (_quarry, place) in query<Quarry, Transform>() { return place.translation }
+    Vec3::zero()
+}
+
+fn quarry_entity() -> Entity? {
+    for (entity, _quarry) in query<Entity, Quarry>() { return Some(entity) }
+    none
+}

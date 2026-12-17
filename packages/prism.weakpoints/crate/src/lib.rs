@@ -46,6 +46,26 @@ pub struct Point {
     pub at: (f32, f32, f32),
     /// Not shown to a player who has not learned of it (see the knowledge steps that reveal `hidden`).
     pub hidden: bool,
+    /// The point does not exist until blows of a kind make it: it opens (its `opening`) after `hits` blows of `kind` in a row.
+    pub made_by: Option<MadeBy>,
+}
+
+/// Blows that crack open a point that was not there.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct MadeBy {
+    /// The kind of damage ("impact").
+    pub kind: String,
+    /// How many in a row.
+    pub hits: u32,
+    /// Seconds allowed between one blow and the next.
+    pub within: f32,
+}
+
+impl Default for MadeBy {
+    fn default() -> Self {
+        MadeBy { kind: String::new(), hits: 3, within: 2.0 }
+    }
 }
 
 /// A moment when the creature is open. The creature's own script says when it starts (`open`).
@@ -176,6 +196,8 @@ impl AssetLoader for AnatomyLoader {
 pub struct Weak {
     pub anatomy: Handle<Anatomy>,
     pub open: Vec<(String, f32)>,
+    /// The blows in a row so far: the kind, how many and the seconds left to land the next.
+    pub chain: (String, u32, f32),
 }
 
 /// What the player has learned: the experience of each facet of each species, and the species as far as the game has met them.
@@ -272,6 +294,17 @@ fn ready(weak: &Weak, point: &Point) -> bool {
     point.opening.is_empty() || weak.open.iter().any(|(id, _)| *id == point.opening)
 }
 
+/// One more blow of `kind` in the chain (`kind`, count, seconds left for the next). True when it was the `hits`-th in a row: the chain starts over.
+pub fn strike_chain(chain: &mut (String, u32, f32), kind: &str, hits: u32, within: f32) -> bool {
+    let count = if chain.0 == kind && chain.2 > 0.0 { chain.1 + 1 } else { 1 };
+    if count < hits {
+        *chain = (kind.to_string(), count, within);
+        return false;
+    }
+    *chain = (String::new(), 0, 0.0);
+    true
+}
+
 /// The `weakpoints` module: what scripts can call.
 pub struct Api;
 #[gobo::module(name = "weakpoints", ctx = HostCtx)]
@@ -280,7 +313,7 @@ impl Api {
     pub fn attach(ctx: &mut HostCtx, e: EntityId, path: String) {
         let handle = ctx.world().resource::<AssetServer>().load::<Anatomy>(path);
         if let Ok(mut owner) = ctx.world().get_entity_mut(entity_of(e)) {
-            owner.insert(Weak { anatomy: handle, open: vec![] });
+            owner.insert(Weak { anatomy: handle, open: vec![], chain: (String::new(), 0, 0.0) });
         }
     }
     /// The name of the creature's species ("Moss Boar"), empty until its data has loaded.
@@ -320,6 +353,24 @@ impl Api {
         let (facing, from) = (vec3(&facing), vec3(&to_attacker));
         let Some((weak, a)) = anatomy(ctx.world(), entity_of(e)) else { return String::new() };
         a.points.iter().find(|p| ready(weak, p) && p.side.allows(facing, from)).map(|p| p.id.clone()).unwrap_or_default()
+    }
+    /// A blow of `kind` from `to_attacker`: when blows of the kind a point is made by come in a row, the point opens. Its opening, or empty.
+    #[gobo(values, sig = "(e: Entity, kind: string, facing: Vec3, to_attacker: Vec3) -> string")]
+    pub fn chain(ctx: &mut HostCtx, e: EntityId, kind: String, facing: Value, to_attacker: Value) -> String {
+        let (facing, from) = (vec3(&facing), vec3(&to_attacker));
+        let e = entity_of(e);
+        let Some((_, a)) = anatomy(ctx.world(), e) else { return String::new() };
+        let made = a.points.iter().find_map(|p| p.made_by.as_ref().filter(|m| m.kind == kind && p.side.allows(facing, from)).map(|m| (p.opening.clone(), m.hits, m.within)));
+        let Some(mut weak) = ctx.world().get_mut::<Weak>(e) else { return String::new() };
+        let Some((opening, hits, within)) = made else {
+            weak.chain = (String::new(), 0, 0.0);
+            return String::new();
+        };
+        if !strike_chain(&mut weak.chain, &kind, hits, within) {
+            return String::new();
+        }
+        Self::open(ctx, gobo::EntityId(e.to_bits()), opening.clone());
+        opening
     }
     /// The name of a point.
     pub fn point_name(ctx: &mut HostCtx, e: EntityId, point: String) -> String {
@@ -401,6 +452,7 @@ impl Api {
 fn tick(time: Res<Time>, mut creatures: Query<&mut Weak>) {
     let dt = time.delta_secs();
     for mut weak in &mut creatures {
+        weak.chain.2 -= dt;
         if weak.open.is_empty() {
             continue;
         }
