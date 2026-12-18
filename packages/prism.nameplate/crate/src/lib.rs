@@ -1,8 +1,9 @@
 //! `prism.nameplate`: a runtime package. It adds
 //!
 //! * the reflected component [`Nameplate`],
-//! * the Gobo host module `nameplate` (`describe`, `health`, `show`, `pulse`, `focus`), and
+//! * the Gobo host module `nameplate` (`describe`, `health`, `show`, `pulse`, `focus`, `status`, `clear_statuses`), and
 //! * [`PrismPackagePlugin`], the plugin the generated `prism_packages` crate adds.
+use bevy::image::{ImageLoaderSettings, ImageSampler};
 use bevy::prelude::*;
 use bevy_gobo::{GoboAppExt, GoboRuntime, HostCtx};
 use gobo::EntityId;
@@ -50,6 +51,39 @@ pub struct NameplateFocus {
     pub at: Option<Vec3>,
 }
 
+/// The small icons under the bar: poison, a bleed, a stun… Scripts refresh each one while it lasts (see `nameplate::status`);
+/// one that is not refreshed for a moment goes away.
+#[derive(Component, Default, Clone, Debug)]
+pub struct NameplateStatuses(Vec<Chip>);
+
+impl NameplateStatuses {
+    /// Adds an icon, or renews the one with the same picture (its place stays).
+    pub fn set(&mut self, icon: &str, fraction: f32, colour: Vec3) {
+        let chip = Chip { icon: icon.to_string(), fraction, colour, seen: 0.0 };
+        match self.0.iter_mut().find(|c| c.icon == icon) {
+            Some(same) => *same = chip,
+            None => self.0.push(chip),
+        }
+    }
+    /// The pictures shown, in order.
+    pub fn icons(&self) -> Vec<&str> {
+        self.0.iter().map(|c| c.icon.as_str()).collect()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Chip {
+    icon: String,
+    /// Time left, 1 to 0: the ring around the icon.
+    fraction: f32,
+    colour: Vec3,
+    /// Seconds since a script last asked for it.
+    seen: f32,
+}
+
+/// How long a chip stays after the last time a script asked for it.
+const CHIP_GRACE: f32 = 0.35;
+
 #[derive(Component)]
 struct PlateOf(Entity);
 
@@ -61,7 +95,20 @@ struct Plate {
     fill: Entity,
     chip: Entity,
     trail: f32,
+    /// Where the status icons go, and the ones drawn now.
+    row: Entity,
+    shown: Vec<ChipUi>,
 }
+
+struct ChipUi {
+    icon: String,
+    ring: Entity,
+    top: Entity,
+    drawn: f32,
+}
+
+const RING: f32 = 26.0;
+const RING_WIDTH: f32 = 3.0;
 
 const WIDTH: f32 = 92.0;
 const HEIGHT: f32 = 34.0;
@@ -84,7 +131,7 @@ fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Pl
                 UiTransform::from_rotation(Rot2::degrees(45.0)),
             ))
             .id();
-        let row = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(3.0), ..default() }).add_children(&[gem, level, tag]).id();
+        let head = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(3.0), ..default() }).add_children(&[gem, level, tag]).id();
         let chip = commands.spawn((Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), width: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.95, 0.9, 0.8)))).id();
         let fill = commands.spawn((Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), width: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.82, 0.16, 0.2)))).id();
         let bar = commands
@@ -95,6 +142,7 @@ fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Pl
             ))
             .add_children(&[chip, fill])
             .id();
+        let row = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(2.0), margin: UiRect::top(Val::Px(2.0)), ..default() }).id();
         let root = commands
             .spawn((
                 PlateOf(owner),
@@ -111,9 +159,9 @@ fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Pl
                 GlobalZIndex(1),
                 Visibility::Hidden,
             ))
-            .add_children(&[row, bar])
+            .add_children(&[head, bar, row])
             .id();
-        commands.entity(owner).insert(Plate { level, tag, gem, fill, chip, trail: 1.0 });
+        commands.entity(owner).insert(Plate { level, tag, gem, fill, chip, trail: 1.0, row, shown: vec![] });
         commands.entity(owner).insert(PlateRoot(root));
     }
 }
@@ -128,7 +176,7 @@ fn place(
     focus: Res<NameplateFocus>,
     clear: Res<NameplateClear>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    mut owners: Query<(&mut Nameplate, Option<&NameplateTag>, Option<&NameplateName>, &GlobalTransform, &mut Plate, &PlateRoot)>,
+    mut owners: Query<(&mut Nameplate, Option<&NameplateTag>, Option<&NameplateName>, Option<&NameplateStatuses>, &GlobalTransform, &mut Plate, &PlateRoot)>,
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
     mut colours: Query<&mut TextColor>,
@@ -144,11 +192,11 @@ fn place(
         }
     }
     let Some((camera, camera_at)) = camera.iter().find(|(c, _)| c.is_active) else { return };
-    for (mut np, tag, name, at, mut plate, root) in &mut owners {
+    for (mut np, tag, name, statuses, at, mut plate, root) in &mut owners {
         np.awake = (np.awake - dt).max(0.0);
         let anchor = at.translation() + Vec3::Y * np.height;
         let near = focus.at.is_some_and(|f| f.distance(at.translation()) <= np.within);
-        let wanted = np.shown && (np.fraction < 0.999 || np.awake > 0.0 || near);
+        let wanted = np.shown && (np.fraction < 0.999 || np.awake > 0.0 || near || statuses.is_some_and(|s| !s.0.is_empty()));
         let ndc = camera.world_to_ndc(camera_at, anchor).filter(|n| n.x.abs() <= 1.05 && n.y.abs() <= 1.05 && n.z > 0.0);
         let Ok(mut visible) = visibility.get_mut(root.0) else { continue };
         let under_hud = ndc.is_some_and(|n| {
@@ -195,6 +243,88 @@ fn place(
             n.width = Val::Percent(plate.trail * 100.0);
         }
     }
+}
+
+/// Draws the icons of `NameplateStatuses` under the bar: a dark disc with the icon, in a ring that empties as the time runs out.
+fn statuses(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    assets: Option<Res<AssetServer>>,
+    mut owners: Query<(&mut NameplateStatuses, &mut Plate)>,
+    mut gradients: Query<&mut BackgroundGradient>,
+) {
+    let Some(assets) = assets else { return };
+    let dt = time.delta_secs();
+    for (mut statuses, mut plate) in &mut owners {
+        if statuses.0.is_empty() && plate.shown.is_empty() {
+            continue;
+        }
+        for chip in &mut statuses.0 {
+            chip.seen += dt;
+        }
+        statuses.0.retain(|c| c.seen < CHIP_GRACE);
+        let same = statuses.0.len() == plate.shown.len() && statuses.0.iter().zip(&plate.shown).all(|(c, u)| c.icon == u.icon);
+        if !same {
+            for old in plate.shown.drain(..) {
+                commands.entity(old.ring).despawn();
+            }
+            for chip in &statuses.0 {
+                let image: Handle<Image> = assets.load_builder().with_settings(|s: &mut ImageLoaderSettings| s.sampler = ImageSampler::nearest()).load(chip.icon.clone());
+                let top = commands.spawn(Node { width: Val::Px(16.0), height: Val::Px(16.0), ..default() }).insert(ImageNode::new(image)).id();
+                let inner = commands
+                    .spawn((
+                        Node {
+                            width: Val::Px(RING - RING_WIDTH * 2.0),
+                            height: Val::Px(RING - RING_WIDTH * 2.0),
+                            border_radius: BorderRadius::MAX,
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.08, 0.05, 0.07)),
+                    ))
+                    .add_child(top)
+                    .id();
+                let ring = commands
+                    .spawn((
+                        Node {
+                            width: Val::Px(RING),
+                            height: Val::Px(RING),
+                            border_radius: BorderRadius::MAX,
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        },
+                        BackgroundGradient::from(ring_of(chip.colour, chip.fraction, 1.0)),
+                    ))
+                    .add_child(inner)
+                    .id();
+                commands.entity(plate.row).add_child(ring);
+                plate.shown.push(ChipUi { icon: chip.icon.clone(), ring, top, drawn: chip.fraction });
+            }
+            continue;
+        }
+        let blink = if time.elapsed_secs().fract() < 0.5 { 1.0 } else { 0.45 };
+        for (chip, ui) in statuses.0.iter().zip(plate.shown.iter_mut()) {
+            // about to end: the ring blinks
+            let alpha = if chip.fraction < 0.25 { blink } else { 1.0 };
+            if (ui.drawn - chip.fraction).abs() > 0.004 || alpha < 1.0 || ui.drawn < 0.0 {
+                ui.drawn = chip.fraction;
+                if let Ok(mut gradient) = gradients.get_mut(ui.ring) {
+                    *gradient = BackgroundGradient::from(ring_of(chip.colour, chip.fraction, alpha));
+                }
+            }
+            let _ = ui.top;
+        }
+    }
+}
+
+/// The ring: the colour from the top round to `fraction` of the circle, dark for the rest.
+fn ring_of(colour: Vec3, fraction: f32, alpha: f32) -> ConicGradient {
+    let on = Color::srgba(colour.x, colour.y, colour.z, alpha);
+    let off = Color::srgb(0.18, 0.12, 0.14);
+    let end = (fraction.clamp(0.02, 1.0)) * std::f32::consts::TAU;
+    ConicGradient::new(UiPosition::CENTER, vec![AngularColorStop::new(on, 0.0), AngularColorStop::new(on, end), AngularColorStop::new(off, end), AngularColorStop::new(off, std::f32::consts::TAU)])
 }
 
 /// A line of text that rises from a point in the world and fades.
@@ -291,6 +421,25 @@ impl NameplateApi {
             np.awake = 4.0;
         }
     }
+    /// A small icon under the bar of the plate, with a ring that shows `fraction` of the time left (1 to 0): the status of a creature.
+    /// `icon` is the path of a picture of the assets (16 by 16 pixels). Ask again every frame (or at least every 0.3 s) while the
+    /// status lasts; icons keep their order, and one not asked for any more goes away by itself.
+    #[gobo(values, sig = "(e: Entity, icon: string, fraction: float, colour: Vec3)")]
+    pub fn status(ctx: &mut HostCtx, e: EntityId, icon: String, fraction: f64, colour: Value) {
+        let colour = vec3(&colour);
+        let Ok(mut owner) = ctx.world().get_entity_mut(entity_of(e)) else { return };
+        if owner.get::<NameplateStatuses>().is_none() {
+            owner.insert(NameplateStatuses::default());
+        }
+        let Some(mut statuses) = owner.get_mut::<NameplateStatuses>() else { return };
+        statuses.set(&icon, fraction as f32, colour);
+    }
+    /// Takes every status icon off the plate at once (the creature fell).
+    pub fn clear_statuses(ctx: &mut HostCtx, e: EntityId) {
+        if let Some(mut statuses) = ctx.world().get_mut::<NameplateStatuses>(entity_of(e)) {
+            statuses.0.clear();
+        }
+    }
     /// A line of text that rises from a point in the world and fades in about a second: a damage number, a gain.
     #[gobo(values, sig = "(at: Vec3, text: string, colour: Vec3, size: float)")]
     pub fn popup(ctx: &mut HostCtx, at: Value, text: String, colour: Value, size: f64) {
@@ -336,7 +485,7 @@ impl Plugin for PrismPackagePlugin {
             .init_resource::<NameplateFocus>()
             .init_resource::<NameplateClear>()
             .add_systems(Update, spawn)
-            .add_systems(PostUpdate, (place, popups).after(TransformSystems::Propagate));
+            .add_systems(PostUpdate, (place, statuses, popups).after(TransformSystems::Propagate));
     }
 }
 
