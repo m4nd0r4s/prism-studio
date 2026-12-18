@@ -11,3 +11,4 @@
 
 - `species_id`, `facet_count`, `facet_name`, `facet_known`, `facet_total`, `facet_notes`, `species_tried`: the notebook of a species as numbers and notes, for a game that draws its own pages.
 - `drawn: (x, y)` on a point: where it is on the picture of the creature, as fractions of the picture (0 when not marked). `species_point_count`, `species_point_name`, `species_point_known` (the "side" step for points in plain sight, "hidden" for the others), `species_point_x`, `species_point_y`: the weak points a player has found, to mark on a drawing.
+- `Lore.folder` (default `data/creatures`): the data of every species in a save's lore is loaded again (`<folder>/<species>.data.ron`), so the notebook knows species the player met in an earlier session before any creature of them is in the world.

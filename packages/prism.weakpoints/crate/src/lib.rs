@@ -209,6 +209,8 @@ pub struct Weak {
 pub struct Lore {
     counts: BTreeMap<String, u32>,
     species: BTreeMap<String, Anatomy>,
+    /// Where the data of a species is (`<folder>/<species>.data.ron`), to bring back the species of a save that no creature of this session has met yet.
+    pub folder: String,
 }
 
 fn key(species: &str, facet: &str) -> String {
@@ -596,6 +598,24 @@ fn meet(assets: Res<Assets<Anatomy>>, creatures: Query<&Weak, Added<Weak>>, mut 
     });
 }
 
+/// A save brings back what the player learned, but a species is known only once its data has loaded: asks for the data of every species in the lore that is not known yet.
+fn recall(assets: Res<Assets<Anatomy>>, server: Res<AssetServer>, mut lore: ResMut<Lore>, mut waiting: Local<Vec<Handle<Anatomy>>>, mut asked: Local<std::collections::BTreeSet<String>>) {
+    if lore.is_changed() && !lore.folder.is_empty() {
+        let missing: Vec<String> = lore.counts.keys().filter_map(|k| k.split_once('/')).map(|(species, _)| species.to_string()).filter(|s| !lore.species.contains_key(s) && !asked.contains(s)).collect();
+        for species in missing {
+            waiting.push(server.load(format!("{}/{species}.data.ron", lore.folder)));
+            asked.insert(species);
+        }
+    }
+    let ready: Vec<Anatomy> = waiting.iter().filter_map(|h| assets.get(h).cloned()).collect();
+    if !ready.is_empty() {
+        waiting.retain(|h| assets.get(h).is_none());
+        for a in ready {
+            lore.species.entry(a.species.clone()).or_insert(a);
+        }
+    }
+}
+
 /// The plugin the generated `prism_packages` crate adds (after `GoboPlugin`).
 #[derive(Default)]
 pub struct PrismPackagePlugin;
@@ -607,7 +627,7 @@ impl Plugin for PrismPackagePlugin {
             return;
         };
         scripts.add_module(Api::module());
-        app.init_asset::<Anatomy>().init_asset_loader::<AnatomyLoader>().init_resource::<Lore>().add_systems(Update, (tick, meet));
+        app.init_asset::<Anatomy>().init_asset_loader::<AnatomyLoader>().insert_resource(Lore { folder: "data/creatures".into(), ..default() }).add_systems(Update, (tick, meet, recall));
     }
 }
 
