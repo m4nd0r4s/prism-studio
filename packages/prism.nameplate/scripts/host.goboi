@@ -20,7 +20,7 @@ fn show(e: Entity, shown: bool)
 /// The entity is picked or struck: its plate shows for a few seconds.
 fn pulse(e: Entity)
 /// A small icon after the grade on its line of the plate, with a ring that shows `fraction` of the time left (1 to 0): the status of a creature.
-/// `icon` is the path of a picture of the assets (16 by 16 pixels). Ask again every frame (or at least every 0.3 s) while the
+/// `icon` is the path of a picture of the assets (12 by 12 pixels). Ask again every frame (or at least every 0.3 s) while the
 /// status lasts; icons keep their order, and one not asked for any more goes away by itself.
 fn status(e: Entity, icon: string, fraction: float, colour: Vec3)
 /// Takes every status icon off the plate at once (the creature fell).

@@ -5,6 +5,7 @@
 //! * [`PrismPackagePlugin`], the plugin the generated `prism_packages` crate adds.
 use bevy::image::{ImageLoaderSettings, ImageSampler};
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy_gobo::{GoboAppExt, GoboRuntime, HostCtx};
 use gobo::EntityId;
 use gobo::core::schema::Value;
@@ -107,51 +108,70 @@ struct ChipUi {
     drawn: f32,
 }
 
-const RING: f32 = 20.0;
-const RING_WIDTH: f32 = 2.0;
+/// Height of the grade line, of the status icons on it and of the gem: they are all the same.
+const LINE: f32 = 14.0;
+const RING: f32 = LINE;
+const RING_WIDTH: f32 = 1.0;
+/// The plate is as wide as its widest line but never narrower than this; the three lines (name, grade, bar) share its width.
+const MIN_WIDTH: f32 = 84.0;
+const NAME_SIZE: f32 = 13.0;
+const GRADE_SIZE: f32 = 12.0;
 
-const WIDTH: f32 = 92.0;
-const HEIGHT: f32 = 64.0;
-const BAR: f32 = WIDTH - 10.0;
+/// How the plate lines up: all three lines at the left edge, or all centred. Insert it before the plates spawn.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameplateStyle {
+    pub centered: bool,
+}
 
-fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Plate>)>) {
+impl Default for NameplateStyle {
+    fn default() -> Self {
+        NameplateStyle { centered: false }
+    }
+}
+
+fn spawn(mut commands: Commands, style: Option<Res<NameplateStyle>>, new: Query<Entity, (With<Nameplate>, Without<Plate>)>) {
+    let style = style.map(|s| *s).unwrap_or_default();
+    let along = if style.centered { JustifyContent::Center } else { JustifyContent::FlexStart };
     for owner in &new {
         let text = |commands: &mut Commands, size: f32| {
             commands
-                .spawn((Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }))
+                .spawn((Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, LineHeight::Px(size), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }))
                 .id()
         };
-        let level = text(&mut commands, 21.0);
-        let tag = text(&mut commands, 21.0);
+        let level = text(&mut commands, NAME_SIZE);
+        let tag = text(&mut commands, GRADE_SIZE);
+        // the gem is a square turned on its corner: as tall as a capital of the grade word
         let gem = commands
             .spawn((
-                Node { width: Val::Px(10.0), height: Val::Px(10.0), border: UiRect::all(Val::Px(1.0)), margin: UiRect::horizontal(Val::Px(1.0)), ..default() },
+                Node { width: Val::Px(6.0), height: Val::Px(6.0), border: UiRect::all(Val::Px(1.0)), margin: UiRect::horizontal(Val::Px(3.0)), ..default() },
                 BorderColor::all(Color::BLACK),
                 BackgroundColor(Color::WHITE),
                 UiTransform::from_rotation(Rot2::degrees(45.0)),
             ))
             .id();
         // line 1: the name and level; line 2: the grade (gem and word) with the status icons after it; line 3: the bar
-        let head = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() }).add_child(level).id();
+        let head = commands.spawn(Node { justify_content: along, ..default() }).add_child(level).id();
         let chip = commands.spawn((Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), width: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.95, 0.9, 0.8)))).id();
         let fill = commands.spawn((Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), width: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.82, 0.16, 0.2)))).id();
-        // the status icons grow to the right of the grade, centred on its line
+        // the status icons grow to the right of the grade; they take no room, so the plate does not change width with them
         let row = commands
             .spawn(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(100.0),
-                top: Val::Percent(50.0),
-                margin: UiRect { left: Val::Px(5.0), top: Val::Px(-RING * 0.5), ..default() },
+                top: Val::Px(0.0),
+                margin: UiRect::left(Val::Px(3.0)),
+                height: Val::Px(LINE),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(2.0),
+                column_gap: Val::Px(1.0),
                 ..default()
             })
             .id();
-        let grade = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(3.0), ..default() }).add_children(&[gem, tag, row]).id();
+        let grade_words = commands.spawn(Node { height: Val::Px(LINE), align_items: AlignItems::Center, ..default() }).add_children(&[gem, tag, row]).id();
+        let grade = commands.spawn(Node { justify_content: along, ..default() }).add_child(grade_words).id();
         let bar = commands
             .spawn((
-                Node { width: Val::Px(BAR), height: Val::Px(9.0), border: UiRect::all(Val::Px(1.0)), ..default() },
+                Node { height: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() },
                 BorderColor::all(Color::BLACK),
                 BackgroundColor(Color::srgb(0.1, 0.05, 0.08)),
             ))
@@ -163,13 +183,14 @@ fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Pl
                 Name::new("Nameplate"),
                 Node {
                     position_type: PositionType::Absolute,
-                    width: Val::Px(WIDTH),
-                    margin: UiRect { left: Val::Px(-WIDTH * 0.5), top: Val::Px(-HEIGHT), ..default() },
+                    min_width: Val::Px(MIN_WIDTH),
                     flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
+                    align_items: AlignItems::Stretch,
                     row_gap: Val::Px(1.0),
                     ..default()
                 },
+                // the bottom middle of the plate stands at the anchor
+                UiTransform { translation: Val2::percent(-50.0, -100.0), ..default() },
                 GlobalZIndex(1),
                 Visibility::Hidden,
             ))
@@ -284,7 +305,7 @@ fn statuses(
             }
             for chip in &statuses.0 {
                 let image: Handle<Image> = assets.load_builder().with_settings(|s: &mut ImageLoaderSettings| s.sampler = ImageSampler::nearest()).load(chip.icon.clone());
-                let top = commands.spawn(Node { width: Val::Px(16.0), height: Val::Px(16.0), ..default() }).insert(ImageNode::new(image)).id();
+                let top = commands.spawn(Node { width: Val::Px(RING - RING_WIDTH * 2.0), height: Val::Px(RING - RING_WIDTH * 2.0), ..default() }).insert(ImageNode::new(image)).id();
                 let inner = commands
                     .spawn((
                         Node {
@@ -436,7 +457,7 @@ impl NameplateApi {
         }
     }
     /// A small icon after the grade on its line of the plate, with a ring that shows `fraction` of the time left (1 to 0): the status of a creature.
-    /// `icon` is the path of a picture of the assets (16 by 16 pixels). Ask again every frame (or at least every 0.3 s) while the
+    /// `icon` is the path of a picture of the assets (12 by 12 pixels). Ask again every frame (or at least every 0.3 s) while the
     /// status lasts; icons keep their order, and one not asked for any more goes away by itself.
     #[gobo(values, sig = "(e: Entity, icon: string, fraction: float, colour: Vec3)")]
     pub fn status(ctx: &mut HostCtx, e: EntityId, icon: String, fraction: f64, colour: Value) {

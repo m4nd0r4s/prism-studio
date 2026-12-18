@@ -18,8 +18,12 @@ nameplate::clear_statuses(self.entity)                                       // 
 
 Also `nameplate::popup(at, "text", colour, size)`: a line that rises from a point and fades (damage numbers, gains).
 
-Status icons (`status`) are pictures of 16 by 16 pixels from the game's assets, drawn after the grade (second line of the plate) in a ring that empties as the time runs out and blinks in the last quarter. Ask again every frame (or at least every 0.3 s) while the status lasts: icons keep their order and one not asked for any more goes away by itself. A plate with icons always shows.
+Status icons (`status`) are pictures of 12 by 12 pixels from the game's assets, drawn after the grade (second line of the plate) in a ring that empties as the time runs out and blinks in the last quarter. Ask again every frame (or at least every 0.3 s) while the status lasts: icons keep their order and one not asked for any more goes away by itself. A plate with icons always shows.
 
 The plate shows when the health is below full, when it was pulsed, or when it is within `within` metres of the focus (12 by default). It is drawn over the first `Camera3d` and placed by screen fraction, so it follows any window size and any render scale.
 
 The game's default font is used, so a game with a pixel font gets pixel plates.
+
+## Layout
+
+Three lines of one width (at least 84 px, the width of the bar): the name and level; the grade (gem and word) with the status icons after it; the bar. Lines stand at the left edge; insert `NameplateStyle { centered: true }` to centre them. The plate's bottom middle stands at the entity's anchor.
