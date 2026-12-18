@@ -51,7 +51,7 @@ pub struct NameplateFocus {
     pub at: Option<Vec3>,
 }
 
-/// The small icons beside the bar, on the second line of the plate: poison, a bleed, a stun… Scripts refresh each one while it lasts (see `nameplate::status`);
+/// The small icons after the grade on its line, on the second line of the plate: poison, a bleed, a stun… Scripts refresh each one while it lasts (see `nameplate::status`);
 /// one that is not refreshed for a moment goes away.
 #[derive(Component, Default, Clone, Debug)]
 pub struct NameplateStatuses(Vec<Chip>);
@@ -107,11 +107,11 @@ struct ChipUi {
     drawn: f32,
 }
 
-const RING: f32 = 22.0;
-const RING_WIDTH: f32 = 3.0;
+const RING: f32 = 20.0;
+const RING_WIDTH: f32 = 2.0;
 
 const WIDTH: f32 = 92.0;
-const HEIGHT: f32 = 34.0;
+const HEIGHT: f32 = 64.0;
 const BAR: f32 = WIDTH - 10.0;
 
 fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Plate>)>) {
@@ -131,29 +131,31 @@ fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Pl
                 UiTransform::from_rotation(Rot2::degrees(45.0)),
             ))
             .id();
-        let head = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(3.0), ..default() }).add_children(&[gem, level, tag]).id();
+        // line 1: the name and level; line 2: the grade (gem and word) with the status icons after it; line 3: the bar
+        let head = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() }).add_child(level).id();
         let chip = commands.spawn((Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), width: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.95, 0.9, 0.8)))).id();
         let fill = commands.spawn((Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), width: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.82, 0.16, 0.2)))).id();
-        // the status icons stand beside the bar (second line), centred on it, so the bar stays under the name
+        // the status icons grow to the right of the grade, centred on its line
         let row = commands
             .spawn(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(100.0),
-                top: Val::Px(-(RING - 11.0) * 0.5 + 1.5),
-                margin: UiRect::left(Val::Px(4.0)),
+                top: Val::Percent(50.0),
+                margin: UiRect { left: Val::Px(5.0), top: Val::Px(-RING * 0.5), ..default() },
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(2.0),
                 ..default()
             })
             .id();
+        let grade = commands.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(3.0), ..default() }).add_children(&[gem, tag, row]).id();
         let bar = commands
             .spawn((
                 Node { width: Val::Px(BAR), height: Val::Px(9.0), border: UiRect::all(Val::Px(1.0)), ..default() },
                 BorderColor::all(Color::BLACK),
                 BackgroundColor(Color::srgb(0.1, 0.05, 0.08)),
             ))
-            .add_children(&[chip, fill, row])
+            .add_children(&[chip, fill])
             .id();
         let root = commands
             .spawn((
@@ -171,7 +173,7 @@ fn spawn(mut commands: Commands, new: Query<Entity, (With<Nameplate>, Without<Pl
                 GlobalZIndex(1),
                 Visibility::Hidden,
             ))
-            .add_children(&[head, bar])
+            .add_children(&[head, grade, bar])
             .id();
         commands.entity(owner).insert(Plate { level, tag, gem, fill, chip, trail: 1.0, row, shown: vec![] });
         commands.entity(owner).insert(PlateRoot(root));
@@ -257,7 +259,7 @@ fn place(
     }
 }
 
-/// Draws the icons of `NameplateStatuses` beside the bar: a dark disc with the icon, in a ring that empties as the time runs out.
+/// Draws the icons of `NameplateStatuses` after the grade on its line: a dark disc with the icon, in a ring that empties as the time runs out.
 fn statuses(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -433,7 +435,7 @@ impl NameplateApi {
             np.awake = 4.0;
         }
     }
-    /// A small icon beside the bar of the plate, with a ring that shows `fraction` of the time left (1 to 0): the status of a creature.
+    /// A small icon after the grade on its line of the plate, with a ring that shows `fraction` of the time left (1 to 0): the status of a creature.
     /// `icon` is the path of a picture of the assets (16 by 16 pixels). Ask again every frame (or at least every 0.3 s) while the
     /// status lasts; icons keep their order, and one not asked for any more goes away by itself.
     #[gobo(values, sig = "(e: Entity, icon: string, fraction: float, colour: Vec3)")]
