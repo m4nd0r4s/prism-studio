@@ -3,7 +3,7 @@
 //! * [`Sheet`], a small RGBA picture you draw on (rectangles, lines, text in a TTF, the ink stamp of a picture),
 //! * [`Sheets`], a resource that keeps sheets by name, each with the `Image` a material can sample (filtered `nearest`), and
 //! * the Gobo host module `sheet`.
-mod draw;
+pub mod draw;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

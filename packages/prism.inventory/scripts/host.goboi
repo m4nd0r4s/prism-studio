@@ -1,0 +1,32 @@
+// The interface of prism.inventory (made by `cargo test` in crate/): the inventory module.
+module inventory
+/// One more of this item. Where it went: "stacked", "pack", "strap" or "ground" (it did not fit and lies round the hero).
+fn add(item: string) -> string
+/// Uses one of this item up, from what can be reached: true if there was one.
+fn take(item: string) -> bool
+/// How many of this item can be reached.
+fn count(item: string) -> int
+fn has(item: string) -> bool
+/// How many pieces are carried.
+fn total() -> int
+/// What is carried, in kilograms, and how fast the hero walks with it (1 is as fast as with nothing).
+fn weight() -> float
+fn speed() -> float
+/// Seconds to take this item into the hands from the nearest place that has it (-1: it cannot be reached).
+fn access(item: string) -> float
+/// Wears one of this item by a use: true if there was one.
+fn wear_use(item: string) -> bool
+/// What the item data says: its kind and its text.
+fn kind(item: string) -> string
+fn text(item: string) -> string
+/// The item data is loaded.
+fn ready() -> bool
+/// True once after the bag changed: the moment to write the save.
+fn changed() -> bool
+/// The bag as text to keep in a save, and the way back.
+fn dump() -> string
+fn restore(text: string)
+/// Gives a list "Salt=3;Bread=1".
+fn give_list(text: string)
+/// Empties the bag.
+fn clear()

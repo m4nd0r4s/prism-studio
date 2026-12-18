@@ -1,0 +1,35 @@
+# prism.inventory
+
+Items as data and the rules of a carried bag. No pictures here: a game draws the bag the way it likes (Pavio draws it as real objects on the ground, in `src/inventory3d.rs`).
+
+## An item
+
+One file per item in `assets/data/items/<id>.item.data.ron` (the extension `item.data.ron` is what the loader claims):
+
+```ron
+( version: 1, type: "Item", values: (
+    id: "bread", name: "Bread", kind: "food", look: "loaf", colour: "#b87a30", accent: "#d8a050",
+    shape: "XX", weight: 0.3, thick: 0.08, hands: 1, back: 0, belt: 1, hip: 1,
+    wear_minute: 0.02, stack: 3, flags: ["smell"],
+    text: "Eat it to take the edge off hunger.",
+) )
+```
+
+- `shape` is rows of `X` and `.` separated by `/`; the item can be rotated in quarter turns.
+- `hands`, `back`, `belt`, `hip` say how many of that strap's slots the item takes (0 = it does not go there).
+- `flags`: `cuts` and `fragile` (not in the hide), `hard` (bulky ones not in the hide), `bare` (not in the pack), `smell`.
+- A name that is not found is looked up again without its first word (a state such as "Burnt"), then falls back to an item named `material`.
+
+## The rules (`prism_inventory::rules`)
+
+`Inventory` holds the `defs` and the `pieces`. A piece sits in a `Place`: `Pack`, `Hide`, `Strap(Strap, at)` or `Ground(x, z)`. `can_place` gives the reason when it refuses ("Something is in the way", "It would cut the hide", "Roll the hide up first", ...). `add` stacks, then the pack, then the straps, then the ground. `access_of` is the seconds to reach a piece (hands 0, hip 0.5, belt 0.7, back 1.4, ground 0.6, hide 0.8, pack 2.2 and a little more for each thing). `speed()` follows the weight carried. `tick(dt)` wears things on the ground and on the hide; a worn-out hide spills what is on it.
+
+The save is text: `dump()` / `restore()`. `Name=n;...` lists also load (kits, rewards). `take_changed()` only reports after a save was read, so the boot never overwrites a save with an empty bag.
+
+## Gobo module `inventory`
+
+`add`, `take`, `count`, `has`, `total`, `weight`, `speed`, `access`, `wear_use`, `kind`, `text`, `ready`, `changed`, `dump`, `restore`, `give_list`, `clear`. See `scripts/host.goboi`.
+
+## Use
+
+Add `"prism.inventory"` to `[packages]`, add the plugin from the package crate, put items under `assets/data/items/`. Folder default: `data/items` (`ItemsFolder` resource to change it).
