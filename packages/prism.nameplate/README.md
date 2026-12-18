@@ -12,13 +12,13 @@ nameplate::health(self.entity, 0.6)                                          // 
 nameplate::pulse(self.entity)                                                // counts as picked for a few seconds
 nameplate::show(self.entity, false)                                          // dead: no plate
 nameplate::focus(player_position)                                            // once a frame
-nameplate::status(self.entity, "ui/ico/poison.png", left / total, colour)    // an icon under the bar, ring = time left (1 to 0)
+nameplate::status(self.entity, "ui/ico/poison.png", left / total, colour)    // an icon beside the bar, ring = time left (1 to 0)
 nameplate::clear_statuses(self.entity)                                       // at once (it fell)
 ```
 
 Also `nameplate::popup(at, "text", colour, size)`: a line that rises from a point and fades (damage numbers, gains).
 
-Status icons (`status`) are pictures of 16 by 16 pixels from the game's assets, drawn under the bar in a ring that empties as the time runs out and blinks in the last quarter. Ask again every frame (or at least every 0.3 s) while the status lasts: icons keep their order and one not asked for any more goes away by itself. A plate with icons always shows.
+Status icons (`status`) are pictures of 16 by 16 pixels from the game's assets, drawn beside the bar (second line of the plate, at its right) in a ring that empties as the time runs out and blinks in the last quarter. Ask again every frame (or at least every 0.3 s) while the status lasts: icons keep their order and one not asked for any more goes away by itself. A plate with icons always shows.
 
 The plate shows when the health is below full, when it was pulsed, or when it is within `within` metres of the focus (12 by default). It is drawn over the first `Camera3d` and placed by screen fraction, so it follows any window size and any render scale.
 
