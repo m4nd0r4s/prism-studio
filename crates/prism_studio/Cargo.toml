@@ -22,7 +22,7 @@ bevy = { workspace = true, features = ["bevy_gilrs"] }
 bevy_prism.workspace = true
 prism_doc = { path = "../prism_doc" }
 prism_studio_core = { path = "../prism_studio_core" }
-gobo-host = { path = "/Users/diogoleite/dev/.personal/gobo/crates/gobo-host" }
+gobo-host = { path = "../../../gobo/crates/gobo-host" }
 prism_scene = { path = "../prism_scene" }
 prism_nodes = { path = "../../../prism/crates/prism_nodes" }
 prism_slp = { path = "../prism_slp" }

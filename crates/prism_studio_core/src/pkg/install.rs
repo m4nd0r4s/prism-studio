@@ -967,7 +967,12 @@ fn link_dir(target: &Path, link: &Path) -> Result<(), PkgError> {
     std::os::unix::fs::symlink(target, link).map_err(|e| PkgError::io(link, e))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn link_dir(target: &Path, link: &Path) -> Result<(), PkgError> {
+    std::os::windows::fs::symlink_dir(target, link).map_err(|e| PkgError::io(link, e))
+}
+
+#[cfg(not(any(unix, windows)))]
 fn link_dir(_target: &Path, link: &Path) -> Result<(), PkgError> {
     Err(PkgError::Other(format!(
         "{}: linking package scripts is not supported on this system yet",
