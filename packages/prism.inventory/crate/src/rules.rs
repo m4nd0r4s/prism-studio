@@ -64,11 +64,46 @@ impl Strap {
     }
 }
 
+/// What is worn on the body, one thing in each place (the straps hold what hangs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Worn {
+    Head,
+    Chest,
+    Arms,
+    Legs,
+}
+
+impl Worn {
+    pub const ALL: [Worn; 4] = [Worn::Head, Worn::Chest, Worn::Arms, Worn::Legs];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Worn::Head => "head",
+            Worn::Chest => "chest",
+            Worn::Arms => "arms",
+            Worn::Legs => "legs",
+        }
+    }
+    pub fn parse(text: &str) -> Option<Worn> {
+        Worn::ALL.into_iter().find(|w| w.name() == text)
+    }
+    /// Seconds to take it off and have it in the hands.
+    pub fn access(self) -> f32 {
+        match self {
+            Worn::Head => 0.8,
+            Worn::Arms => 2.5,
+            Worn::Chest => 4.0,
+            Worn::Legs => 3.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Place {
     Pack(i32, i32),
     Hide(i32, i32),
     Strap(Strap, i32),
+    Worn(Worn),
     Ground(f32, f32),
 }
 
@@ -203,7 +238,7 @@ impl Inventory {
     /// In the hands, on a strap, in the pack, or in a rolled hide that is itself carried.
     pub fn carried(&self, idx: usize) -> bool {
         match self.pieces[idx].place {
-            Place::Pack(..) | Place::Strap(..) => true,
+            Place::Pack(..) | Place::Strap(..) | Place::Worn(..) => true,
             Place::Ground(..) => false,
             Place::Hide(..) => self.hide_index().is_some_and(|h| !matches!(self.pieces[h].place, Place::Ground(..))),
         }
@@ -242,6 +277,7 @@ impl Inventory {
     pub fn access(&self, idx: usize) -> f32 {
         match self.pieces[idx].place {
             Place::Strap(s, _) => s.access(),
+            Place::Worn(w) => w.access(),
             Place::Ground(..) => 0.6,
             Place::Hide(..) => 0.8,
             Place::Pack(..) => 2.2 + 0.1 * self.pieces.iter().filter(|p| matches!(p.place, Place::Pack(..))).count() as f32,
@@ -309,6 +345,15 @@ impl Inventory {
                     return Err("Too hard and bulky to wrap".into());
                 }
                 self.grid_ok(idx, x, y, rot, HIDE, true)
+            }
+            Place::Worn(w) => {
+                if def.wear != w.name() {
+                    return Err(if def.wear.is_empty() { "It is not worn".into() } else { format!("It is worn on the {}", def.wear) });
+                }
+                if self.pieces.iter().enumerate().any(|(i, o)| i != idx && o.place == Place::Worn(w)) {
+                    return Err(format!("Something is worn on the {} already", w.name()));
+                }
+                Ok(())
             }
             Place::Strap(s, at) => {
                 if def.kind == "hide" && self.laid {
@@ -409,6 +454,21 @@ impl Inventory {
         let (x, z) = self.next_drop();
         self.put(idx, Place::Ground(x, z), 0);
         Added::Ground
+    }
+
+    /// The names of what is on a place of the body: "head", "chest", "arms" or "legs" (worn), or a strap ("hands", "back", "belt", "hip"), with commas; empty when nothing is there.
+    pub fn on(&self, place: &str) -> String {
+        let names: Vec<&str> = self
+            .pieces
+            .iter()
+            .filter(|p| match p.place {
+                Place::Worn(w) => w.name() == place,
+                Place::Strap(s, _) => s.name() == place,
+                _ => false,
+            })
+            .map(|p| p.name.as_str())
+            .collect();
+        names.join(", ")
     }
 
     /// Uses one up, from what can be reached: true if there was one.
@@ -539,6 +599,7 @@ impl Inventory {
                 Place::Pack(x, y) => format!("P{x},{y}"),
                 Place::Hide(x, y) => format!("H{x},{y}"),
                 Place::Strap(s, at) => format!("S{}:{at}", s.name()),
+                Place::Worn(w) => format!("W{}", w.name()),
                 Place::Ground(x, z) => format!("G{x:.2},{z:.2}"),
             };
             out.push(format!("{}|{}|{}|{}|{:.3}", p.name, p.count, p.rot, place, p.wear));
@@ -634,6 +695,7 @@ fn parse_piece(token: &str) -> Option<Piece> {
             let (s, at) = place[1..].split_once(':')?;
             Place::Strap(Strap::parse(s)?, at.parse().ok()?)
         }
+        'W' => Place::Worn(Worn::parse(&place[1..])?),
         'G' => {
             let (x, z) = place[1..].split_once(',')?;
             Place::Ground(x.parse().ok()?, z.parse().ok()?)

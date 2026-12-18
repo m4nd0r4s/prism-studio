@@ -19,6 +19,8 @@ fn wear_use(item: string) -> bool
 /// What the item data says: its kind and its text.
 fn kind(item: string) -> string
 fn text(item: string) -> string
+/// The names of what is on a place of the body: "head", "chest", "arms", "legs" (worn) or a strap ("hands", "back", "belt", "hip"), with commas; empty when nothing is there.
+fn on(place: string) -> string
 /// The item data is loaded.
 fn ready() -> bool
 /// True once after the bag changed: the moment to write the save.

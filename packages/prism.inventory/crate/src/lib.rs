@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 pub mod rules;
 
-pub use rules::{Added, HIDE, Inventory, PACK, Piece, Place, REACH, Strap, cells, extent};
+pub use rules::{Added, HIDE, Inventory, PACK, Piece, Place, REACH, Strap, Worn, cells, extent};
 
 /// One kind of item.
 #[derive(Asset, TypePath, Deserialize, Clone, Debug)]
@@ -34,6 +34,10 @@ pub struct ItemDef {
     pub back: u8,
     pub belt: u8,
     pub hip: u8,
+    /// Where it is worn on the body ("head", "chest", "arms", "legs"), or empty.
+    pub wear: String,
+    /// What it looks like on the body ("hat", "hood", "jerkin", "bracers", "boots", "dagger", "sword", "pouch", "lamp"): empty, the look of the item.
+    pub gear: String,
     /// How much it wears in a minute (1 breaks it), and by each use.
     pub wear_minute: f32,
     pub wear_use: f32,
@@ -61,6 +65,8 @@ impl Default for ItemDef {
             back: 0,
             belt: 0,
             hip: 0,
+            wear: String::new(),
+            gear: String::new(),
             wear_minute: 0.0,
             wear_use: 0.0,
             stack: 1,
@@ -191,6 +197,10 @@ impl InventoryApi {
     }
     pub fn text(ctx: &mut HostCtx, item: String) -> String {
         with(ctx, |b| b.def(&item).text)
+    }
+    /// The names of what is on a place of the body: "head", "chest", "arms", "legs" (worn) or a strap ("hands", "back", "belt", "hip"), with commas; empty when nothing is there.
+    pub fn on(ctx: &mut HostCtx, place: String) -> String {
+        with(ctx, |b| b.on(&place))
     }
     /// The item data is loaded.
     pub fn ready(ctx: &mut HostCtx) -> bool {

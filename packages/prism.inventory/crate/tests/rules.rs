@@ -1,4 +1,4 @@
-use prism_inventory::{Added, Inventory, ItemDef, Place, Strap, cells, extent, read};
+use prism_inventory::{Added, Inventory, ItemDef, Place, Strap, Worn, cells, extent, read};
 
 fn def(text: &str) -> ItemDef {
     read(&format!("( version: 1, type: \"Item\", values: ( {text} ) )")).unwrap()
@@ -14,6 +14,8 @@ fn bag() -> Inventory {
         def("name: \"Hide roll\", kind: \"hide\", shape: \"XXX\", weight: 1.2, back: 2, hands: 2, wear_minute: 60.0"),
         def("name: \"Anvil\", shape: \"X\", weight: 30.0"),
         def("name: \"material\", shape: \"X\", weight: 0.1"),
+        def("name: \"Hat\", shape: \"XX\", weight: 0.2, wear: \"head\""),
+        def("name: \"Hood\", shape: \"XX\", weight: 0.2, wear: \"head\""),
     ] {
         b.defs.insert(d.name.clone(), d);
     }
@@ -169,4 +171,25 @@ fn nothing_is_written_before_a_save_was_read() {
     assert!(!b.take_changed());
     b.add("Salt");
     assert!(b.take_changed());
+}
+
+#[test]
+fn worn_things_go_where_they_are_worn_one_in_each_place_and_survive_a_save() {
+    let mut b = bag();
+    b.add("Hat");
+    b.add("Hood");
+    b.add("Salt");
+    let (hat, hood, salt) = (0, 1, 2);
+    assert!(b.can_place(salt, Place::Worn(Worn::Head), 0).is_err());
+    assert!(b.can_place(hat, Place::Worn(Worn::Legs), 0).unwrap_err().contains("head"));
+    b.put(hat, Place::Worn(Worn::Head), 0);
+    assert!(b.carried(hat));
+    assert!(b.can_place(hood, Place::Worn(Worn::Head), 0).unwrap_err().contains("already"));
+    assert!(b.access(hat) > 0.0);
+    assert_eq!(b.on("head"), "Hat");
+    assert_eq!(b.on("legs"), "");
+    let text = b.dump();
+    let mut again = bag();
+    again.restore(&text);
+    assert_eq!(again.pieces[hat].place, Place::Worn(Worn::Head));
 }
