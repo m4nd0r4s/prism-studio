@@ -22,7 +22,7 @@ pub const COVER: i32 = 14;
 /// Tabs on the right edge: the width of one at rest and open, its height and the step between two.
 pub const TAB_W: (i32, i32) = (22, 30);
 pub const TAB_H: i32 = 38;
-pub const TAB_STEP: i32 = 46;
+pub const TAB_STEP: i32 = 42;
 
 /// Seconds a single leaf takes to turn, alone and when it is one of many in a long jump.
 const FLIP_ALONE: f32 = 0.45;
@@ -219,6 +219,19 @@ impl Notebook {
         self.pointer.map_or(Hit::Nothing, |p| hit(p, self.sections.len()))
     }
 
+    /// Where the pointer is on the page under it, in the pixels of the sheet (x to the right, y down from the top), and which page: 0 left, 1 right.
+    pub fn pointer_on_page(&self) -> Option<(i64, i64, i64)> {
+        let p = self.pointer?;
+        let side = match self.hover() {
+            Hit::Left => 0,
+            Hit::Right => 1,
+            _ => return None,
+        };
+        let x = if side == 0 { p.x + PAGE.0 as f32 } else { p.x };
+        let y = PAGE.1 as f32 / 2.0 - p.y;
+        Some((side, x as i64, y as i64))
+    }
+
     pub fn tick(&mut self, dt: f32) {
         self.settle();
         let wanted = if self.open { 1.0 } else { 0.0 };
@@ -375,6 +388,16 @@ impl NotebookApi {
     /// Is a leaf turning (or are some waiting to)?
     pub fn flipping(ctx: &mut HostCtx) -> bool {
         ctx.world().resource::<Notebook>().flipping()
+    }
+    /// Which page the pointer is on (0 left, 1 right, -1 none) and where on it, in the pixels of its sheet (y down from the top).
+    pub fn pointer_side(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<Notebook>().pointer_on_page().map_or(-1, |p| p.0)
+    }
+    pub fn pointer_x(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<Notebook>().pointer_on_page().map_or(-1, |p| p.1)
+    }
+    pub fn pointer_y(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<Notebook>().pointer_on_page().map_or(-1, |p| p.2)
     }
     /// What the pointer is over: -1 nothing, 0 and up a tab, 100 the left page, 101 the right page.
     pub fn hover(ctx: &mut HostCtx) -> i64 {

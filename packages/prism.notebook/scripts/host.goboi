@@ -26,5 +26,9 @@ fn turn(by: int)
 fn jump(section: int, spread: int)
 /// Is a leaf turning (or are some waiting to)?
 fn flipping() -> bool
+/// Which page the pointer is on (0 left, 1 right, -1 none) and where on it, in the pixels of its sheet (y down from the top).
+fn pointer_side() -> int
+fn pointer_x() -> int
+fn pointer_y() -> int
 /// What the pointer is over: -1 nothing, 0 and up a tab, 100 the left page, 101 the right page.
 fn hover() -> int
