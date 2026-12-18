@@ -44,6 +44,8 @@ pub struct Point {
     pub opening: String,
     /// Where it is, in metres from the creature: right, up, forward.
     pub at: (f32, f32, f32),
+    /// Where it is on the picture of the creature (the portrait), as fractions of its width and height; `(0, 0)` when it is not marked there.
+    pub drawn: (f32, f32),
     /// Not shown to a player who has not learned of it (see the knowledge steps that reveal `hidden`).
     pub hidden: bool,
     /// The point does not exist until blows of a kind make it: it opens (its `opening`) after `hits` blows of `kind` in a row.
@@ -269,6 +271,13 @@ impl Lore {
 
     pub fn restore(&mut self, text: &str) {
         self.counts = text.split(';').filter_map(|pair| pair.split_once('=')).filter_map(|(k, v)| Some((k.to_string(), v.parse().ok()?))).collect();
+    }
+
+    /// The `k`th facet with steps of the `i`th species.
+    fn facet(&self, i: i64, k: i64) -> Option<(&Anatomy, &Facet)> {
+        let anatomy = self.species.values().nth(usize::try_from(i).ok()?)?;
+        let facet = anatomy.facets.iter().filter(|f| !f.steps.is_empty()).nth(usize::try_from(k).ok()?)?;
+        Some((anatomy, facet))
     }
 
     /// The notebook page of a species: what is known of each facet. A facet with no experience yet is `???` with the progress to its first step;
@@ -500,6 +509,57 @@ impl Api {
     pub fn species_page(ctx: &mut HostCtx, i: i64) -> String {
         let lore = ctx.world().resource::<Lore>();
         lore.species.values().nth(i as usize).map(|a| lore.page(a)).unwrap_or_default()
+    }
+    /// The id of the species met ("moss_boar"): the name of its files.
+    pub fn species_id(ctx: &mut HostCtx, i: i64) -> String {
+        ctx.world().resource::<Lore>().species.keys().nth(i as usize).cloned().unwrap_or_default()
+    }
+    /// How many facets (with steps to learn) the species has, and for facet `k` its name, how many of its steps are known, how many there are, and the notes learned (one a line).
+    pub fn facet_count(ctx: &mut HostCtx, i: i64) -> i64 {
+        let lore = ctx.world().resource::<Lore>();
+        lore.species.values().nth(i as usize).map_or(0, |a| a.facets.iter().filter(|f| !f.steps.is_empty()).count() as i64)
+    }
+    pub fn facet_name(ctx: &mut HostCtx, i: i64, k: i64) -> String {
+        let lore = ctx.world().resource::<Lore>();
+        lore.facet(i, k).map(|(_, f)| if f.name.is_empty() { f.id.clone() } else { f.name.clone() }).unwrap_or_default()
+    }
+    pub fn facet_known(ctx: &mut HostCtx, i: i64, k: i64) -> i64 {
+        let lore = ctx.world().resource::<Lore>();
+        lore.facet(i, k).map_or(0, |(a, f)| f.steps.iter().filter(|s| lore.count(&a.species, &f.id) >= s.at).count() as i64)
+    }
+    pub fn facet_total(ctx: &mut HostCtx, i: i64, k: i64) -> i64 {
+        let lore = ctx.world().resource::<Lore>();
+        lore.facet(i, k).map_or(0, |(_, f)| f.steps.len() as i64)
+    }
+    pub fn facet_notes(ctx: &mut HostCtx, i: i64, k: i64) -> String {
+        let lore = ctx.world().resource::<Lore>();
+        lore.facet(i, k).map(|(a, f)| f.steps.iter().filter(|s| lore.count(&a.species, &f.id) >= s.at).map(|s| s.text.clone()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+    }
+    /// What the player tried on the species: "fire weak, impact normal" (empty when nothing).
+    /// How many weak points the species has, and which the player may see: all that are not hidden, and the hidden ones once learned of.
+    pub fn species_point_count(ctx: &mut HostCtx, i: i64) -> i64 {
+        ctx.world().resource::<Lore>().species.values().nth(i as usize).map(|a| a.points.len() as i64).unwrap_or(0)
+    }
+    pub fn species_point_name(ctx: &mut HostCtx, i: i64, k: i64) -> String {
+        ctx.world().resource::<Lore>().species.values().nth(i as usize).and_then(|a| a.points.get(k as usize)).map(|p| p.name.clone()).unwrap_or_default()
+    }
+    /// Does the player know this point: the "side" step for the ones in plain sight, the "hidden" step for the others.
+    pub fn species_point_known(ctx: &mut HostCtx, i: i64, k: i64) -> bool {
+        let lore = ctx.world().resource::<Lore>();
+        let Some(a) = lore.species.values().nth(i as usize) else { return false };
+        let Some(p) = a.points.get(k as usize) else { return false };
+        lore.knows(a, if p.hidden { "hidden" } else { "side" })
+    }
+    /// Where the point is on the portrait, as a fraction of its width (`x`) and height (`y`); 0 when it is not marked there.
+    pub fn species_point_x(ctx: &mut HostCtx, i: i64, k: i64) -> f64 {
+        ctx.world().resource::<Lore>().species.values().nth(i as usize).and_then(|a| a.points.get(k as usize)).map(|p| p.drawn.0 as f64).unwrap_or(0.0)
+    }
+    pub fn species_point_y(ctx: &mut HostCtx, i: i64, k: i64) -> f64 {
+        ctx.world().resource::<Lore>().species.values().nth(i as usize).and_then(|a| a.points.get(k as usize)).map(|p| p.drawn.1 as f64).unwrap_or(0.0)
+    }
+    pub fn species_tried(ctx: &mut HostCtx, i: i64) -> String {
+        let lore = ctx.world().resource::<Lore>();
+        lore.species.values().nth(i as usize).map(|a| lore.tried(a).join(", ")).unwrap_or_default()
     }
     /// What the player knows, as text to keep in a save, and the way back.
     pub fn dump_lore(ctx: &mut HostCtx) -> String {

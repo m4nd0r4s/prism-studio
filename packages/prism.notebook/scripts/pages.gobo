@@ -1,0 +1,41 @@
+// prism.notebook: small things to put on a page of the book (a sheet of the size `notebook::blank` made), all written by hand
+// (`sheet::hand`, so the player's handwriting shows). A game picks its own inks if it wants others.
+use sheet
+
+fn ink() -> string { "#3a2414" }
+fn red_ink() -> string { "#8a1e10" }
+fn faded_ink() -> string { "#8a7050" }
+fn blue_ink() -> string { "#2a3a5a" }
+
+/// A heading in the writer's hand (`sheet::heading`: an illuminated first letter and a wavy rule when the art is high). Gives the y under its rule.
+fn heading(name: string, text: string, x: int, y: int) -> int {
+    sheet::heading(name, text, x, y, 22.0, red_ink())
+}
+
+/// A row of small squares, `filled` of `of` of them inked (a mark of how much is known).
+fn marks(name: string, x: int, y: int, filled: int, of: int, colour: string) {
+    for i in 0..of {
+        let paint = if i < filled { colour } else { "#b8a070" }
+        sheet::rect(name, x + i * 11, y, 8, 8, paint)
+    }
+}
+
+/// A box to tick, 14 pixels wide; ticked in red when done.
+fn checkbox(name: string, x: int, y: int, done: bool) {
+    sheet::rect(name, x, y, 14, 2, ink())
+    sheet::rect(name, x, y + 12, 14, 2, ink())
+    sheet::rect(name, x, y, 2, 14, ink())
+    sheet::rect(name, x + 12, y, 2, 14, ink())
+    if done {
+        sheet::line(name, x + 3, y + 7, x + 6, y + 10, red_ink())
+        sheet::line(name, x + 6, y + 10, x + 13, y - 2, red_ink())
+        sheet::line(name, x + 3, y + 8, x + 6, y + 11, red_ink())
+        sheet::line(name, x + 6, y + 11, x + 13, y - 1, red_ink())
+    }
+}
+
+/// A line struck through what is done, a little crooked.
+fn strike(name: string, x: int, y: int, width: int) {
+    sheet::line(name, x, y, x + width / 2, y + 1, ink())
+    sheet::line(name, x + width / 2, y + 1, x + width, y, ink())
+}

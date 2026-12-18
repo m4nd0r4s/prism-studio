@@ -36,6 +36,9 @@ pub struct Sheets {
     pub font: Option<FontArc>,
     /// The folder `ink` reads its pictures from (the game's `assets`).
     pub root: PathBuf,
+    /// How well the player writes (0 a wandering hand with blots, 1 steady) and draws (0 a shaking line, 1 clean with hatching): `hand` and `sketch` read them. Both start low.
+    pub handwriting: f32,
+    pub art: f32,
     items: HashMap<String, Entry>,
     pictures: HashMap<String, Picture>,
 }
@@ -92,6 +95,11 @@ impl Sheets {
     /// The size of a sheet.
     pub fn size(&self, name: &str) -> Option<(u32, u32)> {
         self.items.get(name).map(|e| (e.sheet.w, e.sheet.h))
+    }
+
+    /// A picture made in memory (a render of a model) under a name that `portrait` and `sketch` take as a path.
+    pub fn set_picture(&mut self, name: &str, picture: Picture) {
+        self.pictures.insert(name.to_string(), picture);
     }
 
     /// A picture of the assets (`ui/board/moss_boar.png`), read once.
@@ -165,6 +173,90 @@ impl SheetApi {
         let sheets = ctx.world().resource::<Sheets>();
         sheets.font.as_ref().map_or(0, |f| draw::text_width(f, &text, size as f32)) as i64
     }
+    /// Writes text by hand: the same as `text`, with a baseline that wanders and now and then a blot of ink, the less so the better the handwriting (`set_handwriting`). Always legible.
+    pub fn hand(ctx: &mut HostCtx, name: String, text: String, x: i64, y: i64, size: f64, colour: String, wrap: i64) -> i64 {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let Some(font) = sheets.font.clone() else { return y };
+        let quality = sheets.handwriting;
+        match sheets.sheet(&name) {
+            Some(sheet) => sheet.hand(&font, &text, x as i32, y as i32, size as f32, parse_colour(&colour), wrap as i32, quality) as i64,
+            None => y,
+        }
+    }
+    /// The start of an entry (a name, a title): written by hand like `hand`, and from handwriting 0.7 it starts with a red capital (the rubric). From 0.6 the pen is a broad nib (thick up and down, thin across), from 0.85 lines end with a small swash.
+    pub fn entry(ctx: &mut HostCtx, name: String, text: String, x: i64, y: i64, size: f64, colour: String, wrap: i64) -> i64 {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let Some(font) = sheets.font.clone() else { return y };
+        let quality = sheets.handwriting;
+        match sheets.sheet(&name) {
+            Some(sheet) => sheet.entry(&font, &text, x as i32, y as i32, size as f32, parse_colour(&colour), wrap as i32, quality) as i64,
+            None => y,
+        }
+    }
+    /// How well the hand writes, 0 to 1 (0.2 at first).
+    pub fn set_handwriting(ctx: &mut HostCtx, quality: f64) {
+        ctx.world().resource_mut::<Sheets>().handwriting = quality.clamp(0.0, 1.0) as f32;
+    }
+    pub fn handwriting(ctx: &mut HostCtx) -> f64 {
+        f64::from(ctx.world().resource::<Sheets>().handwriting)
+    }
+    /// Like `ink`, drawn by a hand with the art it has (`set_art`): shaky when low, clean and hatched when high.
+    pub fn sketch(ctx: &mut HostCtx, name: String, path: String, x: i64, y: i64, width: i64, height: i64, colour: String) {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let art = sheets.art;
+        let Some(picture) = sheets.picture(&path).map(|p| Picture { w: p.w, h: p.h, rgba: p.rgba.clone() }) else { return };
+        if let Some(sheet) = sheets.sheet(&name) {
+            sheet.sketch(&picture, x as i32, y as i32, width as i32, height as i32, parse_colour(&colour), art);
+        }
+    }
+    /// How well the hand draws, 0 to 1 (0.2 at first).
+    pub fn set_art(ctx: &mut HostCtx, quality: f64) {
+        ctx.world().resource_mut::<Sheets>().art = quality.clamp(0.0, 1.0) as f32;
+    }
+    pub fn art(ctx: &mut HostCtx) -> f64 {
+        f64::from(ctx.world().resource::<Sheets>().art)
+    }
+    /// The decoration of a page of this size (`right`: it lies right of the spine), as much as the art allows: nothing under 0.4, then a curl of ink at the foot, a vine, and from 0.85 a page worked all over.
+    pub fn decorate(ctx: &mut HostCtx, name: String, x: i64, y: i64, width: i64, height: i64, colour: String, right: bool) {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let art = sheets.art;
+        if let Some(sheet) = sheets.sheet(&name) {
+            sheet.decorate(x as i32, y as i32, width as i32, height as i32, parse_colour(&colour), art, right);
+        }
+    }
+    /// A heading as the writer's hand makes it (written by hand, an illuminated first letter and a wavy rule when the art is high). Gives the y under its rule.
+    pub fn heading(ctx: &mut HostCtx, name: String, text: String, x: i64, y: i64, size: f64, colour: String) -> i64 {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let Some(font) = sheets.font.clone() else { return y };
+        let (art, quality) = (sheets.art, sheets.handwriting);
+        match sheets.sheet(&name) {
+            Some(sheet) => sheet.heading(&font, &text, x as i32, y as i32, size as f32, parse_colour(&colour), art, quality) as i64,
+            None => y,
+        }
+    }
+    /// A drawing from a real portrait of the assets (a picture with colour and a clear background): outline and hatching by the shade, a light wash of colour when the art is high.
+    /// False, and nothing drawn, when the art is too low (below 0.35) or there is no picture: draw a `sketch` of a woodcut instead.
+    pub fn portrait(ctx: &mut HostCtx, name: String, path: String, x: i64, y: i64, width: i64, height: i64, colour: String) -> bool {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let art = sheets.art;
+        if art < 0.35 {
+            return false;
+        }
+        let Some(picture) = sheets.picture(&path).map(|p| Picture { w: p.w, h: p.h, rgba: p.rgba.clone() }) else { return false };
+        match sheets.sheet(&name) {
+            Some(sheet) => sheet.portrait(&picture, x as i32, y as i32, width as i32, height as i32, parse_colour(&colour), art),
+            None => false,
+        }
+    }
+    /// A weak point the player has found, marked on a drawing: a red ring at (x, y), a line to (lx, ly) and its name written there by hand.
+    pub fn weak(ctx: &mut HostCtx, name: String, x: i64, y: i64, lx: i64, ly: i64, label: String, colour: String) {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        let Some(font) = sheets.font.clone() else { return };
+        let quality = sheets.handwriting;
+        if let Some(sheet) = sheets.sheet(&name) {
+            sheet.weak(&font, x as i32, y as i32, lx as i32, ly as i32, &label, parse_colour(&colour), quality);
+        }
+    }
     /// Stamps a picture of the assets as ink: dark parts are solid, middle ones dither, light ones and the empty are left alone, and the edge is outlined.
     pub fn ink(ctx: &mut HostCtx, name: String, path: String, x: i64, y: i64, width: i64, height: i64, colour: String) {
         let mut sheets = ctx.world().resource_mut::<Sheets>();
@@ -186,7 +278,7 @@ impl Plugin for PrismPackagePlugin {
             return;
         };
         scripts.add_module(SheetApi::module());
-        app.init_resource::<Sheets>().add_systems(PostUpdate, upload);
+        app.insert_resource(Sheets { handwriting: 0.2, art: 0.2, ..default() }).add_systems(PostUpdate, upload);
     }
 }
 

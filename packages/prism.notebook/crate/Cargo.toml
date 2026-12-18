@@ -1,0 +1,15 @@
+[package]
+name = "prism_notebook"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.notebook: a book with tabs and page turns, the pictures of its leather, paper and tabs, and the notebook Gobo module"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its copy with `[patch.crates-io]`.
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["bevy_asset", "bevy_log"] }
+bevy_gobo = "0.0"
+gobo = "0.0"
+ab_glyph = "0.2"
+prism_sheets = { path = "../../prism.sheets/crate" }

@@ -1,0 +1,30 @@
+// The interface of prism.notebook (made by `cargo test` in crate/): the notebook module.
+module notebook
+/// Forgets all sections and pages (the place is kept).
+fn clear()
+/// A section with a tab on the edge: its name, the colour of the tab and its icon (a name: "jobs", "bestiary", "people", "standing", "me", or 25 characters of 0 and 1 for a 5 by 5 picture). Gives its number.
+fn section(name: string, colour: string, icon: string) -> int
+/// A spread of the section: the sheets of its left and right pages.
+fn spread(section: int, left: string, right: string)
+fn section_count() -> int
+fn spread_count(section: int) -> int
+/// A page of the book as a sheet of its own size: clears the sheet of that name and draws the paper on it (`side` 0 left, 1 right) with the number at the foot.
+fn blank(name: string, side: int, number: int)
+fn page_width() -> int
+fn page_height() -> int
+/// The notebook opens or closes.
+fn open(on: bool)
+fn is_open() -> bool
+/// The section whose tab is lit (where the book is going), and the spread of it.
+fn section_now() -> int
+fn spread_now() -> int
+/// Turns the leaves, one after the other, to a spread; to the first spread of a section; one spread on (1) or back (-1).
+fn go(section: int, spread: int)
+fn go_section(section: int)
+fn turn(by: int)
+/// Opens at a place at once, no leaves turning.
+fn jump(section: int, spread: int)
+/// Is a leaf turning (or are some waiting to)?
+fn flipping() -> bool
+/// What the pointer is over: -1 nothing, 0 and up a tab, 100 the left page, 101 the right page.
+fn hover() -> int

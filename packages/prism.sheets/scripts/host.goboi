@@ -12,5 +12,26 @@ fn line(name: string, x0: int, y0: int, x1: int, y1: int, colour: string)
 fn text(name: string, text: string, x: int, y: int, size: float, colour: string, wrap: int) -> int
 /// How wide this text is, in pixels, on one line.
 fn text_width(text: string, size: float) -> int
+/// Writes text by hand: the same as `text`, with a baseline that wanders and now and then a blot of ink, the less so the better the handwriting (`set_handwriting`). Always legible.
+fn hand(name: string, text: string, x: int, y: int, size: float, colour: string, wrap: int) -> int
+/// The start of an entry (a name, a title): written by hand like `hand`, and from handwriting 0.7 it starts with a red capital (the rubric). From 0.6 the pen is a broad nib (thick up and down, thin across), from 0.85 lines end with a small swash.
+fn entry(name: string, text: string, x: int, y: int, size: float, colour: string, wrap: int) -> int
+/// How well the hand writes, 0 to 1 (0.2 at first).
+fn set_handwriting(quality: float)
+fn handwriting() -> float
+/// Like `ink`, drawn by a hand with the art it has (`set_art`): shaky when low, clean and hatched when high.
+fn sketch(name: string, path: string, x: int, y: int, width: int, height: int, colour: string)
+/// How well the hand draws, 0 to 1 (0.2 at first).
+fn set_art(quality: float)
+fn art() -> float
+/// The decoration of a page of this size (`right`: it lies right of the spine), as much as the art allows: nothing under 0.4, then a curl of ink at the foot, a vine, and from 0.85 a page worked all over.
+fn decorate(name: string, x: int, y: int, width: int, height: int, colour: string, right: bool)
+/// A heading as the writer's hand makes it (written by hand, an illuminated first letter and a wavy rule when the art is high). Gives the y under its rule.
+fn heading(name: string, text: string, x: int, y: int, size: float, colour: string) -> int
+/// A drawing from a real portrait of the assets (a picture with colour and a clear background): outline and hatching by the shade, a light wash of colour when the art is high.
+/// False, and nothing drawn, when the art is too low (below 0.35) or there is no picture: draw a `sketch` of a woodcut instead.
+fn portrait(name: string, path: string, x: int, y: int, width: int, height: int, colour: string) -> bool
+/// A weak point the player has found, marked on a drawing: a red ring at (x, y), a line to (lx, ly) and its name written there by hand.
+fn weak(name: string, x: int, y: int, lx: int, ly: int, label: string, colour: string)
 /// Stamps a picture of the assets as ink: dark parts are solid, middle ones dither, light ones and the empty are left alone, and the edge is outlined.
 fn ink(name: string, path: string, x: int, y: int, width: int, height: int, colour: string)

@@ -49,6 +49,24 @@ fn knows(e: Entity, reveals: string) -> bool
 fn species_count() -> int
 fn species_name(i: int) -> string
 fn species_page(i: int) -> string
+/// The id of the species met ("moss_boar"): the name of its files.
+fn species_id(i: int) -> string
+/// How many facets (with steps to learn) the species has, and for facet `k` its name, how many of its steps are known, how many there are, and the notes learned (one a line).
+fn facet_count(i: int) -> int
+fn facet_name(i: int, k: int) -> string
+fn facet_known(i: int, k: int) -> int
+fn facet_total(i: int, k: int) -> int
+fn facet_notes(i: int, k: int) -> string
+/// What the player tried on the species: "fire weak, impact normal" (empty when nothing).
+/// How many weak points the species has, and which the player may see: all that are not hidden, and the hidden ones once learned of.
+fn species_point_count(i: int) -> int
+fn species_point_name(i: int, k: int) -> string
+/// Does the player know this point: the "side" step for the ones in plain sight, the "hidden" step for the others.
+fn species_point_known(i: int, k: int) -> bool
+/// Where the point is on the portrait, as a fraction of its width (`x`) and height (`y`); 0 when it is not marked there.
+fn species_point_x(i: int, k: int) -> float
+fn species_point_y(i: int, k: int) -> float
+fn species_tried(i: int) -> string
 /// What the player knows, as text to keep in a save, and the way back.
 fn dump_lore() -> string
 fn restore_lore(text: string)

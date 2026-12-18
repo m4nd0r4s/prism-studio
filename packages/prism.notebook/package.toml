@@ -1,0 +1,17 @@
+[package]
+id = "prism.notebook"
+version = "0.1.0"
+name = "Notebook"
+description = "A book with tabs for the player's notes: sections of many pages, two pages at a time, page turns that flip one leaf after another, and a place that is remembered. Draws the leather, the paper and the tabs as pictures; the game puts them in the world."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["ui", "notebook", "paper", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = { "prism.sheets" = "^0.1" }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
