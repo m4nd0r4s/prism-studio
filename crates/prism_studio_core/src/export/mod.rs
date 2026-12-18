@@ -5,6 +5,7 @@
 //! 2 Cook      the assets that are referenced, the Gobo scripts (as source), staged
 //! 3 Compile   cargo build --profile <p> [--features …]   (the `studio` feature never)
 //! 4 Package   Halflight.app: Info.plist, icon, binary, Resources/; ad-hoc signed; an optional zip
+//!             (Windows and Linux: a folder `Halflight/` with the binary, assets/ and scripts/ beside it)
 //! 5 Report    sizes by kind, what was dropped and why, timings
 //! ```
 //!
@@ -12,8 +13,8 @@
 //! [`crate::build::BuildRunner`] does; it can be cancelled at any point and leaves no partial
 //! bundle behind. The CLI, the Studio and the scripted check all use it.
 //!
-//! Target: the host (macOS). Windows and Linux are in [`NOT_YET`] with the reason; see
-//! `docs/export.md`.
+//! Target: the host (macOS `.app`; on Windows and Linux a folder), built natively. Another platform
+//! is only packaged from a binary built elsewhere (`--binary`); see [`NOT_YET`] and `docs/export.md`.
 
 pub mod builds;
 pub mod bundle;
@@ -40,21 +41,50 @@ pub use run::{
     ExportState, LogLevel, LogLine, Stage, start,
 };
 
-/// The platforms an export does not build yet, and what it takes.
+/// The platforms an export does not cross-compile, and what it takes. A platform that is the host's
+/// is built natively (macOS `.app`, or a folder on Windows and Linux); another one is only packaged
+/// from a binary built elsewhere (`--binary`).
 pub const NOT_YET: &[(&str, &str)] = &[
     (
         "windows-x86_64",
-        "needs the `x86_64-pc-windows-msvc` target and a linker (`cargo-xwin`), or a Windows machine; the package is a folder with the `.exe` and `assets/` beside it, or an installer",
+        "is built on a Windows machine (GitHub Actions `windows-latest` works); to build it elsewhere use `cargo-xwin` and pass the `.exe` with `--binary`, which packages the folder",
     ),
     (
         "linux-x86_64",
-        "needs the `x86_64-unknown-linux-gnu` target and a linker (`cargo zigbuild`, or a Linux machine); the package is a folder or an AppImage",
+        "is built on a Linux machine (GitHub Actions `ubuntu-latest` works); to build it elsewhere use `cargo zigbuild` and pass the binary with `--binary`, which packages the folder",
     ),
     (
         "macos-x86_64",
         "needs `rustup target add x86_64-apple-darwin` on an Apple silicon host (the same `.app`, a universal binary with `lipo` later)",
     ),
 ];
+
+/// The operating system of a platform word (`windows-x86_64` → [`Os::Windows`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Mac,
+    Linux,
+    Windows,
+}
+
+impl Os {
+    pub fn of(platform: &str) -> Option<Os> {
+        match platform.split('-').next()? {
+            "macos" => Some(Os::Mac),
+            "linux" => Some(Os::Linux),
+            "windows" => Some(Os::Windows),
+            _ => None,
+        }
+    }
+
+    /// The executable's file name for a Cargo binary called `bin`.
+    pub fn exe_name(self, bin: &str) -> String {
+        match self {
+            Os::Windows => format!("{bin}.exe"),
+            _ => bin.to_string(),
+        }
+    }
+}
 
 /// The platform word of the host, as `[targets.*] platforms` writes it (`macos-aarch64`).
 pub fn host_platform() -> String {
@@ -511,16 +541,6 @@ pub fn validate(
                 );
             }
         }
-    }
-    if cfg!(not(target_os = "macos")) {
-        push(
-            Severity::Error,
-            "export/platform",
-            format!(
-                "exporting packages a macOS `.app`; this host is {} (Windows and Linux: docs/export.md)",
-                host_platform()
-            ),
-        );
     }
     match (&project.manifest().export.icon, &settings.icon) {
         (Some(icon), None) => push(

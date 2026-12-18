@@ -488,15 +488,20 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     let mut timer = Timer(Vec::new(), Instant::now());
     // ---- 1 Check
     ctx.send(ExportEvent::Stage(Stage::Check));
-    if let Some(p) = &o.platform
-        && *p != super::host_platform()
-    {
+    // the platform being packaged: the host's, or (with a binary built elsewhere) another one
+    let platform = o.platform.clone().unwrap_or_else(super::host_platform);
+    let Some(os) = super::Os::of(&platform) else {
+        return ExportOutcome::Failed(format!(
+            "unknown platform `{platform}` (windows-x86_64, linux-x86_64, macos-aarch64)"
+        ));
+    };
+    if platform != super::host_platform() && o.prebuilt.is_none() {
         let why = super::NOT_YET
             .iter()
-            .find(|(n, _)| n == p)
-            .map_or("unknown platform", |(_, w)| *w);
+            .find(|(n, _)| *n == platform)
+            .map_or("is not a platform known to the export", |(_, w)| *w);
         return ExportOutcome::Failed(format!(
-            "{p} is not supported yet ({why}); this machine exports {}",
+            "{platform} is not supported yet from here: it {why}; this machine builds {}",
             super::host_platform()
         ));
     }
@@ -542,7 +547,7 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         version: settings.version.clone(),
         build: settings.build,
         target: o.target.clone(),
-        platform: super::host_platform(),
+        platform: platform.clone(),
         kept: v.plan.kept.len(),
         kept_bytes: v.plan.kept_bytes(),
         by_kind: v.plan.kept_by_kind(),
@@ -572,7 +577,7 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         .out
         .clone()
         .unwrap_or_else(|| super::default_out(project, &o.target));
-    let app = bundle::app_dir(&out, &settings.title);
+    let app = bundle::bundle_dir(&out, &settings.title, os);
     let tmp = out.join(format!(".{}.app.partial", settings.title));
     let cleanup = |tmp: &Path| {
         let _ = fs::remove_dir_all(tmp);
@@ -581,8 +586,8 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         return ExportOutcome::Failed(format!("{}: {e}", out.display()));
     }
     cleanup(&tmp);
-    let resources = tmp.join("Contents/Resources");
-    let macos = tmp.join("Contents/MacOS");
+    let resources = bundle::resources_dir(&tmp, os);
+    let macos = bundle::binary_dir(&tmp, os);
 
     // ---- 2 Cook
     ctx.send(ExportEvent::Stage(Stage::Cook));
@@ -599,7 +604,7 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
             ctx.info(format!("using the binary {}", b.display()));
             b.clone()
         }
-        None => match compile(project, o, &profile, &settings.bin, ctx) {
+        None => match compile(project, o, &profile, &settings.bin, os, ctx) {
             Ok(b) => b,
             Err(e) => {
                 cleanup(&tmp);
@@ -627,7 +632,7 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     }
     report.binary_bytes = fs::metadata(&binary).map_or(0, |m| m.len());
     let result = package(
-        &tmp, &macos, &resources, &binary, &settings, &v, &report, ctx,
+        &tmp, &macos, &resources, &binary, &settings, &v, &report, os, ctx,
     );
     match result {
         Err(e) => {
@@ -648,7 +653,8 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         cleanup(&tmp);
         return ExportOutcome::Failed(format!("{}: {e}", app.display()));
     }
-    if cfg!(target_os = "macos")
+    if os == super::Os::Mac
+        && cfg!(target_os = "macos")
         && let Err(e) = bundle::sign_adhoc(&app)
     {
         ctx.log(LogLevel::Warn, format!("not signed: {e}"));
@@ -658,7 +664,8 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     }
     report.bundle_bytes = bundle::dir_bytes(&app);
     // what is in the bundle now (stripped, and signed)
-    report.binary_bytes = fs::metadata(app.join("Contents/MacOS").join(&settings.bin))
+    let exe_name = os.exe_name(&settings.bin);
+    report.binary_bytes = fs::metadata(bundle::binary_dir(&app, os).join(&exe_name))
         .map_or(report.binary_bytes, |m| m.len());
     if report.stripped {
         ctx.info(format!(
@@ -670,11 +677,12 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     let mut zip = None;
     if o.zip {
         let name = format!(
-            "{}-{}-{}-{}.zip",
+            "{}-{}-{}-{}.{}",
             settings.title.replace(' ', "-"),
             settings.version,
             settings.build,
-            super::host_platform()
+            platform,
+            bundle::archive_ext(os)
         );
         let path = out.join(name);
         ctx.info(format!("zipping to {}", path.display()));
@@ -707,7 +715,7 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         app.display(),
         human_bytes(report.bundle_bytes)
     ));
-    let binary_in_bundle = app.join("Contents/MacOS").join(&settings.bin);
+    let binary_in_bundle = bundle::binary_dir(&app, os).join(&exe_name);
     let _ = super::builds::append(
         &out,
         super::builds::Record {
@@ -795,6 +803,7 @@ fn compile(
     o: &ExportOptions,
     profile: &super::BuildProfile,
     bin: &str,
+    os: super::Os,
     ctx: &Ctx,
 ) -> Result<PathBuf, ExportOutcome> {
     let cargo = super::cargo_info(project).map_err(ExportOutcome::Failed)?;
@@ -867,7 +876,7 @@ fn compile(
     }
     let bin_path = state
         .executables()
-        .find(|p| p.file_name().is_some_and(|n| n == bin))
+        .find(|p| p.file_name().is_some_and(|n| *n == *os.exe_name(bin)))
         .map(Path::to_path_buf);
     bin_path.ok_or_else(|| ExportOutcome::Failed(format!("cargo built no binary named `{bin}`")))
 }
@@ -881,21 +890,58 @@ fn package(
     s: &super::Settings,
     v: &Validation,
     report: &ExportReport,
+    os: super::Os,
     ctx: &Ctx,
 ) -> Result<bool, ExportOutcome> {
     let fail =
         |what: &str, e: &dyn std::fmt::Display| ExportOutcome::Failed(format!("{what}: {e}"));
     fs::create_dir_all(macos).map_err(|e| fail("MacOS", &e))?;
     fs::create_dir_all(resources).map_err(|e| fail("Resources", &e))?;
-    let bundled = macos.join(&s.bin);
+    let bundled = macos.join(os.exe_name(&s.bin));
     fs::copy(binary, &bundled).map_err(|e| fail("binary", &e))?;
     let mut stripped = false;
-    if s.strip && cfg!(target_os = "macos") {
+    // `strip` is the host's: it handles the host's own binaries (macOS Mach-O, Linux ELF); a Windows
+    // `.exe` keeps its symbols in a separate .pdb and has nothing to strip
+    let host_os = super::Os::of(&super::host_platform());
+    if s.strip && os != super::Os::Windows && host_os == Some(os) && cfg!(unix) {
         match bundle::strip_binary(&bundled) {
             Ok(()) => stripped = true,
             Err(e) => ctx.log(LogLevel::Warn, format!("not stripped: {e}")),
         }
     }
+    if os == super::Os::Mac {
+        package_mac_extras(tmp, resources, s, ctx)?;
+    } else if let Some(png) = &s.icon {
+        package_icon(resources, png, &s.title, os, ctx);
+    }
+    let manifest = serde_json::json!({
+        "title": s.title,
+        "version": s.version,
+        "build": s.build,
+        "target": report.target,
+        "platform": report.platform,
+        "author": s.author,
+        "description": s.description,
+        "assets": v.plan.kept.len(),
+        "dropped": v.plan.dropped.len(),
+    });
+    fs::write(
+        resources.join("prism-export.json"),
+        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+    )
+    .map_err(|e| fail("prism-export.json", &e))?;
+    Ok(stripped)
+}
+
+/// The macOS bundle's `Info.plist` and `AppIcon.icns`.
+fn package_mac_extras(
+    tmp: &Path,
+    resources: &Path,
+    s: &super::Settings,
+    ctx: &Ctx,
+) -> Result<(), ExportOutcome> {
+    let fail =
+        |what: &str, e: &dyn std::fmt::Display| ExportOutcome::Failed(format!("{what}: {e}"));
     let mut icon = false;
     if let Some(png) = &s.icon {
         let scratch = tmp.join("icon-scratch");
@@ -930,22 +976,33 @@ fn package(
         description: s.description.clone(),
         min_macos: s.min_macos.clone(),
     });
-    fs::write(tmp.join("Contents/Info.plist"), plist).map_err(|e| fail("Info.plist", &e))?;
-    let manifest = serde_json::json!({
-        "title": s.title,
-        "version": s.version,
-        "build": s.build,
-        "target": report.target,
-        "platform": report.platform,
-        "author": s.author,
-        "description": s.description,
-        "assets": v.plan.kept.len(),
-        "dropped": v.plan.dropped.len(),
-    });
-    fs::write(
-        resources.join("prism-export.json"),
-        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
-    )
-    .map_err(|e| fail("prism-export.json", &e))?;
-    Ok(stripped)
+    fs::write(tmp.join("Contents/Info.plist"), plist).map_err(|e| fail("Info.plist", &e))
+}
+
+/// The icon of a Windows or Linux folder: `<Title>.ico` (made from a PNG, or a ready `.ico`) or
+/// `<Title>.png`, beside the executable. It is not embedded in the `.exe` (that takes a resource
+/// editor): the game or a shortcut can use the file.
+fn package_icon(resources: &Path, icon: &Path, title: &str, os: super::Os, ctx: &Ctx) {
+    let ext = icon
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let made = match (os, ext.as_str()) {
+        (super::Os::Windows, "ico") => fs::copy(icon, resources.join(format!("{title}.ico")))
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        (super::Os::Windows, "png") => fs::read(icon)
+            .map_err(|e| e.to_string())
+            .and_then(|png| bundle::ico_from_png(&png))
+            .and_then(|ico| {
+                fs::write(resources.join(format!("{title}.ico")), ico).map_err(|e| e.to_string())
+            }),
+        (super::Os::Linux, "png") => fs::copy(icon, resources.join(format!("{title}.png")))
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        _ => Err(format!("a .{ext} icon is not used on this platform")),
+    };
+    if let Err(e) = made {
+        ctx.log(LogLevel::Warn, format!("no icon: {e}"));
+    }
 }

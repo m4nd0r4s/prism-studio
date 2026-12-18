@@ -193,13 +193,57 @@ pub fn sign_adhoc(app: &Path) -> Result<(), String> {
         .arg(app))
 }
 
-/// `ditto` keeps the bundle's structure and permissions in the archive.
+/// The archive of a bundle or folder: `ditto` on macOS (keeps the bundle's structure and permissions),
+/// a `.tar.gz` on Linux (keeps the executable bit), a `.zip` through Windows' own `tar` on Windows.
 pub fn zip(app: &Path, zip: &Path) -> Result<(), String> {
     let _ = fs::remove_file(zip);
-    run(Command::new("ditto")
-        .args(["-c", "-k", "--keepParent"])
-        .arg(app)
-        .arg(zip))
+    if cfg!(target_os = "macos") {
+        return run(Command::new("ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(app)
+            .arg(zip));
+    }
+    let parent = app.parent().unwrap_or(Path::new("."));
+    let name = app.file_name().unwrap_or_default();
+    let flags = if cfg!(windows) { "-acf" } else { "-czf" };
+    run(Command::new("tar")
+        .arg(flags)
+        .arg(zip)
+        .arg("-C")
+        .arg(parent)
+        .arg(name))
+}
+
+/// The archive's file extension for a platform's folder or bundle.
+pub fn archive_ext(os: super::Os) -> &'static str {
+    match os {
+        super::Os::Linux => "tar.gz",
+        _ => "zip",
+    }
+}
+
+/// A Windows `.ico` that holds one PNG (the format Windows has read since Vista): the 6-byte header,
+/// one 16-byte directory entry, then the PNG as it is. A size of 256 or more is written as 0.
+pub fn ico_from_png(png: &[u8]) -> Result<Vec<u8>, String> {
+    const SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if png.len() < 24 || &png[..8] != SIGNATURE || &png[12..16] != b"IHDR" {
+        return Err("not a PNG".into());
+    }
+    let w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
+    let h = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
+    if w == 0 || h == 0 {
+        return Err("a PNG with no size".into());
+    }
+    let byte = |n: u32| if n >= 256 { 0 } else { n as u8 };
+    let mut out = Vec::with_capacity(22 + png.len());
+    out.extend_from_slice(&[0, 0, 1, 0, 1, 0]); // reserved, type 1 (icon), one image
+    out.extend_from_slice(&[byte(w), byte(h), 0, 0]); // width, height, no palette, reserved
+    out.extend_from_slice(&1u16.to_le_bytes()); // colour planes
+    out.extend_from_slice(&32u16.to_le_bytes()); // bits per pixel
+    out.extend_from_slice(&(png.len() as u32).to_le_bytes());
+    out.extend_from_slice(&22u32.to_le_bytes()); // where the image starts
+    out.extend_from_slice(png);
+    Ok(out)
 }
 
 /// The architecture word of the host (`aarch64`).
@@ -209,6 +253,31 @@ pub fn host_arch() -> &'static str {
 
 pub fn app_dir(out: &Path, title: &str) -> PathBuf {
     out.join(format!("{title}.app"))
+}
+
+/// What an export makes for `os`: the `.app` on macOS, a folder named after the title elsewhere.
+pub fn bundle_dir(out: &Path, title: &str, os: super::Os) -> PathBuf {
+    match os {
+        super::Os::Mac => app_dir(out, title),
+        _ => out.join(title),
+    }
+}
+
+/// Where the executable goes inside what [`bundle_dir`] made.
+pub fn binary_dir(bundle: &Path, os: super::Os) -> PathBuf {
+    match os {
+        super::Os::Mac => bundle.join("Contents/MacOS"),
+        _ => bundle.to_path_buf(),
+    }
+}
+
+/// Where `assets/`, `scripts/` and `prism-export.json` go: `Contents/Resources` on macOS, beside the
+/// executable elsewhere (the game looks for `assets/` next to its binary).
+pub fn resources_dir(bundle: &Path, os: super::Os) -> PathBuf {
+    match os {
+        super::Os::Mac => bundle.join("Contents/Resources"),
+        _ => bundle.to_path_buf(),
+    }
 }
 
 #[cfg(test)]
@@ -253,6 +322,46 @@ mod tests {
         assert!(!none.contains("CFBundleIconFile"));
         assert!(!none.contains("LSApplicationCategoryType"));
         assert!(!none.contains("NSHumanReadable"));
+    }
+
+    #[test]
+    fn an_ico_holds_the_png_and_says_its_size() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&64u32.to_be_bytes());
+        png.extend_from_slice(&512u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let ico = ico_from_png(&png).unwrap();
+        assert_eq!(&ico[..6], &[0, 0, 1, 0, 1, 0]);
+        assert_eq!(
+            (ico[6], ico[7]),
+            (64, 0),
+            "64 wide, 512 high is written as 0"
+        );
+        assert_eq!(
+            u32::from_le_bytes([ico[14], ico[15], ico[16], ico[17]]),
+            png.len() as u32
+        );
+        assert_eq!(u32::from_le_bytes([ico[18], ico[19], ico[20], ico[21]]), 22);
+        assert_eq!(&ico[22..], &png[..]);
+        assert!(ico_from_png(b"not a png at all, sorry......").is_err());
+    }
+
+    #[test]
+    fn the_layout_follows_the_platform() {
+        use super::super::Os;
+        let (out, app) = (Path::new("o"), Path::new("o/Game"));
+        assert_eq!(bundle_dir(out, "Game", Os::Windows), app);
+        assert_eq!(bundle_dir(out, "Game", Os::Mac), Path::new("o/Game.app"));
+        assert_eq!(binary_dir(app, Os::Linux), app);
+        assert_eq!(resources_dir(app, Os::Windows), app);
+        assert_eq!(
+            resources_dir(Path::new("o/Game.app"), Os::Mac),
+            Path::new("o/Game.app/Contents/Resources")
+        );
+        assert_eq!(Os::Windows.exe_name("game"), "game.exe");
+        assert_eq!(Os::of("linux-x86_64"), Some(Os::Linux));
+        assert_eq!(Os::of("plan9-mips"), None);
     }
 
     #[cfg(unix)]

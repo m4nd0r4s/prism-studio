@@ -236,7 +236,9 @@ fn an_unknown_profile_and_another_platform_are_refused() {
             .iter()
             .any(|p| p.code == "export/unknown-target")
     );
-    let mut o = prebuilt(&d.path().join("out"));
+    // another platform with no binary to package: Cargo does not cross-compile here
+    let mut o = ExportOptions::new("release");
+    o.out = Some(d.path().join("out"));
     o.platform = Some("windows-x86_64".into());
     let state = run(&project, o);
     let Some(ExportOutcome::Failed(why)) = &state.outcome else {
@@ -246,6 +248,57 @@ fn an_unknown_profile_and_another_platform_are_refused() {
         why.contains("not supported yet") && why.contains("cargo-xwin"),
         "{why}"
     );
+    let mut o = prebuilt(&d.path().join("out"));
+    o.platform = Some("plan9-mips".into());
+    let state = run(&project, o);
+    assert!(
+        matches!(&state.outcome, Some(ExportOutcome::Failed(w)) if w.contains("unknown platform"))
+    );
+}
+
+#[test]
+fn a_windows_and_a_linux_folder_are_packaged_from_a_binary_built_elsewhere() {
+    let d = tempfile::tempdir().unwrap();
+    let project = project(d.path());
+    for (platform, exe, ext, has_icon) in [
+        ("windows-x86_64", "demo.exe", "zip", "Demo Game.ico"),
+        ("linux-x86_64", "demo", "tar.gz", "Demo Game.png"),
+    ] {
+        let out = d.path().join(format!("out-{platform}"));
+        let mut o = prebuilt(&out);
+        o.platform = Some(platform.into());
+        o.zip = true;
+        o.build = Some(7);
+        let state = run(&project, o);
+        let output = state.output().unwrap_or_else(|| {
+            panic!(
+                "{platform}: {:?}\n{:#?}",
+                state.outcome,
+                state.log.iter().map(|l| &l.text).collect::<Vec<_>>()
+            )
+        });
+        let dir = &output.app;
+        assert_eq!(
+            dir.file_name().unwrap(),
+            "Demo Game",
+            "a folder, not an .app"
+        );
+        assert_eq!(output.binary, dir.join(exe));
+        assert!(output.binary.is_file());
+        // assets/ and scripts/ sit beside the executable, as the game looks for them
+        assert!(dir.join("assets/audio/shot.wav").is_file());
+        assert!(!dir.join("assets/audio/unused.wav").exists());
+        assert!(dir.join("scripts/game.gobo").is_file());
+        assert!(!dir.join("scripts/host.goboi").exists());
+        assert!(dir.join("prism-export.json").is_file());
+        assert!(!dir.join("Contents").exists() && !dir.join("Info.plist").exists());
+        assert!(dir.join(has_icon).is_file(), "{has_icon}");
+        assert_eq!(output.report.platform, platform);
+        let zip = output.zip.as_ref().expect("an archive");
+        let name = zip.file_name().unwrap().to_string_lossy();
+        assert!(name.ends_with(&format!("-7-{platform}.{ext}")), "{name}");
+        assert!(zip.is_file());
+    }
 }
 
 #[test]

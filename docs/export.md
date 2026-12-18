@@ -1,7 +1,7 @@
 # Build & Export (S14)
 
 `prism export` (and the Studio's **Export** panel, Build ▸ Export…) turns a project into a macOS
-`.app` that runs on its own: no Studio, no repository, no Cargo.
+`.app` (on Windows and Linux: a folder) that runs on its own: no Studio, no repository, no Cargo.
 
 ```
 prism export [path] [--target release] [--out DIR] [--zip] [--bump | --build-number N]
@@ -112,12 +112,33 @@ unreferenced assets (they will be dropped), assets over `oversize_mb`.
 
 ## Platforms
 
-Only the host (macOS aarch64) is built. Asking for another one is refused with the cross-compile note:
+The export builds **natively**: run on macOS it makes the `.app`, on Windows a folder with the `.exe`,
+on Linux a folder with the binary. `--platform` names the platform (`windows-x86_64`, `linux-x86_64`,
+`macos-aarch64`); the host's is built here, another one is refused unless `--binary FILE` brings a
+binary built elsewhere (then only the packaging runs: cook, folder, icon, archive).
 
-| Platform | What it takes |
+```
+Pavio/                        (Windows: pavio.exe, Linux: pavio)
+  pavio[.exe]   Pavio.ico|png   assets/…   scripts/…   prism-export.json
+```
+
+The game finds `assets/` beside its executable (`project_root()`), so the folder runs from anywhere.
+Windows gets `<Title>.ico` made from the `[export] icon` PNG (a PNG inside an ICO; a ready `.ico` is
+copied), Linux `<Title>.png`; neither is embedded in the executable. There is no plist, no signature
+and, on Windows, nothing to strip (the symbols live in the `.pdb`); on Linux the binary is stripped.
+`--zip` writes `<name>-<version>-<build>-<platform>.zip` (Windows, through its own `tar`) or `.tar.gz`
+(Linux, which keeps the executable bit).
+
+Building for Windows or Linux from another OS is not done here (a linker for the target:
+`cargo-xwin`, `cargo zigbuild`); a CI machine of that OS is the simple way (GitHub Actions
+`windows-latest` / `ubuntu-latest`, see Pavio's `.github/workflows/build.yml`), and the binary of a
+cross build can be packaged with `--binary`.
+
+| Platform | Status |
 |---|---|
-| `windows-x86_64` | the `x86_64-pc-windows-msvc` target and a linker (`cargo-xwin`), or a Windows machine; ship a folder with the `.exe` and `assets/` beside it, or an installer |
-| `linux-x86_64` | the `x86_64-unknown-linux-gnu` target and a cross linker (`cargo-zigbuild`), or a Linux machine; an AppImage or a tarball |
+| `macos-aarch64` | built on an Apple silicon Mac: `.app`, ad-hoc signed |
+| `linux-x86_64` | built on Linux: folder (checked in GitHub Actions) |
+| `windows-x86_64` | built on Windows: folder (checked in GitHub Actions) |
 | `macos-x86_64` | `rustup target add x86_64-apple-darwin`, then the same pipeline; a universal binary needs `lipo` |
 
 ## In the Studio
@@ -158,5 +179,5 @@ builds list, stripped against unstripped sizes). The standalone proof of Volley,
 
 ## Not yet
 
-Windows/Linux/Intel exports, notarisation and a Developer ID signature, an installer (`.dmg`),
+Cross-compiling for Windows/Linux, Intel Mac exports, an icon embedded in the `.exe`, an AppImage or installer, notarisation and a Developer ID signature, an installer (`.dmg`),
 Gobo bytecode.

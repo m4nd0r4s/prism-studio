@@ -103,7 +103,7 @@ enum Command {
         /// Check and plan only: print what would ship and what would be dropped.
         #[arg(long)]
         dry_run: bool,
-        /// The platform to export; only the host's is built (`--platform windows-x86_64` explains why not).
+        /// The platform to export (`windows-x86_64`, `linux-x86_64`, `macos-aarch64`): the host's is built here; another one only packages a binary built elsewhere (`--binary`).
         #[arg(long, value_name = "OS-ARCH")]
         platform: Option<String>,
         /// `CARGO_TARGET_DIR` of the build.
