@@ -1,0 +1,10 @@
+[package]
+name = "prism_cooking"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.cooking: food that takes heat slice by slice, a stove, and the taste that judges the dish"
+
+[dependencies]
+bevy = { version = "0.20", default-features = false }
