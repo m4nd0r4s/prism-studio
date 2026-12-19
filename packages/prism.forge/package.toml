@@ -1,0 +1,17 @@
+[package]
+id = "prism.forge"
+version = "0.1.0"
+name = "Forge workshop"
+description = "A smith's workshop as a 3D scene for prism.smithing: the shapes of the hearth, the anvil, the tub, the grindstone, the tongs and the hammer, the bar as a mesh that deforms and glows with its heat, and the hand that works it with a mouse (heat, strike where you aim, quench, grind). Nothing is drawn by the package: a game turns the shapes into entities in its own look."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["crafting", "smith", "3d", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = { "prism.smithing" = "^0.1" }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

@@ -1,0 +1,20 @@
+// The interface of prism.forge (made by `cargo test` in crate/): the forge module.
+module forge
+/// The four stations in a row, the one at work in brackets ("1 Fire   [2 Anvil]   3 Tub   4 Stone").
+fn stations() -> string
+/// The heat of the hottest part as a word and degrees.
+fn heat() -> string
+/// The length, width and thickness of the piece against the target, with the grade as it stands.
+fn measures() -> string
+/// What the piece is: edge, tip, hardness, cracks (and the hammer at the anvil).
+fn state() -> string
+/// What the mouse and keys do at this station.
+fn hint() -> string
+/// The last thing the iron said (a few seconds), or empty.
+fn said() -> string
+/// The question when the player asks to finish, or empty.
+fn confirm() -> string
+/// The line under the question (the keys, and a warning when the piece has no edge).
+fn confirm_detail() -> string
+/// How hard the hammer is charged, 0 to 100.
+fn charge() -> float
