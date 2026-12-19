@@ -8,7 +8,7 @@ pub mod draw;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use ab_glyph::FontArc;
+pub use ab_glyph::FontArc;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::prelude::*;

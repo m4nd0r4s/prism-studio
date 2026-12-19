@@ -1,0 +1,17 @@
+[package]
+id = "prism.smithing"
+version = "0.1.0"
+name = "Smithing"
+description = "A bar of hot metal made of slices, each with its own volume, heat and temper: it is hammered, heated, quenched and ground by hand, never created, and the finished piece is measured on itself. Draws the bar on a sheet; the game decides what the piece is for."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["crafting", "simulation", "smith", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = { "prism.sheets" = "^0.1" }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

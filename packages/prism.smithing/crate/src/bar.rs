@@ -1,0 +1,538 @@
+//! The bar: a piece of metal made of `N` slices along its length, each cut into `M` strips across its width. Every strip keeps its own volume, so hammering never makes
+//! metal and never loses it (only fire does, above white). No dice: the same blows give the same piece. A port of `ferro.js` of the vault (Oficina do ferreiro).
+//! Lengths are in cm, heat in °C and time in seconds; angles in radians, `ang[i]` is the turn of slice `i` against the one before it.
+
+pub const N: usize = 84;
+pub const M: usize = 16;
+/// Grams in a cubic centimetre of iron.
+pub const DENSITY: f64 = 7.85;
+
+/// A face of the hammer: how far it reaches along the bar (`sx`) and across it (`sy`), and how much of what it moves goes sideways (`a`: 0 spreads, 1 only lengthens).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Face {
+    pub name: &'static str,
+    pub sx: f64,
+    pub sy: f64,
+    pub a: f64,
+}
+
+/// The faces: flat (spreads both ways), cross-peen (lengthens), straight peen (widens).
+pub const FACES: [Face; 3] = [
+    Face { name: "flat", sx: 1.5, sy: 1.3, a: 0.55 },
+    Face { name: "cross", sx: 0.8, sy: 2.2, a: 0.93 },
+    Face { name: "straight", sx: 2.3, sy: 0.75, a: 0.1 },
+];
+
+pub fn lim(v: f64, a: f64, b: f64) -> f64 {
+    v.max(a).min(b)
+}
+
+pub fn smooth(a: f64, b: f64, v: f64) -> f64 {
+    let v = lim((v - a) / (b - a), 0.0, 1.0);
+    v * v * (3.0 - 2.0 * v)
+}
+
+/// The punched eye of an axe or a hammer head: a dent from each side, which opens when they meet.
+#[derive(Clone, Debug, Default)]
+pub struct Eye {
+    pub a: Option<(f64, f64)>,
+    pub b: Option<(f64, f64)>,
+    pub open: bool,
+    pub at: f64,
+    pub half_length: f64,
+    pub gap: f64,
+    pub crooked: f64,
+    pub one_side: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Bar {
+    /// Length of each slice, cm.
+    pub ds: Vec<f64>,
+    /// Width of each strip, cm (`N * M`).
+    pub dy: Vec<f64>,
+    /// Volume of each strip, cm³.
+    pub v: Vec<f64>,
+    /// Where the side of each slice starts across the width.
+    pub y0: Vec<f64>,
+    pub ang: Vec<f64>,
+    /// Heat of each slice.
+    pub t: Vec<f64>,
+    /// Hardness taken from quenching (0 soft, 1 glass-hard), and the hottest it has been since, which tempers it.
+    pub hard: Vec<f64>,
+    pub tempered_at: Vec<f64>,
+    pub strain: Vec<f64>,
+    pub crack: Vec<f64>,
+    pub hits: u32,
+    pub cold_hits: u32,
+    pub burnt: f64,
+    /// How much of the edge the use has worn (0 to 0.95).
+    pub worn: f64,
+    pub eye: Option<Eye>,
+}
+
+impl Bar {
+    pub fn new(length: f64, width: f64, thick: f64) -> Bar {
+        Bar {
+            ds: vec![length / N as f64; N],
+            dy: vec![width / M as f64; N * M],
+            v: vec![length / N as f64 * width / M as f64 * thick; N * M],
+            y0: vec![-width / 2.0; N],
+            ang: vec![0.0; N],
+            t: vec![20.0; N],
+            hard: vec![0.0; N],
+            tempered_at: vec![20.0; N],
+            strain: vec![0.0; N],
+            crack: vec![0.0; N],
+            hits: 0,
+            cold_hits: 0,
+            burnt: 0.0,
+            worn: 0.0,
+            eye: None,
+        }
+    }
+
+    /// Distance from the end of the bar to the middle of slice `u` (fractional).
+    pub fn at(&self, u: f64) -> f64 {
+        let n = (u.floor().max(0.0) as usize).min(N);
+        let x: f64 = self.ds[..n].iter().sum();
+        x + self.ds.get(n).copied().unwrap_or(0.0) * (u - n as f64)
+    }
+
+    /// The slice (fractional) at this distance from the end.
+    pub fn index(&self, mut s: f64) -> f64 {
+        let mut i = 0;
+        while i < N - 1 && s > self.ds[i] {
+            s -= self.ds[i];
+            i += 1;
+        }
+        i as f64 + lim(s / self.ds[i], 0.0, 0.999)
+    }
+
+    /// Thickness of a strip.
+    pub fn h(&self, i: usize, j: usize) -> f64 {
+        self.v[i * M + j] / (self.ds[i] * self.dy[i * M + j])
+    }
+
+    pub fn width_at(&self, i: usize) -> f64 {
+        self.dy[i * M..(i + 1) * M].iter().sum()
+    }
+
+    pub fn thick_at(&self, i: usize) -> f64 {
+        let v: f64 = self.v[i * M..(i + 1) * M].iter().sum();
+        v / (self.ds[i] * self.width_at(i))
+    }
+
+    pub fn volume(&self) -> f64 {
+        self.v.iter().sum()
+    }
+
+    pub fn length(&self) -> f64 {
+        self.ds.iter().sum()
+    }
+
+    /// How soft the metal is at this heat: a hard cold bar barely gives, a yellow one gives easily.
+    pub fn soft(t: f64) -> f64 {
+        0.015 + 1.1 * lim((t - 620.0) / 480.0, 0.0, 1.15).powf(1.25)
+    }
+
+    /// Axis of the bar: for each slice, where its middle is and where it points.
+    pub fn axis(&self) -> Vec<(f64, f64, f64)> {
+        let (mut x, mut y, mut a) = (0.0, 0.0, 0.0);
+        let mut out = Vec::with_capacity(N);
+        for i in 0..N {
+            a += self.ang[i] / 2.0;
+            x += a.cos() * self.ds[i] / 2.0;
+            y += a.sin() * self.ds[i] / 2.0;
+            out.push((x, y, a));
+            x += a.cos() * self.ds[i] / 2.0;
+            y += a.sin() * self.ds[i] / 2.0;
+            a += self.ang[i] / 2.0;
+        }
+        out
+    }
+
+    fn spoil(&mut self, i: usize, by: f64) {
+        self.strain[i] += by;
+        if self.strain[i] > 1.0 {
+            self.crack[i] = (self.crack[i] + 0.35).min(1.0);
+            self.strain[i] = 0.5;
+        }
+    }
+
+    fn cold_blow(&mut self, near: usize, force: f64) {
+        if self.t[near] < 690.0 {
+            self.cold_hits += 1;
+            let r = force * (1.0 - self.t[near] / 760.0) * if self.hard[near] > 0.3 { 0.9 } else { 0.24 };
+            for i in near.saturating_sub(1)..=(near + 1).min(N - 1) {
+                self.spoil(i, r * if i == near { 1.0 } else { 0.4 });
+            }
+        }
+    }
+
+    /// A blow with the bar lying flat: `s` along it, `y` across, `force` 0 to 1. Gives how much the metal gave.
+    pub fn hit(&mut self, s: f64, y: f64, force: f64, face: usize) -> f64 {
+        let f = FACES[face.min(FACES.len() - 1)];
+        let (mut x, mut gave, mut near, mut dp) = (0.0, 0.0, 0usize, 9.0);
+        self.hits += 1;
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            let dx = cx - s;
+            if dx.abs() < dp {
+                dp = dx.abs();
+                near = i;
+            }
+            if dx.abs() > f.sx * 3.2 {
+                continue;
+            }
+            let l = self.width_at(i);
+            let mid = self.y0[i] + l / 2.0;
+            let m = Self::soft(self.t[i]) * force * 0.42 * (-dx * dx / (2.0 * f.sx * f.sx)).exp();
+            let (mut yy, mut sum, mut mom, mut iner, mut left) = (self.y0[i], 0.0, 0.0, 0.0, 0.0);
+            for j in 0..M {
+                let k = i * M + j;
+                let c = yy + self.dy[k] / 2.0;
+                yy += self.dy[k];
+                let g = self.h(i, j);
+                let q = m * (-((c - y) * (c - y)) / (2.0 * f.sy * f.sy)).exp() * g / (g + 0.22);
+                let w = self.dy[k] / l;
+                sum += q * w;
+                mom += q * f.a * (c - mid) * w;
+                iner += (c - mid) * (c - mid) * w;
+                let new = self.dy[k] * (q * (1.0 - f.a)).exp();
+                if c < y {
+                    left += new - self.dy[k];
+                }
+                self.dy[k] = new;
+            }
+            self.y0[i] -= left;
+            self.ang[i] -= 0.55 * mom / (iner + 0.05) * self.ds[i];
+            self.ds[i] *= (sum * f.a).exp();
+            gave += sum;
+        }
+        if let Some(eye) = self.eye.clone()
+            && eye.open
+            && (self.at(eye.at) - s).abs() < eye.half_length + f.sx
+        {
+            let c = lim(Self::soft(self.t[near]) * force, 0.0, 1.0);
+            if let Some(e) = self.eye.as_mut() {
+                e.gap *= 1.0 - 0.3 * c;
+            }
+        }
+        self.cold_blow(near, force);
+        gave
+    }
+
+    /// A blow with the bar standing on its edge, on the edge that is up (`side` 1 or -1): it narrows, thickens, and takes out the belly that is up.
+    pub fn hit_edge(&mut self, s: f64, side: f64, force: f64) -> f64 {
+        let (mut x, mut gave, mut near, mut dp) = (0.0, 0.0, 0usize, 9.0);
+        self.hits += 1;
+        let sx = 2.6;
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            let dx = cx - s;
+            if dx.abs() < dp {
+                dp = dx.abs();
+                near = i;
+            }
+            if dx.abs() > sx * 3.2 {
+                continue;
+            }
+            let w = (-dx * dx / (2.0 * sx * sx)).exp();
+            let l = self.width_at(i);
+            let m = Self::soft(self.t[i]) * force * 0.34 * w * l / (l + 0.8);
+            let mut took = 0.0;
+            for j in 0..M {
+                let k = i * M + j;
+                let u = if side > 0.0 { (j as f64 + 0.5) / M as f64 } else { 1.0 - (j as f64 + 0.5) / M as f64 };
+                let q = m * (0.45 + 1.1 * u);
+                let new = self.dy[k] * (-q).exp();
+                took += self.dy[k] - new;
+                self.dy[k] = new;
+            }
+            if side < 0.0 {
+                self.y0[i] += took;
+            }
+            self.ds[i] *= (m * 0.22).exp();
+            gave += m;
+        }
+        let lo = near.saturating_sub(7);
+        let hi = (near + 8).min(N);
+        let sum: f64 = self.ang[lo..hi].iter().sum();
+        if sum * side < 0.0 {
+            let q = lim(Self::soft(self.t[near]) * force * 1.3, 0.0, 0.8);
+            for i in near.saturating_sub(5)..(near + 6).min(N) {
+                let d = i as f64 - near as f64;
+                self.ang[i] *= 1.0 - q * (-(d * d) / 18.0).exp();
+            }
+            gave += q * 0.2;
+        }
+        if self.t[near] < 690.0 {
+            self.cold_hits += 1;
+            let r = force * (1.0 - self.t[near] / 760.0) * if self.hard[near] > 0.3 { 0.9 } else { 0.24 };
+            self.spoil(near, r);
+        }
+        gave
+    }
+
+    /// A punch, bar standing on its edge: each side sinks its own dent, and when the two meet the eye opens and the next blows widen it.
+    pub fn punch(&mut self, s: f64, side: f64, force: f64) -> f64 {
+        let u = self.index(s);
+        let i = u.floor() as usize;
+        let q = Self::soft(self.t[i]) * force;
+        self.hits += 1;
+        if self.t[i] < 780.0 {
+            self.cold_hits += 1;
+            self.spoil(i, force * 0.35);
+            return 0.0;
+        }
+        let w = self.width_at(i);
+        let mut eye = self.eye.take().unwrap_or_default();
+        let mut spoil: Option<(usize, f64)> = None;
+        let mut result = q;
+        if !eye.open {
+            let slot = if side > 0.0 { &mut eye.a } else { &mut eye.b };
+            match slot {
+                Some((cu, depth)) => {
+                    let weight = *depth / (*depth + 0.3);
+                    *cu = *cu * weight + u * (1.0 - weight);
+                    *depth += 0.3 * q * 2.8 / w;
+                }
+                None => *slot = Some((u, 0.3 * q * 2.8 / w)),
+            }
+            let depth = eye.a.map_or(0.0, |c| c.1) + eye.b.map_or(0.0, |c| c.1);
+            if depth >= 1.0 {
+                let a = eye.a.or(eye.b).unwrap();
+                let b = eye.b.or(eye.a).unwrap();
+                eye.open = true;
+                eye.at = (a.0 + b.0) / 2.0;
+                eye.crooked = (self.at(a.0) - self.at(b.0)) / w;
+                eye.half_length = 0.7;
+                eye.gap = 0.45;
+                eye.one_side = eye.a.is_none() || eye.b.is_none();
+                if eye.one_side {
+                    spoil = Some((eye.at.floor() as usize, 0.9));
+                }
+            }
+        } else if (self.at(eye.at) - s).abs() < eye.half_length + 0.8 {
+            let c = eye.at.floor() as usize;
+            let x = self.at(eye.at);
+            eye.half_length = (eye.half_length + 0.11 * q).min(1.75);
+            eye.gap = (eye.gap + 0.15 * q).min(2.1);
+            let t = self.thick_at(c);
+            let near_end = x.min(self.length() - x) < eye.half_length + 0.45;
+            spoil = Some((c, 0.5 * (eye.gap / t - 0.95).max(0.0) + if near_end { 0.4 } else { 0.0 }));
+        } else {
+            result = 0.0;
+        }
+        self.eye = Some(eye);
+        if let Some((c, by)) = spoil {
+            self.spoil(c, by);
+        }
+        result
+    }
+
+    /// How open the eye is at slice `i`, seen from one side (1 or -1).
+    pub fn eye_gap(&self, i: usize, side: f64) -> f64 {
+        let Some(f) = &self.eye else { return 0.0 };
+        let x = self.at(i as f64 + 0.5);
+        if f.open {
+            let d = (x - self.at(f.at) - side * f.crooked * self.width_at(i) / 2.0) / f.half_length;
+            return if d * d < 1.0 { f.gap * (1.0 - d * d).sqrt() } else { 0.0 };
+        }
+        let Some((u, depth)) = (if side > 0.0 { f.a } else { f.b }) else { return 0.0 };
+        let d = (x - self.at(u)) / 0.7;
+        if d * d < 1.0 { 0.45 * (depth * 1.6).min(1.0) * (1.0 - d * d).sqrt() } else { 0.0 }
+    }
+
+    /// On the horn of the anvil the bar has nothing under it, and the blow bends it away from the hammer.
+    pub fn bend(&mut self, s: f64, side: f64, force: f64) -> f64 {
+        let u = self.index(s);
+        let c = u.floor() as usize;
+        let q = Self::soft(self.t[c]) * force * 0.2 / (0.35 + self.width_at(c) * 0.22);
+        self.hits += 1;
+        let mut x = 0.0;
+        for i in 0..N {
+            let dx = x + self.ds[i] / 2.0 - s;
+            x += self.ds[i];
+            if dx.abs() < 6.0 {
+                self.ang[i] -= side * q * (-dx * dx / 4.5).exp() * self.ds[i] / 8.5;
+            }
+        }
+        if self.t[c] < 690.0 {
+            self.cold_hits += 1;
+            let r = force * (1.0 - self.t[c] / 760.0) * if self.hard[c] > 0.3 { 0.9 } else { 0.24 };
+            self.spoil(c, r);
+        }
+        q
+    }
+
+    /// Time passes: the bar cools, heat walks along it, and the fire heats what is in it. `fire`: (its heat, from, to) in cm along the bar.
+    pub fn pass(&mut self, dt: f64, fire: Option<(f64, f64, f64)>) {
+        let before = self.t.clone();
+        let mut x = 0.0;
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            let thick = self.thick_at(i);
+            let width = self.width_at(i);
+            let g = (thick * width / (thick + width) * 1.6).max(0.12);
+            let k = (self.t[i] + 273.0) / 1000.0;
+            let mut d = -(7.5 * (k.powi(4) - 0.0074) + 0.012 * (self.t[i] - 20.0)) / g;
+            if let Some((heat, from, to)) = fire {
+                let inside = smooth(from - 2.5, from + 1.5, cx) * (1.0 - smooth(to - 1.5, to + 2.5, cx));
+                d = d * (1.0 - inside) + inside * (heat - self.t[i]) * 0.2 / g.sqrt();
+            }
+            let a = before[i.saturating_sub(1)];
+            let b = before[(i + 1).min(N - 1)];
+            d += (a + b - 2.0 * before[i]) * 0.11 / (self.ds[i] * self.ds[i]);
+            self.t[i] = lim(self.t[i] + d * dt, 20.0, 1500.0);
+            if self.hard[i] > 0.0 {
+                self.tempered_at[i] = self.tempered_at[i].max(self.t[i]);
+                if self.t[i] > 720.0 {
+                    self.hard[i] = 0.0;
+                }
+            }
+            if self.t[i] > 1290.0 {
+                let gone = 1.0 - 0.02 * dt * (self.t[i] - 1290.0) / 60.0;
+                for j in 0..M {
+                    self.v[i * M + j] *= gone;
+                }
+                self.burnt += dt / N as f64;
+                self.spoil(i, dt * 0.12);
+            }
+        }
+    }
+
+    /// Dips the bar: what was between 760 and 950 hardens. Too hot cracks; unequal sides bend. `from`/`to`: the part dipped, in cm from the end.
+    pub fn quench(&mut self, from: f64, to: f64) {
+        let mut x = 0.0;
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            if cx < from || cx > to {
+                continue;
+            }
+            let t = self.t[i];
+            self.hard[i] = (self.hard[i] * if t < 720.0 { 1.0 } else { 0.0 }).max(smooth(735.0, 790.0, t) * (1.0 - 0.45 * smooth(960.0, 1150.0, t)));
+            if t > 720.0 {
+                self.tempered_at[i] = 20.0;
+            }
+            let (mut a, mut b) = (0.0, 0.0);
+            for j in 0..M {
+                if j < M / 2 {
+                    a += self.v[i * M + j];
+                } else {
+                    b += self.v[i * M + j];
+                }
+            }
+            if t > 735.0 {
+                self.ang[i] += 0.05 * (b - a) / (a + b) * self.ds[i];
+                if t > 1040.0 {
+                    let by = 0.6 * smooth(1040.0, 1200.0, t) + self.strain[i] * 0.5;
+                    self.spoil(i, by);
+                }
+            }
+            self.t[i] = 25.0;
+        }
+    }
+
+    /// The tip against the stone: the edge of a chisel or an axe. `y` is where across the width the stone touches.
+    pub fn grind_tip(&mut self, y: f64, dt: f64, force: f64) -> f64 {
+        let (mut d, mut took) = (0.0, 0.0);
+        for i in (0..N).rev() {
+            if d >= 1.3 {
+                break;
+            }
+            let c = d + self.ds[i] / 2.0;
+            d += self.ds[i];
+            let mut o = self.y0[i];
+            for j in 0..M {
+                let k = i * M + j;
+                let m = o + self.dy[k] / 2.0;
+                o += self.dy[k];
+                let w = (-((m - y) * (m - y)) / 1.6).exp();
+                let g = self.h(i, j);
+                let target = 0.015 + c * 0.36;
+                if g > target && w > 0.03 {
+                    let q = (g - target) * (1.0 - (-dt * force * w * 2.4).exp());
+                    self.v[k] -= q * self.ds[i] * self.dy[k];
+                    took += q;
+                }
+            }
+            self.t[i] = (self.t[i] + dt * force * 20.0).min(700.0);
+            if self.hard[i] > 0.0 {
+                self.tempered_at[i] = self.tempered_at[i].max(self.t[i]);
+            }
+        }
+        took
+    }
+
+    /// The stone eats the edge on one side, in a bevel. Grinding too hot takes the temper out.
+    pub fn grind(&mut self, s: f64, side: f64, dt: f64, force: f64) -> f64 {
+        let (mut x, mut took) = (0.0, 0.0);
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            let w = (-((cx - s) * (cx - s)) / (2.0 * 1.1 * 1.1)).exp();
+            if w < 0.03 {
+                continue;
+            }
+            let mut d = 0.0;
+            let bevel = (self.width_at(i) * 0.45).min(1.1);
+            for n in 0..M {
+                let j = if side > 0.0 { M - 1 - n } else { n };
+                let k = i * M + j;
+                let c = d + self.dy[k] / 2.0;
+                d += self.dy[k];
+                if c > bevel {
+                    break;
+                }
+                let g = self.h(i, j);
+                let target = 0.018 + c * 0.34;
+                if g > target {
+                    let q = (g - target) * (1.0 - (-dt * force * w * 2.6).exp());
+                    self.v[k] -= q * self.ds[i] * self.dy[k];
+                    took += q;
+                }
+            }
+            self.t[i] = (self.t[i] + dt * force * w * 34.0).min(700.0);
+            if self.hard[i] > 0.0 {
+                self.tempered_at[i] = self.tempered_at[i].max(self.t[i]);
+            }
+        }
+        took
+    }
+
+    /// How firm the slice is: hard, and not tempered too far.
+    pub fn firm(&self, i: usize) -> f64 {
+        self.hard[i] * (1.0 - 0.6 * lim((self.tempered_at[i] - 170.0) / 430.0, 0.0, 1.0))
+    }
+
+    /// How brittle: hard, and not tempered enough.
+    pub fn brittle(&self, i: usize) -> f64 {
+        self.hard[i] * (1.0 - lim((self.tempered_at[i] - 120.0) / 170.0, 0.0, 1.0))
+    }
+
+    /// How sharp the edge of slice `i` is on one side (1 or -1): a thin strip is sharp.
+    pub fn edge_sharp(&self, i: usize, side: f64) -> f64 {
+        (1.0 - smooth(0.03, 0.16, self.h(i, if side > 0.0 { M - 1 } else { 0 }))) * (1.0 - self.worn)
+    }
+
+    /// How sharp the tip is across its width.
+    pub fn tip_sharp(&self) -> f64 {
+        let s: f64 = (0..M).map(|j| 1.0 - smooth(0.04, 0.2, self.h(N - 1, j))).sum();
+        s / M as f64 * (1.0 - self.worn)
+    }
+
+    /// The hottest slice.
+    pub fn hottest(&self) -> f64 {
+        self.t.iter().cloned().fold(20.0, f64::max)
+    }
+
+    pub fn coldest(&self) -> f64 {
+        self.t.iter().cloned().fold(1500.0, f64::min)
+    }
+}

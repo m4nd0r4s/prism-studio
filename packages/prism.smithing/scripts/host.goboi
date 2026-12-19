@@ -1,0 +1,14 @@
+// The interface of prism.smithing (made by `cargo test` in crate/): the smith module.
+module smith
+/// The length of the piece being forged, in cm.
+fn length() -> float
+/// Its weight in grams.
+fn weight() -> float
+/// The quality of the piece as it is now, 0 to 100.
+fn quality() -> float
+/// The name of the grade that quality earns ("Crude", "Plain", "Fine", "Masterwork").
+fn grade() -> string
+/// The temperature of the hottest part, in degrees.
+fn hottest() -> float
+/// The word of a temperature ("cold", "dull red", "red", "cherry", "orange", "yellow", "white, it burns").
+fn heat_word(degrees: float) -> string
