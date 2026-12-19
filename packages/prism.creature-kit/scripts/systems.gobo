@@ -5,7 +5,7 @@ use bevy::Transform
 use creaturekit
 use math
 use math::{Quat, Vec3}
-use pkg::prism_creature_kit::core::{Afflictions, Latch, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, turn_between}
+use pkg::prism_creature_kit::core::{Afflictions, Latch, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, quarry_veil, turn_between}
 use rand
 
 /// Fills a creature's pieces once its data has loaded, and tells it (`Loaded`).
@@ -87,10 +87,11 @@ fn hold() {
 fn sense(dt: float) {
     if not res<Watch>().on or not has_quarry() { return }
     let quarry = quarry_position()
+    let veil = quarry_veil()
     for (creature, senses, t) in query<mut Creature, mut Senses, Transform>() {
         if creature.mood != Mood::Calm { continue }
         let gap = flat_distance(t.translation, quarry)
-        senses.crowded = if gap < senses.crowd_range { senses.crowded + dt } else { math::max(senses.crowded - dt, 0.0) }
+        senses.crowded = if gap < senses.crowd_range * veil { senses.crowded + dt } else { math::max(senses.crowded - dt, 0.0) }
         if senses.crowded > senses.crowd_time { creature.mood = Mood::Angry }
     }
 }

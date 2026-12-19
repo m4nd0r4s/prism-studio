@@ -40,6 +40,7 @@ fn ailment_named(name: string) -> Ailment {
         "Marked" => Ailment::Marked,
         "Blinded" => Ailment::Blinded,
         "Frightened" => Ailment::Frightened,
+        "Poisoned" => Ailment::Poisoned,
         _ => Ailment::Slowed,
     }
 }

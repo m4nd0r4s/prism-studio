@@ -24,6 +24,8 @@ struct Quarry {
     pinned: float = -1.0,
     /// Seconds a warning stays up longer for the quarry (the game says: a keen eye reads a blow earlier). The windup of the move is as long again.
     lead: float = 0.0,
+    /// How far the quarry is noticed, as a share of the usual (a game veils it: 0.5 halves the distance at which a calm creature feels crowded).
+    veil: float = 1.0,
 }
 
 /// Creatures notice the quarry only while this is on (a game turns it off on its menus).
@@ -238,6 +240,8 @@ enum Ailment {
     Marked,
     Blinded,
     Frightened,
+    /// Poison that eats at the quarry's health for `seconds`; `strength` is how many times the usual sting (0 counts as 1).
+    Poisoned,
 }
 
 /// Something wrong with the quarry for `seconds`; `strength` is how much (the share of the pace it keeps, the share of damage it takes on top).
@@ -322,6 +326,12 @@ fn quarry_position() -> Vec3 {
 fn quarry_lead() -> float {
     for quarry in query<Quarry>() { return quarry.lead }
     0.0
+}
+
+/// How far the quarry is noticed, as a share of the usual (1 plain, 0.5 veiled).
+fn quarry_veil() -> float {
+    for quarry in query<Quarry>() { return quarry.veil }
+    1.0
 }
 
 /// How much breath the quarry has left, 0 to 1 (a clever creature reads it to know when to press).
