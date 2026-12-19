@@ -39,7 +39,7 @@ pub fn worn_bar(length: f64, width: f64, thick: f64, wear: f64, broken: bool, se
         for i in (N - N / 7)..N {
             bar.ds[i] *= 0.5;
         }
-        let lean = 0.05 + 0.1 * mix(seed, 400);
+        let lean = (0.15 + 0.2 * mix(seed, 400)) / (N / 2) as f64;
         for i in N / 2..N {
             bar.ang[i] = lean;
         }

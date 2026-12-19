@@ -300,4 +300,14 @@ mod pieces {
         let after = prism_smithing::repair::assess(&forge.bar, volume);
         assert!(after.wear < before.wear, "{before:?} {after:?}");
     }
+
+    #[test]
+    fn a_broken_blade_is_mended_by_the_test_smith() {
+        let bar = prism_smithing::repair::worn_bar(30.0, 3.0, 0.5, 1.0, true, 5);
+        let volume = bar.volume();
+        let before = prism_smithing::repair::assess(&bar, volume);
+        let (_, forge, _) = make(bar, 30.0, Plan::Repair, false);
+        let after = prism_smithing::repair::assess(&forge.bar, volume);
+        assert!(after.wear < 0.7 && after.wear < before.wear, "{before:?} {after:?}");
+    }
 }

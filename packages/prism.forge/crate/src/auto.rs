@@ -165,7 +165,7 @@ impl Auto {
                     let grind_for = match self.plan {
                         Plan::Eyed { edge: true } => 26.0,
                         Plan::Eyed { .. } | Plan::Chisel => 8.0,
-                        Plan::Repair => 14.0,
+                        Plan::Repair => 24.0,
                         Plan::Spear => 30.0,
                         _ => 18.0,
                     };
@@ -361,7 +361,9 @@ impl Auto {
                 }
             }
             Phase::Done => {
-
+                if self.plan == Plan::Repair && hand.confirm {
+                    input.enter = true;
+                }
             }
         }
         input
