@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 pub mod rules;
 
-pub use rules::{Added, HIDE, Inventory, PACK, Piece, Place, REACH, Strap, Worn, cells, extent};
+pub use rules::{Action, Added, HIDE, Inventory, Meta, PACK, Piece, Place, REACH, Strap, Worn, cells, extent};
 
 /// One kind of item.
 #[derive(Asset, TypePath, Deserialize, Clone, Debug)]
@@ -47,6 +47,29 @@ pub struct ItemDef {
     pub flags: Vec<String>,
     pub value: i64,
     pub text: String,
+    /// What it can be besides its kind: "edible", "drink", "tool", "weapon", "armour", "clothing", "scroll", "book", "belt", "container", "material". The kind counts as a tag too.
+    pub tags: Vec<String>,
+    /// What it is made of ("iron", "leather", "wool"): a made item says it in its own data.
+    pub material: String,
+    /// How many points of wear it takes before it breaks (0: it does not wear by use; a weapon loses one per hit, armour some per blow taken).
+    pub durability: f32,
+    /// For a belt: how many quick slots it gives (1 to 3). Without a belt there is one.
+    pub belt_slots: u8,
+    /// For armour: the share of a blow it keeps off the hero (0.1 is a tenth), before it wears out.
+    pub defense: f32,
+    /// How many uses or portions one has (a scroll, a skin of water, a loaf cut in three): a piece with charges is never stacked.
+    pub charges: u32,
+}
+
+impl ItemDef {
+    /// The kind or the tags say so.
+    pub fn has(&self, tag: &str) -> bool {
+        self.kind == tag || self.tags.iter().any(|t| t == tag) || (tag == "edible" && self.kind == "food")
+    }
+    /// Whether wear ends in a broken piece that stays (instead of a thing that is used up or spoils).
+    pub fn breaks(&self) -> bool {
+        self.durability > 0.0 || ["weapon", "armour", "clothing", "tool", "belt", "container"].iter().any(|k| self.has(k))
+    }
 }
 
 impl Default for ItemDef {
@@ -73,6 +96,12 @@ impl Default for ItemDef {
             flags: vec![],
             value: 0,
             text: String::new(),
+            tags: vec![],
+            material: String::new(),
+            durability: 0.0,
+            belt_slots: 0,
+            defense: 0.0,
+            charges: 0,
         }
     }
 }
@@ -210,9 +239,169 @@ impl InventoryApi {
     pub fn on(ctx: &mut HostCtx, place: String) -> String {
         with(ctx, |b| b.on(&place))
     }
+    /// One more of this item as a piece of its own (never stacked: a made item, a named one): its number, 0 when the data is not loaded. Fill it in with `set_field`.
+    pub fn add_unique(ctx: &mut HostCtx, item: String) -> i64 {
+        if item.is_empty() || item.contains([';', '=', '|']) {
+            return 0;
+        }
+        with(ctx, |b| i64::from(b.add_unique(&item, Meta::default()).1))
+    }
+    /// Lays a piece on the ground at a point of the world (a drop, a reward left on the floor): its number. Fill it in with `set_field`.
+    pub fn lay(ctx: &mut HostCtx, item: String, x: f64, z: f64) -> i64 {
+        if item.is_empty() || item.contains([';', '=', '|']) {
+            return 0;
+        }
+        with(ctx, |b| i64::from(b.lay(&item, None, (x as f32, z as f32))))
+    }
+    /// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), note (one more line of history).
+    pub fn set_field(ctx: &mut HostCtx, uid: i64, key: String, value: String) -> bool {
+        with(ctx, |b| {
+            let Some(i) = b.find(uid as u32) else { return false };
+            let ok = b.pieces[i].meta.get_or_insert_with(Meta::default).set(&key, &value);
+            b.touch();
+            ok
+        })
+    }
+    /// Reads a field of a piece (the same names, and "history").
+    pub fn field(ctx: &mut HostCtx, uid: i64, key: String) -> String {
+        with(ctx, |b| b.find(uid as u32).and_then(|i| b.pieces[i].meta.as_ref().map(|m| m.get(&key))).unwrap_or_default())
+    }
+    /// The number of the piece that can be reached and has this name (the least worn one first), 0 when there is none.
+    pub fn uid_of(ctx: &mut HostCtx, item: String) -> i64 {
+        with(ctx, |b| {
+            (0..b.pieces.len()).filter(|&i| b.pieces[i].name == item && !b.pieces[i].broken && b.reachable(i)).min_by(|&x, &y| b.pieces[x].wear.total_cmp(&b.pieces[y].wear)).map_or(0, |i| i64::from(b.pieces[i].uid))
+        })
+    }
+    /// Where a piece is: "pack", "hide", "ground", a strap ("hands", "back", "belt", "hip") or a place of the body ("head", "chest", "arms", "legs", "waist"); empty when there is no such piece.
+    pub fn place_of(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| {
+            b.find(uid as u32)
+                .map(|i| match b.pieces[i].place {
+                    Place::Pack(..) => "pack",
+                    Place::Hide(..) => "hide",
+                    Place::Ground(..) => "ground",
+                    Place::Strap(s, _) => s.name(),
+                    Place::Worn(w) => w.name(),
+                })
+                .unwrap_or_default()
+                .to_string()
+        })
+    }
+    /// How worn a piece is, from 0 (new) to 1 (about to break). For making things in a test or a trade.
+    pub fn set_wear(ctx: &mut HostCtx, uid: i64, wear: f64) {
+        with(ctx, |b| {
+            if let Some(i) = b.find(uid as u32) {
+                b.pieces[i].wear = (wear as f32).clamp(0.0, 1.0);
+                b.touch();
+            }
+        });
+    }
+    /// Whether this kind of item stacks (a pile of salt) or each one is a piece of its own (a hide, a blade).
+    pub fn stacks(ctx: &mut HostCtx, item: String) -> bool {
+        with(ctx, |b| b.def(&item).stack > 1)
+    }
+    /// What a piece is called (its own name if it has one), and the name of its kind of item.
+    pub fn shown(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).map(|i| b.pieces[i].shown()).unwrap_or_default())
+    }
+    pub fn name_of(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).map(|i| b.pieces[i].name.clone()).unwrap_or_default())
+    }
+    /// One use of the piece (a portion if it has charges): true if it is gone.
+    pub fn consume(ctx: &mut HostCtx, uid: i64) -> bool {
+        with(ctx, |b| b.find(uid as u32).is_some_and(|i| b.consume(i)))
+    }
+    /// Seconds to take this piece into the hands from where it is (-1: unknown).
+    pub fn access_uid(ctx: &mut HostCtx, uid: i64) -> f64 {
+        with(ctx, |b| b.find(uid as u32).map_or(-1.0, |i| f64::from(b.access(i))))
+    }
+    /// Whether the item (by name) is of this tag or kind ("edible", "weapon", "tool"...).
+    pub fn has_tag(ctx: &mut HostCtx, item: String, tag: String) -> bool {
+        with(ctx, |b| b.def(&item).has(&tag))
+    }
+    /// How many quick slots the belt has now (1 without a belt, up to 3 with one), and what is in each (empty when nothing). The number is 0 for an empty slot.
+    pub fn belt_slots(ctx: &mut HostCtx) -> i64 {
+        with(ctx, |b| i64::from(b.belt_slots()))
+    }
+    pub fn belt_item(ctx: &mut HostCtx, slot: i64) -> String {
+        with(ctx, |b| b.belt_piece(slot as i32).map(|i| b.pieces[i].name.clone()).unwrap_or_default())
+    }
+    /// What the HUD writes under a quick slot: how many ("x3") when there are several, else its name.
+    pub fn belt_label(ctx: &mut HostCtx, slot: i64) -> String {
+        with(ctx, |b| {
+            let Some(i) = b.belt_piece(slot as i32) else { return String::new() };
+            let p = &b.pieces[i];
+            if p.count > 1 { format!("x{}", p.count) } else { p.shown().chars().take(10).collect() }
+        })
+    }
+    pub fn belt_uid(ctx: &mut HostCtx, slot: i64) -> i64 {
+        with(ctx, |b| b.belt_piece(slot as i32).map_or(0, |i| i64::from(b.pieces[i].uid)))
+    }
+    /// Hangs a piece on the belt, or draws a weapon into the hands, or puts something on: "" when it went, else why not.
+    pub fn equip(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| match b.find(uid as u32) {
+            Some(i) => b.equip(i).err().unwrap_or_default(),
+            None => "Nothing there".into(),
+        })
+    }
+    /// Takes a piece off the body or out of the hands, back into the pack: "" when it went, else why not.
+    pub fn unequip(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| match b.find(uid as u32) {
+            Some(i) => b.unequip(i).err().unwrap_or_default(),
+            None => "Nothing there".into(),
+        })
+    }
+    /// Hangs a piece from the first free quick slot of the belt: "" when it went, else why not.
+    pub fn to_belt(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| match b.find(uid as u32) {
+            Some(i) => b.to_belt(i).err().unwrap_or_default(),
+            None => "Nothing there".into(),
+        })
+    }
+    /// A blow landed with the weapon in the hands: it wears by `points`. The name of the weapon if it broke just now, else empty.
+    pub fn wield_hit(ctx: &mut HostCtx, points: f64) -> String {
+        with(ctx, |b| b.wield_hit(points as f32).unwrap_or_default())
+    }
+    /// Whether the weapon in the hands is broken.
+    pub fn wield_broken(ctx: &mut HostCtx) -> bool {
+        with(ctx, |b| b.wield_broken())
+    }
+    /// The share of a blow that the armour worn keeps off, from 0 to 0.75.
+    pub fn armour_cut(ctx: &mut HostCtx) -> f64 {
+        with(ctx, |b| f64::from(b.defense()))
+    }
+    /// The hero took a blow of this much: a piece of armour wears. The name of the piece if it broke just now, else empty.
+    pub fn armour_hit(ctx: &mut HostCtx, blow: f64) -> String {
+        with(ctx, |b| b.armour_hit(blow as f32).unwrap_or_default())
+    }
+    /// What lies on the ground within `reach` metres of the hero (the nearest one's name), empty when nothing.
+    pub fn ground_near(ctx: &mut HostCtx, reach: f64) -> String {
+        with(ctx, |b| b.ground_near(reach as f32).map(|i| b.pieces[i].shown()).unwrap_or_default())
+    }
+    /// Picks the nearest thing on the ground within `reach` metres up into the bag, without opening it: its name, or empty when there was nothing or the bag is full (the reason is then in `pick_up_why`).
+    pub fn pick_up_near(ctx: &mut HostCtx, reach: f64) -> String {
+        with(ctx, |b| {
+            let Some(i) = b.ground_near(reach as f32) else { return String::new() };
+            let name = b.pieces[i].shown();
+            match b.pick_up(i) {
+                Ok(_) => name,
+                Err(why) => {
+                    b.why = why;
+                    String::new()
+                }
+            }
+        })
+    }
+    pub fn pick_up_why(ctx: &mut HostCtx) -> String {
+        with(ctx, |b| std::mem::take(&mut b.why))
+    }
     /// The item data is loaded.
     pub fn ready(ctx: &mut HostCtx) -> bool {
         with(ctx, |b| b.ready)
+    }
+    /// The save was read (what is in the bag is what the player has).
+    pub fn loaded(ctx: &mut HostCtx) -> bool {
+        with(ctx, |b| b.is_loaded())
     }
     /// True once after the bag changed: the moment to write the save.
     pub fn changed(ctx: &mut HostCtx) -> bool {

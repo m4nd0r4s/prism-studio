@@ -25,8 +25,60 @@ fn kind(item: string) -> string
 fn text(item: string) -> string
 /// The names of what is on a place of the body: "head", "chest", "arms", "legs" (worn) or a strap ("hands", "back", "belt", "hip"), with commas; empty when nothing is there.
 fn on(place: string) -> string
+/// One more of this item as a piece of its own (never stacked: a made item, a named one): its number, 0 when the data is not loaded. Fill it in with `set_field`.
+fn add_unique(item: string) -> int
+/// Lays a piece on the ground at a point of the world (a drop, a reward left on the floor): its number. Fill it in with `set_field`.
+fn lay(item: string, x: float, z: float) -> int
+/// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), note (one more line of history).
+fn set_field(uid: int, key: string, value: string) -> bool
+/// Reads a field of a piece (the same names, and "history").
+fn field(uid: int, key: string) -> string
+/// The number of the piece that can be reached and has this name (the least worn one first), 0 when there is none.
+fn uid_of(item: string) -> int
+/// Where a piece is: "pack", "hide", "ground", a strap ("hands", "back", "belt", "hip") or a place of the body ("head", "chest", "arms", "legs", "waist"); empty when there is no such piece.
+fn place_of(uid: int) -> string
+/// How worn a piece is, from 0 (new) to 1 (about to break). For making things in a test or a trade.
+fn set_wear(uid: int, wear: float)
+/// Whether this kind of item stacks (a pile of salt) or each one is a piece of its own (a hide, a blade).
+fn stacks(item: string) -> bool
+/// What a piece is called (its own name if it has one), and the name of its kind of item.
+fn shown(uid: int) -> string
+fn name_of(uid: int) -> string
+/// One use of the piece (a portion if it has charges): true if it is gone.
+fn consume(uid: int) -> bool
+/// Seconds to take this piece into the hands from where it is (-1: unknown).
+fn access_uid(uid: int) -> float
+/// Whether the item (by name) is of this tag or kind ("edible", "weapon", "tool"...).
+fn has_tag(item: string, tag: string) -> bool
+/// How many quick slots the belt has now (1 without a belt, up to 3 with one), and what is in each (empty when nothing). The number is 0 for an empty slot.
+fn belt_slots() -> int
+fn belt_item(slot: int) -> string
+/// What the HUD writes under a quick slot: how many ("x3") when there are several, else its name.
+fn belt_label(slot: int) -> string
+fn belt_uid(slot: int) -> int
+/// Hangs a piece on the belt, or draws a weapon into the hands, or puts something on: "" when it went, else why not.
+fn equip(uid: int) -> string
+/// Takes a piece off the body or out of the hands, back into the pack: "" when it went, else why not.
+fn unequip(uid: int) -> string
+/// Hangs a piece from the first free quick slot of the belt: "" when it went, else why not.
+fn to_belt(uid: int) -> string
+/// A blow landed with the weapon in the hands: it wears by `points`. The name of the weapon if it broke just now, else empty.
+fn wield_hit(points: float) -> string
+/// Whether the weapon in the hands is broken.
+fn wield_broken() -> bool
+/// The share of a blow that the armour worn keeps off, from 0 to 0.75.
+fn armour_cut() -> float
+/// The hero took a blow of this much: a piece of armour wears. The name of the piece if it broke just now, else empty.
+fn armour_hit(blow: float) -> string
+/// What lies on the ground within `reach` metres of the hero (the nearest one's name), empty when nothing.
+fn ground_near(reach: float) -> string
+/// Picks the nearest thing on the ground within `reach` metres up into the bag, without opening it: its name, or empty when there was nothing or the bag is full (the reason is then in `pick_up_why`).
+fn pick_up_near(reach: float) -> string
+fn pick_up_why() -> string
 /// The item data is loaded.
 fn ready() -> bool
+/// The save was read (what is in the bag is what the player has).
+fn loaded() -> bool
 /// True once after the bag changed: the moment to write the save.
 fn changed() -> bool
 /// The bag as text to keep in a save, and the way back.

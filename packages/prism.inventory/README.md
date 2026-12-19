@@ -26,6 +26,10 @@ One file per item in `assets/data/items/<id>.item.data.ron` (the extension `item
 
 The save is text: `dump()` / `restore()`. `Name=n;...` lists also load (kits, rewards). `take_changed()` only reports after a save was read, so the boot never overwrites a save with an empty bag.
 
+## Unique pieces, durability, belt
+
+An instance can carry metadata (`Meta`: custom name, maker, when, place, grade, materials as `name@origin`, seal, notes, durability and charges) and then it never stacks. Items with `durability` wear by use and stay in the bag as `broken` at zero. A belt item (`belt_slots`, worn at the waist) gives 1 to 3 quick slots; with no belt there is 1. `Inventory::actions(idx)` is what the right-click menu offers for a piece, `inspect(idx)` the text of the inspect card.
+
 ## Gobo module `inventory`
 
 `add`, `take`, `count`, `has`, `total`, `weight`, `speed`, `access`, `wear_use`, `kind`, `text`, `ready`, `changed`, `dump`, `restore`, `give_list`, `clear`. See `scripts/host.goboi`.

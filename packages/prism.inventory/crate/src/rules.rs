@@ -71,10 +71,12 @@ pub enum Worn {
     Chest,
     Arms,
     Legs,
+    /// A belt: it gives the quick slots of the belt strap (one without it, up to three with it).
+    Waist,
 }
 
 impl Worn {
-    pub const ALL: [Worn; 4] = [Worn::Head, Worn::Chest, Worn::Arms, Worn::Legs];
+    pub const ALL: [Worn; 5] = [Worn::Head, Worn::Chest, Worn::Arms, Worn::Legs, Worn::Waist];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -82,6 +84,7 @@ impl Worn {
             Worn::Chest => "chest",
             Worn::Arms => "arms",
             Worn::Legs => "legs",
+            Worn::Waist => "waist",
         }
     }
     pub fn parse(text: &str) -> Option<Worn> {
@@ -94,6 +97,7 @@ impl Worn {
             Worn::Arms => 2.5,
             Worn::Chest => 4.0,
             Worn::Legs => 3.0,
+            Worn::Waist => 1.2,
         }
     }
 }
@@ -107,13 +111,195 @@ pub enum Place {
     Ground(f32, f32),
 }
 
+/// What makes a piece one of a kind: who made it, when and where, how well, of what (and where that came from), its own name, how much it can take, what is left in it, the seal cut in it and what happened to it.
+/// A piece with this never stacks with another.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meta {
+    pub maker: String,
+    /// The game date it was made on ("Day 12").
+    pub when: String,
+    /// Where it was made.
+    pub place: String,
+    /// How well: "Crude", "Plain", "Fine", "Masterwork"...
+    pub grade: String,
+    /// A name the maker or the owner gave it.
+    pub title: String,
+    /// The seal engraved in it, for the enchanting to come (the Hours' Magic).
+    pub seal: String,
+    /// Each material and where it came from ("hide", "moss boar you hunted").
+    pub materials: Vec<(String, String)>,
+    /// What happened to it, oldest first.
+    pub history: Vec<String>,
+    /// Its own points of wear before it breaks (0: the kind's).
+    pub durability: f32,
+    /// Uses or portions left.
+    pub charges: u32,
+}
+
+impl Meta {
+    /// Sets a field by name: maker, when, place, grade, title, seal, durability, charges, material ("hide@moss boar you hunted") and note (one more line of history).
+    pub fn set(&mut self, key: &str, value: &str) -> bool {
+        match key {
+            "maker" => self.maker = value.into(),
+            "when" => self.when = value.into(),
+            "place" => self.place = value.into(),
+            "grade" => self.grade = value.into(),
+            "title" => self.title = value.into(),
+            "seal" => self.seal = value.into(),
+            "durability" => self.durability = value.parse().unwrap_or(0.0),
+            "charges" => self.charges = value.parse().unwrap_or(0),
+            "material" => {
+                let (name, origin) = value.split_once('@').unwrap_or((value, ""));
+                self.materials.push((name.trim().into(), origin.trim().into()));
+            }
+            "note" => self.history.push(value.into()),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn get(&self, key: &str) -> String {
+        match key {
+            "maker" => self.maker.clone(),
+            "when" => self.when.clone(),
+            "place" => self.place.clone(),
+            "grade" => self.grade.clone(),
+            "title" => self.title.clone(),
+            "seal" => self.seal.clone(),
+            "durability" => format!("{}", self.durability),
+            "charges" => self.charges.to_string(),
+            "material" => self.materials.iter().map(|(n, o)| if o.is_empty() { n.clone() } else { format!("{n} ({o})") }).collect::<Vec<_>>().join(", "),
+            "history" => self.history.join("; "),
+            _ => String::new(),
+        }
+    }
+
+    /// As text for a save: `key=value` joined by `^`, with what would break the text written as `%XX`.
+    pub fn encode(&self) -> String {
+        let mut out: Vec<String> = vec![];
+        for key in ["maker", "when", "place", "grade", "title", "seal"] {
+            let v = self.get(key);
+            if !v.is_empty() {
+                out.push(format!("{key}={}", escape(&v)));
+            }
+        }
+        if self.durability > 0.0 {
+            out.push(format!("durability={}", self.durability));
+        }
+        if self.charges > 0 {
+            out.push(format!("charges={}", self.charges));
+        }
+        for (n, o) in &self.materials {
+            out.push(format!("material={}", escape(&format!("{n}@{o}"))));
+        }
+        for h in &self.history {
+            out.push(format!("note={}", escape(h)));
+        }
+        out.join("^")
+    }
+
+    pub fn decode(text: &str) -> Meta {
+        let mut meta = Meta::default();
+        for pair in text.split('^').filter(|t| !t.is_empty()) {
+            if let Some((k, v)) = pair.split_once('=') {
+                meta.set(k, &unescape(v));
+            }
+        }
+        meta
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if matches!(c, ';' | '|' | '^' | '=' | '%' | '@' | '\n') {
+            out.push_str(&format!("%{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn unescape(text: &str) -> String {
+    let (mut out, mut chars) = (String::new(), text.chars());
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            let hex: String = chars.by_ref().take(2).collect();
+            if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                out.push(ch);
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 pub struct Piece {
     pub name: String,
     pub count: u32,
     pub rot: u8,
     pub place: Place,
+    /// How worn it is: 0 as new, 1 about to break.
     pub wear: f32,
+    /// A number of its own for this session, so that a script can name this one thing (0 until the piece is in a bag).
+    pub uid: u32,
+    /// Set for a made, named or charged piece: it is one of a kind and never stacks.
+    pub meta: Option<Meta>,
+    /// Worn out: it stays as it is, of no use, until someone repairs it.
+    pub broken: bool,
+}
+
+impl Piece {
+    pub fn new(name: &str, place: Place) -> Piece {
+        Piece { name: name.to_string(), count: 1, rot: 0, place, wear: 0.0, uid: 0, meta: None, broken: false }
+    }
+    /// What it is called: its own name if it has one.
+    pub fn shown(&self) -> String {
+        match &self.meta {
+            Some(m) if !m.title.is_empty() => m.title.clone(),
+            _ => self.name.clone(),
+        }
+    }
+}
+
+/// What the player can do with a piece (the menu of the right click).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    Eat,
+    Drink,
+    Use,
+    Read,
+    Equip,
+    Unequip,
+    /// Hang it on the belt, in a quick slot.
+    Belt,
+    Drop,
+    PickUp,
+    Inspect,
+}
+
+impl Action {
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Eat => "Eat",
+            Action::Drink => "Drink",
+            Action::Use => "Use",
+            Action::Read => "Read",
+            Action::Equip => "Equip",
+            Action::Unequip => "Unequip",
+            Action::Belt => "Put on belt",
+            Action::Drop => "Drop",
+            Action::PickUp => "Pick up",
+            Action::Inspect => "Inspect",
+        }
+    }
+    /// Does the script do it (it takes time and has an effect), instead of the bag moving the piece.
+    pub fn is_use(self) -> bool {
+        matches!(self, Action::Eat | Action::Drink | Action::Use | Action::Read)
+    }
 }
 
 /// Where `add` put what it was given.
@@ -178,6 +364,11 @@ pub struct Inventory {
     loaded: bool,
     drops: u32,
     pending: Option<String>,
+    next_uid: u32,
+    /// Why the last pick-up failed (read once by the script that asked).
+    pub why: String,
+    /// Blows taken so far: which piece of armour takes the next one.
+    blows: u32,
 }
 
 impl Inventory {
@@ -205,6 +396,11 @@ impl Inventory {
         let changed = self.version != self.saved;
         self.saved = self.version;
         changed
+    }
+
+    /// The save (or the first bag) has been read: what is in the bag is what the player has.
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
     }
 
     pub fn touch(&mut self) {
@@ -316,6 +512,9 @@ impl Inventory {
         let def = self.def(&self.pieces[idx].name);
         let flag = |f: &str| def.flags.iter().any(|x| x == f);
         let c = cells(&def.shape, rot);
+        if self.pieces[idx].place == Place::Worn(Worn::Waist) && place != Place::Worn(Worn::Waist) && self.pieces.iter().any(|o| matches!(o.place, Place::Strap(Strap::Belt, at) if at >= 1)) {
+            return Err("Empty the other slots of the belt first".into());
+        }
         match place {
             Place::Ground(..) => {
                 if def.kind == "hide" && self.laid { Err("Roll the hide up first".into()) } else { Ok(()) }
@@ -368,7 +567,7 @@ impl Inventory {
                 if need == 0 {
                     return Err(format!("It does not hang from the {} strap", s.name()));
                 }
-                if at < 0 || at + need > s.capacity() {
+                if at < 0 || at + need > self.capacity(s) {
                     return Err("The strap has no room there".into());
                 }
                 for (i, other) in self.pieces.iter().enumerate() {
@@ -397,7 +596,8 @@ impl Inventory {
 
     /// Whether `from` can be folded into `to`: the same name and room for one more.
     pub fn can_stack(&self, from: usize, to: usize) -> bool {
-        from != to && self.pieces[from].name == self.pieces[to].name && self.pieces[to].count < self.def(&self.pieces[to].name).stack
+        let (a, b) = (&self.pieces[from], &self.pieces[to]);
+        from != to && a.name == b.name && a.meta.is_none() && b.meta.is_none() && !a.broken && !b.broken && b.count < self.def(&b.name).stack
     }
 
     /// Folds one piece into another of the same name.
@@ -422,43 +622,408 @@ impl Inventory {
         (self.hero.0 + a.cos() * r, self.hero.1 + a.sin() * r)
     }
 
-    /// One more of this item: stacked on one carried, or into the pack, or on a strap, or dropped on the ground round the hero.
-    pub fn add(&mut self, name: &str) -> Added {
-        if !self.ready {
-            self.wait_for_data(&format!("{name}=1"));
-            return Added::Pack;
-        }
-        let def = self.def(name);
-        self.touch();
-        for i in 0..self.pieces.len() {
-            if self.pieces[i].name == name && self.pieces[i].count < def.stack && self.carried(i) {
-                self.pieces[i].count += 1;
-                return Added::Stacked;
-            }
-        }
-        self.pieces.push(Piece { name: name.to_string(), count: 1, rot: 0, place: Place::Ground(0.0, 0.0), wear: 0.0 });
-        let idx = self.pieces.len() - 1;
+    fn mint(&mut self) -> u32 {
+        self.next_uid += 1;
+        self.next_uid
+    }
+
+    /// Puts the piece (already in the list) in the pack, else on a strap: where it went, or nowhere.
+    fn stow(&mut self, idx: usize) -> Option<Added> {
         for rot in 0..4 {
             for y in 0..PACK.1 {
                 for x in 0..PACK.0 {
                     if self.can_place(idx, Place::Pack(x, y), rot).is_ok() {
                         self.put(idx, Place::Pack(x, y), rot);
-                        return Added::Pack;
+                        return Some(Added::Pack);
                     }
                 }
             }
         }
         for s in [Strap::Belt, Strap::Hip, Strap::Back] {
-            for at in 0..s.capacity() {
+            for at in 0..self.capacity(s) {
                 if self.can_place(idx, Place::Strap(s, at), 0).is_ok() {
                     self.put(idx, Place::Strap(s, at), 0);
-                    return Added::Strap(s);
+                    return Some(Added::Strap(s));
                 }
             }
         }
+        None
+    }
+
+    /// One more of this item: stacked on one carried, or into the pack, or on a strap, or dropped on the ground round the hero.
+    /// An item with charges (a scroll, a skin of water) is one of a kind from the start and does not stack.
+    pub fn add(&mut self, name: &str) -> Added {
+        self.add_piece(name, None).0
+    }
+
+    /// A piece of its own (never stacked): the added place and its number. `meta` is what makes it so.
+    pub fn add_unique(&mut self, name: &str, meta: Meta) -> (Added, u32) {
+        self.add_piece(name, Some(meta))
+    }
+
+    fn add_piece(&mut self, name: &str, meta: Option<Meta>) -> (Added, u32) {
+        if !self.ready {
+            self.wait_for_data(&format!("{name}=1"));
+            return (Added::Pack, 0);
+        }
+        let def = self.def(name);
+        self.touch();
+        let meta = match meta {
+            Some(m) => Some(m),
+            None if def.charges > 0 => Some(Meta { charges: def.charges, ..Meta::default() }),
+            None => None,
+        };
+        if meta.is_none() {
+            for i in 0..self.pieces.len() {
+                if self.pieces[i].name == name && self.pieces[i].meta.is_none() && !self.pieces[i].broken && self.pieces[i].count < def.stack && self.carried(i) {
+                    self.pieces[i].count += 1;
+                    return (Added::Stacked, self.pieces[i].uid);
+                }
+            }
+        }
+        let uid = self.mint();
+        let mut piece = Piece::new(name, Place::Ground(0.0, 0.0));
+        piece.uid = uid;
+        piece.meta = meta.map(|mut m| {
+            if m.charges == 0 {
+                m.charges = def.charges;
+            }
+            m
+        });
+        self.pieces.push(piece);
+        let idx = self.pieces.len() - 1;
+        if let Some(added) = self.stow(idx) {
+            return (added, uid);
+        }
         let (x, z) = self.next_drop();
         self.put(idx, Place::Ground(x, z), 0);
-        Added::Ground
+        (Added::Ground, uid)
+    }
+
+    /// The index of the piece with this number.
+    pub fn find(&self, uid: u32) -> Option<usize> {
+        if uid == 0 { None } else { self.pieces.iter().position(|p| p.uid == uid) }
+    }
+
+    /// How many quick slots the belt strap has: one without a belt, with a belt what its item gives (1 to 3).
+    pub fn belt_slots(&self) -> i32 {
+        self.pieces.iter().find(|p| p.place == Place::Worn(Worn::Waist)).map_or(1, |p| i32::from(self.def(&p.name).belt_slots.clamp(1, 3)))
+    }
+
+    /// How many slots a strap has now.
+    pub fn capacity(&self, strap: Strap) -> i32 {
+        if strap == Strap::Belt { self.belt_slots() } else { strap.capacity() }
+    }
+
+    /// The piece in a quick slot of the belt (a piece that takes two slots is in both).
+    pub fn belt_piece(&self, slot: i32) -> Option<usize> {
+        (0..self.pieces.len()).find(|&i| matches!(self.pieces[i].place, Place::Strap(Strap::Belt, at) if slot >= at && slot < at + Strap::Belt.lug(&self.def(&self.pieces[i].name)).max(1)))
+    }
+
+    /// What can be done with this piece from where it is.
+    pub fn actions(&self, idx: usize) -> Vec<Action> {
+        let p = &self.pieces[idx];
+        let def = self.def(&p.name);
+        let mut out = vec![];
+        let on_ground = matches!(p.place, Place::Ground(..));
+        if on_ground {
+            out.push(Action::PickUp);
+        } else if self.reachable(idx) {
+            let worn = matches!(p.place, Place::Worn(_));
+            let in_hands = matches!(p.place, Place::Strap(Strap::Hands, _));
+            if !p.broken {
+                if def.has("edible") {
+                    out.push(if def.has("drink") { Action::Drink } else { Action::Eat });
+                }
+                if def.has("book") || def.has("scroll") {
+                    out.push(Action::Read);
+                }
+                if def.has("tool") || def.kind == "salt" {
+                    out.push(Action::Use);
+                }
+            }
+            let wearable = Worn::parse(&def.wear).is_some();
+            let wieldable = def.has("weapon");
+            if worn || in_hands {
+                out.push(Action::Unequip);
+            } else if !p.broken && (wearable || wieldable) {
+                out.push(Action::Equip);
+            }
+            if !matches!(p.place, Place::Strap(Strap::Belt, _)) && Strap::Belt.lug(&def) > 0 && !worn {
+                out.push(Action::Belt);
+            }
+            if !worn && !in_hands || !wearable {
+                out.push(Action::Drop);
+            }
+            if worn || in_hands {
+                out.push(Action::Drop);
+            }
+        }
+        out.push(Action::Inspect);
+        out.dedup();
+        out
+    }
+
+    /// Puts it on (armour, clothing, a belt) or into the hands (a weapon). Something already on that place goes into the pack. Where it went, or why not.
+    pub fn equip(&mut self, idx: usize) -> Result<Place, String> {
+        let def = self.def(&self.pieces[idx].name);
+        if self.pieces[idx].broken {
+            return Err("It is broken".into());
+        }
+        let rot = self.pieces[idx].rot;
+        if let Some(w) = Worn::parse(&def.wear) {
+            let place = Place::Worn(w);
+            if let Some(other) = (0..self.pieces.len()).find(|&i| i != idx && self.pieces[i].place == place) {
+                // the one that is there goes away first (onto the belt if it hangs there, else into the pack)
+                self.unequip(other)?;
+            }
+            self.can_place(idx, place, rot)?;
+            self.put(idx, place, rot);
+            return Ok(place);
+        }
+        if def.has("weapon") {
+            for at in 0..Strap::Hands.capacity() {
+                let place = Place::Strap(Strap::Hands, at);
+                if self.can_place(idx, place, rot).is_ok() {
+                    self.put(idx, place, rot);
+                    return Ok(place);
+                }
+            }
+            return Err("The hands have no room for it".into());
+        }
+        Err("It cannot be equipped".into())
+    }
+
+    /// Takes it off or puts it away: onto the belt if it hangs there (a weapon), else into the pack, else on a strap.
+    pub fn unequip(&mut self, idx: usize) -> Result<Place, String> {
+        let def = self.def(&self.pieces[idx].name);
+        if Strap::Belt.lug(&def) > 0 && self.to_belt(idx).is_ok() {
+            return Ok(self.pieces[idx].place);
+        }
+        if self.pieces[idx].place == Place::Worn(Worn::Waist) {
+            self.can_place(idx, Place::Pack(0, 0), 0).or_else(|why| if why.starts_with("Empty") { Err(why) } else { Ok(()) })?;
+        }
+        let from = self.pieces[idx].place;
+        // not onto the place it is leaving
+        match self.stow(idx) {
+            Some(_) => Ok(self.pieces[idx].place),
+            None => {
+                self.pieces[idx].place = from;
+                Err("The pack and the straps are full".into())
+            }
+        }
+    }
+
+    /// Hangs it from the first free slot of the belt where it fits.
+    pub fn to_belt(&mut self, idx: usize) -> Result<Place, String> {
+        let rot = self.pieces[idx].rot;
+        let mut why = "The belt has no room for it".to_string();
+        for at in 0..self.capacity(Strap::Belt) {
+            let place = Place::Strap(Strap::Belt, at);
+            match self.can_place(idx, place, rot) {
+                Ok(()) => {
+                    self.put(idx, place, rot);
+                    return Ok(place);
+                }
+                Err(w) if w.starts_with("It does not") => return Err(w),
+                Err(w) => why = w,
+            }
+        }
+        Err(why)
+    }
+
+    /// Picks a piece up from the ground into the pack or a strap (or onto a pile of the same).
+    pub fn pick_up(&mut self, idx: usize) -> Result<Added, String> {
+        if !matches!(self.pieces[idx].place, Place::Ground(..)) {
+            return Err("It is not on the ground".into());
+        }
+        if let Some(to) = (0..self.pieces.len()).find(|&t| self.can_stack(idx, t) && self.carried(t)) {
+            self.stack_into(idx, to);
+            return Ok(Added::Stacked);
+        }
+        let from = self.pieces[idx].place;
+        match self.stow(idx) {
+            Some(added) => Ok(added),
+            None => {
+                self.pieces[idx].place = from;
+                Err("Your bag is full".into())
+            }
+        }
+    }
+
+    /// The nearest piece on the ground within `reach` metres of the hero.
+    pub fn ground_near(&self, reach: f32) -> Option<usize> {
+        (0..self.pieces.len())
+            .filter_map(|i| match self.pieces[i].place {
+                Place::Ground(x, z) => Some((i, (x - self.hero.0).hypot(z - self.hero.1))),
+                _ => None,
+            })
+            .filter(|&(_, d)| d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// Drops a carried piece on the ground at a point (or round the hero when it is not given).
+    pub fn drop_piece(&mut self, idx: usize, at: Option<(f32, f32)>) {
+        let (x, z) = at.unwrap_or_else(|| self.next_drop());
+        let rot = self.pieces[idx].rot;
+        self.put(idx, Place::Ground(x, z), rot);
+    }
+
+    /// Puts a thing of the world on the ground at a point (a drop of a creature, a reward left on the floor).
+    pub fn lay(&mut self, name: &str, meta: Option<Meta>, at: (f32, f32)) -> u32 {
+        if !self.ready {
+            self.wait_for_data(&format!("{name}=1"));
+            return 0;
+        }
+        let uid = self.mint();
+        let mut piece = Piece::new(name, Place::Ground(at.0, at.1));
+        piece.uid = uid;
+        piece.meta = meta;
+        self.pieces.push(piece);
+        self.touch();
+        uid
+    }
+
+    /// The share of a blow the worn armour keeps off (0 to 0.75).
+    pub fn defense(&self) -> f32 {
+        self.pieces.iter().filter(|p| matches!(p.place, Place::Worn(_)) && !p.broken).map(|p| self.def(&p.name).defense).sum::<f32>().clamp(0.0, 0.75)
+    }
+
+    /// Points of wear a piece can take before it breaks, and what is left of them. None when it does not wear by points.
+    pub fn condition(&self, idx: usize) -> Option<(f32, f32)> {
+        let p = &self.pieces[idx];
+        let max = p.meta.as_ref().map_or(0.0, |m| m.durability);
+        let max = if max > 0.0 { max } else { self.def(&p.name).durability };
+        if max > 0.0 { Some((((1.0 - p.wear.clamp(0.0, 1.0)) * max).ceil(), max)) } else { None }
+    }
+
+    /// Wears a piece by points (or by the kind's wear per use when it has no points). True when it broke just now.
+    pub fn wear_piece(&mut self, idx: usize, points: f32) -> bool {
+        if self.pieces[idx].broken {
+            return false;
+        }
+        let def = self.def(&self.pieces[idx].name);
+        let by = match self.condition(idx) {
+            Some((_, max)) => points / max,
+            None => def.wear_use.max(0.0) * points,
+        };
+        self.pieces[idx].wear += by;
+        self.touch();
+        if self.pieces[idx].wear >= 1.0 && def.breaks() {
+            self.pieces[idx].wear = 1.0;
+            self.pieces[idx].broken = true;
+            return true;
+        }
+        false
+    }
+
+    /// A broken weapon is what the hands hold: it still hangs there, but it only bruises.
+    pub fn wield_broken(&self) -> bool {
+        self.pieces.iter().any(|p| matches!(p.place, Place::Strap(Strap::Hands, _)) && p.broken && self.def(&p.name).has("weapon"))
+    }
+
+    /// A blow landed with the weapon in the hands: it wears. The name of the weapon if it broke.
+    pub fn wield_hit(&mut self, points: f32) -> Option<String> {
+        let idx = (0..self.pieces.len()).find(|&i| matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _)) && !self.pieces[i].broken && self.def(&self.pieces[i].name).has("weapon"))?;
+        let name = self.pieces[idx].shown();
+        self.wear_piece(idx, points).then_some(name)
+    }
+
+    /// The hero took a blow of this much: one piece of the armour that was worn takes it (the chest more than the rest) and wears. The name of the piece if it broke.
+    pub fn armour_hit(&mut self, blow: f32) -> Option<String> {
+        let worn: Vec<usize> = (0..self.pieces.len()).filter(|&i| matches!(self.pieces[i].place, Place::Worn(w) if w != Worn::Waist) && !self.pieces[i].broken && self.def(&self.pieces[i].name).defense > 0.0).collect();
+        if worn.is_empty() {
+            return None;
+        }
+        let weight = |i: usize| if self.pieces[i].place == Place::Worn(Worn::Chest) { 3 } else { 1 };
+        let total: u32 = worn.iter().map(|&i| weight(i)).sum();
+        self.blows = self.blows.wrapping_add(1);
+        let mut pick = self.blows.wrapping_mul(2654435761) % total;
+        let mut chosen = worn[0];
+        for &i in &worn {
+            if pick < weight(i) {
+                chosen = i;
+                break;
+            }
+            pick -= weight(i);
+        }
+        let name = self.pieces[chosen].shown();
+        self.wear_piece(chosen, 1.0 + blow / 8.0).then_some(name)
+    }
+
+    /// One use of the piece: a portion if it has charges (it goes with the last one), else the piece itself. True when it is gone.
+    pub fn consume(&mut self, idx: usize) -> bool {
+        if let Some(m) = self.pieces[idx].meta.as_mut()
+            && m.charges > 1
+        {
+            m.charges -= 1;
+            self.touch();
+            return false;
+        }
+        self.take_one(idx)
+    }
+
+    /// What there is to read about a piece: its names, who made it and how, what it is made of, how worn it is, what is left, the seal, its history.
+    pub fn inspect(&self, idx: usize) -> Vec<String> {
+        let p = &self.pieces[idx];
+        let def = self.def(&p.name);
+        let mut out = vec![];
+        let meta = p.meta.clone().unwrap_or_default();
+        out.push(if meta.title.is_empty() { p.name.clone() } else { format!("\"{}\" ({})", meta.title, p.name) });
+        let mut line = String::new();
+        if !meta.grade.is_empty() {
+            line.push_str(&format!("{} ", meta.grade));
+        }
+        line.push_str(&def.kind);
+        if !def.material.is_empty() && meta.materials.is_empty() {
+            line.push_str(&format!(", {}", def.material));
+        }
+        out.push(line);
+        if !meta.maker.is_empty() || !meta.when.is_empty() || !meta.place.is_empty() {
+            let mut made = "Made".to_string();
+            if !meta.maker.is_empty() {
+                made.push_str(&format!(" by {}", meta.maker));
+            }
+            if !meta.when.is_empty() {
+                made.push_str(&format!(", {}", meta.when));
+            }
+            if !meta.place.is_empty() {
+                made.push_str(&format!(" in {}", meta.place));
+            }
+            out.push(made);
+        }
+        for (n, o) in &meta.materials {
+            out.push(if o.is_empty() { format!("Of {n}") } else { format!("Of {n}: {o}") });
+        }
+        if p.broken {
+            out.push("Broken: it wants repair".into());
+        } else if let Some((now, max)) = self.condition(idx) {
+            out.push(format!("Condition {now:.0}/{max:.0}"));
+        } else if p.wear > 0.08 {
+            out.push(format!("Worn {}%", (p.wear * 100.0) as i32));
+        }
+        if def.charges > 0 || meta.charges > 0 {
+            out.push(format!("Left: {} of {}", meta.charges, def.charges.max(meta.charges)));
+        }
+        if def.defense > 0.0 {
+            out.push(format!("Keeps off {}% of a blow", (def.defense * 100.0).round() as i32));
+        }
+        if def.belt_slots > 0 {
+            out.push(format!("{} quick slots on the belt", def.belt_slots.clamp(1, 3)));
+        }
+        if !meta.seal.is_empty() {
+            out.push(format!("Seal cut in it: {}", meta.seal));
+        }
+        out.push(format!("{:.1} kg", self.kg(idx)));
+        if !def.text.is_empty() {
+            out.push(def.text.clone());
+        }
+        let skip = meta.history.len().saturating_sub(3);
+        for h in &meta.history[skip..] {
+            out.push(format!("- {h}"));
+        }
+        out
     }
 
     /// The names of what is on a place of the body: "head", "chest", "arms" or "legs" (worn), or a strap ("hands", "back", "belt", "hip"), with commas; empty when nothing is there.
@@ -478,8 +1043,8 @@ impl Inventory {
 
     /// Uses one up, from what can be reached: true if there was one.
     pub fn take(&mut self, name: &str) -> bool {
-        let Some(i) = (0..self.pieces.len()).find(|&i| self.pieces[i].name == name && self.reachable(i)) else { return false };
-        self.take_one(i);
+        let Some(i) = (0..self.pieces.len()).find(|&i| self.pieces[i].name == name && !self.pieces[i].broken && self.reachable(i)) else { return false };
+        self.consume(i);
         true
     }
 
@@ -495,12 +1060,12 @@ impl Inventory {
     }
 
     pub fn count(&self, name: &str) -> u32 {
-        (0..self.pieces.len()).filter(|&i| self.pieces[i].name == name && self.reachable(i)).map(|i| self.pieces[i].count).sum()
+        (0..self.pieces.len()).filter(|&i| self.pieces[i].name == name && !self.pieces[i].broken && self.reachable(i)).map(|i| self.pieces[i].count).sum()
     }
 
     /// The seconds to take one of these into the hands, from the nearest place that has it (-1: none).
     pub fn access_of(&self, name: &str) -> f32 {
-        (0..self.pieces.len()).filter(|&i| self.pieces[i].name == name && self.reachable(i)).map(|i| self.access(i)).fold(-1.0, |a, b| if a < 0.0 || b < a { b } else { a })
+        (0..self.pieces.len()).filter(|&i| self.pieces[i].name == name && !self.pieces[i].broken && self.reachable(i)).map(|i| self.access(i)).fold(-1.0, |a, b| if a < 0.0 || b < a { b } else { a })
     }
 
     /// How worn the most worn reachable piece of this name is: 0 as new, 1 about to break. -1 when there is none.
@@ -535,6 +1100,10 @@ impl Inventory {
         let mut broke = vec![];
         let mut i = 0;
         while i < self.pieces.len() {
+            if self.pieces[i].broken {
+                i += 1;
+                continue;
+            }
             let def = self.def(&self.pieces[i].name);
             let weather = match self.pieces[i].place {
                 Place::Ground(..) => 2.0,
@@ -542,7 +1111,11 @@ impl Inventory {
                 _ => 1.0,
             };
             self.pieces[i].wear += def.wear_minute / 60.0 * weather * dt;
-            if self.pieces[i].wear >= 1.0 {
+            if self.pieces[i].wear >= 1.0 && def.breaks() {
+                self.pieces[i].wear = 1.0;
+                self.pieces[i].broken = true;
+                broke.push(self.pieces[i].shown());
+            } else if self.pieces[i].wear >= 1.0 {
                 broke.push(self.pieces[i].name.clone());
                 if def.kind == "hide" {
                     let at = if let Place::Ground(x, z) = self.pieces[i].place { (x, z) } else { self.hero };
@@ -612,7 +1185,8 @@ impl Inventory {
                 Place::Worn(w) => format!("W{}", w.name()),
                 Place::Ground(x, z) => format!("G{x:.2},{z:.2}"),
             };
-            out.push(format!("{}|{}|{}|{}|{:.3}", p.name, p.count, p.rot, place, p.wear));
+            let meta = p.meta.as_ref().map(Meta::encode).unwrap_or_default();
+            out.push(format!("{}|{}|{}|{}|{:.3}|{}|{}", p.name, p.count, p.rot, place, p.wear, meta, u8::from(p.broken)));
         }
         out.join(";")
     }
@@ -644,7 +1218,8 @@ impl Inventory {
         for token in text.split(';').filter(|t| !t.is_empty()) {
             if token == "@laid" {
                 self.laid = true;
-            } else if let Some(piece) = parse_piece(token) {
+            } else if let Some(mut piece) = parse_piece(token) {
+                piece.uid = self.mint();
                 self.pieces.push(piece);
             } else if let Some((name, n)) = token.rsplit_once('=')
                 && let Ok(n) = n.parse::<u32>()
@@ -712,5 +1287,7 @@ fn parse_piece(token: &str) -> Option<Piece> {
         }
         _ => return None,
     };
-    Some(Piece { name, count, rot, place, wear })
+    let meta = f.next().filter(|m| !m.is_empty()).map(Meta::decode);
+    let broken = f.next() == Some("1");
+    Some(Piece { name, count, rot, place, wear, uid: 0, meta, broken })
 }
