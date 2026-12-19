@@ -7,10 +7,12 @@ pub const FIRE_X: f32 = 0.0;
 pub const ANVIL_X: f32 = 120.0;
 pub const TUB_X: f32 = 240.0;
 pub const STONE_X: f32 = 360.0;
+pub const HAFT_X: f32 = 480.0;
+pub const MOUNT_X: f32 = 600.0;
 
 /// The back wall and the walls of the sides: the room is open on the camera's side.
 pub const WALL_Z: f32 = -70.0;
-pub const ROOM_X: (f32, f32) = (-170.0, 520.0);
+pub const ROOM_X: (f32, f32) = (-170.0, 700.0);
 pub const ROOM_FRONT: f32 = 150.0;
 
 /// The hearth: the table, the bed of coals and how high the bar rests in it.
@@ -45,6 +47,8 @@ pub fn look_at(station: crate::Station) -> Vec3 {
         Anvil => Vec3::new(ANVIL_X - 12.0, 74.0, 2.0),
         Tub => Vec3::new(TUB_X, 54.0, 0.0),
         Stone => Vec3::new(STONE_X, 70.0, 2.0),
+        Haft => Vec3::new(HAFT_X, 66.0, 2.0),
+        Mount => Vec3::new(MOUNT_X, 70.0, 2.0),
     }
 }
 
@@ -58,5 +62,20 @@ pub fn zoom_cm(station: crate::Station) -> f32 {
         Anvil => 20.0,
         Tub => 24.0,
         Stone => 18.0,
+        Haft => 26.0,
+        Mount => 32.0,
     }
 }
+
+/// The bench of the haft and of the mounting: the top the stick lies on, and the vise that holds it.
+pub const BENCH_TOP: f32 = 62.0;
+/// Where the stick lies on its bench (its hand end, along x, from the middle of the bench).
+pub fn haft_base(length: f32) -> f32 {
+    HAFT_X - length / 2.0
+}
+/// At the mounting the stick lies with its hand end here, and the dummy post stands at its far end.
+pub fn mount_base(length: f32) -> f32 {
+    MOUNT_X - length / 2.0 - 8.0
+}
+/// How tall the dummy post is, and how thick.
+pub const DUMMY_R: f32 = 8.0;

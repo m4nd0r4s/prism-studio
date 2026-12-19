@@ -33,7 +33,7 @@ pub fn smooth(a: f64, b: f64, v: f64) -> f64 {
 }
 
 /// The punched eye of an axe or a hammer head: a dent from each side, which opens when they meet.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Eye {
     pub a: Option<(f64, f64)>,
     pub b: Option<(f64, f64)>,
@@ -56,7 +56,7 @@ pub struct EyeSize {
     pub depth: f64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Bar {
     /// Length of each slice, cm.
     pub ds: Vec<f64>,
@@ -371,6 +371,22 @@ impl Bar {
         result
     }
 
+    /// The bar as one line of text (numbers to five places), to keep a forged head in a bag.
+    pub fn to_text(&self) -> String {
+        let mut bar = self.clone();
+        for list in [&mut bar.ds, &mut bar.dy, &mut bar.v, &mut bar.y0, &mut bar.ang, &mut bar.t, &mut bar.hard, &mut bar.tempered_at, &mut bar.strain, &mut bar.crack, &mut bar.worn] {
+            for x in list.iter_mut() {
+                *x = (*x * 1.0e5).round() / 1.0e5;
+            }
+        }
+        serde_json::to_string(&bar).unwrap_or_default()
+    }
+
+    /// A bar kept by `to_text`.
+    pub fn from_text(text: &str) -> Option<Bar> {
+        serde_json::from_str(text).ok()
+    }
+
     /// The open eye as the haft meets it, if there is one.
     pub fn eye_size(&self) -> Option<EyeSize> {
         let e = self.eye.as_ref().filter(|e| e.open)?;
@@ -415,6 +431,16 @@ impl Bar {
 
     /// Time passes: the bar cools, heat walks along it, and the fire heats what is in it. `fire`: (its heat, from, to) in cm along the bar.
     pub fn pass(&mut self, dt: f64, fire: Option<(f64, f64, f64)>) {
+        // heat walking between slices is stable only for short steps: the shorter the bar the shorter they must be (a short head or a chisel is under ten centimetres)
+        let shortest = self.ds.iter().cloned().fold(f64::MAX, f64::min).max(0.02);
+        let longest_step = 0.4 * shortest * shortest / 0.11;
+        let steps = (dt / longest_step).ceil().max(1.0) as usize;
+        for _ in 0..steps {
+            self.pass_once(dt / steps as f64, fire);
+        }
+    }
+
+    fn pass_once(&mut self, dt: f64, fire: Option<(f64, f64, f64)>) {
         let before = self.t.clone();
         let mut x = 0.0;
         for i in 0..N {

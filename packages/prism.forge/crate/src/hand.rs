@@ -1,10 +1,13 @@
 //! The smith's hand: what the pointer and the keys do to the bar at each station, and where everything stands because of it. No screen in here: `Hand::step` takes an `Input`
 //! (the pointer already found on the plane of the station, in centimetres of the stage), works the `Forge` of `prism.smithing` and says what happened as `Event`s;
 //! `Hand::poses` says where the bar, the tongs, the hammer and the punch are, and `Hand::hud` the few words the screen shows.
-use bevy::math::{Quat, Vec3};
+use bevy::math::{Mat3, Quat, Vec3};
 use prism_smithing::Forge;
 use prism_smithing::bar::{FACES, N};
+use prism_smithing::fit::{self, Outcome, Test};
 use prism_smithing::judge::{self, Reading};
+use prism_smithing::skill::Skill;
+use prism_smithing::wood::{K, Tool, Wood, stroke};
 
 use crate::Station;
 use crate::layout::*;
@@ -58,6 +61,10 @@ pub struct Input {
     pub bellows: bool,
     pub station: Option<Station>,
     pub face_step: i32,
+    /// At the haft bench: turn the stick (steps of its sixteen sides).
+    pub turn: i32,
+    /// At the anvil: turn the bar over to the other side (the punch goes in from the other face).
+    pub flip: bool,
     pub change_way: bool,
     pub enter: bool,
     pub leave: bool,
@@ -71,6 +78,15 @@ pub enum Event {
     Dipped { at: Vec3, heat: f32 },
     Grinding { at: Vec3, heat: f32 },
     Charged,
+    /// A stroke of the drawknife or the sandpaper on the stick (stage cm); `torn`: the grain tore.
+    Carved { at: Vec3, tool: Tool, torn: bool },
+    /// The saw went through the stick.
+    Sawn { at: Vec3 },
+    /// The head slid onto the haft, or the wedge was driven in.
+    Mounted { at: Vec3 },
+    Wedged { at: Vec3 },
+    /// A blow of the finished piece on the dummy.
+    Tried { at: Vec3, outcome: Outcome, deep: f32 },
 }
 
 /// What a ring on the work says about the blow or the touch it marks.
@@ -101,6 +117,8 @@ pub struct Ring {
     pub on_bar: bool,
     /// The button is down on it (grinding, or a swing being charged).
     pub held: bool,
+    /// How far a blow may land from the middle of the ring (cm): the hand's wobble at this charge, 0 where it does not count.
+    pub scatter: f32,
 }
 
 /// Where a thing stands: its place and how it is turned.
@@ -136,6 +154,12 @@ pub struct Poses {
     pub charge: f32,
     /// The part of the bar in the fire, cm from its base end.
     pub in_fire: Option<(f32, f32)>,
+    /// At the benches: the stick (its hand end at the origin, angle 0 up), the head on it (its pose and the scale the game draws it with), the tool in the hand, the wedge and the dummy.
+    pub haft: Option<Pose>,
+    pub head: Option<(Pose, Vec3)>,
+    pub tool: Option<(Pose, Tool)>,
+    pub wedge: Option<Pose>,
+    pub dummy: Option<Pose>,
 }
 
 /// How near a measure of the piece is to the one asked for.
@@ -202,6 +226,10 @@ pub struct Hud {
     pub said: String,
     pub confirm: String,
     pub confirm_detail: String,
+    /// How steady the hand is on the ring, 0 to 100 (it only helps: level, Strength and Dexterity).
+    pub steady: f64,
+    /// The heat under which the iron is cold for a blow, degrees (the smith's level lowers it a little).
+    pub cold_line: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -219,6 +247,8 @@ struct Plunge {
 }
 
 const SWING_SECS: f32 = 0.09;
+/// How long one blow of the finished piece on the dummy lasts.
+pub const BLOW_SECS: f32 = 0.7;
 const RECOVER_SECS: f32 = 0.25;
 const PLUNGE_SECS: f32 = 1.7;
 const HOVER_TURN: f32 = 0.25;
@@ -231,6 +261,18 @@ const HAMMER_YAW: f32 = 0.55;
 pub const HORN_TOP: f32 = 76.0;
 /// Where the bar's base end waits on the anvil: a little in from the left edge of the face.
 pub const ANVIL_BASE: f32 = FACE_X.0 + 3.0;
+
+/// The steps of the mounting.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Step {
+    /// The head goes onto the haft.
+    #[default]
+    Slide,
+    /// The wedge is driven in.
+    Wedge,
+    /// The piece is tried on the dummy.
+    Test,
+}
 
 /// The hand at work.
 #[derive(Clone, Debug)]
@@ -245,6 +287,33 @@ pub struct Hand {
     pub finish: bool,
     pub level: i32,
     pub strikes: u32,
+    /// The hand of the smith: level, Strength, Dexterity. It only helps.
+    pub skill: Skill,
+    /// What the hammer in the bag adds to the blow (1 for the plain one).
+    pub hammer_force: f64,
+    /// What a chisel adds to the fineness of the cuts of the knife (0 without one).
+    pub chisel: f64,
+    /// The stick on the haft bench (and mounting), the tool in the hand, which side of it is up (of its sixteen) and the length it began with.
+    pub wood: Option<Wood>,
+    pub wood_start: f64,
+    pub tool: Tool,
+    pub side: usize,
+    /// How the mounting goes: the step, how far the head has slid on (0 to 1, None before), the tests so far.
+    pub step: Step,
+    pub slide: Option<f32>,
+    pub test: Test,
+    pub gashes: Vec<f32>,
+    /// The head flew off, and how long ago; the haft broke.
+    pub head_off: Option<f32>,
+    pub haft_broke: bool,
+    /// A piece being mended: the volume of the bar when the work began.
+    pub mending: Option<f64>,
+    /// The head is the kind that takes a haft through an eye, or a tang, as the piece is read now.
+    pub needs_haft: bool,
+    /// The length the haft should have, cm (0: free).
+    pub haft_goal: f64,
+    last_cut: Option<f64>,
+    blow_clock: Option<f32>,
     said: String,
     said_for: f64,
     charge: f64,
@@ -273,6 +342,24 @@ impl Default for Hand {
             finish: false,
             level: 0,
             strikes: 0,
+            skill: Skill::default(),
+            hammer_force: 1.0,
+            chisel: 0.0,
+            wood: None,
+            wood_start: 0.0,
+            tool: Tool::Knife,
+            side: 0,
+            step: Step::Slide,
+            slide: None,
+            test: Test::default(),
+            gashes: Vec::new(),
+            head_off: None,
+            haft_broke: false,
+            mending: None,
+            needs_haft: false,
+            haft_goal: 0.0,
+            last_cut: None,
+            blow_clock: None,
             said: String::new(),
             said_for: 0.0,
             charge: 0.0,
@@ -291,6 +378,13 @@ impl Default for Hand {
     }
 }
 
+macro_rules! say {
+    ($hand:expr, $text:expr) => {{
+        $hand.said = $text.into();
+        $hand.said_for = 4.0;
+    }};
+}
+
 fn smooth_to(now: f32, goal: f32, rate: f32, dt: f32) -> f32 {
     now + (goal - now) * (1.0 - (-rate * dt).exp())
 }
@@ -298,7 +392,12 @@ fn smooth_to(now: f32, goal: f32, rate: f32, dt: f32) -> f32 {
 impl Hand {
     /// A hand at the start of a piece of work.
     pub fn start(level: i32) -> Hand {
-        let mut hand = Hand { open: true, level, ..Hand::default() };
+        Hand::with_skill(Skill::new(f64::from(level), 1.0, 1.0))
+    }
+
+    /// A hand with this skill at the start of a piece of work.
+    pub fn with_skill(skill: Skill) -> Hand {
+        let mut hand = Hand { open: true, level: skill.level as i32, skill, ..Hand::default() };
         hand.say("Heat the bar first: it is cold.");
         hand
     }
@@ -333,6 +432,8 @@ impl Hand {
             Station::Anvil => Plane::Level(self.work_height(forge)),
             Station::Tub => Plane::Upright(0.0),
             Station::Stone => Plane::Level(ROLLER_Y + ROLLER_R + 1.0),
+            Station::Haft => Plane::Level(BENCH_TOP + 5.5),
+            Station::Mount => Plane::Level(BENCH_TOP + 4.0),
         }
     }
 
@@ -340,7 +441,7 @@ impl Hand {
     fn work_height(&self, forge: &Forge) -> f32 {
         let bar = &forge.bar;
         match self.way {
-            Way::Edge => FACE_Y + (0..N).map(|i| bar.width_at(i)).fold(0.0, f64::max) as f32,
+            Way::Edge | Way::Punch => FACE_Y + (0..N).map(|i| bar.width_at(i)).fold(0.0, f64::max) as f32,
             Way::Horn => HORN_TOP + 1.0,
             _ => FACE_Y + (0..N).map(|i| bar.thick_at(i)).fold(0.0, f64::max) as f32,
         }
@@ -398,8 +499,17 @@ impl Hand {
                     self.way = self.way.next();
                     self.other_side = false;
                 }
+                Station::Haft => self.tool = self.tool.next(),
+                Station::Mount => {
+                    if self.slide.is_some() {
+                        self.step = if self.step == Step::Test { Step::Wedge } else { Step::Test };
+                    }
+                }
                 _ => self.other_side = !self.other_side,
             }
+        }
+        if input.flip && self.station == Station::Anvil {
+            self.other_side = !self.other_side;
         }
         if input.leave {
             if self.confirm {
@@ -435,12 +545,17 @@ impl Hand {
             None
         };
         let blowing = self.station == Station::Fire && (input.down || input.bellows);
+        forge.bar.tolerance = self.skill.tolerance();
         forge.step(dt, fire, blowing);
+        let shape = forge.reading().shape;
+        self.needs_haft = shape.eyed() || shape == prism_smithing::judge::Shape::Spear;
 
         match self.station {
             Station::Anvil => self.anvil(dtf, input, forge, events),
             Station::Tub => self.tub(dtf, input, forge, events),
             Station::Stone => self.stone(dtf, input, forge, events),
+            Station::Haft => self.haft(input, events),
+            Station::Mount => self.mount(dtf, input, forge, events),
             Station::Fire => {}
         }
     }
@@ -480,9 +595,10 @@ impl Hand {
         self.turn = HOVER_TURN + (RAISED_TURN - HOVER_TURN) * lift.sqrt();
         if self.charging && input.released {
             self.charging = false;
-            let force = (self.charge * (1.0 + 0.04 * f64::from(self.level))).min(1.0);
+            let force = self.skill.blow(self.charge, self.hammer_force);
+            let aim = self.scattered(input.point, self.charge);
             self.charge = 0.0;
-            self.swing = Some(Swing { from: self.turn, elapsed: 0.0, aim: input.point, force });
+            self.swing = Some(Swing { from: self.turn, elapsed: 0.0, aim, force });
         }
     }
 
@@ -495,7 +611,7 @@ impl Hand {
             events.push(Event::Missed { at });
             return;
         }
-        let side = if self.way == Way::Edge {
+        let side = if matches!(self.way, Way::Edge | Way::Punch) {
             if self.other_side { -1.0 } else { 1.0 }
         } else if across > 0.0 {
             1.0
@@ -527,7 +643,7 @@ impl Hand {
     fn hit_point(&self, forge: &Forge, aim: Vec3) -> Vec3 {
         match self.way {
             Way::Horn => Vec3::new(HORN_X, HORN_TOP + 0.5, aim.z),
-            Way::Edge => Vec3::new(aim.x, self.work_height(forge), 0.0),
+            Way::Edge | Way::Punch => Vec3::new(aim.x, self.work_height(forge), 0.0),
             _ => Vec3::new(aim.x, self.work_height(forge), aim.z),
         }
     }
@@ -581,6 +697,177 @@ impl Hand {
         }
     }
 
+    /// How far a blow may land from the aim at this charge (cm): a steadier hand and a nimbler one wander less.
+    pub fn scatter(&self, charge: f64) -> f32 {
+        (self.skill.wobble(charge) * 1.4) as f32
+    }
+
+    /// The aim a blow really takes: the pointer moved by the wobble of the hand, the same way every time for the same blow.
+    fn scattered(&self, point: Vec3, charge: f64) -> Vec3 {
+        let n = self.strikes as f32 * 12.9898 + 1.7;
+        let (a, r) = ((n.sin() * 43758.547).fract().abs() * std::f32::consts::TAU, ((n * 1.3).sin() * 24634.635).fract().abs());
+        let s = self.scatter(charge) * r;
+        point + Vec3::new(a.cos() * s, 0.0, a.sin() * s)
+    }
+
+    /// A blow of the piece on the dummy is still going on.
+    pub fn blow_busy(&self) -> bool {
+        self.blow_clock.is_some()
+    }
+
+    /// How the stick fits the head that was forged (None when there is no stick).
+    pub fn fit(&self, forge: &Forge) -> Option<fit::Fit> {
+        let wood = self.wood.as_ref()?;
+        Some(fit::fit_of(&forge.bar, &forge.reading(), wood))
+    }
+
+    /// What the whole piece comes to with this haft: its quality, and how much of its durability it keeps.
+    pub fn finished(&self, forge: &Forge) -> Option<fit::Finished> {
+        let wood = self.wood.as_ref()?;
+        let reading = forge.reading();
+        let fit = fit::fit_of(&forge.bar, &reading, wood);
+        Some(fit::finish((reading.quality + self.skill.quality_bonus()).min(1.0), wood, &fit, &self.test))
+    }
+
+    /// The haft the player is to carve: a billet of wood put on the bench.
+    pub fn bring_wood(&mut self, wood: Wood) {
+        self.wood_start = wood.length;
+        self.wood = Some(wood);
+        self.side = 0;
+        self.step = Step::Slide;
+        self.slide = None;
+        self.test = Test::default();
+        self.gashes.clear();
+        self.head_off = None;
+        self.haft_broke = false;
+        self.last_cut = None;
+    }
+
+    fn haft(&mut self, input: &Input, events: &mut Vec<Event>) {
+        let fine = (0.5 * self.skill.fine + self.chisel).clamp(0.2, 1.0);
+        if input.turn != 0 {
+            self.side = (self.side as i32 + input.turn).rem_euclid(K as i32) as usize;
+            self.last_cut = None;
+        }
+        let tool = self.tool;
+        let t = self.side as f64 / K as f64 * std::f64::consts::TAU;
+        let Some(wood) = self.wood.as_mut() else {
+            if input.pressed {
+                self.said = "There is no wood on the bench.".into();
+                self.said_for = 4.0;
+            }
+            return;
+        };
+        let base = haft_base(wood.length as f32);
+        let x = f64::from(input.point.x - base);
+        let on = x >= -1.0 && x <= wood.length + 1.0;
+        let at = Vec3::new(input.point.x.clamp(base, base + wood.length as f32), BENCH_TOP + 4.0, 0.0);
+        if wood.broken {
+            if input.pressed {
+                self.said = "The stick snapped while you cut it: take a new billet.".into();
+                self.said_for = 4.0;
+            }
+            return;
+        }
+        if tool == Tool::Saw {
+            if input.pressed && on {
+                let off = wood.saw(x);
+                if off > 0.0 {
+                    events.push(Event::Sawn { at });
+                    let said = format!("Sawn off {off:.0} cm. The stick is now {:.0} cm.", wood.length);
+                    say!(self, said);
+                } else {
+                    say!(self, "Too near an end, or the stick would be left too short.");
+                }
+            }
+            self.last_cut = None;
+            return;
+        }
+        if input.down && on {
+            if let Some(from) = self.last_cut {
+                if (x - from).abs() > 0.05 {
+                    let cut = stroke(wood, tool, from, x, t, fine);
+                    events.push(Event::Carved { at, tool, torn: cut.torn > 0.05 });
+                    if cut.torn > 0.05 {
+                        say!(self, "The grain tears: cut the other way, with the grain.");
+                    }
+                    if wood.broken {
+                        say!(self, "It snapped: you cut it too thin there. Take a new billet.");
+                    }
+                }
+            }
+            self.last_cut = Some(x);
+        } else {
+            self.last_cut = None;
+        }
+    }
+
+    fn mount(&mut self, dt: f32, input: &Input, forge: &mut Forge, events: &mut Vec<Event>) {
+        if let Some(s) = self.slide.as_mut() {
+            *s = (*s + dt * 3.0).min(1.0);
+        }
+        if let Some(c) = self.blow_clock.as_mut() {
+            *c += dt;
+            if *c > BLOW_SECS {
+                self.blow_clock = None;
+            }
+        }
+        if let Some(c) = self.head_off.as_mut() {
+            *c += dt;
+        }
+        let Some(fit) = self.fit(forge) else {
+            if input.pressed {
+                self.say("Carve a haft first: key 5.");
+            }
+            return;
+        };
+        let reading = forge.reading();
+        let at = Vec3::new(MOUNT_X, BENCH_TOP + 6.0, 0.0);
+        if !input.pressed {
+            return;
+        }
+        match self.step {
+            Step::Slide => {
+                if self.slide.is_some() {
+                    self.step = Step::Wedge;
+                } else if fit.entered {
+                    self.slide = Some(0.0);
+                    self.step = Step::Wedge;
+                    self.say(format!("{} Now drive the wedge in.", fit.text));
+                    events.push(Event::Mounted { at });
+                } else {
+                    self.say(fit.text.clone());
+                }
+            }
+            Step::Wedge => {
+                self.test.wedge = (self.test.wedge + 0.34).min(1.0);
+                events.push(Event::Wedged { at });
+                self.say(if self.test.wedge >= 0.99 { "The wedge is home. R: try it on the dummy." } else { "Drive it in a little more." });
+            }
+            Step::Test => {
+                if self.head_off.is_some() || self.blow_clock.is_some() {
+                    return;
+                }
+                let Some(wood) = self.wood.as_mut() else { return };
+                let mut bar = forge.bar.clone();
+                let blow = fit::blow(&mut bar, wood, &fit, &reading, &mut self.test);
+                if blow.outcome == Outcome::Held {
+                    forge.bar = bar;
+                    self.gashes.push(blow.depth as f32);
+                }
+                self.blow_clock = Some(0.0);
+                match blow.outcome {
+                    Outcome::FlewOff => self.head_off = Some(0.0),
+                    Outcome::HaftBroke => self.haft_broke = true,
+                    Outcome::Held => {}
+                }
+                let said = if blow.note.is_empty() { format!("It held. The blow went {:.1} cm into the post.", blow.depth) } else { blow.note.to_string() };
+                self.say(said);
+                events.push(Event::Tried { at, outcome: blow.outcome, deep: blow.depth as f32 });
+            }
+        }
+    }
+
     /// Where things are.
     pub fn poses(&self, forge: &Forge) -> Poses {
         use std::f32::consts::{FRAC_PI_2, PI};
@@ -593,7 +880,7 @@ impl Hand {
         let bar_pose = match self.station {
             Station::Fire => Pose::at(Vec3::new(self.bar_x, BAR_FIRE_Y, (BED_Z.0 + BED_Z.1) / 2.0)),
             Station::Anvil => match self.way {
-                Way::Edge => {
+                Way::Edge | Way::Punch => {
                     let turn = Quat::from_rotation_x(if self.other_side { FRAC_PI_2 } else { -FRAC_PI_2 });
                     Pose { at: Vec3::new(self.bar_x, FACE_Y + widest / 2.0, 0.0), turn }
                 }
@@ -626,6 +913,8 @@ impl Hand {
                 let lift = if self.other_side { thickest } else { 0.0 };
                 Pose { at: Vec3::new(self.bar_x, ROLLER_Y + ROLLER_R + lift, 0.0), turn }
             }
+            // at the benches the head is drawn by its own pose; the bar of the anvil rests where it was
+            Station::Haft | Station::Mount => Pose::at(Vec3::new(ANVIL_BASE, FACE_Y, 0.0)),
         };
         if self.station == Station::Anvil {
             let aim = self.swing.map_or(self.aim, |s| s.aim);
@@ -667,7 +956,13 @@ impl Hand {
             ripple,
             charge: self.charge() as f32,
             in_fire,
+            haft: None,
+            head: None,
+            tool: None,
+            wedge: None,
+            dummy: None,
         }
+        .at_benches(self, forge)
     }
 
     /// The ring that says where the pointer works at this station.
@@ -684,7 +979,7 @@ impl Hand {
                     Way::Horn => (RingKind::Horn, 2.6 + 2.4 * lift),
                     Way::Punch => (RingKind::Punch, 1.5 + 1.4 * lift),
                 };
-                Some(Ring { at: self.hit_point(forge, aim) + Vec3::new(0.0, 0.3, 0.0), radius, kind, charge: lift, on_bar: along >= -3.0 && along <= length + 3.0, held: self.charging })
+                Some(Ring { at: self.hit_point(forge, aim) + Vec3::new(0.0, 0.3, 0.0), radius, kind, charge: lift, on_bar: along >= -3.0 && along <= length + 3.0, held: self.charging, scatter: self.scatter(self.charge) })
             }
             Station::Stone => {
                 let base = STONE_X - length as f32 / 2.0;
@@ -692,9 +987,17 @@ impl Hand {
                 let on_bar = along > -4.0 && along < length + 3.0;
                 let thickest = (0..N).map(|i| forge.bar.thick_at(i)).fold(0.0, f64::max) as f32;
                 let x = self.aim.x.clamp(base - 4.0, base + length as f32 + 3.0);
-                Some(Ring { at: Vec3::new(x, ROLLER_Y + ROLLER_R + thickest + 1.4, 0.0), radius: 3.0, kind: RingKind::Contact, charge: 0.0, on_bar, held: self.down && on_bar })
+                Some(Ring { at: Vec3::new(x, ROLLER_Y + ROLLER_R + thickest + 1.4, 0.0), radius: 3.0, kind: RingKind::Contact, charge: 0.0, on_bar, held: self.down && on_bar, scatter: 0.0 })
             }
-            Station::Tub => Some(Ring { at: Vec3::new(TUB_X, WATER_Y + 0.3, 0.0), radius: 3.6, kind: RingKind::Dip, charge: 0.0, on_bar: self.plunge.is_none(), held: self.plunge.is_some() }),
+            Station::Tub => Some(Ring { at: Vec3::new(TUB_X, WATER_Y + 0.3, 0.0), radius: 3.6, kind: RingKind::Dip, charge: 0.0, on_bar: self.plunge.is_none(), held: self.plunge.is_some(), scatter: 0.0 }),
+            Station::Haft => {
+                let wood = self.wood.as_ref()?;
+                let base = haft_base(wood.length as f32);
+                let x = (self.aim.x).clamp(base, base + wood.length as f32);
+                let on_bar = self.aim.x >= base - 1.0 && self.aim.x <= base + wood.length as f32 + 1.0;
+                Some(Ring { at: Vec3::new(x, BENCH_TOP + 7.5, 0.0), radius: 2.6, kind: RingKind::Contact, charge: 0.0, on_bar, held: self.down && on_bar, scatter: 0.0 })
+            }
+            Station::Mount => None,
             Station::Fire => {
                 // the stretch of the bar over the coals; with the bar out of the bed, a broken ring where its end would go in
                 let covered = ((BED_X.0 - self.bar_x).max(0.0), (BED_X.1 - self.bar_x).min(length as f32));
@@ -702,7 +1005,7 @@ impl Hand {
                 let (from, to) = if on_bar { covered } else { (0.0, length as f32) };
                 let x = self.bar_x + (from + to) / 2.0;
                 let radius = ((to - from) / 2.0 + 2.4).clamp(4.5, 13.0);
-                Some(Ring { at: Vec3::new(x, BAR_FIRE_Y - 0.9, (BED_Z.0 + BED_Z.1) / 2.0), radius, kind: RingKind::Fire, charge: forge.bellows as f32, on_bar, held: forge.bellows > 0.2 })
+                Some(Ring { at: Vec3::new(x, BAR_FIRE_Y - 0.9, (BED_Z.0 + BED_Z.1) / 2.0), radius, kind: RingKind::Fire, charge: forge.bellows as f32, on_bar, held: forge.bellows > 0.2, scatter: 0.0 })
             }
         }
     }
@@ -726,8 +1029,40 @@ impl Hand {
             ],
             state: self.state_words(&reading),
             hint: self.hint(),
+            steady: self.skill.steadiness() * 100.0,
+            cold_line: 780.0 - 45.0 * self.skill.tolerance(),
             ..Hud::default()
         };
+        if let Some(volume) = self.mending {
+            let mend = prism_smithing::repair::assess(&forge.bar, volume);
+            let mean_worn = forge.bar.worn.iter().sum::<f64>() / N as f64;
+            hud.grade = format!("Wear {:.0}%", mend.wear * 100.0);
+            hud.measures = vec![
+                Measure { name: "Edge worn", now: mean_worn * 100.0, goal: 5.0, shrinks: true },
+                Measure { name: "Nicks", now: f64::from(mend.nicks), goal: 0.0, shrinks: true },
+                Measure { name: "Length", now: reading.length, goal: 0.0, shrinks: false },
+            ];
+            hud.state = mend.text.clone();
+            if self.confirm {
+                hud.confirm = format!("Finish mending?  wear left {:.0}%  keeps {:.0}% of its durability", mend.wear * 100.0, mend.cap * 100.0);
+                hud.confirm_detail = "Enter yes   Esc go on".into();
+            }
+        }
+        if matches!(self.station, Station::Haft | Station::Mount) {
+            let fit = self.fit(forge);
+            let wood = self.wood.as_ref();
+            hud.grade = wood.map_or("No wood".into(), |w| format!("{} {:.0} cm", prism_smithing::wood::SPECIES[w.species].name, w.length));
+            hud.measures = vec![
+                Measure { name: "Haft cm", now: wood.map_or(0.0, |w| w.length), goal: self.haft_goal, shrinks: false },
+                Measure { name: "Grip", now: wood.map_or(0.0, |w| w.grip().grade), goal: 0.0, shrinks: false },
+                Measure { name: "Fit", now: fit.as_ref().map_or(0.0, |f| f.note() * 100.0), goal: 0.0, shrinks: false },
+            ];
+            hud.state = fit.as_ref().map_or("Put a billet of wood on the bench".into(), |f| f.text.clone());
+            if let Some(f) = self.finished(forge).filter(|_| self.confirm) {
+                hud.confirm = format!("Finish the piece?  {} ({:.0})", judge::grade(f.quality), f.quality * 100.0);
+                hud.confirm_detail = if self.slide.is_none() && self.needs_haft { "Not mounted yet: the head will not be on the haft.   Enter yes   Esc go on".to_string() } else { "Enter yes   Esc go on".to_string() };
+            }
+        }
         if self.said_for > 0.0 {
             hud.said = self.said.clone();
         }
@@ -767,7 +1102,107 @@ impl Hand {
             Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike  \u{b7}  Q E face  \u{b7}  R way", capitalise(&self.tool_words())),
             Station::Tub => "Move to set the depth  \u{b7}  click to dip  \u{b7}  R the other end  \u{b7}  only red-hot steel hardens".to_string(),
             Station::Stone => "Hold over the bar to grind  \u{b7}  R turns the bar  \u{b7}  near the end it grinds the tip".to_string(),
+            Station::Haft => match self.tool {
+                Tool::Knife => "Drawknife: hold and drag along the stick, with the grain  \u{b7}  Q E turn the stick  \u{b7}  R sandpaper, saw".to_string(),
+                Tool::Sand => "Sandpaper: hold and rub to smooth ridges  \u{b7}  Q E turn the stick  \u{b7}  R saw, drawknife".to_string(),
+                Tool::Saw => "Saw: click where to cut the stick off  \u{b7}  Q E turn  \u{b7}  R drawknife, sandpaper".to_string(),
+            },
+            Station::Mount => match (self.step, self.slide) {
+                _ if self.wood.is_none() => "No haft yet: carve one at key 5".to_string(),
+                (_, None) => "Click to slide the head onto the haft  \u{b7}  the haft must go into the eye".to_string(),
+                (Step::Test, _) => "Click to strike the dummy with the piece  \u{b7}  R back to the wedge  \u{b7}  Enter finishes".to_string(),
+                _ => "Click to drive the wedge in  \u{b7}  R try it on the dummy  \u{b7}  Enter finishes".to_string(),
+            },
         }
+    }
+}
+
+
+/// How the head stands on the haft (stage cm): an eyed head hangs with its edge down and the haft through its eye, so that its near face is where the wood stops it; a head with a tang
+/// lies along the stick with its tang over the end of it. `offset` is how far to the right it still is (sliding on), 0 when it sits.
+fn head_on_haft(forge: &Forge, reading: &Reading, fit: &fit::Fit, wood_length: f32, base: f32, axis_y: f32, offset: f32) -> Pose {
+    let bar = &forge.bar;
+    if let (true, Some(eye)) = (fit.eyed, reading.eye) {
+        let i = (bar.index(eye.at) as usize).min(N - 1);
+        let (x_e, lateral) = (bar.axis()[i].0 as f32, bar.axis()[i].1);
+        let (h, w) = (bar.thick_at(i) as f32, bar.width_at(i) as f32);
+        let zc = (lateral + bar.y0[i] + f64::from(w) / 2.0) as f32;
+        let turn = Quat::from_mat3(&Mat3::from_cols(Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 0.0, -1.0), Vec3::new(1.0, 0.0, 0.0)));
+        let z_low = zc - w / 2.0;
+        Pose { at: Vec3::new(base + fit.shoulder as f32 + offset - z_low, axis_y + x_e, h / 2.0), turn }
+    } else {
+        let h = bar.thick_at(0) as f32;
+        let lateral = (bar.axis()[0].1 + bar.y0[0] + bar.width_at(0) / 2.0) as f32;
+        Pose { at: Vec3::new(base + wood_length - fit.depth as f32 + offset, axis_y - h / 2.0, -lateral), turn: Quat::IDENTITY }
+    }
+}
+
+impl Poses {
+    /// The things of the haft bench and of the mounting.
+    fn at_benches(mut self, hand: &Hand, forge: &Forge) -> Poses {
+        if !matches!(hand.station, Station::Haft | Station::Mount) {
+            return self;
+        }
+        let Some(wood) = hand.wood.as_ref() else { return self };
+        let length = wood.length as f32;
+        let reading = forge.reading();
+        let fit = fit::fit_of(&forge.bar, &reading, wood);
+        let mount = hand.station == Station::Mount;
+        let base = if mount { mount_base(length) } else { haft_base(length) };
+        let axis_y = BENCH_TOP + 3.4;
+        let t = hand.side as f32 / K as f32 * std::f32::consts::TAU;
+        let pivot = Vec3::new(base, axis_y, 0.0);
+        // the swing of the whole piece about the hand end
+        let blow = hand.blow_clock.map(|c| c / BLOW_SECS);
+        let raised = 0.95f32;
+        let phi = if hand.step == Step::Test && mount {
+            match blow {
+                Some(k) if k < 0.3 => raised + (1.35 - raised) * (k / 0.3),
+                Some(k) if k < 0.42 => 1.35 * (1.0 - (k - 0.3) / 0.12),
+                Some(k) => 0.0 + raised * ((k - 0.42) / 0.58),
+                None => raised,
+            }
+        } else {
+            0.0
+        };
+        let q = Quat::from_rotation_z(phi);
+        let swung = |pose: Pose| Pose { at: pivot + q * (pose.at - pivot), turn: q * pose.turn };
+        let stick = Pose { at: pivot, turn: if mount { Quat::IDENTITY } else { Quat::from_rotation_x(-t) } };
+        self.haft = Some(swung(stick));
+        if fit.eyed || fit.entered || !mount {
+            let offset = match (mount, hand.slide) {
+                (true, None) => 16.0,
+                (true, Some(s)) => 16.0 * (1.0 - s),
+                _ => 0.0,
+            };
+            let mut head = head_on_haft(forge, &reading, &fit, length, base, axis_y, offset);
+            head = swung(head);
+            if let Some(tf) = hand.head_off {
+                let tf = tf.min(1.6);
+                head.at += Vec3::new(34.0 * tf, (26.0 * tf - 58.0 * tf * tf).max(-(axis_y - 8.0)), 8.0 * tf);
+                head.turn = Quat::from_rotation_z(-5.0 * tf) * head.turn;
+            }
+            self.head = Some((head, Vec3::ONE));
+        }
+        if mount && hand.slide.is_some() && hand.head_off.is_none() {
+            let x = base + length - 0.7;
+            let drive = hand.test.wedge as f32;
+            self.wedge = Some(swung(Pose { at: Vec3::new(x, axis_y + 1.0 + 3.6 * (1.0 - drive) + 0.3, 0.0), turn: Quat::IDENTITY }));
+        }
+        if mount {
+            let reach = length.max(fit.shoulder as f32 + fit.seat as f32);
+            self.dummy = Some(Pose { at: Vec3::new(base + reach + DUMMY_R + 2.0, 0.0, 0.0), turn: Quat::IDENTITY });
+        } else if hand.wood.as_ref().is_some_and(|w| !w.broken) {
+            let x = (hand.aim.x - base).clamp(0.0, length);
+            let r = wood.radius(f64::from(x), f64::from(t)) as f32;
+            let up = Quat::IDENTITY;
+            let (lift, turn) = match hand.tool {
+                Tool::Saw => (r + 0.2, up),
+                _ => (r + 0.1, up),
+            };
+            self.tool = Some((Pose { at: Vec3::new(base + x, axis_y + lift, 0.0), turn }, hand.tool));
+        }
+        self
     }
 }
 

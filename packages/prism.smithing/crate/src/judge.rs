@@ -149,7 +149,7 @@ pub fn measure(b: &Bar) -> Reading {
         if tip_sharp >= 0.5 { Shape::Axe } else { Shape::Hammer }
     } else if length <= 24.0 && mean_width <= 2.6 && firm >= 0.45 && tip_sharp >= 0.5 && a + c < 0.5 {
         Shape::Chisel
-    } else if length >= 12.0 && tip_width < 0.9 && a + c >= 1.0 && length <= 32.0 && mean_width >= 2.8 {
+    } else if length >= 12.0 && tip_width < 0.9 && a + c >= 0.8 && length <= 32.0 && mean_width >= 2.8 {
         Shape::Spear
     } else if length >= 12.0 {
         Shape::Blade

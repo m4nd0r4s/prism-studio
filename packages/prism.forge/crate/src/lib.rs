@@ -15,13 +15,14 @@ use bevy_gobo::{GoboRuntime, HostCtx};
 use prism_smithing::Forge;
 
 pub mod auto;
+pub mod bench;
 pub mod hand;
 pub mod layout;
 pub mod shape;
 pub mod tools;
 pub mod workpiece;
 
-pub use hand::{Event, Fit, Hand, Hud, Input, Measure, Plane, Pose, Poses, Ring, RingKind, Way};
+pub use hand::{Event, Fit, Hand, Hud, Input, Measure, Plane, Pose, Poses, Ring, RingKind, Step, Way};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Station {
@@ -30,10 +31,14 @@ pub enum Station {
     Anvil,
     Tub,
     Stone,
+    /// The bench where the haft is carved from a billet of wood.
+    Haft,
+    /// The bench where the head is mounted on the haft, wedged and tried on the dummy.
+    Mount,
 }
 
 impl Station {
-    pub const ALL: [Station; 4] = [Station::Fire, Station::Anvil, Station::Tub, Station::Stone];
+    pub const ALL: [Station; 6] = [Station::Fire, Station::Anvil, Station::Tub, Station::Stone, Station::Haft, Station::Mount];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -41,6 +46,8 @@ impl Station {
             Station::Anvil => "Anvil",
             Station::Tub => "Tub",
             Station::Stone => "Stone",
+            Station::Haft => "Haft",
+            Station::Mount => "Mount",
         }
     }
 
@@ -50,6 +57,8 @@ impl Station {
             Station::Anvil => 2,
             Station::Tub => 3,
             Station::Stone => 4,
+            Station::Haft => 5,
+            Station::Mount => 6,
         }
     }
 }
@@ -68,7 +77,7 @@ pub struct ForgeApi;
 
 #[gobo::module(name = "forge", ctx = HostCtx)]
 impl ForgeApi {
-    /// The station at work: 0 fire, 1 anvil, 2 tub, 3 stone.
+    /// The station at work: 0 fire, 1 anvil, 2 tub, 3 stone, 4 haft bench, 5 mounting.
     pub fn station(ctx: &mut HostCtx) -> i64 {
         hud(ctx).station as i64
     }
@@ -111,6 +120,14 @@ impl ForgeApi {
     /// The line under the question (the keys, and a warning when the piece has no edge).
     pub fn confirm_detail(ctx: &mut HostCtx) -> String {
         hud(ctx).confirm_detail
+    }
+    /// How steady the hand is on the ring, 0 to 100 (the smith's level, Strength and Dexterity only help).
+    pub fn steady(ctx: &mut HostCtx) -> f64 {
+        hud(ctx).steady
+    }
+    /// The heat under which iron is cold for a blow (degrees): a trained smith's line is lower.
+    pub fn cold_line(ctx: &mut HostCtx) -> f64 {
+        hud(ctx).cold_line
     }
     /// How hard the hammer is charged, 0 to 100.
     pub fn charge(ctx: &mut HostCtx) -> f64 {

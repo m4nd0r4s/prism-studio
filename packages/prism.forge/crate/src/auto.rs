@@ -4,12 +4,35 @@ use prism_smithing::Forge;
 use prism_smithing::bar::N;
 
 use crate::Station;
-use crate::hand::{ANVIL_BASE, Hand, Input, Plane};
+use crate::hand::{ANVIL_BASE, Hand, Input, Plane, Way};
 use crate::layout::*;
+
+/// What the test smith is making.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Plan {
+    /// A blade: drawn out, ground along both edges, hardened and tempered.
+    #[default]
+    Blade,
+    /// A head with an eye (axe, mace, hammer): the eye is punched, the bit ground when it should cut.
+    Eyed { edge: bool },
+    /// A spear head: drawn long and ground to a point.
+    Spear,
+    /// A chisel: drawn out, the tip ground, hardened.
+    Chisel,
+    /// A worn blade mended: the nicks hammered shut hot, the edge reground.
+    Repair,
+}
 
 #[derive(Default, Clone, Debug)]
 pub struct Auto {
     pub on: bool,
+    pub plan: Plan,
+    /// After the confirmation at the anvil: carve the haft, mount it and try it.
+    pub haft: bool,
+    /// Where the test smith is in carving and mounting.
+    carved: u32,
+    pointer: f64,
+    tries: u32,
     phase: Phase,
     clock: f64,
     strike: u32,
@@ -28,12 +51,32 @@ enum Phase {
     Temper,
     Cool,
     Confirm,
+    Eye,
+    Point,
+    Fix,
+    Carve,
+    Mount,
     Done,
 }
 
 impl Auto {
     pub fn on() -> Auto {
         Auto { on: true, ..Auto::default() }
+    }
+
+    /// A test smith with a plan; `haft`: it goes on to carve, mount and try the piece.
+    pub fn with(plan: Plan, haft: bool) -> Auto {
+        Auto { on: true, plan, haft, ..Auto::default() }
+    }
+
+    /// Where the test smith is, for the logs of a run.
+    pub fn phase(&self) -> String {
+        format!("{:?}", self.phase)
+    }
+
+    /// The test smith's work is done.
+    pub fn done(&self) -> bool {
+        self.phase == Phase::Done
     }
 
     /// What the test smith does this frame. The pointer is given on the plane of the station the hand is at.
@@ -70,8 +113,13 @@ impl Auto {
             }
             Phase::Draw => {
                 if go(&mut input, Station::Anvil) {
-                    if length >= target * 0.99 {
-                        self.phase = Phase::Grind;
+                    if length >= target * 0.99 || (self.plan == Plan::Repair) {
+                        self.phase = match self.plan {
+                            Plan::Eyed { .. } => Phase::Eye,
+                            Plan::Spear => Phase::Point,
+                            Plan::Repair => Phase::Fix,
+                            _ => Phase::Grind,
+                        };
                         self.clock = 0.0;
                         self.strike = 0;
                     } else if middle < 880.0 {
@@ -97,13 +145,23 @@ impl Auto {
                     let base = STONE_X - length as f32 / 2.0;
                     let k = (((self.clock % 3.0) / 3.0) as f32).clamp(0.05, 0.95);
                     input.point = Vec3::new(base + k * length as f32, ROLLER_Y + ROLLER_R + 1.0, 0.0);
+                    if matches!(self.plan, Plan::Eyed { .. } | Plan::Chisel) {
+                        // the bit and the tip of a chisel are ground at the end of the bar
+                        input.point = Vec3::new(base + length as f32 - 0.5, ROLLER_Y + ROLLER_R + 1.0, 0.0);
+                    }
                     input.down = true;
-                    if self.clock > 9.0 && self.strike == 0 {
+                    if self.clock > 9.0 && self.strike == 0 && !matches!(self.plan, Plan::Eyed { .. } | Plan::Chisel) {
                         input.change_way = true;
                         self.strike = 1;
                     }
-                    if self.clock > 18.0 {
-                        self.phase = Phase::Harden;
+                    let grind_for = match self.plan {
+                        Plan::Eyed { .. } | Plan::Chisel => 8.0,
+                        Plan::Repair => 14.0,
+                        Plan::Spear => 30.0,
+                        _ => 18.0,
+                    };
+                    if self.clock > grind_for {
+                        self.phase = if self.plan == Plan::Repair { Phase::Confirm } else { Phase::Harden };
                     }
                 }
             }
@@ -148,9 +206,151 @@ impl Auto {
             }
             Phase::Confirm => {
                 input.enter = true;
-                self.phase = Phase::Done;
+                self.phase = if self.haft { Phase::Carve } else { Phase::Done };
+                self.clock = 0.0;
             }
-            Phase::Done => {}
+            Phase::Eye => {
+                // punch an eye from both faces, then widen it, hot
+                if go(&mut input, Station::Anvil) {
+                    let eye = forge.bar.eye_size();
+                    let wide = eye.is_some_and(|e| e.length >= 3.0 && e.opening >= 1.9);
+                    if wide || self.strike > 60 {
+                        self.phase = if matches!(self.plan, Plan::Eyed { edge: true }) { Phase::Grind } else { Phase::Harden };
+                        self.clock = 0.0;
+                        self.strike = 0;
+                    } else if middle < 960.0 {
+                        self.phase = Phase::Heat;
+                    } else if hand.way != Way::Punch {
+                        input.change_way = true;
+                    } else {
+                        input.point = at_anvil(length * 0.42);
+                        if hand.charging() {
+                            input.released = true;
+                            self.strike += 1;
+                            if self.strike % 3 == 0 {
+                                input.flip = true;
+                            }
+                        } else {
+                            input.down = true;
+                            input.pressed = true;
+                        }
+                    }
+                }
+            }
+            Phase::Point => {
+                // taper the end on its edge, from both sides, to a point
+                if go(&mut input, Station::Anvil) {
+                    if forge.reading().tip_width < 0.85 || self.strike >= 30 {
+                        self.phase = Phase::Grind;
+                        self.clock = 0.0;
+                        self.strike = 0;
+                    } else if middle < 900.0 || forge.bar.t[N - 8] < 880.0 {
+                        self.phase = Phase::Heat;
+                    } else if hand.way != Way::Edge {
+                        input.change_way = true;
+                    } else {
+                        let spot = length * (0.84 + 0.14 * f64::from(self.strike % 5) / 5.0);
+                        input.point = at_anvil(spot);
+                        if hand.charging() {
+                            input.released = true;
+                            self.strike += 1;
+                            if self.strike % 2 == 0 {
+                                input.flip = true;
+                            }
+                        } else {
+                            input.down = true;
+                            input.pressed = true;
+                        }
+                    }
+                }
+            }
+            Phase::Fix => {
+                // hammer the nicks shut while the iron is hot, then regrind
+                if go(&mut input, Station::Anvil) {
+                    let nick = forge.bar.crack.iter().position(|c| *c > 0.05);
+                    match nick {
+                        None => {
+                            self.phase = Phase::Grind;
+                            self.clock = 0.0;
+                            self.strike = 0;
+                        }
+                        Some(i) if middle < 1010.0 || forge.bar.coldest() < 700.0 => {
+                            let _ = i;
+                            self.phase = Phase::Reheat;
+                        }
+                        Some(i) => {
+                            input.point = at_anvil(forge.bar.at(i as f64 + 0.5));
+                            if hand.way != Way::Flat {
+                                input.change_way = true;
+                            } else if hand.charging() {
+                                input.released = true;
+                                self.strike += 1;
+                            } else {
+                                input.down = true;
+                                input.pressed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            Phase::Carve => {
+                // thin the end of the stick to the eye with the drawknife, turning it between strokes
+                if go(&mut input, Station::Haft) {
+                    let Some(wood) = hand.wood.as_ref() else { return input };
+                    let fit = hand.fit(forge);
+                    let entered = fit.as_ref().is_some_and(|f| f.entered);
+                    if entered || wood.broken || self.carved > 220 {
+                        self.phase = Phase::Mount;
+                        self.tries = 0;
+                        self.clock = 0.0;
+                    } else {
+                        let base = haft_base(wood.length as f32);
+                        // a stroke is the pointer going from the end of the stick towards the hand, held down; then a turn
+                        self.pointer -= dt * 14.0;
+                        if self.pointer < wood.length - 10.0 {
+                            self.pointer = wood.length + 0.5;
+                            input.turn = 2;
+                            self.carved += 1;
+                            input.down = false;
+                        } else {
+                            input.down = true;
+                        }
+                        input.point = Vec3::new(base + self.pointer as f32, BENCH_TOP + 5.5, 0.0);
+                    }
+                }
+            }
+            Phase::Mount => {
+                // slide the head on, drive the wedge three times, try the piece three times, then ask to finish
+                if go(&mut input, Station::Mount) {
+                    let ready = self.clock > 0.6 && !hand.blow_busy();
+                    if ready {
+                        self.clock = 0.0;
+                        self.tries += 1;
+                        match self.tries {
+                            1..=4 => {
+                                input.pressed = true;
+                                input.down = true;
+                            }
+                            5 => input.change_way = true,
+                            6..=8 => {
+                                input.pressed = true;
+                                input.down = true;
+                            }
+                            9 => input.enter = true,
+                            _ => {
+                                input.enter = true;
+                                self.phase = Phase::Done;
+                            }
+                        }
+                        if hand.head_off.is_some() || hand.haft_broke {
+                            self.tries = self.tries.max(9);
+                        }
+                    }
+                }
+            }
+            Phase::Done => {
+
+            }
         }
         input
     }

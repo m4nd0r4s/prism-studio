@@ -70,33 +70,20 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
             crack[b] = crack[b].max(bar.crack[i]);
         }
     }
-    // the eye: a dark recess where it is, as deep as the gap
-    let eye_slice = bar.eye.as_ref().map(|e| e.at);
-    let eye_dark = |b: usize, k: usize| -> f64 {
-        let Some(at) = eye_slice else { return 0.0 };
-        let i = b.min(N - 1);
-        if (i as f64 - at).abs() > 12.0 {
-            return 0.0;
-        }
-        let gap = bar.eye_gap(i, 1.0).max(bar.eye_gap(i, -1.0));
-        let centre = (M as f64) / 2.0;
-        if gap > 0.12 && (k as f64 - centre).abs() < 2.6 { (gap / 0.8).min(1.0) } else { 0.0 }
-    };
     let mark_b = mark.map(|m| bar.index(m.clamp(0.0, bar.length())));
     let top_at = |b: usize, k: usize| -> Vec3 {
         let (ax, ay, an) = axis[b];
         let e = edge[b][k];
-        let h = high[b][k] * (1.0 - 0.7 * eye_dark(b, k));
+        let h = high[b][k];
         Vec3::new((ax - an.sin() * e) as f32, h as f32, (ay + an.cos() * e) as f32)
     };
     let colour = |b: usize, k: usize, shade: f32| -> [f32; 4] {
         if mark_b.is_some_and(|m| (b as f64 - m).abs() < 1.2) {
             return rgb(MARK, Kind::Light);
         }
-        let dark = eye_dark(b, k) as f32;
         // a glowing bar is hottest along its middle: the edges a step cooler make a band of heat on the top, and the sides are darker
         let rim = if k == 0 || k == M { 120.0 } else if k == 1 || k == M - 1 { 45.0 } else { 0.0 };
-        heat_paint(if heat[b] > 640.0 { heat[b] - rim - GRADIENT * (1.0 - b as f64 / N as f64).powi(2) } else { heat[b] }, hard[b], crack[b], shade * (1.0 - 0.8 * dark))
+        heat_paint(if heat[b] > 640.0 { heat[b] - rim - GRADIENT * (1.0 - b as f64 / N as f64).powi(2) } else { heat[b] }, hard[b], crack[b], shade)
     };
     let mut p = Parts::new();
     let rows = (M + 1) as u32;
@@ -132,20 +119,81 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
             p.index.extend([a, c, bb, bb, c, d]);
         }
     }
-    // the two side walls, flat shaded
+    // the two side walls, flat shaded; where the eye is, a real dent and then a real hole through the width with a tube inside
+    let reach: Vec<f64> = {
+        let mut r = vec![0.0; N + 1];
+        for i in 0..N {
+            r[i + 1] = r[i] + bar.ds[i];
+        }
+        r
+    };
     for k in [0usize, M] {
         let outward = if k == 0 { 1.0 } else { -1.0 };
+        let side = if k == M { 1.0 } else { -1.0 };
         for b in 0..N {
             let (t0, t1) = (top_at(b, k), top_at(b + 1, k));
-            let (b0, b1) = (Vec3::new(t0.x, 0.0, t0.z), Vec3::new(t1.x, 0.0, t1.z));
-            let n = (t1 - t0).cross(Vec3::Y).normalize_or_zero() * -outward;
             let c = colour(b, k, 0.78);
+            let in_dir = |bb: usize| {
+                let (me, other) = (top_at(bb, k), top_at(bb, M - k));
+                Vec3::new(other.x - me.x, 0.0, other.z - me.z).normalize_or_zero()
+            };
             // a wall: its uv.x is 1 plus how far up it is, so that the surface can draw a dark rim at its foot and at its top and leave the colour of the iron between
             let (down, up) = (Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0));
-            if outward > 0.0 {
-                p.quad([b1, b0, t0, t1], n, [down, down, up, up], c);
+            let wall = |p: &mut Parts, (b0, t0): (Vec3, Vec3), (b1, t1): (Vec3, Vec3), c: [f32; 4]| {
+                let n = (t1 - t0).cross(Vec3::Y).normalize_or_zero() * -outward;
+                if outward > 0.0 {
+                    p.quad([b1, b0, t0, t1], n, [down, down, up, up], c);
+                } else {
+                    p.quad([b0, b1, t1, t0], n, [down, down, up, up], c);
+                }
+            };
+            let (h0, h1) = (t0.y, t1.y);
+            let hole = |bb: usize, h: f32| -> Option<(f32, f32)> {
+                let eye = bar.eye.as_ref().filter(|e| e.open)?;
+                let width = bar.width_at(bb.min(N - 1));
+                let d = (reach[bb] - bar.at(eye.at) - side * eye.crooked * width) / eye.half_length;
+                if d * d >= 1.0 {
+                    return None;
+                }
+                let half = ((eye.gap / 2.0) * (1.0 - d * d).sqrt()).min(f64::from(h) * 0.46) as f32;
+                Some((h / 2.0 - half, h / 2.0 + half))
+            };
+            let dent = |bb: usize| -> f32 { (bar.eye_gap(bb.min(N - 1), side) * 1.3) as f32 };
+            let (e0, e1) = (hole(b, h0), hole(b + 1, h1));
+            let (d0, d1) = (dent(b), dent(b + 1));
+            let (g0, g1) = (Vec3::new(t0.x, 0.0, t0.z), Vec3::new(t1.x, 0.0, t1.z));
+            if e0.is_some() || e1.is_some() {
+                let (lo0, hi0) = e0.unwrap_or((h0 / 2.0, h0 / 2.0));
+                let (lo1, hi1) = e1.unwrap_or((h1 / 2.0, h1 / 2.0));
+                let at = |t: Vec3, y: f32| Vec3::new(t.x, y, t.z);
+                wall(&mut p, (g0, at(t0, lo0)), (g1, at(t1, lo1)), c);
+                wall(&mut p, (at(t0, hi0), t0), (at(t1, hi1), t1), c);
+                // the tube through the iron: the floor of the hole and its roof, from this wall to the other
+                let (o0, o1) = (top_at(b, M - k), top_at(b + 1, M - k));
+                let (q0, q1) = (hole(b, o0.y), hole(b + 1, o1.y));
+                let (qlo0, qhi0) = q0.unwrap_or((o0.y / 2.0, o0.y / 2.0));
+                let (qlo1, qhi1) = q1.unwrap_or((o1.y / 2.0, o1.y / 2.0));
+                if k == 0 && (lo0 < hi0 || lo1 < hi1) {
+                    let dark = colour(b, M / 2, 0.22);
+                    p.quad([at(t0, lo0), at(t1, lo1), at(o1, qlo1), at(o0, qlo0)], Vec3::Y, [Vec2::ZERO; 4], dark);
+                    p.quad([at(t1, hi1), at(t0, hi0), at(o0, qhi0), at(o1, qhi1)], -Vec3::Y, [Vec2::ZERO; 4], dark);
+                }
+            } else if d0 > 0.02 || d1 > 0.02 {
+                // a dent being punched: a pit in the wall with sloping sides
+                let (mid0, mid1) = (h0 / 2.0, h1 / 2.0);
+                let pit = |h: f32| (h * 0.3).min(0.5);
+                let (p0, p1) = (pit(h0), pit(h1));
+                let in0 = in_dir(b);
+                let in1 = in_dir(b + 1);
+                let lv = |t: Vec3, i: Vec3, y: f32, inset: f32| Vec3::new(t.x, y, t.z) + i * inset;
+                let steps0 = [(0.0, 0.0), (mid0 - p0 - 0.12, 0.0), (mid0 - p0, d0), (mid0 + p0, d0), (mid0 + p0 + 0.12, 0.0), (h0, 0.0)];
+                let steps1 = [(0.0, 0.0), (mid1 - p1 - 0.12, 0.0), (mid1 - p1, d1), (mid1 + p1, d1), (mid1 + p1 + 0.12, 0.0), (h1, 0.0)];
+                for s in 0..5 {
+                    let shade = if s == 2 { 0.3 } else { 0.78 };
+                    wall(&mut p, (lv(t0, in0, steps0[s].0, steps0[s].1), lv(t0, in0, steps0[s + 1].0, steps0[s + 1].1)), (lv(t1, in1, steps1[s].0, steps1[s].1), lv(t1, in1, steps1[s + 1].0, steps1[s + 1].1)), colour(b, k, shade));
+                }
             } else {
-                p.quad([b0, b1, t1, t0], n, [down, down, up, up], c);
+                wall(&mut p, (g0, t0), (g1, t1), c);
             }
         }
     }

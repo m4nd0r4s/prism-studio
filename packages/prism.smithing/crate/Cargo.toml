@@ -12,3 +12,5 @@ bevy = { version = "0.20", default-features = false, features = ["bevy_asset", "
 bevy_gobo = "0.0"
 gobo = "0.0"
 prism_sheets = { path = "../../prism.sheets/crate" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

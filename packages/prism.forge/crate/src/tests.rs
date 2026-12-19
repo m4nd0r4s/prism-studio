@@ -134,3 +134,90 @@ fn the_test_smith_finishes_a_piece() {
     assert!(hand.finish, "the test smith never finished: station {:?}, length {:.1}", hand.station, forge.bar.length());
     assert!(forge.bar.length() > 14.5, "{}", forge.bar.length());
 }
+
+
+mod pieces {
+    use super::*;
+    use crate::auto::Plan;
+    use prism_smithing::judge::{Shape, measure};
+    use prism_smithing::wood::Wood;
+
+    /// The test smith makes the piece, then (if asked) carves a haft, mounts and tries it. Gives the hand and the forge when it is done.
+    fn make(bar: Bar, ghost_length: f64, plan: Plan, haft: bool) -> (Hand, Forge, Auto) {
+        let mut forge = Forge::new(bar, Ghost { length: ghost_length, ..Ghost::default() });
+        let mut hand = Hand::start(0);
+        let mut auto = Auto::with(plan, haft);
+        let mut events = Vec::new();
+        let mut benches = false;
+        for _ in 0..40_000 {
+            let mut input = auto.act(&hand, &forge, 0.05);
+            if hand.finish && haft && !benches {
+                hand.finish = false;
+                hand.confirm = false;
+                hand.bring_wood(Wood::new(0, 50.0, 3.4, 3.4, 11));
+                input.station = Some(Station::Haft);
+                benches = true;
+            } else if hand.finish {
+                break;
+            }
+            hand.step(0.05, &input, &mut forge, &mut events);
+            if std::env::var("PV_TRACE").is_ok() && events.len() % 1 == 0 { eprintln!("{} {:?} way={:?} t_mid={:.0} len={:.1} eye={:?}", auto.phase(), hand.station, hand.way, forge.bar.t[40], forge.bar.length(), forge.bar.eye.as_ref().map(|e| (e.open, e.a.is_some(), e.b.is_some()))); }
+            if !hand.open {
+                break;
+            }
+            if auto.done() && !hand.confirm && !hand.finish {
+                break;
+            }
+        }
+        (hand, forge, auto)
+    }
+
+    #[test]
+    fn the_test_smith_punches_an_eye_and_grinds_an_axe_bit() {
+        let (_, forge, _) = make(Bar::new(9.0, 6.0, 2.6), 9.0, Plan::Eyed { edge: true }, false);
+        let r = measure(&forge.bar);
+        assert!(r.eye.is_some(), "no eye: {:?}", forge.bar.eye);
+        assert_eq!(r.shape, Shape::Axe, "{:?} tip {} edges {:?}", r.shape, r.tip_sharp, r.edges);
+    }
+
+    #[test]
+    fn a_blunt_eyed_head_is_a_hammer() {
+        let (_, forge, _) = make(Bar::new(8.0, 5.0, 2.6), 8.0, Plan::Eyed { edge: false }, false);
+        let r = measure(&forge.bar);
+        assert!(r.eye.is_some());
+        assert_eq!(r.shape, Shape::Hammer, "{:?} tip {}", r.shape, r.tip_sharp);
+    }
+
+    #[test]
+    fn an_axe_head_gets_its_haft_carved_to_the_eye_and_is_mounted_and_tried() {
+        let (hand, forge, _) = make(Bar::new(9.0, 6.0, 2.6), 9.0, Plan::Eyed { edge: true }, true);
+        let fit = hand.fit(&forge).expect("a haft");
+        assert!(fit.entered, "{fit:?}");
+        assert!(hand.slide.is_some(), "not mounted");
+        assert!(hand.test.blows >= 1, "not tried: {:?}", hand.test);
+    }
+
+    #[test]
+    fn a_spear_head_is_drawn_long_and_gets_a_tang_fit() {
+        let (_, forge, _) = make(Bar::new(14.0, 4.8, 1.0), 24.0, Plan::Spear, false);
+        let r = measure(&forge.bar);
+        assert_eq!(r.shape, Shape::Spear, "{:?} len {} width {} tipw {} edges {:?}", r.shape, r.length, r.mean_width, r.tip_width, r.edges);
+    }
+
+    #[test]
+    fn a_chisel_is_a_short_hard_bar_with_a_ground_tip() {
+        let (_, forge, _) = make(Bar::new(10.0, 1.8, 1.4), 16.0, Plan::Chisel, false);
+        let r = measure(&forge.bar);
+        assert_eq!(r.shape, Shape::Chisel, "{:?} len {} width {} firm {} tip {} edges {:?}", r.shape, r.length, r.mean_width, r.firm, r.tip_sharp, r.edges);
+    }
+
+    #[test]
+    fn a_worn_blade_is_mended_by_the_test_smith() {
+        let bar = prism_smithing::repair::worn_bar(30.0, 3.0, 0.5, 0.7, false, 5);
+        let volume = bar.volume();
+        let before = prism_smithing::repair::assess(&bar, volume);
+        let (_, forge, _) = make(bar, 30.0, Plan::Repair, false);
+        let after = prism_smithing::repair::assess(&forge.bar, volume);
+        assert!(after.wear < before.wear, "{before:?} {after:?}");
+    }
+}

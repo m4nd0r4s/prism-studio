@@ -1,6 +1,6 @@
 // The interface of prism.forge (made by `cargo test` in crate/): the forge module.
 module forge
-/// The station at work: 0 fire, 1 anvil, 2 tub, 3 stone.
+/// The station at work: 0 fire, 1 anvil, 2 tub, 3 stone, 4 haft bench, 5 mounting.
 fn station() -> int
 /// The name of a station by its number ("Fire", "Anvil", "Tub", "Stone").
 fn station_name(number: int) -> string
@@ -22,5 +22,9 @@ fn said() -> string
 fn confirm() -> string
 /// The line under the question (the keys, and a warning when the piece has no edge).
 fn confirm_detail() -> string
+/// How steady the hand is on the ring, 0 to 100 (the smith's level, Strength and Dexterity only help).
+fn steady() -> float
+/// The heat under which iron is cold for a blow (degrees): a trained smith's line is lower.
+fn cold_line() -> float
 /// How hard the hammer is charged, 0 to 100.
 fn charge() -> float
