@@ -31,6 +31,13 @@ fn pad_stroke(index: int) -> string
 fn valid(seal: string) -> bool
 /// The value of one item of the text of the seal ("form" gives "sphere"), empty when it is not written (a default). Only the seal itself, not its chain.
 fn field(seal: string, key: string) -> string
+/// How many seals are chained after this one (its direct links), what kind each is (`end`, `hit` or `drop`) and the text of each (a linked seal keeps its own chain).
+fn link_count(seal: string) -> int
+fn link_kind(seal: string, index: int) -> string
+fn link_seal(seal: string, index: int) -> string
+/// What the number rune multiplies the power by in all (two 1.8, three 2.5, split 1.2, leap 1.9, one 1), and how many candles it lights (two 2, three 3, else 1).
+fn number_output(seal: string) -> float
+fn candles(seal: string) -> int
 /// The runes the seal is written with, as `kind:id` split by commas: its Hour, its verb and its frame always (the plain verb and the point are runes too),
 /// then what else is written (matter, size, wick, number, path, forces, rhythm, anchor, filter, spark).
 fn rune_ids(seal: string) -> string

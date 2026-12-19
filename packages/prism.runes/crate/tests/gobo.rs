@@ -63,6 +63,20 @@ const TESTS: &str = r#"
     assert(runes::heat(mend, -1) == 15, "Mão que sara costs 15")
 }
 
+@test coro fn chains_numbers_and_sparks_are_read_for_the_game() {
+    let chain = "quality=90;hour=ember;form=point;wick=short;>end(hour=vigour;form=mantle;anchor=self;wick=short);>hit(hour=frost;form=sphere;wick=short)"
+    assert(runes::link_count(chain) == 2, "two seals follow: {runes::link_count(chain)}")
+    assert(runes::link_kind(chain, 0) == "end" and runes::link_kind(chain, 1) == "hit", "the kinds of the links")
+    assert(runes::hour(runes::link_seal(chain, 1)) == "frost", "the linked seal keeps its own Hour: {runes::link_seal(chain, 1)}")
+    assert(runes::link_count(runes::link_seal(chain, 0)) == 0, "a link of its own has no chain here")
+    assert(runes::link_kind(chain, 5) == "" and runes::link_seal(chain, 5) == "", "past the last link, nothing")
+    assert(runes::candles("hour=ember;number=two") == 2 and runes::candles("hour=ember;number=three") == 3, "two and three light that many candles")
+    assert(runes::candles("hour=ember;number=split") == 1 and runes::candles("hour=ember;number=leap") == 1, "split and leap light one")
+    assert(runes::candles("hour=ember") == 1 and runes::number_output("hour=ember") == 1.0, "one is one")
+    assert(runes::number_output("hour=ember;number=two") > 1.0 and runes::number_output("hour=ember;number=three") > runes::number_output("hour=ember;number=two"), "more candles give more in all")
+    assert(runes::valid("quality=80;hour=ember;path=orbit;spark=death;delay=2;knot=1;number=split"), "the runes of the milestone read as a seal")
+}
+
 @test coro fn bad_text_does_not_stop_the_game() {
     assert(not runes::valid("nonsense"), "not a seal")
     assert(runes::heat("nonsense", -1) == 0 and runes::read("nonsense") == "", "neutral answers for bad text")
@@ -88,7 +102,7 @@ fn suite() -> WorldTests {
 #[test]
 fn a_script_draws_reads_prices_and_misreads_a_seal() {
     let results = suite().run(None).expect("the script loads");
-    assert_eq!(results.len(), 5, "{results:#?}");
+    assert_eq!(results.len(), 6, "{results:#?}");
     for r in &results {
         assert!(r.passed, "{}: {:?} at {:?}", r.name, r.message, r.location);
     }

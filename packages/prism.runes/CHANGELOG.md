@@ -6,3 +6,4 @@
 
 ## Unreleased
 - `runes::field` (one item of a seal's text), `runes::rune_ids` (the runes a seal is written with, `kind:id`), `runes::glyph` (the drawing of a rune, or of a wick, as pad text fitted to -1..1), `runes::pad_stroke` (one stroke of the pad, to colour it by the part it was read as).
+- `runes::link_count`, `runes::link_kind`, `runes::link_seal` (the seals chained to a seal: on its end, on a hit, on a drop), `runes::number_output` (what two, three, split and leap multiply the power by) and `runes::candles` (how many candles a number lights).

@@ -363,7 +363,7 @@ impl Wick {
 }
 
 impl Number {
-    fn output(self) -> f64 {
+    pub fn output(self) -> f64 {
         match self {
             Number::One => 1.0,
             Number::Two => 1.8,

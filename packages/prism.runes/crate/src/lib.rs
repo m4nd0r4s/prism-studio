@@ -267,6 +267,27 @@ impl RunesApi {
     pub fn field(_ctx: &mut HostCtx, seal: String, key: String) -> String {
         head_items(&seal).into_iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string()).unwrap_or_default()
     }
+    /// How many seals are chained after this one (its direct links), what kind each is (`end`, `hit` or `drop`) and the text of each (a linked seal keeps its own chain).
+    pub fn link_count(_ctx: &mut HostCtx, seal: String) -> i64 {
+        scribed(&seal).map_or(0, |s| s.seal.links.len() as i64)
+    }
+    pub fn link_kind(_ctx: &mut HostCtx, seal: String, index: i64) -> String {
+        scribed(&seal).and_then(|s| s.seal.links.get(index.max(0) as usize).map(|l| l.kind.id().to_string())).unwrap_or_default()
+    }
+    pub fn link_seal(_ctx: &mut HostCtx, seal: String, index: i64) -> String {
+        scribed(&seal).and_then(|s| s.seal.links.get(index.max(0) as usize).map(|l| text::write(&l.seal))).unwrap_or_default()
+    }
+    /// What the number rune multiplies the power by in all (two 1.8, three 2.5, split 1.2, leap 1.9, one 1), and how many candles it lights (two 2, three 3, else 1).
+    pub fn number_output(_ctx: &mut HostCtx, seal: String) -> f64 {
+        scribed(&seal).map_or(1.0, |s| s.seal.number.output())
+    }
+    pub fn candles(_ctx: &mut HostCtx, seal: String) -> i64 {
+        scribed(&seal).map_or(1, |s| match s.seal.number {
+            lang::Number::Two => 2,
+            lang::Number::Three => 3,
+            _ => 1,
+        })
+    }
     /// The runes the seal is written with, as `kind:id` split by commas: its Hour, its verb and its frame always (the plain verb and the point are runes too),
     /// then what else is written (matter, size, wick, number, path, forces, rhythm, anchor, filter, spark).
     pub fn rune_ids(_ctx: &mut HostCtx, seal: String) -> String {
