@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.0
+- Gobo module: `uid_on(place)` (the first piece worn or hung on a place, 0 when none) and `material_of(uid)` (the material of the blade, or of the first part, or of the kind). An engraved seal kept in `seal` as "what it says|capacity|text" shows as "Engraved: ..." and "Stored light N of M" on the inspect card (the light is `charges`).
+
 ## 1.3.0
 - A made piece can carry `parts` (the material of each part: "blade=iron") and `measures` (what was measured on it: "length=0.95", "weight=1.35"). `Meta::set("part"|"measure", ...)`, `Meta::part(name)`, `Meta::measure(name)`, saved with the bag, shown on the inspect card. A measured `weight` is what the piece weighs.
 - Gobo module: `measure(uid, name)`, `wielded()` (the weapon in the hands, broken or not); `field` also reads `parts`, `measure:<name>` and `part:<name>`.
