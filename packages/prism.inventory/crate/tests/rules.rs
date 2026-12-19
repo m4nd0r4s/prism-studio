@@ -397,3 +397,60 @@ fn inspect_tells_who_made_it_of_what_and_how_worn() {
         assert!(text.contains(want), "{want} not in {text}");
     }
 }
+
+#[test]
+fn parts_and_measures_survive_a_save_and_a_made_piece_weighs_what_was_measured() {
+    let mut b = bag();
+    let mut meta = made("Ilda");
+    meta.set("part", "blade=iron");
+    meta.set("part", "grip=hide");
+    meta.set("part", "blade=bronze");
+    meta.set("measure", "length=0.95");
+    meta.set("measure", "weight=1.35");
+    assert_eq!(meta.part("blade"), "bronze");
+    assert_eq!(meta.parts.len(), 2);
+    assert_eq!(meta.measure("length"), 0.95);
+    assert_eq!(meta.measure("nothing"), 0.0);
+    assert!(!meta.set("measure", "length"));
+    let (_, uid) = b.add_unique("Sword", meta);
+    let idx = b.find(uid).unwrap();
+    assert!((b.kg(idx) - 1.35).abs() < 1e-6);
+    let text = b.dump();
+    let mut again = bag();
+    again.restore(&text);
+    let idx = again.find(uid).or_else(|| again.pieces.iter().position(|p| p.name == "Sword")).unwrap();
+    let meta = again.pieces[idx].meta.clone().unwrap();
+    assert_eq!(meta.part("grip"), "hide");
+    assert_eq!(meta.part("blade"), "bronze");
+    assert_eq!(meta.measure("weight"), 1.35);
+    assert_eq!(meta.get("measure:length"), "0.95");
+    let card = again.inspect(idx);
+    assert!(card.iter().any(|l| l.contains("blade: bronze")), "{card:?}");
+    assert!(card.iter().any(|l| l.contains("length 95 cm")), "{card:?}");
+}
+
+#[test]
+fn the_weapon_in_the_hands_is_found_even_when_it_is_broken() {
+    let mut b = bag();
+    let (_, uid) = b.add_unique("Sword", Meta::default());
+    assert!(b.wielded().is_none());
+    let idx = b.find(uid).unwrap();
+    b.equip(idx).unwrap();
+    assert_eq!(b.wielded(), Some(idx));
+    b.pieces[idx].broken = true;
+    assert_eq!(b.wielded(), Some(idx));
+}
+
+#[test]
+fn drawing_a_weapon_puts_the_one_in_the_hands_away() {
+    let mut b = bag();
+    let pike = def("name: \"Pike\", kind: \"weapon\", shape: \"XXXXX\", weight: 1.5, hands: 2, back: 2");
+    b.defs.insert(pike.name.clone(), pike);
+    let (_, first) = b.add_unique("Pike", Meta::default());
+    let (_, second) = b.add_unique("Sword", Meta::default());
+    let (i, j) = (b.find(first).unwrap(), b.find(second).unwrap());
+    b.equip(i).unwrap();
+    b.equip(j).unwrap();
+    assert!(matches!(b.pieces[b.find(second).unwrap()].place, Place::Strap(Strap::Hands, _)));
+    assert!(!matches!(b.pieces[b.find(first).unwrap()].place, Place::Strap(Strap::Hands, _)));
+}

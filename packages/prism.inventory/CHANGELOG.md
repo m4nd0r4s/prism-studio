@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+- A made piece can carry `parts` (the material of each part: "blade=iron") and `measures` (what was measured on it: "length=0.95", "weight=1.35"). `Meta::set("part"|"measure", ...)`, `Meta::part(name)`, `Meta::measure(name)`, saved with the bag, shown on the inspect card. A measured `weight` is what the piece weighs.
+- Gobo module: `measure(uid, name)`, `wielded()` (the weapon in the hands, broken or not); `field` also reads `parts`, `measure:<name>` and `part:<name>`.
+- `equip` of a weapon puts the weapon already in the hands away first (onto the belt, else into the pack): weapons can be swapped.
+
 ## 1.2.0
 - The generic item model: item data gains `tags`, `material`, `durability` (points, 0 = does not wear by use), `belt_slots` (1 to 3, for a belt item), `defense` (the share of a blow a worn piece keeps off) and `charges`.
 - Unique instances: a piece can carry `Meta` (custom name, maker, when, where, quality grade, materials with their origin, engraved seal, history notes, durability and charges). A piece with metadata never stacks. It is saved with the bag (`name|count|rot|place|wear|meta|broken`; older saves still read).

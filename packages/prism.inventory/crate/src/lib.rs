@@ -253,7 +253,7 @@ impl InventoryApi {
         }
         with(ctx, |b| i64::from(b.lay(&item, None, (x as f32, z as f32))))
     }
-    /// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), note (one more line of history).
+    /// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), part ("blade=iron"), measure ("length=0.9"), note (one more line of history).
     pub fn set_field(ctx: &mut HostCtx, uid: i64, key: String, value: String) -> bool {
         with(ctx, |b| {
             let Some(i) = b.find(uid as u32) else { return false };
@@ -262,7 +262,15 @@ impl InventoryApi {
             ok
         })
     }
-    /// Reads a field of a piece (the same names, and "history").
+    /// What was measured on a piece under this name ("length", "weight"), 0 when nothing was.
+    pub fn measure(ctx: &mut HostCtx, uid: i64, name: String) -> f64 {
+        with(ctx, |b| b.find(uid as u32).and_then(|i| b.pieces[i].meta.as_ref().map(|m| f64::from(m.measure(&name)))).unwrap_or(0.0))
+    }
+    /// The number of the weapon in the hands (0 when the hands hold none), broken or not.
+    pub fn wielded(ctx: &mut HostCtx) -> i64 {
+        with(ctx, |b| b.wielded().map_or(0, |i| i64::from(b.pieces[i].uid)))
+    }
+    /// Reads a field of a piece (the same names, and "history", "parts", "measure:length", "part:blade").
     pub fn field(ctx: &mut HostCtx, uid: i64, key: String) -> String {
         with(ctx, |b| b.find(uid as u32).and_then(|i| b.pieces[i].meta.as_ref().map(|m| m.get(&key))).unwrap_or_default())
     }

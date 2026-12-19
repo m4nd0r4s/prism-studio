@@ -134,10 +134,14 @@ pub struct Meta {
     pub durability: f32,
     /// Uses or portions left.
     pub charges: u32,
+    /// What it is made of, part by part ("blade" is "iron", "grip" is "hide"): the ids of the materials. `materials` says where each came from.
+    pub parts: Vec<(String, String)>,
+    /// What was measured on it, in metres, kilograms and shares ("length" 0.9, "weight" 1.4): a weapon is read from these.
+    pub measures: Vec<(String, f32)>,
 }
 
 impl Meta {
-    /// Sets a field by name: maker, when, place, grade, title, seal, durability, charges, material ("hide@moss boar you hunted") and note (one more line of history).
+    /// Sets a field by name: maker, when, place, grade, title, seal, durability, charges, material ("hide@moss boar you hunted"), part ("blade=iron"), measure ("length=0.9") and note (one more line of history).
     pub fn set(&mut self, key: &str, value: &str) -> bool {
         match key {
             "maker" => self.maker = value.into(),
@@ -153,9 +157,30 @@ impl Meta {
                 self.materials.push((name.trim().into(), origin.trim().into()));
             }
             "note" => self.history.push(value.into()),
+            "part" => {
+                let (part, material) = value.split_once('=').unwrap_or((value, ""));
+                self.parts.retain(|(p, _)| p != part.trim());
+                self.parts.push((part.trim().into(), material.trim().into()));
+            }
+            "measure" => {
+                let Some((name, number)) = value.split_once('=') else { return false };
+                let Ok(number) = number.trim().parse::<f32>() else { return false };
+                self.measures.retain(|(n, _)| n != name.trim());
+                self.measures.push((name.trim().into(), number));
+            }
             _ => return false,
         }
         true
+    }
+
+    /// What was measured under this name, 0 when nothing was.
+    pub fn measure(&self, name: &str) -> f32 {
+        self.measures.iter().find(|(n, _)| n == name).map_or(0.0, |(_, v)| *v)
+    }
+
+    /// The material of a part, empty when the piece has no such part.
+    pub fn part(&self, name: &str) -> &str {
+        self.parts.iter().find(|(p, _)| p == name).map_or("", |(_, m)| m.as_str())
     }
 
     pub fn get(&self, key: &str) -> String {
@@ -170,7 +195,14 @@ impl Meta {
             "charges" => self.charges.to_string(),
             "material" => self.materials.iter().map(|(n, o)| if o.is_empty() { n.clone() } else { format!("{n} ({o})") }).collect::<Vec<_>>().join(", "),
             "history" => self.history.join("; "),
-            _ => String::new(),
+            "parts" => self.parts.iter().map(|(p, m)| format!("{p}={m}")).collect::<Vec<_>>().join(", "),
+            other => match other.strip_prefix("measure:") {
+                Some(name) => format!("{}", self.measure(name)),
+                None => match other.strip_prefix("part:") {
+                    Some(name) => self.part(name).to_string(),
+                    None => String::new(),
+                },
+            },
         }
     }
 
@@ -191,6 +223,12 @@ impl Meta {
         }
         for (n, o) in &self.materials {
             out.push(format!("material={}", escape(&format!("{n}@{o}"))));
+        }
+        for (p, m) in &self.parts {
+            out.push(format!("part={}", escape(&format!("{p}={m}"))));
+        }
+        for (n, v) in &self.measures {
+            out.push(format!("measure={}", escape(&format!("{n}={v}"))));
         }
         for h in &self.history {
             out.push(format!("note={}", escape(h)));
@@ -450,7 +488,9 @@ impl Inventory {
 
     pub fn kg(&self, idx: usize) -> f32 {
         let p = &self.pieces[idx];
-        self.def(&p.name).weight * p.count as f32
+        // a made piece weighs what was measured on it
+        let made = p.meta.as_ref().map_or(0.0, |m| m.measure("weight"));
+        if made > 0.0 { made } else { self.def(&p.name).weight * p.count as f32 }
     }
 
     pub fn carried_kg(&self) -> f32 {
@@ -782,11 +822,24 @@ impl Inventory {
             return Ok(place);
         }
         if def.has("weapon") {
-            for at in 0..Strap::Hands.capacity() {
-                let place = Place::Strap(Strap::Hands, at);
-                if self.can_place(idx, place, rot).is_ok() {
-                    self.put(idx, place, rot);
-                    return Ok(place);
+            // what the hands hold goes away first (onto the belt or into the pack), then the new weapon is drawn
+            for attempt in 0..2 {
+                for at in 0..Strap::Hands.capacity() {
+                    let place = Place::Strap(Strap::Hands, at);
+                    if self.can_place(idx, place, rot).is_ok() {
+                        self.put(idx, place, rot);
+                        return Ok(place);
+                    }
+                }
+                if attempt == 1 {
+                    break;
+                }
+                let held: Vec<usize> = (0..self.pieces.len()).filter(|&i| i != idx && matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _))).collect();
+                if held.is_empty() {
+                    break;
+                }
+                for other in held {
+                    self.unequip(other)?;
                 }
             }
             return Err("The hands have no room for it".into());
@@ -918,6 +971,11 @@ impl Inventory {
         false
     }
 
+    /// The weapon in the hands (broken or not): its index.
+    pub fn wielded(&self) -> Option<usize> {
+        (0..self.pieces.len()).find(|&i| matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _)) && self.def(&self.pieces[i].name).has("weapon"))
+    }
+
     /// A broken weapon is what the hands hold: it still hangs there, but it only bruises.
     pub fn wield_broken(&self) -> bool {
         self.pieces.iter().any(|p| matches!(p.place, Place::Strap(Strap::Hands, _)) && p.broken && self.def(&p.name).has("weapon"))
@@ -1011,6 +1069,13 @@ impl Inventory {
         }
         if def.belt_slots > 0 {
             out.push(format!("{} quick slots on the belt", def.belt_slots.clamp(1, 3)));
+        }
+        if !meta.parts.is_empty() {
+            out.push(meta.parts.iter().map(|(p, m)| format!("{p}: {m}")).collect::<Vec<_>>().join(", "));
+        }
+        let metres: Vec<String> = meta.measures.iter().filter(|(n, _)| ["length", "head", "width"].contains(&n.as_str())).map(|(n, v)| format!("{n} {:.0} cm", v * 100.0)).collect();
+        if !metres.is_empty() {
+            out.push(metres.join(", "));
         }
         if !meta.seal.is_empty() {
             out.push(format!("Seal cut in it: {}", meta.seal));

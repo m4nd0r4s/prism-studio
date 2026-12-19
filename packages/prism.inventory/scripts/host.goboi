@@ -29,9 +29,13 @@ fn on(place: string) -> string
 fn add_unique(item: string) -> int
 /// Lays a piece on the ground at a point of the world (a drop, a reward left on the floor): its number. Fill it in with `set_field`.
 fn lay(item: string, x: float, z: float) -> int
-/// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), note (one more line of history).
+/// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), part ("blade=iron"), measure ("length=0.9"), note (one more line of history).
 fn set_field(uid: int, key: string, value: string) -> bool
-/// Reads a field of a piece (the same names, and "history").
+/// What was measured on a piece under this name ("length", "weight"), 0 when nothing was.
+fn measure(uid: int, name: string) -> float
+/// The number of the weapon in the hands (0 when the hands hold none), broken or not.
+fn wielded() -> int
+/// Reads a field of a piece (the same names, and "history", "parts", "measure:length", "part:blade").
 fn field(uid: int, key: string) -> string
 /// The number of the piece that can be reached and has this name (the least worn one first), 0 when there is none.
 fn uid_of(item: string) -> int
