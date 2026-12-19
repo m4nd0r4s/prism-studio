@@ -10,7 +10,7 @@ use math
 use math::Vec3
 use pkg::prism_creature_kit::appetite
 use pkg::prism_creature_kit::appetite::Appetite
-use pkg::prism_creature_kit::core::{Afflictions, Ailed, Blow, Drained, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_position, tempo_of}
+use pkg::prism_creature_kit::core::{Afflictions, Ailed, Blow, Drained, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_lead, quarry_position, tempo_of}
 use pkg::prism_creature_kit::patches
 use rand
 use time::wait
@@ -134,7 +134,7 @@ fn cue_at(creature: Entity, at: string) {
     cue(creature, creaturekit::text(creature, "{at}.name"), creaturekit::number(creature, "{at}.ahead"), creaturekit::number(creature, "{at}.height"), creaturekit::number(creature, "{at}.fly"), creaturekit::number(creature, "{at}.scale"))
 }
 
-fn warn(creature: Entity, id: string) {
+fn warn(creature: Entity, id: string, lead: float) {
     let at = "moves.{id}.warn"
     let shape = match creaturekit::text(creature, "{at}.shape") {
         "Lane" => Shape::Lane,
@@ -145,7 +145,7 @@ fn warn(creature: Entity, id: string) {
     var wanted = heading(creature)
     if let Some(mover) = creature.get<Mover>() { wanted = mover.wanted_heading }
     let place = if shape == Shape::Lane { here(creature) } else { ahead(creature, creaturekit::number(creature, "{at}.ahead"), 0.0) }
-    creature.trigger(Warned { shape: shape, at: place, heading: wanted, length: creaturekit::number(creature, "{at}.length"), width: creaturekit::number(creature, "{at}.width"), radius: creaturekit::number(creature, "{at}.radius"), seconds: creaturekit::number(creature, "{at}.seconds") })
+    creature.trigger(Warned { shape: shape, at: place, heading: wanted, length: creaturekit::number(creature, "{at}.length"), width: creaturekit::number(creature, "{at}.width"), radius: creaturekit::number(creature, "{at}.radius"), seconds: creaturekit::number(creature, "{at}.seconds") + lead })
 }
 
 /// The blow of a move lands on the quarry, if it is within reach of the point `centre`.
@@ -185,7 +185,10 @@ coro play_beat(creature: Entity, id: string, at: string) {
     for channel in ["head_down", "head_side", "rear", "twist", "scrape", "haste"] {
         if creaturekit::has(creature, "{at}.pose.{channel}") { pose_to(creature, channel, creaturekit::number(creature, "{at}.pose.{channel}")) }
     }
-    if creaturekit::flag(creature, "{at}.warn") { warn(creature, id) }
+    // a warned quarry with a keen eye is given the lead as more windup: the blow comes later than it would, and the ring is up all that time
+    let warns = creaturekit::flag(creature, "{at}.warn")
+    let lead = if warns { quarry_lead() } else { 0.0 }
+    if warns { warn(creature, id, lead) }
     if creaturekit::has(creature, "{at}.climb") { fly_to(creature, creaturekit::number(creature, "{at}.climb"), creaturekit::number(creature, "{at}.climb_speed")) }
     if creaturekit::flag(creature, "{at}.patch") { lay_patch(creature, "moves.{id}.patch") }
     let opening = creaturekit::text(creature, "{at}.opens")
@@ -195,7 +198,7 @@ coro play_beat(creature: Entity, id: string, at: string) {
     let walking = creaturekit::has(creature, "{at}.speed")
     if walking { walk_at(creature, creaturekit::number(creature, "{at}.speed")) }
     let seconds = creaturekit::number(creature, "{at}.wait")
-    if seconds > 0.0 { wait(seconds * tempo(creature)) }
+    if seconds > 0.0 { wait((seconds + lead) * tempo(creature)) }
     if walking { walk_at(creature, 0.0) }
 }
 

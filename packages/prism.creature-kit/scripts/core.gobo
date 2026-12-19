@@ -22,6 +22,8 @@ struct Quarry {
     breath: float = 1.0,
     /// 0 to 1 when the game pins the breath it tells (a test); negative: the real one.
     pinned: float = -1.0,
+    /// Seconds a warning stays up longer for the quarry (the game says: a keen eye reads a blow earlier). The windup of the move is as long again.
+    lead: float = 0.0,
 }
 
 /// Creatures notice the quarry only while this is on (a game turns it off on its menus).
@@ -314,6 +316,12 @@ fn has_quarry() -> bool {
 fn quarry_position() -> Vec3 {
     for (_quarry, place) in query<Quarry, Transform>() { return place.translation }
     Vec3::zero()
+}
+
+/// How many seconds longer the quarry is warned of a blow (0 for a plain eye).
+fn quarry_lead() -> float {
+    for quarry in query<Quarry>() { return quarry.lead }
+    0.0
 }
 
 /// How much breath the quarry has left, 0 to 1 (a clever creature reads it to know when to press).

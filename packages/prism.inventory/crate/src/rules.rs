@@ -263,7 +263,12 @@ impl Inventory {
 
     /// How fast the hero walks with this load: 1 up to 12 kg, then down to nothing at 34 kg.
     pub fn speed(&self) -> f32 {
-        let kg = self.carried_kg();
+        self.speed_felt(1.0)
+    }
+
+    /// The same, for a back that feels the load `felt` times (a strong one is below 1: 20 kg weighs as 16 on a back that feels 0.8).
+    pub fn speed_felt(&self, felt: f32) -> f32 {
+        let kg = self.carried_kg() * felt;
         let line = |a: f32, b: f32, from: f32, to: f32| from + (to - from) * ((kg - a) / (b - a)).clamp(0.0, 1.0);
         match kg {
             k if k <= 12.0 => 1.0,

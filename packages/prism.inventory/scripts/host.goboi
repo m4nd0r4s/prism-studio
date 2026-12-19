@@ -12,6 +12,8 @@ fn total() -> int
 /// What is carried, in kilograms, and how fast the hero walks with it (1 is as fast as with nothing).
 fn weight() -> float
 fn speed() -> float
+/// How fast the hero walks when the back feels the load `felt` times (a strong back is below 1).
+fn speed_felt(felt: float) -> float
 /// Seconds to take this item into the hands from the nearest place that has it (-1: it cannot be reached).
 fn access(item: string) -> float
 /// Wears one of this item by a use: true if there was one.

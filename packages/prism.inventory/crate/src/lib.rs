@@ -183,6 +183,10 @@ impl InventoryApi {
     pub fn speed(ctx: &mut HostCtx) -> f64 {
         with(ctx, |b| f64::from(b.speed()))
     }
+    /// How fast the hero walks when the back feels the load `felt` times (a strong back is below 1).
+    pub fn speed_felt(ctx: &mut HostCtx, felt: f64) -> f64 {
+        with(ctx, |b| f64::from(b.speed_felt(felt as f32)))
+    }
     /// Seconds to take this item into the hands from the nearest place that has it (-1: it cannot be reached).
     pub fn access(ctx: &mut HostCtx, item: String) -> f64 {
         with(ctx, |b| f64::from(b.access_of(&item)))
