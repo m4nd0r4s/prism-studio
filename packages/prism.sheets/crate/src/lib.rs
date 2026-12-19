@@ -159,6 +159,24 @@ impl SheetApi {
             sheet.line(x0 as i32, y0 as i32, x1 as i32, y1 as i32, parse_colour(&colour));
         }
     }
+    /// A stroke of a pen from one point to another, `width` pixels thick with a round nib, shaking as much as the handwriting does (`set_handwriting`).
+    pub fn stroke(ctx: &mut HostCtx, name: String, x0: f64, y0: f64, x1: f64, y1: f64, width: f64, colour: String) {
+        if let Some(mut sheets) = ctx.world().get_resource_mut::<Sheets>() {
+            let shake = 1.0 - sheets.handwriting;
+            if let Some(sheet) = sheets.sheet(&name) {
+                sheet.stroke(x0 as f32, y0 as f32, x1 as f32, y1 as f32, width as f32, parse_colour(&colour), shake);
+            }
+        }
+    }
+    /// Strokes given as text (strokes split by `;`, points `x,y` split by spaces, as `runes::pad_dump` makes them) drawn with the pen: a point (px, py) lands at (x + px * scale, y + py * scale).
+    pub fn path(ctx: &mut HostCtx, name: String, text: String, x: f64, y: f64, scale: f64, width: f64, colour: String) {
+        if let Some(mut sheets) = ctx.world().get_resource_mut::<Sheets>() {
+            let shake = 1.0 - sheets.handwriting;
+            if let Some(sheet) = sheets.sheet(&name) {
+                sheet.path(&text, x as f32, y as f32, scale as f32, width as f32, parse_colour(&colour), shake);
+            }
+        }
+    }
     /// Writes text in the font of the game, wrapped at `wrap` pixels (0: no wrap), the top left of the first line at (x, y). Gives the y just under the last line.
     pub fn text(ctx: &mut HostCtx, name: String, text: String, x: i64, y: i64, size: f64, colour: String, wrap: i64) -> i64 {
         let mut sheets = ctx.world().resource_mut::<Sheets>();

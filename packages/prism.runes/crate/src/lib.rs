@@ -100,6 +100,62 @@ fn scribed(text: &str) -> Option<Scribed> {
     }
 }
 
+/// The `key=value` items of the seal itself (before any chain), without the quality.
+pub fn head_items(seal: &str) -> Vec<(&str, &str)> {
+    let head = seal.split('>').next().unwrap_or("");
+    head.split(';').filter_map(|item| item.split_once('=')).filter(|(k, _)| *k != "quality").collect()
+}
+
+/// The runes a seal is written with, as `kind:id` (its Hour, verb and frame always, then what else is written).
+pub fn rune_ids_of(seal: &str) -> Vec<String> {
+    let items = head_items(seal);
+    let value = |key: &str| items.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+    let mut out = vec![];
+    let Some(hour) = value("hour") else { return out };
+    out.push(format!("hour:{hour}"));
+    out.push(format!("verb:{}", value("verb").unwrap_or("give")));
+    out.push(format!("form:{}", value("form").unwrap_or("point")));
+    for key in ["matter", "size", "wick", "number", "path", "rhythm", "anchor", "filter", "spark"] {
+        if let Some(v) = value(key) {
+            out.push(format!("{key}:{v}"));
+        }
+    }
+    if let Some(forces) = value("force") {
+        out.extend(forces.split('+').map(|f| format!("force:{f}")));
+    }
+    out
+}
+
+/// The drawing of a rune as pad text, fitted to the box -1 to 1.
+pub fn glyph_text(kind: &str, id: &str) -> String {
+    if kind == "wick" {
+        let quarters = match id {
+            "short" => 1.0,
+            "medium" => 2.0,
+            "long" => 3.0,
+            "vigil" => 3.98,
+            _ => return String::new(),
+        };
+        let start = -135.0f32.to_radians();
+        let points: Vec<String> = (0..=24).map(|i| {
+            let a = start + quarters * std::f32::consts::FRAC_PI_2 * i as f32 / 24.0;
+            format!("{:.2},{:.2}", a.cos() * 0.9, a.sin() * 0.9)
+        }).collect();
+        return points.join(" ");
+    }
+    let Some(strokes) = glyphs::glyphs().strokes(kind, id) else { return String::new() };
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in strokes.iter().flatten() {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let half = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 2.0).max(0.001);
+    let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    strokes.iter().map(|s| s.iter().map(|p| format!("{:.2},{:.2}", (p[0] - mid[0]) / half, (p[1] - mid[1]) / half)).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(";")
+}
+
 fn context(home_hour: i64) -> Context {
     Context { home_hour: (home_hour >= 0).then_some(home_hour as i32), ..Default::default() }
 }
@@ -195,11 +251,31 @@ impl RunesApi {
     pub fn pad_load(ctx: &mut HostCtx, text: String) {
         with_pad(ctx, |p| p.load(&text));
     }
+    /// One stroke of the pad as text (points `x,y` split by spaces), empty when there is no such stroke: to draw each stroke in the colour of the part it was read as.
+    pub fn pad_stroke(ctx: &mut HostCtx, index: i64) -> String {
+        with_pad(ctx, |p| {
+            usize::try_from(index).ok().and_then(|i| p.strokes.get(i)).map(|s| s.iter().map(|q| format!("{:.1},{:.1}", q[0], q[1])).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+        })
+    }
 
     // ---- a seal as text
     /// The text is a seal that can be read.
     pub fn valid(_ctx: &mut HostCtx, seal: String) -> bool {
         Scribed::parse(&seal).is_ok()
+    }
+    /// The value of one item of the text of the seal ("form" gives "sphere"), empty when it is not written (a default). Only the seal itself, not its chain.
+    pub fn field(_ctx: &mut HostCtx, seal: String, key: String) -> String {
+        head_items(&seal).into_iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string()).unwrap_or_default()
+    }
+    /// The runes the seal is written with, as `kind:id` split by commas: its Hour, its verb and its frame always (the plain verb and the point are runes too),
+    /// then what else is written (matter, size, wick, number, path, forces, rhythm, anchor, filter, spark).
+    pub fn rune_ids(_ctx: &mut HostCtx, seal: String) -> String {
+        rune_ids_of(&seal).join(",")
+    }
+    /// The drawing of a rune as pad text (strokes split by `;`, points `x,y` by spaces), fitted to the box -1 to 1: `kind` is hour, verb, matter, size, form, path, force, foot or wick.
+    /// A wick (short, medium, long, vigil) is the arc of the circle that is turned: a quarter, a half, three quarters, the whole.
+    pub fn glyph(_ctx: &mut HostCtx, kind: String, id: String) -> String {
+        glyph_text(&kind, &id)
     }
     /// The seal written in its fixed form, quality kept.
     pub fn canonical(_ctx: &mut HostCtx, seal: String) -> String {

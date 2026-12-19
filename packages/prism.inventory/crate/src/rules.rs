@@ -498,6 +498,11 @@ impl Inventory {
         (0..self.pieces.len()).filter(|&i| self.pieces[i].name == name && self.reachable(i)).map(|i| self.access(i)).fold(-1.0, |a, b| if a < 0.0 || b < a { b } else { a })
     }
 
+    /// How worn the most worn reachable piece of this name is: 0 as new, 1 about to break. -1 when there is none.
+    pub fn wear_of(&self, name: &str) -> f32 {
+        (0..self.pieces.len()).filter(|&i| self.pieces[i].name == name && self.reachable(i)).map(|i| self.pieces[i].wear).fold(-1.0, f32::max)
+    }
+
     /// Wears one of these by a use.
     pub fn wear_use(&mut self, name: &str) -> bool {
         let Some(i) = (0..self.pieces.len()).find(|&i| self.pieces[i].name == name && self.reachable(i)) else { return false };

@@ -25,8 +25,18 @@ fn pad_parts() -> string
 /// The strokes of the pad as text, and the way back (to replay a drawing).
 fn pad_dump() -> string
 fn pad_load(text: string)
+/// One stroke of the pad as text (points `x,y` split by spaces), empty when there is no such stroke: to draw each stroke in the colour of the part it was read as.
+fn pad_stroke(index: int) -> string
 /// The text is a seal that can be read.
 fn valid(seal: string) -> bool
+/// The value of one item of the text of the seal ("form" gives "sphere"), empty when it is not written (a default). Only the seal itself, not its chain.
+fn field(seal: string, key: string) -> string
+/// The runes the seal is written with, as `kind:id` split by commas: its Hour, its verb and its frame always (the plain verb and the point are runes too),
+/// then what else is written (matter, size, wick, number, path, forces, rhythm, anchor, filter, spark).
+fn rune_ids(seal: string) -> string
+/// The drawing of a rune as pad text (strokes split by `;`, points `x,y` by spaces), fitted to the box -1 to 1: `kind` is hour, verb, matter, size, form, path, force, foot or wick.
+/// A wick (short, medium, long, vigil) is the arc of the circle that is turned: a quarter, a half, three quarters, the whole.
+fn glyph(kind: string, id: string) -> string
 /// The seal written in its fixed form, quality kept.
 fn canonical(seal: string) -> string
 /// How well the seal was drawn, 0 to 1 (0.7 when it was written and not drawn), and the seal with another quality.

@@ -22,7 +22,7 @@ pub const COVER: i32 = 14;
 /// Tabs on the right edge: the width of one at rest and open, its height and the step between two.
 pub const TAB_W: (i32, i32) = (22, 30);
 pub const TAB_H: i32 = 38;
-pub const TAB_STEP: i32 = 42;
+pub const TAB_STEP: i32 = 37;
 
 /// Seconds a single leaf takes to turn, alone and when it is one of many in a long jump.
 const FLIP_ALONE: f32 = 0.45;

@@ -107,6 +107,8 @@ pub struct Template {
     pub speed: Option<Speed>,
     pub kind: Option<FootKind>,
     pub cloud: Cloud,
+    /// The drawing as it was made (for showing the rune again).
+    pub strokes: Vec<Vec<Point>>,
 }
 
 /// The best template for some strokes: its distance (smaller is better), its quality 0 to 1, and which one it is.
@@ -180,13 +182,17 @@ struct File {
 fn templates(raw: Vec<RawTemplate>) -> Vec<Template> {
     raw.into_iter()
         .map(|t| {
-            let strokes: Vec<&[Point]> = t.strokes.iter().map(|s| s.as_slice()).collect();
+            let cloud = {
+                let strokes: Vec<&[Point]> = t.strokes.iter().map(|s| s.as_slice()).collect();
+                cloud_of(&strokes)
+            };
             Template {
-                cloud: cloud_of(&strokes),
+                cloud,
                 grade: t.grade.as_deref().and_then(Grade::parse),
                 speed: t.speed.as_deref().and_then(Speed::parse),
                 kind: t.kind.as_deref().map(|k| if k == "anchor" { FootKind::Anchor } else { FootKind::Filter }),
                 id: t.k,
+                strokes: t.strokes,
             }
         })
         .collect()
@@ -210,4 +216,23 @@ pub fn glyphs() -> &'static Glyphs {
             spark: templates(g.spark),
         }
     })
+}
+
+impl Glyphs {
+    /// The drawing of a rune of a kind ("hour", "verb", "matter", "size", "form", "path", "force", "foot", "spark").
+    pub fn strokes(&self, kind: &str, id: &str) -> Option<&[Vec<Point>]> {
+        let list = match kind {
+            "hour" => &self.hour,
+            "verb" => &self.verb,
+            "matter" => &self.matter,
+            "size" => &self.size,
+            "form" => &self.form,
+            "path" => &self.path,
+            "force" => &self.force,
+            "foot" | "anchor" | "filter" => &self.foot,
+            "spark" => &self.spark,
+            _ => return None,
+        };
+        list.iter().find(|t| t.id == id).map(|t| t.strokes.as_slice())
+    }
 }

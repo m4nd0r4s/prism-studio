@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- `inventory::wear(item)`: how worn the most worn piece of an item is (0 as new, 1 about to break), for what shows its wear in use (a scroll).
+
 ## 1.1.0
 - Worn things: `Worn` places on the body (head, chest, arms, legs), one thing in each, `wear` and `gear` in the item data, access times, saved with the bag.
 

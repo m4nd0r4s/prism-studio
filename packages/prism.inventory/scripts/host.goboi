@@ -16,6 +16,8 @@ fn speed() -> float
 fn access(item: string) -> float
 /// Wears one of this item by a use: true if there was one.
 fn wear_use(item: string) -> bool
+/// How worn the most worn piece of this item is: 0 as new, 1 about to break (-1: none carried).
+fn wear(item: string) -> float
 /// What the item data says: its kind and its text.
 fn kind(item: string) -> string
 fn text(item: string) -> string

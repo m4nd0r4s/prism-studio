@@ -106,6 +106,51 @@ impl Sheet {
         }
     }
 
+    /// A stroke of a pen: a line `width` pixels thick with a round nib, a little thinner at its ends. `shake` (0 a steady hand, 1 a trembling one) moves it off the straight by a fraction of a pixel.
+    pub fn stroke(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: [u8; 4], shake: f32) {
+        let length = (x1 - x0).hypot(y1 - y0);
+        let steps = (length * 2.0).ceil().max(1.0) as i32;
+        let radius = (width / 2.0).max(0.5);
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let seed = ((x0 * 7.0 + y0 * 13.0) as i32).wrapping_add(i);
+            let wobble = (hash(seed, seed ^ 0x5bd1, 17) - 0.5) * shake * 0.9;
+            let (x, y) = (x0 + (x1 - x0) * t + wobble, y0 + (y1 - y0) * t - wobble);
+            let r = radius * (0.85 + 0.15 * hash(seed, 3, 29));
+            let (lo_x, hi_x, lo_y, hi_y) = ((x - r).floor() as i32, (x + r).ceil() as i32, (y - r).floor() as i32, (y + r).ceil() as i32);
+            for j in lo_y..=hi_y {
+                for k in lo_x..=hi_x {
+                    let d = ((k as f32 + 0.5) - x).hypot((j as f32 + 0.5) - y);
+                    if d <= r {
+                        self.set(k, j, c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Strokes given as text (strokes split by `;`, points `x,y` split by spaces), drawn with the pen: a point (px, py) lands at (x + px * scale, y + py * scale).
+    pub fn path(&mut self, text: &str, x: f32, y: f32, scale: f32, width: f32, c: [u8; 4], shake: f32) {
+        for stroke in text.split(';') {
+            let points: Vec<(f32, f32)> = stroke
+                .split_whitespace()
+                .filter_map(|p| {
+                    let (a, b) = p.split_once(',')?;
+                    Some((x + a.parse::<f32>().ok()? * scale, y + b.parse::<f32>().ok()? * scale))
+                })
+                .collect();
+            match points.as_slice() {
+                [] => {}
+                [only] => self.stroke(only.0, only.1, only.0, only.1, width, c, shake),
+                _ => {
+                    for pair in points.windows(2) {
+                        self.stroke(pair[0].0, pair[0].1, pair[1].0, pair[1].1, width, c, shake);
+                    }
+                }
+            }
+        }
+    }
+
     /// Text with its top left at (x, y), wrapped at `wrap` pixels (0: never). Every glyph is cut to whole pixels, and now and then one sits a pixel high or low, as if lettered by hand;
     /// where the ink is thick it runs a little into the paper under it. Gives the y under the last line.
     pub fn text(&mut self, font: &FontArc, text: &str, x: i32, y: i32, size: f32, c: [u8; 4], wrap: i32) -> i32 {

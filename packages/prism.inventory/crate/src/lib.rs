@@ -191,6 +191,10 @@ impl InventoryApi {
     pub fn wear_use(ctx: &mut HostCtx, item: String) -> bool {
         with(ctx, |b| b.wear_use(&item))
     }
+    /// How worn the most worn piece of this item is: 0 as new, 1 about to break (-1: none carried).
+    pub fn wear(ctx: &mut HostCtx, item: String) -> f64 {
+        with(ctx, |b| f64::from(b.wear_of(&item)))
+    }
     /// What the item data says: its kind and its text.
     pub fn kind(ctx: &mut HostCtx, item: String) -> String {
         with(ctx, |b| b.def(&item).kind)

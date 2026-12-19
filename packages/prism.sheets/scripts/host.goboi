@@ -8,6 +8,10 @@ fn fill(name: string, colour: string)
 fn rect(name: string, x: int, y: int, width: int, height: int, colour: string)
 /// A line one pixel thick.
 fn line(name: string, x0: int, y0: int, x1: int, y1: int, colour: string)
+/// A stroke of a pen from one point to another, `width` pixels thick with a round nib, shaking as much as the handwriting does (`set_handwriting`).
+fn stroke(name: string, x0: float, y0: float, x1: float, y1: float, width: float, colour: string)
+/// Strokes given as text (strokes split by `;`, points `x,y` split by spaces, as `runes::pad_dump` makes them) drawn with the pen: a point (px, py) lands at (x + px * scale, y + py * scale).
+fn path(name: string, text: string, x: float, y: float, scale: float, width: float, colour: string)
 /// Writes text in the font of the game, wrapped at `wrap` pixels (0: no wrap), the top left of the first line at (x, y). Gives the y just under the last line.
 fn text(name: string, text: string, x: int, y: int, size: float, colour: string, wrap: int) -> int
 /// How wide this text is, in pixels, on one line.
