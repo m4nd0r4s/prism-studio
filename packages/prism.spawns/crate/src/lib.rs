@@ -42,6 +42,8 @@ pub struct Spawned {
     pub ring: i32,
     /// For the game: has it dealt with this creature yet (its pressure level, its plate)?
     pub greeted: bool,
+    /// The rule it is counted as when it was made by hand (`spawns::label`: a test zoo, the debug panel), without the director knowing it.
+    pub label: String,
 }
 
 /// What the director asked the game to make, and has not been made yet.
@@ -171,7 +173,14 @@ impl Api {
         };
         spawns(ctx).director.bind(ticket as u64, e.0);
         if let Ok(mut entity) = ctx.world().get_entity_mut(entity_of(e)) {
-            entity.insert(Spawned { rule, zone: zone_index, ring, greeted: false });
+            entity.insert(Spawned { rule, zone: zone_index, ring, greeted: false, label: String::new() });
+        }
+    }
+    /// Counts a creature made by hand (the test zoo, the debug panel) as one of that rule, so `rule_of` names it and what is tied to the rule (drops, quests) works on it.
+    /// The director does not know it: nothing is made again when it falls.
+    pub fn label(ctx: &mut HostCtx, e: EntityId, rule: String) {
+        if let Ok(mut entity) = ctx.world().get_entity_mut(entity_of(e)) {
+            entity.insert(Spawned { rule: -1, zone: -1, ring: -1, greeted: true, label: rule });
         }
     }
     /// A creature of the director fell: its place is filled again after the rule's delay.
@@ -200,8 +209,11 @@ impl Api {
     }
     /// The id of the rule a creature was made by, or empty.
     pub fn rule_of(ctx: &mut HostCtx, e: EntityId) -> String {
-        let r = ctx.world().get::<Spawned>(entity_of(e)).map_or(-1, |s| s.rule);
-        spawns(ctx).director.ids.get(r.max(0) as usize).filter(|_| r >= 0).cloned().unwrap_or_default()
+        let (r, label) = ctx.world().get::<Spawned>(entity_of(e)).map_or((-1, String::new()), |s| (s.rule, s.label.clone()));
+        if r < 0 {
+            return label;
+        }
+        spawns(ctx).director.ids.get(r as usize).cloned().unwrap_or_default()
     }
     /// How many of a rule are alive now.
     pub fn alive(ctx: &mut HostCtx, rule: String) -> i64 {

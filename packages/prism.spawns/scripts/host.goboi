@@ -22,6 +22,9 @@ fn at_z() -> float
 fn pinned() -> bool
 /// The game made the creature of this ticket.
 fn bind(ticket: int, e: Entity)
+/// Counts a creature made by hand (the test zoo, the debug panel) as one of that rule, so `rule_of` names it and what is tied to the rule (drops, quests) works on it.
+/// The director does not know it: nothing is made again when it falls.
+fn label(e: Entity, rule: string)
 /// A creature of the director fell: its place is filled again after the rule's delay.
 fn died(e: Entity)
 /// Makes a creature of this rule at a point, whatever the density says (a tutorial boar). It stays until it is gone by hand or it falls.
