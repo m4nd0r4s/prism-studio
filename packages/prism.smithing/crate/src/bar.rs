@@ -45,6 +45,17 @@ pub struct Eye {
     pub one_side: bool,
 }
 
+/// The open eye as a haft meets it (cm): how long it is along the bar, how far open across the thickness, where its middle is from the base end, how crooked it is (a share of the width) and how deep it goes
+/// (the width of the bar there: the haft is held along this).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EyeSize {
+    pub length: f64,
+    pub opening: f64,
+    pub at: f64,
+    pub crooked: f64,
+    pub depth: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Bar {
     /// Length of each slice, cm.
@@ -66,8 +77,11 @@ pub struct Bar {
     pub hits: u32,
     pub cold_hits: u32,
     pub burnt: f64,
-    /// How much of the edge the use has worn (0 to 0.95).
-    pub worn: f64,
+    /// How much of the edge the use has worn along each slice (0 to 0.95), and how much of the tip.
+    pub worn: Vec<f64>,
+    pub tip_worn: f64,
+    /// How well the smith's hands know cold iron (0 to 1): it cracks a little less and gives at a lower heat. It only helps, it never gates anything.
+    pub tolerance: f64,
     pub eye: Option<Eye>,
 }
 
@@ -87,7 +101,9 @@ impl Bar {
             hits: 0,
             cold_hits: 0,
             burnt: 0.0,
-            worn: 0.0,
+            worn: vec![0.0; N],
+            tip_worn: 0.0,
+            tolerance: 0.0,
             eye: None,
         }
     }
@@ -160,10 +176,20 @@ impl Bar {
         }
     }
 
+    /// The heat under which a blow does harm: a hand that knows cold iron cracks it a little later.
+    fn cold_below(&self, base: f64) -> f64 {
+        base - 45.0 * self.tolerance
+    }
+
+    /// How much harm a blow of this force does to iron of this heat (before the hand that knows it).
+    fn cold_harm(&self, near: usize, force: f64) -> f64 {
+        force * (1.0 - self.t[near] / 760.0) * if self.hard[near] > 0.3 { 0.9 } else { 0.24 } * (1.0 - 0.5 * self.tolerance)
+    }
+
     fn cold_blow(&mut self, near: usize, force: f64) {
-        if self.t[near] < 690.0 {
+        if self.t[near] < self.cold_below(690.0) {
             self.cold_hits += 1;
-            let r = force * (1.0 - self.t[near] / 760.0) * if self.hard[near] > 0.3 { 0.9 } else { 0.24 };
+            let r = self.cold_harm(near, force);
             for i in near.saturating_sub(1)..=(near + 1).min(N - 1) {
                 self.spoil(i, r * if i == near { 1.0 } else { 0.4 });
             }
@@ -210,6 +236,17 @@ impl Bar {
             self.ang[i] -= 0.55 * mom / (iner + 0.05) * self.ds[i];
             self.ds[i] *= (sum * f.a).exp();
             gave += sum;
+        }
+        // a crack at welding heat closes under the hammer: this is how a worn piece is mended
+        let mut x = 0.0;
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            if (cx - s).abs() < f.sx * 2.6 && self.t[i] > 1000.0 && self.t[i] < 1290.0 && (self.crack[i] > 0.0 || self.strain[i] > 0.0) {
+                let closes = force * Self::soft(self.t[i]) * 0.55;
+                self.crack[i] = (self.crack[i] - closes).max(0.0);
+                self.strain[i] *= 1.0 - 0.5 * closes.min(1.0);
+            }
         }
         if let Some(eye) = self.eye.clone()
             && eye.open
@@ -269,9 +306,9 @@ impl Bar {
             }
             gave += q * 0.2;
         }
-        if self.t[near] < 690.0 {
+        if self.t[near] < self.cold_below(690.0) {
             self.cold_hits += 1;
-            let r = force * (1.0 - self.t[near] / 760.0) * if self.hard[near] > 0.3 { 0.9 } else { 0.24 };
+            let r = self.cold_harm(near, force);
             self.spoil(near, r);
         }
         gave
@@ -283,9 +320,9 @@ impl Bar {
         let i = u.floor() as usize;
         let q = Self::soft(self.t[i]) * force;
         self.hits += 1;
-        if self.t[i] < 780.0 {
+        if self.t[i] < self.cold_below(780.0) {
             self.cold_hits += 1;
-            self.spoil(i, force * 0.35);
+            self.spoil(i, force * 0.35 * (1.0 - 0.5 * self.tolerance));
             return 0.0;
         }
         let w = self.width_at(i);
@@ -334,6 +371,13 @@ impl Bar {
         result
     }
 
+    /// The open eye as the haft meets it, if there is one.
+    pub fn eye_size(&self) -> Option<EyeSize> {
+        let e = self.eye.as_ref().filter(|e| e.open)?;
+        let slice = (e.at.floor().max(0.0) as usize).min(N - 1);
+        Some(EyeSize { length: e.half_length * 2.0, opening: e.gap, at: self.at(e.at), crooked: e.crooked, depth: self.width_at(slice) })
+    }
+
     /// How open the eye is at slice `i`, seen from one side (1 or -1).
     pub fn eye_gap(&self, i: usize, side: f64) -> f64 {
         let Some(f) = &self.eye else { return 0.0 };
@@ -361,9 +405,9 @@ impl Bar {
                 self.ang[i] -= side * q * (-dx * dx / 4.5).exp() * self.ds[i] / 8.5;
             }
         }
-        if self.t[c] < 690.0 {
+        if self.t[c] < self.cold_below(690.0) {
             self.cold_hits += 1;
-            let r = force * (1.0 - self.t[c] / 760.0) * if self.hard[c] > 0.3 { 0.9 } else { 0.24 };
+            let r = self.cold_harm(c, force);
             self.spoil(c, r);
         }
         q
@@ -467,6 +511,7 @@ impl Bar {
                 self.tempered_at[i] = self.tempered_at[i].max(self.t[i]);
             }
         }
+        self.tip_worn = (self.tip_worn - dt * force * 0.45).max(0.0);
         took
     }
 
@@ -499,6 +544,8 @@ impl Bar {
                 }
             }
             self.t[i] = (self.t[i] + dt * force * w * 34.0).min(700.0);
+            // the stone takes the wear off the edge where it works
+            self.worn[i] = (self.worn[i] - dt * force * w * 0.5).max(0.0);
             if self.hard[i] > 0.0 {
                 self.tempered_at[i] = self.tempered_at[i].max(self.t[i]);
             }
@@ -518,13 +565,13 @@ impl Bar {
 
     /// How sharp the edge of slice `i` is on one side (1 or -1): a thin strip is sharp.
     pub fn edge_sharp(&self, i: usize, side: f64) -> f64 {
-        (1.0 - smooth(0.03, 0.16, self.h(i, if side > 0.0 { M - 1 } else { 0 }))) * (1.0 - self.worn)
+        (1.0 - smooth(0.03, 0.16, self.h(i, if side > 0.0 { M - 1 } else { 0 }))) * (1.0 - self.worn[i])
     }
 
     /// How sharp the tip is across its width.
     pub fn tip_sharp(&self) -> f64 {
         let s: f64 = (0..M).map(|j| 1.0 - smooth(0.04, 0.2, self.h(N - 1, j))).sum();
-        s / M as f64 * (1.0 - self.worn)
+        s / M as f64 * (1.0 - self.tip_worn)
     }
 
     /// The hottest slice.

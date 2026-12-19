@@ -141,3 +141,160 @@ fn a_blade_drawn_out_is_graded() {
     println!("hits {hits} length {:.1} width {:.1} thin {:.2} quality {:.2}", b.length(), m.widest, m.thinnest, m.quality);
     assert!(b.length() >= 50.0, "drew out to {}", b.length());
 }
+
+mod wood_and_fit {
+    use crate::bar::Bar;
+    use crate::fit::{self, Outcome, Test};
+    use crate::judge::{Shape, measure};
+    use crate::wood::{Tool, Wood, stroke};
+
+    fn billet() -> Wood {
+        Wood::new(0, 40.0, 4.0, 4.0, 7)
+    }
+
+    fn eyed_head() -> Bar {
+        let mut b = Bar::new(9.0, 4.0, 1.4);
+        b.t.fill(1100.0);
+        for k in 0..40 {
+            b.punch(4.5, if k % 2 == 0 { 1.0 } else { -1.0 }, 1.0);
+            b.t.fill(1100.0);
+        }
+        b
+    }
+
+    #[test]
+    fn carving_only_takes_wood_away() {
+        let mut w = billet();
+        let v0 = w.volume();
+        stroke(&mut w, Tool::Knife, 5.0, 30.0, 0.3, 0.5);
+        assert!(w.volume() < v0);
+        let v1 = w.volume();
+        stroke(&mut w, Tool::Sand, 5.0, 30.0, 0.3, 0.5);
+        assert!(w.volume() <= v1);
+    }
+
+    #[test]
+    fn a_stick_sawn_thin_breaks() {
+        let mut w = billet();
+        for _ in 0..60 {
+            stroke(&mut w, Tool::Knife, 18.0, 22.0, 0.0, 1.0);
+            stroke(&mut w, Tool::Knife, 22.0, 18.0, 3.0, 1.0);
+            stroke(&mut w, Tool::Knife, 18.0, 22.0, 1.5, 1.0);
+        }
+        assert!(w.strength() < Wood::new(0, 40.0, 4.0, 4.0, 7).strength());
+    }
+
+    #[test]
+    fn a_punched_bar_has_an_eye_and_is_read_as_a_head() {
+        let b = eyed_head();
+        let eye = b.eye_size().expect("the eye opened");
+        assert!(eye.opening > 0.3 && eye.length > 1.0, "{eye:?}");
+        let r = measure(&b);
+        assert!(r.shape.eyed(), "{:?}", r.shape);
+        assert!(matches!(r.shape, Shape::Axe | Shape::Hammer));
+    }
+
+    #[test]
+    fn a_haft_the_size_of_the_eye_goes_in_and_a_thick_one_does_not() {
+        let b = eyed_head();
+        let r = measure(&b);
+        let thick = billet();
+        let f = fit::fit_of(&b, &r, &thick);
+        assert!(!f.entered, "a thick billet must not enter: {f:?}");
+        let mut thin = billet();
+        let eye = r.eye.unwrap();
+        let mut f2 = f.clone();
+        for _ in 0..200 {
+            for q in 0..4 {
+                stroke(&mut thin, Tool::Knife, 40.0, 33.0, q as f64 * 1.57, 1.0);
+            }
+            f2 = fit::fit_of(&b, &r, &thin);
+            if f2.entered {
+                break;
+            }
+        }
+        assert!(f2.entered, "{f2:?} eye {eye:?}");
+        assert!(f2.ok(), "{f2:?}");
+    }
+
+    #[test]
+    fn a_loose_head_flies_off_and_a_snug_one_holds() {
+        let b = eyed_head();
+        let r = measure(&b);
+        let wood = billet();
+        let loose = fit::Fit { eyed: true, entered: true, depth: 2.0, seat: 2.0, slack: 0.45, shoulder: 30.0, proud: 0.0, text: String::new() };
+        let snug = fit::Fit { slack: 0.0, ..loose.clone() };
+        let (mut bar_a, mut wood_a, mut test_a) = (b.clone(), wood.clone(), Test::default());
+        let mut out = Outcome::Held;
+        for _ in 0..40 {
+            out = fit::blow(&mut bar_a, &mut wood_a, &loose, &r, &mut test_a).outcome;
+            if out != Outcome::Held {
+                break;
+            }
+        }
+        assert_eq!(out, Outcome::FlewOff);
+        let (mut bar_b, mut wood_b, mut test_b) = (b.clone(), wood.clone(), Test::default());
+        for _ in 0..10 {
+            let o = fit::blow(&mut bar_b, &mut wood_b, &snug, &r, &mut test_b).outcome;
+            assert_ne!(o, Outcome::FlewOff);
+        }
+    }
+}
+
+mod skill_and_repair {
+    use crate::bar::Bar;
+    use crate::repair::{assess, worn_bar};
+    use crate::skill::Skill;
+
+    #[test]
+    fn level_and_body_only_help() {
+        let novice = Skill::new(0.0, 1.0, 1.0);
+        let master = Skill::new(10.0, 1.4, 1.3);
+        assert!(master.wobble(0.8) < novice.wobble(0.8));
+        assert!(master.tolerance() > novice.tolerance());
+        assert!(master.max_blow() > novice.max_blow());
+        assert!(master.quality_bonus() <= 0.06 + 1e-9);
+        assert!(novice.blow(1.0, 1.0) <= 1.0 + 1e-9 && novice.wobble(1.0) > 0.0);
+    }
+
+    #[test]
+    fn a_trained_hand_forgives_cold_iron_a_little() {
+        let hit = |tolerance: f64| {
+            let mut b = Bar::new(20.0, 2.8, 1.4);
+            b.t.fill(640.0);
+            b.tolerance = tolerance;
+            for _ in 0..30 {
+                b.hit(10.0, 0.0, 1.0, 0);
+            }
+            b.crack.iter().sum::<f64>()
+        };
+        assert!(hit(1.0) <= hit(0.0));
+    }
+
+    #[test]
+    fn regrinding_a_worn_blade_mends_it_and_costs_metal() {
+        let bar0 = worn_bar(40.0, 3.0, 0.5, 0.6, false, 3);
+        let before = assess(&bar0, bar0.volume());
+        assert!(before.wear > 0.3, "{before:?}");
+        let mut bar = bar0.clone();
+        for _ in 0..12 {
+            for side in [1.0, -1.0] {
+                for k in 0..=40 {
+                    bar.grind(k as f64, side, 0.06, 1.0);
+                }
+            }
+            bar.grind_tip(0.0, 0.05, 1.0);
+        }
+        bar.crack.fill(0.0);
+        let after = assess(&bar, bar0.volume());
+        assert!(after.wear < before.wear, "{before:?} {after:?}");
+        assert!(after.cap <= 1.0 && after.cap >= 0.55);
+    }
+
+    #[test]
+    fn a_broken_blade_is_harder_to_mend_than_a_worn_one() {
+        let worn = worn_bar(40.0, 3.0, 0.5, 0.6, false, 3);
+        let broken = worn_bar(40.0, 3.0, 0.5, 0.6, true, 3);
+        assert!(assess(&broken, broken.volume()).wear > assess(&worn, worn.volume()).wear);
+    }
+}

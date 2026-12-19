@@ -12,7 +12,11 @@ use bevy_gobo::{GoboRuntime, HostCtx};
 
 pub mod bar;
 pub mod draw;
+pub mod fit;
 pub mod judge;
+pub mod repair;
+pub mod skill;
+pub mod wood;
 
 pub use bar::{Bar, FACES, M, N};
 pub use draw::{Ghost, View, heat_colour};

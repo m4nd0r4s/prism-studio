@@ -1,6 +1,6 @@
 //! The judge: what a forged bar is. `measure` reads the shape (length, width, weight, balance, edge, firmness), `Notes` grades it, and `quality` is the single number
 //! the game keeps. A port of `mede` of `ferro.js`.
-use crate::bar::{Bar, DENSITY, M, N, lim};
+use crate::bar::{Bar, DENSITY, EyeSize, M, N, lim};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Notes {
@@ -16,8 +16,47 @@ pub struct Notes {
     pub finish: f64,
 }
 
+/// What a forged piece is, from its shape alone: nobody picks it from a menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    /// A bar that is not anything yet.
+    #[default]
+    Bar,
+    /// A long piece with an edge: a knife, a sword. It is held by a tang.
+    Blade,
+    /// A leaf of iron that tapers to a point, small enough for a long haft. Held by a tang.
+    Spear,
+    /// An open eye and an edge at the end: it is hung on a haft through the eye.
+    Axe,
+    /// An open eye and no edge: a hammer or a mace (the haft decides which).
+    Hammer,
+    /// Short, hard, with an edge across its end.
+    Chisel,
+}
+
+impl Shape {
+    pub fn name(self) -> &'static str {
+        match self {
+            Shape::Bar => "bar",
+            Shape::Blade => "blade",
+            Shape::Spear => "spear head",
+            Shape::Axe => "axe head",
+            Shape::Hammer => "hammer head",
+            Shape::Chisel => "chisel",
+        }
+    }
+
+    /// Is it hung on its haft through an eye (else by a tang)?
+    pub fn eyed(self) -> bool {
+        matches!(self, Shape::Axe | Shape::Hammer)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Reading {
+    pub shape: Shape,
+    /// The open eye, if there is one.
+    pub eye: Option<EyeSize>,
     /// Total turn of the axis, radians; a sickle shape is over 1.4.
     pub arc: f64,
     pub sickle: bool,
@@ -103,18 +142,34 @@ pub fn measure(b: &Bar) -> Reading {
         finish: 100.0 * lim(1.0 - warp / length * 9.0 - 0.12 * tri.min(5.0) - (b.burnt * 0.5).min(0.3), 0.0, 1.0),
     };
     let quality = (notes.cutting * 0.3 + notes.strength * 0.3 + notes.finish * 0.25 + notes.point * 0.05 + notes.lightness * 0.1) / 100.0;
+    let mean_width = width_sum / blade.max(1e-9);
+    let eye = b.eye_size();
+    let tip_sharp = b.tip_sharp();
+    let shape = if eye.is_some() {
+        if tip_sharp >= 0.5 { Shape::Axe } else { Shape::Hammer }
+    } else if length <= 24.0 && mean_width <= 2.6 && firm >= 0.45 && tip_sharp >= 0.5 && a + c < 0.5 {
+        Shape::Chisel
+    } else if length >= 12.0 && tip_width < 0.9 && a + c >= 1.0 && length <= 32.0 && mean_width >= 2.8 {
+        Shape::Spear
+    } else if length >= 12.0 {
+        Shape::Blade
+    } else {
+        Shape::Bar
+    };
     Reading {
+        shape,
+        eye,
         arc,
         sickle,
         length,
         weight: mass,
         balance: moment / mass.max(1e-9),
         widest,
-        mean_width: width_sum / blade.max(1e-9),
+        mean_width,
         mean_thick: thick_sum / blade.max(1e-9),
         thinnest,
         tip_width,
-        tip_sharp: b.tip_sharp(),
+        tip_sharp,
         edges: [a, c],
         firm,
         brittle,
