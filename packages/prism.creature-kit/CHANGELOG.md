@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The creatures that fight for the quarry (`Mood::Ally`) take the blow and the ailment of a move that lands within reach of them (`Blow` and `Ailed` events sent to them): an ally can fall. The game decides what each does.
 - `Ailment::Poisoned` (data name "Poisoned"; `ailment_for` seconds, `ailment_strength` times the usual sting): a strike or a patch can poison the quarry, the game decides what it costs. `Quarry.veil` / `core::quarry_veil()`: how far the quarry is noticed (the game veils it: 0.5 halves the distance at which a calm creature feels crowded).
 - `Quarry.lead` (seconds, the game fills it): a quarry with a keen eye is warned longer of a blow. A move whose beat warns waits `lead` seconds more (and says so in `Warned.seconds`), so the strike lands later and the warning is up all that time. `core::quarry_lead()`.
 - Cleverness (vault: Quão esperto é cada bicho): `appetite.cleverness` ("simple", "medium", "complex", checked when the data loads), `clever_from` (the grade a complex species turns cleverer at: `appetite::clever`), `life_factor` and `clever_life_factor` (what the game multiplies the life it drops by). New `tactics.gobo`: `feint`, `flank`, `winded` (the quarry is out of breath: the game fills `Quarry.breath`), `wants_to_mend` and `mend`. A state can loosen a latch (`grip` under 1: the leech lets go after that share of a round).

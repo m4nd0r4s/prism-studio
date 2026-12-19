@@ -3,7 +3,7 @@
 // turns, poses, shows the warning, opens a weak point, plays its cues, strikes, then waits (at the pace the creature has now).
 // The kit draws nothing: warnings and cues go to the creature as events, a blow goes to the quarry. Also here: the small things every species
 // does between moves (`rest`, `close_in`, `circle_around`, `walk_near_home`, `graze`, `flee`, `fall`).
-use ecs::Entity
+use ecs::{query, Entity}
 use bevy::Transform
 use creaturekit
 use math
@@ -148,8 +148,28 @@ fn warn(creature: Entity, id: string, lead: float) {
     creature.trigger(Warned { shape: shape, at: place, heading: wanted, length: creaturekit::number(creature, "{at}.length"), width: creaturekit::number(creature, "{at}.width"), radius: creaturekit::number(creature, "{at}.radius"), seconds: creaturekit::number(creature, "{at}.seconds") + lead })
 }
 
+/// The creatures that fight for the quarry (`Mood::Ally`) take the blow of a move too (and its ailment) when it lands within reach of them: an ally can fall.
+fn strike_allies(creature: Entity, id: string, centre: Vec3) {
+    let at = "moves.{id}.strike"
+    let reach = creaturekit::number(creature, "{at}.reach")
+    var damage = 0.0
+    if let Some(core) = creature.get<Creature>() { damage = core.damage }
+    let ailment = creaturekit::text(creature, "{at}.ailment")
+    for (ally, core, place) in query<Entity, Creature, Transform>() {
+        if core.mood != Mood::Ally or ally == creature { continue }
+        if flat_distance(centre, place.translation) >= reach { continue }
+        if ailment != "" {
+            ally.trigger(Ailed { attacker: creature, ailment: patches::ailment_named(ailment), seconds: creaturekit::number(creature, "{at}.ailment_for"), strength: creaturekit::number(creature, "{at}.ailment_strength") })
+        }
+        if creaturekit::number(creature, "{at}.damage") > 0.0 {
+            ally.trigger(Blow { attacker: creature, damage: damage * creaturekit::number(creature, "{at}.damage"), stamina: 0.0, push: flat_direction(centre, place.translation) * creaturekit::number(creature, "{at}.push"), knocks_down: false, slow: 0.0 })
+        }
+    }
+}
+
 /// The blow of a move lands on the quarry, if it is within reach of the point `centre`.
 fn deliver(creature: Entity, id: string, centre: Vec3) -> bool {
+    strike_allies(creature, id, centre)
     let at = "moves.{id}.strike"
     if flat_distance(centre, quarry_position()) >= creaturekit::number(creature, "{at}.reach") { return false }
     var damage = 0.0
