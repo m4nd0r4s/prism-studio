@@ -147,6 +147,7 @@ pub struct Glyphs {
     pub force: Vec<Template>,
     pub foot: Vec<Template>,
     pub spark: Vec<Template>,
+    pub link: Vec<Template>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +173,7 @@ struct RawGlyphs {
     force: Vec<RawTemplate>,
     foot: Vec<RawTemplate>,
     spark: Vec<RawTemplate>,
+    link: Vec<RawTemplate>,
 }
 
 #[derive(Deserialize)]
@@ -214,12 +216,13 @@ pub fn glyphs() -> &'static Glyphs {
             force: templates(g.force),
             foot: templates(g.foot),
             spark: templates(g.spark),
+            link: templates(g.link),
         }
     })
 }
 
 impl Glyphs {
-    /// The drawing of a rune of a kind ("hour", "verb", "matter", "size", "form", "path", "force", "foot", "spark").
+    /// The drawing of a rune of a kind ("hour", "verb", "matter", "size", "form", "path", "force", "foot", "spark", "link").
     pub fn strokes(&self, kind: &str, id: &str) -> Option<&[Vec<Point>]> {
         let list = match kind {
             "hour" => &self.hour,
@@ -231,6 +234,7 @@ impl Glyphs {
             "force" => &self.force,
             "foot" | "anchor" | "filter" => &self.foot,
             "spark" => &self.spark,
+            "link" => &self.link,
             _ => return None,
         };
         list.iter().find(|t| t.id == id).map(|t| t.strokes.as_slice())

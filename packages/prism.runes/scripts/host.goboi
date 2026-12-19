@@ -16,6 +16,10 @@ fn guide_radius() -> float
 /// Reads the strokes: the seal as text with its `quality=` (how well it was drawn), or "" when there is no seal to read. Ask
 /// `pad_warnings` and `pad_parts` after it.
 fn pad_read() -> string
+/// Reads the pad as the mark between two seals of a chain: `end` (two bars), `hit` (a cross) or `drop` (a droplet), "" when it is none of them.
+fn pad_link() -> string
+/// The seal `next` chained to the end of the chain of `first` by a mark (`end`, `hit` or `drop`): the text of the whole chain, "" when something is not a seal.
+fn chain_join(first: string, kind: string, next: string) -> string
 /// How well the last reading was drawn, 0 to 1.
 fn pad_quality() -> float
 /// What the last reading could not read, a line each ("The frame is missing: ...").

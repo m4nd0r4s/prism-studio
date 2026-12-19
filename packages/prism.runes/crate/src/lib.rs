@@ -20,7 +20,7 @@ pub mod recognise;
 pub mod text;
 
 pub use lang::{Context, Hand, Hour, Level, Mode, Seal};
-pub use recognise::{PAD_HALF, Recognition, Stroke, WICK_RADIUS, recognise};
+pub use recognise::{PAD_HALF, Recognition, Stroke, WICK_RADIUS, chain_join, recognise, recognise_link};
 pub use text::Scribed;
 
 /// The strokes drawn on the pad so far, and what was last read from them.
@@ -217,6 +217,22 @@ impl RunesApi {
                 None => String::new(),
             }
         })
+    }
+    /// Reads the pad as the mark between two seals of a chain: `end` (two bars), `hit` (a cross) or `drop` (a droplet), "" when it is none of them.
+    pub fn pad_link(ctx: &mut HostCtx) -> String {
+        with_pad(ctx, |p| {
+            p.end();
+            recognise_link(&p.strokes).map_or(String::new(), |(kind, _)| kind.id().to_string())
+        })
+    }
+    /// The seal `next` chained to the end of the chain of `first` by a mark (`end`, `hit` or `drop`): the text of the whole chain, "" when something is not a seal.
+    pub fn chain_join(_ctx: &mut HostCtx, first: String, kind: String, next: String) -> String {
+        let (Some(a), Some(b), Some(kind)) = (scribed(&first), scribed(&next), lang::LinkKind::parse(&kind)) else { return String::new() };
+        let quality = match (a.quality, b.quality) {
+            (Some(x), Some(y)) => Some((x + y) / 2.0),
+            (x, y) => x.or(y),
+        };
+        Scribed { seal: recognise::chain_join(&a.seal, kind, b.seal), quality }.to_text()
     }
     /// How well the last reading was drawn, 0 to 1.
     pub fn pad_quality(ctx: &mut HostCtx) -> f64 {

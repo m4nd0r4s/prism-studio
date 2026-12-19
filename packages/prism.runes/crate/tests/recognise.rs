@@ -2,7 +2,7 @@
 //! chain alone, drawn by `desenho.js` and sampled by `exportar-moldes.js`). Clean strokes must read 19 of 19; with a light tremor of
 //! the hand at least 85% of the readings are right (the JS reference gives about 90%).
 use prism_runes::lang::*;
-use prism_runes::recognise::{PartKind, Stroke, recognise};
+use prism_runes::recognise::{PartKind, Stroke, chain_join, recognise, recognise_link};
 use prism_runes::text;
 use prism_runes::{RunePad, Scribed};
 use serde_json::Value;
@@ -244,4 +244,128 @@ fn points_closer_than_a_hair_are_dropped() {
     pad.begin();
     pad.end();
     assert_eq!(pad.strokes.len(), 1);
+}
+
+// ---- what the first reader did not read: orbit, split, leap, a fading wick, a delay, a knot, and the links of a chain
+
+fn extras() -> Vec<Fixture> {
+    let v: Value = serde_json::from_str(include_str!("fixtures/extras.json")).unwrap();
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|e| Fixture {
+            name: e["name"].as_str().unwrap().to_string(),
+            seal: text::parse(e["seal"].as_str().unwrap()).unwrap(),
+            strokes: e["strokes"].as_array().unwrap().iter().map(|s| s.as_array().unwrap().iter().map(|p| [p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32]).collect()).collect(),
+        })
+        .collect()
+}
+
+fn extra_differences(want: &Seal, got: &Seal) -> Vec<String> {
+    let mut out = differences(want, got);
+    if want.delay != got.delay {
+        out.push(format!("delay {}→{}", want.delay, got.delay));
+    }
+    if want.knot != got.knot {
+        out.push(format!("knot {}→{}", want.knot, got.knot));
+    }
+    if want.knot {
+        out.retain(|d| !d.starts_with("wick")); // a knot burns all the way round: the wick written is not drawn
+    }
+    out
+}
+
+fn extras_test(jitter: f64, rounds: usize, seed: u64) -> (usize, usize, Vec<String>) {
+    let mut rng = Rng(seed);
+    let (mut ok, mut total, mut bad) = (0, 0, Vec::new());
+    for _ in 0..rounds {
+        for f in extras() {
+            total += 1;
+            let r = recognise(&tremble(&f.strokes, jitter, &mut rng));
+            match &r.seal {
+                None => bad.push(format!("{}: {}", f.name, r.warnings.first().cloned().unwrap_or_default())),
+                Some(got) => {
+                    let d = extra_differences(&f.seal, got);
+                    if d.is_empty() {
+                        ok += 1;
+                    } else {
+                        bad.push(format!("{}: {}", f.name, d.join(", ")));
+                    }
+                }
+            }
+        }
+    }
+    bad.sort();
+    bad.dedup();
+    (ok, total, bad)
+}
+
+#[test]
+fn clean_strokes_read_orbit_split_leap_fading_delay_and_knot() {
+    let (ok, total, bad) = extras_test(0.0, 1, 1);
+    assert_eq!((ok, total), (12, 12), "{bad:#?}");
+}
+
+#[test]
+fn a_light_tremor_still_reads_most_of_the_new_marks() {
+    let (ok, total, bad) = extras_test(1.5, 20, 0xBEE5);
+    let rate = ok as f64 / total as f64;
+    println!("light tremor, new marks: {ok}/{total} = {:.0}%\n{bad:#?}", rate * 100.0);
+    assert!(rate >= 0.75, "{ok}/{total}: {bad:#?}");
+}
+
+#[test]
+fn the_new_marks_are_parts_of_their_own() {
+    let by_name = |n: &str| extras().into_iter().find(|f| f.name == n).unwrap();
+    let kinds = |n: &str| recognise(&by_name(n).strokes).parts.iter().map(|p| (p.kind, p.label.clone())).collect::<Vec<_>>();
+    assert!(kinds("split").contains(&(PartKind::Number, "split".to_string())));
+    assert!(kinds("leap").contains(&(PartKind::Number, "leap".to_string())));
+    assert!(kinds("delay two").contains(&(PartKind::Delay, "2".to_string())));
+    assert!(kinds("delay one").contains(&(PartKind::Delay, "1".to_string())));
+    assert!(kinds("knot").iter().any(|(k, _)| *k == PartKind::Knot));
+    assert!(kinds("fading").contains(&(PartKind::Rhythm, "fading".to_string())));
+    assert!(kinds("orbit").contains(&(PartKind::Path, "orbit".to_string())));
+    // the 19 seals of the vault have none of them
+    for f in fixtures() {
+        let r = recognise(&f.strokes);
+        assert!(r.parts.iter().all(|p| !matches!(p.kind, PartKind::Delay | PartKind::Knot)), "{}", f.name);
+    }
+}
+
+fn link_strokes(id: &str) -> Vec<Stroke> {
+    let glyphs = prism_runes::glyphs::glyphs();
+    glyphs.strokes("link", id).unwrap().iter().map(|s| s.iter().map(|p| [p[0] as f32, p[1] as f32]).collect()).collect()
+}
+
+#[test]
+fn the_marks_between_the_seals_of_a_chain_are_read_even_with_a_tremor() {
+    let mut rng = Rng(0x11AA);
+    for (id, kind) in [("end", LinkKind::End), ("hit", LinkKind::Hit), ("drop", LinkKind::Drop)] {
+        let clean = link_strokes(id);
+        assert_eq!(recognise_link(&clean).map(|r| r.0), Some(kind), "{id} clean");
+        let mut right = 0;
+        for _ in 0..20 {
+            if recognise_link(&tremble(&clean, 1.0, &mut rng)).map(|r| r.0) == Some(kind) {
+                right += 1;
+            }
+        }
+        assert!(right >= 17, "{id}: {right}/20 with a light tremor");
+    }
+    assert_eq!(recognise_link(&[]), None, "nothing drawn is no link");
+}
+
+#[test]
+fn seals_are_chained_one_after_the_other() {
+    let ember = text::parse("hour=ember;form=point;wick=short").unwrap();
+    let mend = text::parse("hour=vigour;form=mantle;anchor=self;wick=short").unwrap();
+    let frost = text::parse("hour=frost;form=sphere;wick=short").unwrap();
+    let two = chain_join(&ember, LinkKind::End, mend);
+    assert_eq!(two.links.len(), 1);
+    assert_eq!(two.links[0].kind, LinkKind::End);
+    let three = chain_join(&two, LinkKind::Hit, frost);
+    assert_eq!(three.links.len(), 1, "the third hangs from the second, not from the first");
+    assert_eq!(three.links[0].seal.links.len(), 1);
+    assert_eq!(three.links[0].seal.links[0].kind, LinkKind::Hit);
+    let written = text::write(&three);
+    assert_eq!(text::parse(&written).unwrap(), three, "the chain survives its own text: {written}");
 }

@@ -31,6 +31,9 @@ pub enum PartKind {
     Anchor,
     Filter,
     Spark,
+    Number,
+    Delay,
+    Knot,
 }
 
 impl PartKind {
@@ -48,6 +51,9 @@ impl PartKind {
             PartKind::Anchor => "anchor",
             PartKind::Filter => "filter",
             PartKind::Spark => "spark",
+            PartKind::Number => "number",
+            PartKind::Delay => "delay",
+            PartKind::Knot => "knot",
         }
     }
 }
@@ -191,6 +197,8 @@ struct Spec {
     anchor: Option<Anchor>,
     filter: Option<Filter>,
     spark: Option<Spark>,
+    delay: u8,
+    knot: bool,
 }
 
 impl Spec {
@@ -210,6 +218,8 @@ impl Spec {
         s.anchor = self.anchor.unwrap_or(s.anchor);
         s.filter = self.filter.unwrap_or(s.filter);
         s.spark = self.spark.unwrap_or(s.spark);
+        s.delay = self.delay;
+        s.knot = self.knot;
         Some(s)
     }
 }
@@ -255,6 +265,31 @@ fn analyse(infos: &[Info], original: Vec<usize>) -> Recognition {
     for &i in &spark {
         w.used[i] = true;
     }
+    // a delay: dots on the wick circle before the wick itself starts (clockwise from the spark: the arc starts later)
+    let offset_of = |x: f64, y: f64| -> f64 {
+        let mut a = y.atan2(x) - spark_angle;
+        while a < 0.0 {
+            a += 2.0 * PI;
+        }
+        while a >= 2.0 * PI {
+            a -= 2.0 * PI;
+        }
+        a
+    };
+    let arc_starts_at = arcs.first().map(|&a| {
+        let arc = &infos[a];
+        let start = if arc.sweep > 0.0 { arc.pts[0] } else { arc.pts[arc.pts.len() - 1] };
+        offset_of(start[0], start[1])
+    });
+    {
+        let limit = arc_starts_at.map_or(1.1, |o| (o - 0.03).min(1.1));
+        let dots: Vec<usize> = all().filter(|&i| !w.used[i] && infos[i].diag < 8.5 && infos[i].rm > 78.0 && infos[i].rm < 101.0 && offset_of(infos[i].x, infos[i].y) < limit).collect();
+        if dots.len() >= 3 {
+            let delay = if dots.len() >= 7 { 2 } else { 1 };
+            spec.delay = delay;
+            w.part(PartKind::Delay, format!("{delay}"), 0.9, &dots);
+        }
+    }
     if let Some(&a) = arcs.first() {
         let arc = &infos[a];
         let turn = arc.sweep.abs() / (2.0 * PI);
@@ -283,6 +318,17 @@ fn analyse(infos: &[Info], original: Vec<usize>) -> Recognition {
         if near.len() >= 3 {
             spec.rhythm = Some(Rhythm::Burst);
             w.part(PartKind::Rhythm, "burst".into(), 0.9, &near);
+        } else if turn >= 0.86 && near.len() == 1 && infos[near[0]].diag > 5.0 && infos[near[0]].len > 1.8 * infos[near[0]].diag {
+            // a wick that goes all the way round and ends in a loop instead of a flame is a knot
+            spec.knot = true;
+            spec.wick = None;
+            w.parts.retain(|p| p.kind != PartKind::Wick);
+            w.part(PartKind::Knot, "knot".into(), 0.9, &near);
+            w.part(PartKind::Wick, "knot".into(), q, &[a]);
+        } else if (1..=2).contains(&near.len()) && near.iter().all(|&i| infos[i].diag < 12.5) {
+            // a small flame is a wick that fades
+            spec.rhythm = Some(Rhythm::Fading);
+            w.part(PartKind::Rhythm, "fading".into(), 0.9, &near);
         } else {
             for &i in &near {
                 w.used[i] = true;
@@ -346,6 +392,29 @@ fn analyse(infos: &[Info], original: Vec<usize>) -> Recognition {
     w.part(PartKind::Form, form.id().into(), frame_hit.quality, &frame);
     if form == Form::Fan {
         ry = rx;
+    }
+
+    // the number marks inside the frame: a diagonal across it splits the wick, a small wave leaps
+    let mut mark: Option<(Number, usize)> = None;
+    for i in all() {
+        if w.used[i] || frame.contains(&i) {
+            continue;
+        }
+        let s = &infos[i];
+        let inside = s.x0 > big.x0 - 3.0 && s.x1 < big.x1 + 3.0 && s.y0 > big.y0 - 3.0 && s.y1 < big.y1 + 3.0;
+        if !inside || mark.is_some() {
+            continue;
+        }
+        if s.w > 0.55 * rx && s.h > 0.55 * ry && s.diag > 0.8 * rx && s.len < 1.15 * s.diag && s.x.abs() < 0.25 * rx && s.y.abs() < 0.25 * ry {
+            mark = Some((Number::Split, i));
+        } else if s.w > 12.0 && s.w < 34.0 && s.h < 12.0 && s.len > 1.15 * s.w && s.x > 0.3 * rx && s.y < -0.12 * ry {
+            mark = Some((Number::Leap, i));
+        }
+    }
+    if let Some((number, i)) = mark {
+        spec.number = Some(number);
+        let label = if number == Number::Split { "split" } else { "leap" };
+        w.part(PartKind::Number, label.into(), 0.9, &[i]);
     }
 
     // the zones
@@ -419,7 +488,7 @@ fn analyse(infos: &[Info], original: Vec<usize>) -> Recognition {
         }
         let hour = Hour::parse(&chosen.0).expect("hour templates have hour ids");
         spec.hour = Some(hour);
-        if chosen.3 > 1 {
+        if chosen.3 > 1 && spec.number.is_none() {
             spec.number = Some(if chosen.3 == 2 { Number::Two } else { Number::Three });
         }
         let label = format!("{}{}", hour.name().to_lowercase(), if chosen.3 > 1 { format!(" × {}", chosen.3) } else { String::new() });
@@ -546,8 +615,34 @@ fn analyse(infos: &[Info], original: Vec<usize>) -> Recognition {
     Recognition { seal: spec.seal(), parts: w.parts, warnings }
 }
 
+/// Reads the mark drawn between two seals of a chain: two bars (the end of the wick lights the next), a cross (a hit lights it) or a droplet
+/// (each drop does). `None` when nothing was drawn or it looks like none of them. The seals themselves are read one on each pad, see `chain`.
+pub fn recognise_link(strokes: &[Stroke]) -> Option<(LinkKind, f64)> {
+    let clouds: Vec<Vec<Point>> = strokes.iter().filter(|s| !s.is_empty()).map(|s| s.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect()).collect();
+    if clouds.is_empty() {
+        return None;
+    }
+    let refs: Vec<&[Point]> = clouds.iter().map(|c| c.as_slice()).collect();
+    let g = glyphs();
+    let hit = best(&refs, &g.link.iter().collect::<Vec<_>>());
+    if hit.quality < 0.3 {
+        return None;
+    }
+    LinkKind::parse(&hit.template.id).map(|kind| (kind, hit.quality))
+}
+
+/// The seal `next` chained to the end of the chain of `first` (the last seal it lights): `A >end(B)` joined with a hit and `C` gives `A >end(B >hit(C))`.
+pub fn chain_join(first: &Seal, kind: LinkKind, next: Seal) -> Seal {
+    fn last(seal: &mut Seal) -> &mut Seal {
+        if seal.links.is_empty() { seal } else { last(&mut seal.links.last_mut().expect("it has a link").seal) }
+    }
+    let mut joined = first.clone();
+    last(&mut joined).links.push(Link { kind, seal: next });
+    joined
+}
+
 /// The templates, for a game that draws the runes itself (the guide of the pad).
 pub fn template_count() -> usize {
     let g = glyphs::glyphs();
-    g.hour.len() + g.verb.len() + g.matter.len() + g.size.len() + g.form.len() + g.path.len() + g.force.len() + g.foot.len() + g.spark.len()
+    g.hour.len() + g.verb.len() + g.matter.len() + g.size.len() + g.form.len() + g.path.len() + g.force.len() + g.foot.len() + g.spark.len() + g.link.len()
 }
