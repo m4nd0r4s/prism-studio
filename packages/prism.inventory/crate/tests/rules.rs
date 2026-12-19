@@ -454,3 +454,20 @@ fn drawing_a_weapon_puts_the_one_in_the_hands_away() {
     assert!(matches!(b.pieces[b.find(second).unwrap()].place, Place::Strap(Strap::Hands, _)));
     assert!(!matches!(b.pieces[b.find(first).unwrap()].place, Place::Strap(Strap::Hands, _)));
 }
+
+#[test]
+fn a_piece_worn_is_found_by_its_place_and_an_engraved_seal_tells_its_light() {
+    let mut b = bag();
+    let (_, jerkin) = b.add_unique("Jerkin", Meta::default());
+    let i = b.find(jerkin).unwrap();
+    b.equip(i).unwrap();
+    assert_eq!(b.uid_on("chest"), i64::from(jerkin));
+    assert_eq!(b.uid_on("head"), 0);
+    let meta = b.pieces[i].meta.get_or_insert_with(Meta::default);
+    meta.set("seal", "Ember, firmly|60|quality=100;hour=ember");
+    meta.set("charges", "25");
+    let lines = b.inspect(i);
+    assert!(lines.iter().any(|l| l == "Engraved: Ember, firmly"), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "Stored light 25 of 60"), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.starts_with("Left:")), "{lines:?}");
+}

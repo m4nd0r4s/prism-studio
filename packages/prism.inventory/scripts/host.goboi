@@ -25,6 +25,10 @@ fn kind(item: string) -> string
 fn text(item: string) -> string
 /// The names of what is on a place of the body: "head", "chest", "arms", "legs" (worn) or a strap ("hands", "back", "belt", "hip"), with commas; empty when nothing is there.
 fn on(place: string) -> string
+/// The number of the first piece on a place of the body or a strap (see `on`), 0 when nothing is there.
+fn uid_on(place: string) -> int
+/// What a piece is made of: the material of its blade (or its first part) when it was made at a bench, else the material of its kind; empty when it has none.
+fn material_of(uid: int) -> string
 /// One more of this item as a piece of its own (never stacked: a made item, a named one): its number, 0 when the data is not loaded. Fill it in with `set_field`.
 fn add_unique(item: string) -> int
 /// Lays a piece on the ground at a point of the world (a drop, a reward left on the floor): its number. Fill it in with `set_field`.

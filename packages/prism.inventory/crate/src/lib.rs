@@ -239,6 +239,19 @@ impl InventoryApi {
     pub fn on(ctx: &mut HostCtx, place: String) -> String {
         with(ctx, |b| b.on(&place))
     }
+    /// The number of the first piece on a place of the body or a strap (see `on`), 0 when nothing is there.
+    pub fn uid_on(ctx: &mut HostCtx, place: String) -> i64 {
+        with(ctx, |b| b.uid_on(&place))
+    }
+    /// What a piece is made of: the material of its blade (or its first part) when it was made at a bench, else the material of its kind; empty when it has none.
+    pub fn material_of(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| {
+            let Some(i) = b.find(uid as u32) else { return String::new() };
+            let piece = &b.pieces[i];
+            let part = piece.meta.as_ref().map(|m| m.part("blade").to_string()).filter(|m| !m.is_empty()).or_else(|| piece.meta.as_ref().and_then(|m| m.parts.first().map(|(_, material)| material.clone())));
+            part.unwrap_or_else(|| b.def(&piece.name).material)
+        })
+    }
     /// One more of this item as a piece of its own (never stacked: a made item, a named one): its number, 0 when the data is not loaded. Fill it in with `set_field`.
     pub fn add_unique(ctx: &mut HostCtx, item: String) -> i64 {
         if item.is_empty() || item.contains([';', '=', '|']) {

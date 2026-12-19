@@ -1061,7 +1061,8 @@ impl Inventory {
         } else if p.wear > 0.08 {
             out.push(format!("Worn {}%", (p.wear * 100.0) as i32));
         }
-        if def.charges > 0 || meta.charges > 0 {
+        let engraved = meta.seal.contains('|');
+        if !engraved && (def.charges > 0 || meta.charges > 0) {
             out.push(format!("Left: {} of {}", meta.charges, def.charges.max(meta.charges)));
         }
         if def.defense > 0.0 {
@@ -1077,7 +1078,14 @@ impl Inventory {
         if !metres.is_empty() {
             out.push(metres.join(", "));
         }
-        if !meta.seal.is_empty() {
+        if engraved {
+            // an engraved seal is kept as "what it says|how much light it holds|the seal"; the light left is the charges
+            let mut bits = meta.seal.splitn(3, '|');
+            let says = bits.next().unwrap_or_default();
+            let holds = bits.next().unwrap_or_default();
+            out.push(format!("Engraved: {says}"));
+            out.push(format!("Stored light {} of {holds}", meta.charges));
+        } else if !meta.seal.is_empty() {
             out.push(format!("Seal cut in it: {}", meta.seal));
         }
         out.push(format!("{:.1} kg", self.kg(idx)));
@@ -1104,6 +1112,18 @@ impl Inventory {
             .map(|p| p.name.as_str())
             .collect();
         names.join(", ")
+    }
+
+    /// The number of the first piece on a place (worn or on a strap), 0 when there is none.
+    pub fn uid_on(&self, place: &str) -> i64 {
+        self.pieces
+            .iter()
+            .find(|p| match p.place {
+                Place::Worn(w) => w.name() == place,
+                Place::Strap(s, _) => s.name() == place,
+                _ => false,
+            })
+            .map_or(0, |p| i64::from(p.uid))
     }
 
     /// Uses one up, from what can be reached: true if there was one.
