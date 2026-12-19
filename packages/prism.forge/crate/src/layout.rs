@@ -54,7 +54,7 @@ pub const PITCH: f32 = 46.0;
 pub fn zoom_cm(station: crate::Station) -> f32 {
     use crate::Station::*;
     match station {
-        Fire => 34.0,
+        Fire => 38.0,
         Anvil => 31.0,
         Tub => 42.0,
         Stone => 36.0,

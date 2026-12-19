@@ -73,6 +73,34 @@ pub enum Event {
     Charged,
 }
 
+/// What a ring on the work says about the blow or the touch it marks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RingKind {
+    /// A flat blow, on the edge, on the horn, with the punch: the way of the hammer.
+    Flat,
+    Edge,
+    Horn,
+    Punch,
+    /// The grindstone: where the bar touches it.
+    Contact,
+    /// The tub: where the bar goes in.
+    Dip,
+}
+
+/// The ring that shows where the hammer will land (or the bar touches the stone, or goes into the water): flat on the work at `at` (stage cm), `radius` cm wide.
+#[derive(Clone, Copy, Debug)]
+pub struct Ring {
+    pub at: Vec3,
+    pub radius: f32,
+    pub kind: RingKind,
+    /// How hard the swing is charged, 0 to 1 (0 outside the anvil).
+    pub charge: f32,
+    /// The blow (or the touch) would find the bar; a ring that would miss is drawn broken.
+    pub on_bar: bool,
+    /// The button is down on it (grinding, or a swing being charged).
+    pub held: bool,
+}
+
 /// Where a thing stands: its place and how it is turned.
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
@@ -98,8 +126,8 @@ pub struct Poses {
     pub mark: Option<f64>,
     /// The chalk outline of the target, drawn on the anvil.
     pub chalk: Option<Pose>,
-    /// The ring that tells where the pointer works on the stage.
-    pub aim: Option<Vec3>,
+    /// The ring that tells where the pointer works: where the hammer will land, where the bar meets the stone, where it goes into the water.
+    pub ring: Option<Ring>,
     pub wheel: f32,
     pub bellows: f32,
     pub ripple: f32,
@@ -108,12 +136,56 @@ pub struct Poses {
     pub in_fire: Option<(f32, f32)>,
 }
 
-/// The words on the screen.
+/// How near a measure of the piece is to the one asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fit {
+    Short,
+    Right,
+    Over,
+}
+
+/// One measure of the piece against the target, for the card on the screen.
+#[derive(Clone, Debug)]
+pub struct Measure {
+    pub name: &'static str,
+    pub now: f64,
+    pub goal: f64,
+    /// The measure has to come down to the goal (the thickness), not up to it.
+    pub shrinks: bool,
+}
+
+impl Measure {
+    /// How far along to the goal: 1 is there, 0 nowhere, more than 1 past it.
+    pub fn progress(&self) -> f64 {
+        let (now, goal) = (self.now.max(0.0), self.goal.max(1e-6));
+        if self.shrinks { if now < 1e-6 { 0.0 } else { goal / now } } else { now / goal }
+    }
+    pub fn fit(&self) -> Fit {
+        let p = self.progress();
+        if p < 0.92 {
+            Fit::Short
+        } else if p <= 1.08 {
+            Fit::Right
+        } else {
+            Fit::Over
+        }
+    }
+    /// "9.2 / 22.0", the two numbers in cm.
+    pub fn text(&self) -> String {
+        if self.goal < 1.0 { format!("{:.2} / {:.2}", self.now, self.goal) } else { format!("{:.1} / {:.1}", self.now, self.goal) }
+    }
+}
+
+/// What the screen shows: the station, the heat, the three measures with the grade, what the piece is, one line of what to do and what the iron said.
 #[derive(Clone, Debug, Default)]
 pub struct Hud {
-    pub stations: String,
+    /// The station at work, 0 to 3 (fire, anvil, tub, stone).
+    pub station: usize,
     pub heat: String,
-    pub measures: String,
+    /// The hottest part, degrees.
+    pub degrees: f64,
+    pub grade: String,
+    pub measures: Vec<Measure>,
     pub state: String,
     pub hint: String,
     pub said: String,
@@ -172,6 +244,7 @@ pub struct Hand {
     recover: f32,
     bar_x: f32,
     aim: Vec3,
+    down: bool,
     wheel: f32,
     pump: f32,
     pub clock: f64,
@@ -199,6 +272,7 @@ impl Default for Hand {
             recover: 0.0,
             bar_x: FIRE_X,
             aim: Vec3::ZERO,
+            down: false,
             wheel: 0.0,
             pump: 0.0,
             clock: 0.0,
@@ -336,6 +410,7 @@ impl Hand {
         let length = forge.bar.length();
         let point = input.point;
         self.aim = point;
+        self.down = input.down;
         self.pump = (self.pump + dtf * (2.0 + 8.0 * forge.bellows as f32)).rem_euclid(std::f32::consts::TAU);
 
         // the fire: the part of the bar over the coals
@@ -575,7 +650,7 @@ impl Hand {
             punch,
             mark,
             chalk,
-            aim: matches!(self.station, Station::Stone | Station::Tub).then_some(self.aim),
+            ring: self.ring(forge),
             wheel: self.wheel,
             bellows: 0.5 + 0.5 * self.pump.sin() * forge.bellows as f32,
             ripple,
@@ -584,41 +659,61 @@ impl Hand {
         }
     }
 
+    /// The ring that says where the pointer works at this station.
+    fn ring(&self, forge: &Forge) -> Option<Ring> {
+        let length = forge.bar.length();
+        match self.station {
+            Station::Anvil => {
+                let aim = self.swing.map_or(self.aim, |s| s.aim);
+                let (along, _) = self.spot(forge, aim);
+                let lift = if self.charging { ((self.charge - 0.25) / 0.75) as f32 } else { 0.0 };
+                let (kind, radius) = match self.way {
+                    Way::Flat => (RingKind::Flat, 2.3 + 2.6 * lift),
+                    Way::Edge => (RingKind::Edge, 2.0 + 2.2 * lift),
+                    Way::Horn => (RingKind::Horn, 2.6 + 2.4 * lift),
+                    Way::Punch => (RingKind::Punch, 1.5 + 1.4 * lift),
+                };
+                Some(Ring { at: self.hit_point(forge, aim) + Vec3::new(0.0, 0.3, 0.0), radius, kind, charge: lift, on_bar: along >= -3.0 && along <= length + 3.0, held: self.charging })
+            }
+            Station::Stone => {
+                let base = STONE_X - length as f32 / 2.0;
+                let along = f64::from(self.aim.x - base);
+                let on_bar = along > -4.0 && along < length + 3.0;
+                let thickest = (0..N).map(|i| forge.bar.thick_at(i)).fold(0.0, f64::max) as f32;
+                let x = self.aim.x.clamp(base - 4.0, base + length as f32 + 3.0);
+                Some(Ring { at: Vec3::new(x, ROLLER_Y + ROLLER_R + thickest + 1.4, 0.0), radius: 3.0, kind: RingKind::Contact, charge: 0.0, on_bar, held: self.down && on_bar })
+            }
+            Station::Tub => Some(Ring { at: Vec3::new(TUB_X, WATER_Y + 0.3, 0.0), radius: 3.6, kind: RingKind::Dip, charge: 0.0, on_bar: self.plunge.is_none(), held: self.plunge.is_some() }),
+            Station::Fire => None,
+        }
+    }
+
     /// The few words the screen shows.
     pub fn hud(&self, forge: &Forge) -> Hud {
         let reading = forge.reading();
         let heat = forge.bar.hottest();
         let word = Forge::heat_word(heat);
-        let mut hud = Hud::default();
-        let names: Vec<String> = Station::ALL
-            .iter()
-            .map(|s| if *s == self.station { format!("[{} {}]", s.number(), s.name()) } else { format!("{} {}", s.number(), s.name()) })
-            .collect();
-        hud.stations = names.join("   ");
-        hud.heat = format!("{}{}  {:.0}\u{b0}", word[..1].to_uppercase(), &word[1..], heat);
         let ghost = &forge.ghost;
-        let width = ghost.profile.get(1).map_or(0.0, |p| p.1) * 2.0;
-        hud.measures = format!(
-            "Length {:.1}/{:.1}   Width {:.1}/{:.1}   Thick {:.2}/{:.2}   {} ({:.0})",
-            reading.length,
-            ghost.length,
-            reading.mean_width,
-            width,
-            reading.mean_thick,
-            ghost.thick,
-            judge::grade(reading.quality),
-            reading.quality * 100.0
-        );
-        hud.state = self.state_words(&reading);
-        if self.station == Station::Anvil {
-            hud.state = format!("{}{}   {}", self.tool_words(), if hud.state.is_empty() { "" } else { "   " }, hud.state);
-        }
-        hud.hint = self.hint().to_string();
+        let goal_width = ghost.profile.get(1).map_or(0.0, |p| p.1) * 2.0;
+        let mut hud = Hud {
+            station: Station::ALL.iter().position(|s| *s == self.station).unwrap_or(0),
+            heat: format!("{}{}  {:.0}\u{b0}", word[..1].to_uppercase(), &word[1..], heat),
+            degrees: heat,
+            grade: format!("{} {:.0}", judge::grade(reading.quality), reading.quality * 100.0),
+            measures: vec![
+                Measure { name: "Length", now: reading.length, goal: ghost.length, shrinks: false },
+                Measure { name: "Width", now: reading.mean_width, goal: goal_width, shrinks: false },
+                Measure { name: "Thickness", now: reading.mean_thick, goal: ghost.thick, shrinks: true },
+            ],
+            state: self.state_words(&reading),
+            hint: self.hint(),
+            ..Hud::default()
+        };
         if self.said_for > 0.0 {
             hud.said = self.said.clone();
         }
         if self.confirm {
-            hud.confirm = format!("Finish it as it is? {} ({:.0})  {:.2} kg", judge::grade(reading.quality), reading.quality * 100.0, reading.weight / 1000.0);
+            hud.confirm = format!("Finish it as it is?  {} ({:.0})  {:.2} kg", judge::grade(reading.quality), reading.quality * 100.0, reading.weight / 1000.0);
             hud.confirm_detail = if reading.edges[0] + reading.edges[1] < 0.5 {
                 "No edge: without one it is a blunt club.   Enter yes   Esc go on".to_string()
             } else {
@@ -638,20 +733,26 @@ impl Hand {
         } else {
             "soft iron"
         };
-        let cracks = if reading.cracks > 0 { format!("   cracks {}", reading.cracks) } else { String::new() };
-        format!("{edge}   {tip}   {temper}{cracks}")
+        let cracks = if reading.cracks > 0 { format!("  \u{b7}  cracks {}", reading.cracks) } else { String::new() };
+        format!("{edge}  \u{b7}  {tip}  \u{b7}  {temper}{cracks}")
     }
 
     fn tool_words(&self) -> String {
         format!("{} face, {}", FACES[self.face].name, self.way.name())
     }
 
-    fn hint(&self) -> &'static str {
+    /// One line of what to do here.
+    fn hint(&self) -> String {
         match self.station {
-            Station::Fire => "Mouse: move the bar in the fire   Hold the button or Space: bellows   Yellow forges, white burns",
-            Station::Anvil => "Mouse: where to strike   Hold to swing harder, let go to strike   Q E face   R way of the blow",
-            Station::Tub => "Mouse: how deep   Click to dip   R dips the other end   Only red-hot steel hardens",
-            Station::Stone => "Hold the button over the bar to grind it   R turns the bar   Near the end it grinds the tip",
+            Station::Fire => "Move the bar over the coals  \u{b7}  hold the button or Space: bellows  \u{b7}  yellow forges, white burns".to_string(),
+            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike  \u{b7}  Q E face  \u{b7}  R way", capitalise(&self.tool_words())),
+            Station::Tub => "Move to set the depth  \u{b7}  click to dip  \u{b7}  R the other end  \u{b7}  only red-hot steel hardens".to_string(),
+            Station::Stone => "Hold over the bar to grind  \u{b7}  R turns the bar  \u{b7}  near the end it grinds the tip".to_string(),
         }
     }
+}
+
+fn capitalise(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |c| c.to_uppercase().collect::<String>() + chars.as_str())
 }

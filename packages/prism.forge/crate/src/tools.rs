@@ -130,17 +130,20 @@ pub struct Lump {
     pub end: usize,
 }
 
+/// How many lumps of coal lie in the bed.
+const COALS: u32 = 96;
+
 pub fn coals() -> Coals {
     let mut p = Parts::new();
     let mut lumps = vec![];
     let (bx, bz) = (BED_X, BED_Z);
-    for i in 0..46 {
+    for i in 0..COALS {
         let u = hash(i, 11);
         let v = hash(i, 12);
-        let (x, z) = (bx.0 + 4.0 + u * (bx.1 - bx.0 - 8.0), bz.0 + 4.0 + v * (bz.1 - bz.0 - 8.0));
-        let size = 3.4 + hash(i, 13) * 2.6;
+        let (x, z) = (bx.0 + 3.0 + u * (bx.1 - bx.0 - 6.0), bz.0 + 3.0 + v * (bz.1 - bz.0 - 6.0));
+        let size = 2.4 + hash(i, 13) * 2.3;
         let first = p.len();
-        p.lump(Vec3::new(x, BED_Y + 3.0 + hash(i, 14) * 4.0, z), Vec3::new(size * 1.15, size * 0.95, size), 100 + i, paint("#c8583a", Kind::Light));
+        p.lump(Vec3::new(x, BED_Y + 2.6 + hash(i, 14) * 3.6, z), Vec3::new(size * 1.2, size * 0.8, size), 100 + i, paint("#c8583a", Kind::Light));
         lumps.push(Lump { x, z, seed: hash(i, 15), first, end: p.len() });
     }
     Coals { parts: p, lumps }
@@ -152,42 +155,66 @@ pub fn glow(t: f32) -> [f32; 4] {
     crate::shape::rgb([c[0], c[1], c[2]], Kind::Light)
 }
 
-/// Repaints the coals: hotter where the bar lies and when the fire is blown, flickering by time. `bar` is the stretch of the bed (x) the bar covers.
-pub fn glow_coals(coals: &Coals, colours: &mut [[f32; 4]], fire_heat: f32, bellows: f32, time: f32, bar: Option<(f32, f32)>) {
+/// Repaints the coals: hotter where the bar lies and when the fire is blown, flickering by time, and breathing with the bellows. `bar` is the stretch of the bed (x) the bar
+/// covers; `breath` is how far the bellows are pressed (0 to 1, 0.5 at rest): the bed brightens in a wave from the nozzle as the air goes in.
+pub fn glow_coals(coals: &Coals, colours: &mut [[f32; 4]], fire_heat: f32, bellows: f32, time: f32, bar: Option<(f32, f32)>, breath: f32) {
+    let push = (breath - 0.5) * 2.0 * bellows;
+    let idle = 0.5 + 0.5 * (time * 0.9).sin();
     for lump in &coals.lumps {
         let near = bar.map_or(0.0, |(a, b)| {
             let d = if lump.x < a { a - lump.x } else if lump.x > b { lump.x - b } else { 0.0 };
             (1.0 - d / 16.0).clamp(0.0, 1.0)
         });
         let flicker = (time * (2.0 + lump.seed * 3.0) + lump.seed * 40.0).sin() * 0.5 + 0.5;
-        let ember = 0.55 + 0.45 * flicker;
+        let ember = 0.5 + 0.5 * flicker;
         let middle = 1.0 - (((lump.x - 8.0) / 34.0).powi(2) + (lump.z / 30.0).powi(2)).min(1.0);
-        let t = 540.0 + (fire_heat - 930.0) * 0.3 + (middle * 190.0 + near * 90.0 + bellows * 150.0) * ember + lump.seed * 40.0;
-        let c = glow(t.clamp(500.0, 1030.0));
+        // the wave of air runs from the left (the nozzle) over the bed
+        let wave = (0.5 + 0.5 * (lump.x * 0.12 - time * 6.0).sin()) * push.max(0.0);
+        let t = 470.0 + (fire_heat - 930.0) * 0.25 + (middle * 200.0 + near * 90.0 + bellows * 140.0 + idle * 30.0) * ember + push * 110.0 + wave * 70.0 + lump.seed * 60.0;
+        let c = glow(t.clamp(480.0, 840.0));
         for v in &mut colours[lump.first..lump.end] {
             *v = c;
         }
     }
 }
 
-/// Flames above the coals: spikes whose height follows the blowing and flickers with time. Origin: the floor under the hearth.
-pub fn flames(fire_heat: f32, bellows: f32, time: f32, bar_x: Option<(f32, f32)>) -> Parts {
+/// The flames over the coals: upright cards that the game draws with a flame material (a shader that scrolls a noise up each card and cuts the flame out of it). Each card is a
+/// quad standing on the bed, `uv.x` across it and `uv.y` up it (0 at the foot, 1 at the top of the tallest flame it can hold); its vertex colour carries three numbers for the
+/// shader: `r` its own seed, `g` how tall its flame stands against the others, `b` how wide. Origin: the floor under the hearth. Nothing moves here: the shader does it.
+pub fn flame_cards() -> Parts {
     let mut p = Parts::new();
     let (bx, bz) = (BED_X, BED_Z);
-    for i in 0..18 {
-        let u = hash(i, 51);
-        let v = hash(i, 52);
-        let x = bx.0 + 6.0 + u * (bx.1 - bx.0 - 12.0);
-        let z = bz.0 + 8.0 + v * (bz.1 - bz.0 - 16.0);
-        let wave = (time * (5.0 + hash(i, 53) * 4.0) + hash(i, 54) * 20.0).sin() * 0.5 + 0.5;
-        let beside_bar = bar_x.is_some_and(|(a, b)| x > a - 6.0 && x < b + 6.0 && z.abs() < 12.0);
-        let tall = (2.0 + 4.5 * (fire_heat - 880.0).max(0.0) / 520.0 + bellows * 7.0) * (0.55 + 0.7 * wave) * if beside_bar { 0.3 } else { 1.0 };
-        let sway = Vec3::new((time * 3.0 + u * 9.0).sin() * 1.3, 0.0, (time * 2.3 + v * 9.0).cos() * 1.0);
-        let base = Vec3::new(x, BED_Y + 7.0, z);
-        let tip = base + Vec3::new(0.0, tall * 1.5 + 2.0, 0.0) + sway * (0.4 + wave);
-        let (low, high) = (glow(600.0 + 140.0 * wave), glow(860.0 + 80.0 * wave + bellows * 120.0));
-        p.spike(base, tip, 2.0 + hash(i, 55) * 1.4, 4, low, high);
+    // (row depth from the back of the bed 0..1, cards in the row, height, width, how tall its flames are against the rest)
+    let rows: [(f32, u32, f32, f32, f32); 3] = [(0.10, 6, 24.0, 10.0, 1.0), (0.50, 4, 17.0, 9.0, 0.8), (0.92, 5, 8.0, 7.5, 0.5)];
+    let mut n = 0;
+    for (depth, count, height, width, tall) in rows {
+        for k in 0..count {
+            let u = (k as f32 + 0.5 + (hash(n, 61) - 0.5) * 0.7) / count as f32;
+            let x = bx.0 + 4.0 + u * (bx.1 - bx.0 - 8.0);
+            let z = bz.0 + 3.0 + (depth + (hash(n, 62) - 0.5) * 0.08) * (bz.1 - bz.0 - 6.0);
+            let yaw = (hash(n, 63) - 0.5) * 1.1;
+            let h = height * (0.8 + 0.4 * hash(n, 64));
+            let w = width * (0.8 + 0.4 * hash(n, 65));
+            let colour = [hash(n, 66), tall * (0.85 + 0.3 * hash(n, 67)), hash(n, 68), 0.0];
+            let base = Vec3::new(x, BED_Y + 7.0, z);
+            let side = Quat::from_rotation_y(yaw) * Vec3::X * (w / 2.0);
+            p.quad(
+                [base - side, base + side, base + side + Vec3::Y * h, base - side + Vec3::Y * h],
+                Quat::from_rotation_y(yaw) * Vec3::Z,
+                [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)],
+                colour,
+            );
+            n += 1;
+        }
     }
+    p
+}
+
+/// The quad the aim ring is drawn on: flat, a unit radius (two across), uv 0 to 1. The game scales it to the ring's radius and draws a ring on it with a shader.
+pub fn aim_quad() -> Parts {
+    let mut p = Parts::new();
+    let c = [Vec3::new(-1.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 1.0), Vec3::new(1.0, 0.0, -1.0), Vec3::new(-1.0, 0.0, -1.0)];
+    p.quad(c, Vec3::Y, [Vec2::new(0.0, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 0.0)], [1.0, 1.0, 1.0, 0.0]);
     p
 }
 

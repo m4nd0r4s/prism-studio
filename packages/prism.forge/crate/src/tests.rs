@@ -22,7 +22,8 @@ fn every_mesh_builds() {
     sane("room", &tools::room());
     sane("hearth", &tools::hearth());
     sane("coals", &tools::coals().parts);
-    sane("flames", &tools::flames(1000.0, 0.5, 1.0, Some((-10.0, 20.0))));
+    sane("flames", &tools::flame_cards());
+    sane("aim", &tools::aim_quad());
     sane("bellows", &tools::bellows(0.5));
     sane("anvil", &tools::anvil());
     sane("tub", &tools::tub());

@@ -1,14 +1,20 @@
 // The interface of prism.forge (made by `cargo test` in crate/): the forge module.
 module forge
-/// The four stations in a row, the one at work in brackets ("1 Fire   [2 Anvil]   3 Tub   4 Stone").
-fn stations() -> string
-/// The heat of the hottest part as a word and degrees.
+/// The station at work: 0 fire, 1 anvil, 2 tub, 3 stone.
+fn station() -> int
+/// The name of a station by its number ("Fire", "Anvil", "Tub", "Stone").
+fn station_name(number: int) -> string
+/// The heat of the hottest part as a word and degrees ("Cherry  875°").
 fn heat() -> string
-/// The length, width and thickness of the piece against the target, with the grade as it stands.
-fn measures() -> string
-/// What the piece is: edge, tip, hardness, cracks (and the hammer at the anvil).
+/// The grade of the piece as it stands and its score ("Plain 48").
+fn grade() -> string
+/// The name of a measure of the card: 0 length, 1 width, 2 thickness.
+fn measure_name(which: int) -> string
+/// A measure of the piece against the target, in cm ("9.2 / 22.0").
+fn measure(which: int) -> string
+/// What the piece is: edge, tip, hardness, cracks.
 fn state() -> string
-/// What the mouse and keys do at this station.
+/// One line of what the mouse and keys do at this station.
 fn hint() -> string
 /// The last thing the iron said (a few seconds), or empty.
 fn said() -> string

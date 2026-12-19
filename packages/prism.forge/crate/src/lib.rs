@@ -6,6 +6,8 @@
 //! * `hand`: the player's hand at the four stations (fire, anvil, tub, stone): pointer and keys in, sim and events out, and where things stand (`Poses`);
 //! * the Gobo module `forge` with the few words of the screen.
 //!
+//! The flames are cards (`tools::flame_cards`) for a game's flame shader, and the aim ring a quad (`tools::aim_quad`) for its ring shader: the package says where, how big and in what way (`Poses::ring`), the game paints.
+//!
 //! The game keeps the meshes on a stage (a root scaled so that one unit is one centimetre), reads `Hand::poses` each frame and puts them there; it turns the pointer into a
 //! point on `Hand::plane()` and the `Event`s into sparks and shakes.
 use bevy::prelude::*;
@@ -19,7 +21,7 @@ pub mod shape;
 pub mod tools;
 pub mod workpiece;
 
-pub use hand::{Event, Hand, Hud, Input, Plane, Pose, Poses, Way};
+pub use hand::{Event, Fit, Hand, Hud, Input, Measure, Plane, Pose, Poses, Ring, RingKind, Way};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Station {
@@ -66,23 +68,35 @@ pub struct ForgeApi;
 
 #[gobo::module(name = "forge", ctx = HostCtx)]
 impl ForgeApi {
-    /// The four stations in a row, the one at work in brackets ("1 Fire   [2 Anvil]   3 Tub   4 Stone").
-    pub fn stations(ctx: &mut HostCtx) -> String {
-        hud(ctx).stations
+    /// The station at work: 0 fire, 1 anvil, 2 tub, 3 stone.
+    pub fn station(ctx: &mut HostCtx) -> i64 {
+        hud(ctx).station as i64
     }
-    /// The heat of the hottest part as a word and degrees.
+    /// The name of a station by its number ("Fire", "Anvil", "Tub", "Stone").
+    pub fn station_name(_ctx: &mut HostCtx, number: i64) -> String {
+        Station::ALL.get(number.max(0) as usize).map_or(String::new(), |s| s.name().to_string())
+    }
+    /// The heat of the hottest part as a word and degrees ("Cherry  875°").
     pub fn heat(ctx: &mut HostCtx) -> String {
         hud(ctx).heat
     }
-    /// The length, width and thickness of the piece against the target, with the grade as it stands.
-    pub fn measures(ctx: &mut HostCtx) -> String {
-        hud(ctx).measures
+    /// The grade of the piece as it stands and its score ("Plain 48").
+    pub fn grade(ctx: &mut HostCtx) -> String {
+        hud(ctx).grade
     }
-    /// What the piece is: edge, tip, hardness, cracks (and the hammer at the anvil).
+    /// The name of a measure of the card: 0 length, 1 width, 2 thickness.
+    pub fn measure_name(ctx: &mut HostCtx, which: i64) -> String {
+        hud(ctx).measures.get(which.max(0) as usize).map_or(String::new(), |m| m.name.to_string())
+    }
+    /// A measure of the piece against the target, in cm ("9.2 / 22.0").
+    pub fn measure(ctx: &mut HostCtx, which: i64) -> String {
+        hud(ctx).measures.get(which.max(0) as usize).map_or(String::new(), |m| m.text())
+    }
+    /// What the piece is: edge, tip, hardness, cracks.
     pub fn state(ctx: &mut HostCtx) -> String {
         hud(ctx).state
     }
-    /// What the mouse and keys do at this station.
+    /// One line of what the mouse and keys do at this station.
     pub fn hint(ctx: &mut HostCtx) -> String {
         hud(ctx).hint
     }
