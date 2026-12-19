@@ -59,6 +59,10 @@ pub struct ItemDef {
     pub defense: f32,
     /// How many uses or portions one has (a scroll, a skin of water, a loaf cut in three): a piece with charges is never stacked.
     pub charges: u32,
+    /// How many pages it has to write on (a grimoire); 0 for what has none. What is written lives in the piece (`Meta::pages`).
+    pub pages: u8,
+    /// How many points of steadiness the thing adds to what is done with it in the hand (a grimoire's bonus to the stability of its seals).
+    pub steady: u8,
 }
 
 impl ItemDef {
@@ -102,6 +106,8 @@ impl Default for ItemDef {
             belt_slots: 0,
             defense: 0.0,
             charges: 0,
+            pages: 0,
+            steady: 0,
         }
     }
 }
@@ -282,6 +288,39 @@ impl InventoryApi {
     /// The number of the weapon in the hands (0 when the hands hold none), broken or not.
     pub fn wielded(ctx: &mut HostCtx) -> i64 {
         with(ctx, |b| b.wielded().map_or(0, |i| i64::from(b.pieces[i].uid)))
+    }
+    /// The piece with pages that the hands hold (a grimoire), 0 when none.
+    pub fn held_book(ctx: &mut HostCtx) -> i64 {
+        with(ctx, |b| b.held_book().map_or(0, |i| i64::from(b.pieces[i].uid)))
+    }
+    /// How many pages the item has to write on (0: it has none), and how many points of steadiness it adds.
+    pub fn page_limit(ctx: &mut HostCtx, item: String) -> i64 {
+        with(ctx, |b| i64::from(b.def(&item).pages))
+    }
+    pub fn steady_of(ctx: &mut HostCtx, item: String) -> i64 {
+        with(ctx, |b| i64::from(b.def(&item).steady))
+    }
+    /// The pages written on a piece, and what each says: its name and its text.
+    pub fn pages_of(ctx: &mut HostCtx, uid: i64) -> i64 {
+        with(ctx, |b| b.find(uid as u32).and_then(|i| b.pieces[i].meta.as_ref().map(|m| m.pages.len() as i64)).unwrap_or(0))
+    }
+    pub fn page_name(ctx: &mut HostCtx, uid: i64, page: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).and_then(|i| b.pieces[i].meta.as_ref().and_then(|m| usize::try_from(page).ok().and_then(|p| m.pages.get(p).map(|x| x.0.clone())))).unwrap_or_default())
+    }
+    pub fn page_text(ctx: &mut HostCtx, uid: i64, page: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).and_then(|i| b.pieces[i].meta.as_ref().and_then(|m| usize::try_from(page).ok().and_then(|p| m.pages.get(p).map(|x| x.1.clone())))).unwrap_or_default())
+    }
+    /// Writes a page of a piece (the one of that name again if there is one): its number, -1 when there is no room, -2 when the piece has no pages.
+    pub fn page_write(ctx: &mut HostCtx, uid: i64, name: String, text: String) -> i64 {
+        with(ctx, |b| match b.find(uid as u32).map(|i| b.write_page(i, &name, &text)) {
+            Some(Ok(at)) => at as i64,
+            Some(Err("no room")) => -1,
+            _ => -2,
+        })
+    }
+    /// Tears a page out of a piece: true when there was one.
+    pub fn page_tear(ctx: &mut HostCtx, uid: i64, page: i64) -> bool {
+        with(ctx, |b| b.find(uid as u32).zip(usize::try_from(page).ok()).and_then(|(i, p)| b.tear_page(i, p)).is_some())
     }
     /// Reads a field of a piece (the same names, and "history", "parts", "measure:length", "part:blade").
     pub fn field(ctx: &mut HostCtx, uid: i64, key: String) -> String {

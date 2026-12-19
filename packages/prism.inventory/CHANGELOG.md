@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0
+- Books that hold pages: item data gains `pages` (how many pages the piece holds, 0 for none) and `steady` (the steadiness it gives to what is written in it). A page is a name and a text kept in the piece's `Meta` (`page=name|text`, saved with the bag).
+- A piece with the tag `offhand` (a grimoire, a lantern) can be equipped: it goes to the left hand (strap `Hands` slot 1 when the right holds a weapon), and a weapon does not take it out of the hand unless the weapon needs two hands.
+- Gobo module: `held_book()`, `page_limit(item)`, `steady_of(item)`, `pages_of(uid)`, `page_name(uid, i)`, `page_text(uid, i)`, `page_write(uid, name, text)` (the page number, -1 no room, -2 no pages) and `page_tear(uid, i)`.
+
 ## 1.4.0
 - Gobo module: `uid_on(place)` (the first piece worn or hung on a place, 0 when none) and `material_of(uid)` (the material of the blade, or of the first part, or of the kind). An engraved seal kept in `seal` as "what it says|capacity|text" shows as "Engraved: ..." and "Stored light N of M" on the inspect card (the light is `charges`).
 

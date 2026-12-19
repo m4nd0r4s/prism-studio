@@ -138,6 +138,8 @@ pub struct Meta {
     pub parts: Vec<(String, String)>,
     /// What was measured on it, in metres, kilograms and shares ("length" 0.9, "weight" 1.4): a weapon is read from these.
     pub measures: Vec<(String, f32)>,
+    /// What is written on its pages, one entry per page: (a name, the text). A grimoire keeps its seals here; the item data says how many pages it has.
+    pub pages: Vec<(String, String)>,
 }
 
 impl Meta {
@@ -157,6 +159,13 @@ impl Meta {
                 self.materials.push((name.trim().into(), origin.trim().into()));
             }
             "note" => self.history.push(value.into()),
+            "page" => {
+                let Some((name, text)) = value.split_once('|') else { return false };
+                match self.pages.iter().position(|(n, _)| n == name) {
+                    Some(at) => self.pages[at].1 = text.into(),
+                    None => self.pages.push((name.into(), text.into())),
+                }
+            }
             "part" => {
                 let (part, material) = value.split_once('=').unwrap_or((value, ""));
                 self.parts.retain(|(p, _)| p != part.trim());
@@ -196,6 +205,7 @@ impl Meta {
             "material" => self.materials.iter().map(|(n, o)| if o.is_empty() { n.clone() } else { format!("{n} ({o})") }).collect::<Vec<_>>().join(", "),
             "history" => self.history.join("; "),
             "parts" => self.parts.iter().map(|(p, m)| format!("{p}={m}")).collect::<Vec<_>>().join(", "),
+            "pages" => self.pages.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join(", "),
             other => match other.strip_prefix("measure:") {
                 Some(name) => format!("{}", self.measure(name)),
                 None => match other.strip_prefix("part:") {
@@ -229,6 +239,9 @@ impl Meta {
         }
         for (n, v) in &self.measures {
             out.push(format!("measure={}", escape(&format!("{n}={v}"))));
+        }
+        for (n, t) in &self.pages {
+            out.push(format!("page={}", escape(&format!("{n}|{t}"))));
         }
         for h in &self.history {
             out.push(format!("note={}", escape(h)));
@@ -783,7 +796,7 @@ impl Inventory {
                 }
             }
             let wearable = Worn::parse(&def.wear).is_some();
-            let wieldable = def.has("weapon");
+            let wieldable = def.has("weapon") || def.has("offhand");
             if worn || in_hands {
                 out.push(Action::Unequip);
             } else if !p.broken && (wearable || wieldable) {
@@ -821,8 +834,23 @@ impl Inventory {
             self.put(idx, place, rot);
             return Ok(place);
         }
+        if def.has("offhand") {
+            // a grimoire, a lamp held up: the second hand. What is there goes away first; a weapon in the first hand stays.
+            let place = Place::Strap(Strap::Hands, 1);
+            if let Some(other) = (0..self.pieces.len()).find(|&i| i != idx && self.pieces[i].place == place) {
+                self.unequip(other)?;
+            }
+            for at in [1, 0] {
+                let place = Place::Strap(Strap::Hands, at);
+                if self.can_place(idx, place, rot).is_ok() {
+                    self.put(idx, place, rot);
+                    return Ok(place);
+                }
+            }
+            return Err("The hands have no room for it".into());
+        }
         if def.has("weapon") {
-            // what the hands hold goes away first (onto the belt or into the pack), then the new weapon is drawn
+            // what the hands hold goes away first (onto the belt or into the pack), then the new weapon is drawn: the thing held in the second hand stays, unless the weapon takes both
             for attempt in 0..2 {
                 for at in 0..Strap::Hands.capacity() {
                     let place = Place::Strap(Strap::Hands, at);
@@ -834,7 +862,8 @@ impl Inventory {
                 if attempt == 1 {
                     break;
                 }
-                let held: Vec<usize> = (0..self.pieces.len()).filter(|&i| i != idx && matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _))).collect();
+                let both = def.hands >= 2;
+                let held: Vec<usize> = (0..self.pieces.len()).filter(|&i| i != idx && matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _)) && (both || !self.def(&self.pieces[i].name).has("offhand"))).collect();
                 if held.is_empty() {
                     break;
                 }
@@ -969,6 +998,42 @@ impl Inventory {
             return true;
         }
         false
+    }
+
+    /// The piece with pages held in the hands (a grimoire): its index.
+    pub fn held_book(&self) -> Option<usize> {
+        (0..self.pieces.len()).find(|&i| matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _)) && !self.pieces[i].broken && self.def(&self.pieces[i].name).pages > 0)
+    }
+
+    /// Writes a page (a new one, or the one of that name again). Where it went: its number, or why not ("no room", "no pages").
+    pub fn write_page(&mut self, idx: usize, name: &str, text: &str) -> Result<usize, &'static str> {
+        let room = usize::from(self.def(&self.pieces[idx].name).pages);
+        if room == 0 {
+            return Err("no pages");
+        }
+        let meta = self.pieces[idx].meta.get_or_insert_with(Meta::default);
+        let placed = if let Some(at) = meta.pages.iter().position(|(n, _)| n == name) {
+            meta.pages[at].1 = text.into();
+            Ok(at)
+        } else if meta.pages.len() >= room {
+            Err("no room")
+        } else {
+            meta.pages.push((name.into(), text.into()));
+            Ok(meta.pages.len() - 1)
+        };
+        self.touch();
+        placed
+    }
+
+    /// Tears a page out: its name and text.
+    pub fn tear_page(&mut self, idx: usize, at: usize) -> Option<(String, String)> {
+        let meta = self.pieces[idx].meta.as_mut()?;
+        if at >= meta.pages.len() {
+            return None;
+        }
+        let page = meta.pages.remove(at);
+        self.touch();
+        Some(page)
     }
 
     /// The weapon in the hands (broken or not): its index.
