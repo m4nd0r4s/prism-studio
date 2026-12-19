@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1
+- Forging without a guide: a `Ghost` of length 0 draws no chalk, and a measure with no goal shows only its own number (`Measure::text`, `progress`, `fit`).
+
 ## 0.3.0
 - The bar reads as iron: `Kind::Iron` with an outline in its uv, dark iron when cold, a heat band when it glows (cooler at the edges and towards the tongs); the jaws of the tongs are shorter and darker so they do not hide it.
 - The coal bed is lumps of dark charcoal with a seed in the uv (`tools::coals()` is now plain `Parts`; `glow_coals` and `Lump` are gone: the game's coal shader does the glow).

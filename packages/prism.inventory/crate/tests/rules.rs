@@ -471,3 +471,21 @@ fn a_piece_worn_is_found_by_its_place_and_an_engraved_seal_tells_its_light() {
     assert!(lines.iter().any(|l| l == "Stored light 25 of 60"), "{lines:?}");
     assert!(!lines.iter().any(|l| l.starts_with("Left:")), "{lines:?}");
 }
+
+#[test]
+fn the_hide_unrolls_and_rolls_from_the_menu_and_drops_land_within_reach() {
+    let mut b = bag();
+    b.hero = (0.0, 0.0);
+    b.add("Hide roll");
+    let hide = b.hide_index().unwrap();
+    assert!(b.actions(hide).contains(&Action::Unroll));
+    assert!(!b.actions(hide).contains(&Action::Roll));
+    b.lay_hide((1.0, 0.0)).unwrap();
+    assert_eq!(b.actions(hide)[0], Action::Roll);
+    b.roll_hide().unwrap();
+    let on_ground = b.actions(hide);
+    assert!(on_ground.contains(&Action::Unroll) && on_ground.contains(&Action::PickUp));
+    let far = b.within_reach((10.0, 0.0));
+    assert!((far.0.hypot(far.1) - prism_inventory::DROP_REACH).abs() < 1e-4);
+    assert_eq!(b.within_reach((1.0, 1.0)), (1.0, 1.0));
+}

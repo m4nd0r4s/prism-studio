@@ -10,6 +10,9 @@ use crate::ItemDef;
 pub const PACK: (i32, i32) = (6, 4);
 /// The hide laid open on the ground.
 pub const HIDE: (i32, i32) = (6, 5);
+/// How far from the hero something dropped may land, in metres (G reaches 3 m, see `pick_up_reach` in the city script).
+pub const DROP_REACH: f32 = 2.4;
+
 /// How far from the laid hide the hero can still reach into it, in metres.
 pub const REACH: f32 = 4.5;
 
@@ -329,6 +332,10 @@ pub enum Action {
     Belt,
     Drop,
     PickUp,
+    /// Spread the carried hide open on the ground.
+    Unroll,
+    /// Roll the laid hide up again.
+    Roll,
     Inspect,
 }
 
@@ -344,6 +351,8 @@ impl Action {
             Action::Belt => "Put on belt",
             Action::Drop => "Drop",
             Action::PickUp => "Pick up",
+            Action::Unroll => "Unroll",
+            Action::Roll => "Roll up",
             Action::Inspect => "Inspect",
         }
     }
@@ -779,7 +788,12 @@ impl Inventory {
         let def = self.def(&p.name);
         let mut out = vec![];
         let on_ground = matches!(p.place, Place::Ground(..));
-        if on_ground {
+        if def.kind == "hide" {
+            out.push(if self.laid { Action::Roll } else { Action::Unroll });
+            if !self.laid {
+                out.push(if on_ground { Action::PickUp } else { Action::Drop });
+            }
+        } else if on_ground {
             out.push(Action::PickUp);
         } else if self.reachable(idx) {
             let worn = matches!(p.place, Place::Worn(_));
@@ -945,9 +959,22 @@ impl Inventory {
             .map(|(i, _)| i)
     }
 
+    /// A point on the ground pulled in to within `DROP_REACH` of the hero, so what is dropped there can be picked up again without walking.
+    pub fn within_reach(&self, at: (f32, f32)) -> (f32, f32) {
+        let (dx, dz) = (at.0 - self.hero.0, at.1 - self.hero.1);
+        let d = dx.hypot(dz);
+        if d <= DROP_REACH {
+            return at;
+        }
+        (self.hero.0 + dx / d * DROP_REACH, self.hero.1 + dz / d * DROP_REACH)
+    }
+
     /// Drops a carried piece on the ground at a point (or round the hero when it is not given).
     pub fn drop_piece(&mut self, idx: usize, at: Option<(f32, f32)>) {
-        let (x, z) = at.unwrap_or_else(|| self.next_drop());
+        let (x, z) = match at {
+            Some(p) => self.within_reach(p),
+            None => self.next_drop(),
+        };
         let rot = self.pieces[idx].rot;
         self.put(idx, Place::Ground(x, z), rot);
     }

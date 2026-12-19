@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 pub mod rules;
 
-pub use rules::{Action, Added, HIDE, Inventory, Meta, PACK, Piece, Place, REACH, Strap, Worn, cells, extent};
+pub use rules::{Action, Added, DROP_REACH, HIDE, Inventory, Meta, PACK, Piece, Place, REACH, Strap, Worn, cells, extent};
 
 /// One kind of item.
 #[derive(Asset, TypePath, Deserialize, Clone, Debug)]

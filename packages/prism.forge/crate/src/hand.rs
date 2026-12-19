@@ -159,10 +159,16 @@ pub struct Measure {
 impl Measure {
     /// How far along to the goal: 1 is there, 0 nowhere, more than 1 past it.
     pub fn progress(&self) -> f64 {
+        if self.goal <= 0.0 {
+            return 0.0;
+        }
         let (now, goal) = (self.now.max(0.0), self.goal.max(1e-6));
         if self.shrinks { if now < 1e-6 { 0.0 } else { goal / now } } else { now / goal }
     }
     pub fn fit(&self) -> Fit {
+        if self.goal <= 0.0 {
+            return Fit::Right;
+        }
         let p = self.progress();
         if p < 0.92 {
             Fit::Short
@@ -174,6 +180,9 @@ impl Measure {
     }
     /// "9.2 / 22.0", the two numbers in cm.
     pub fn text(&self) -> String {
+        if self.goal <= 0.0 {
+            return format!("{:.1}", self.now);
+        }
         if self.goal < 1.0 { format!("{:.2} / {:.2}", self.now, self.goal) } else { format!("{:.1} / {:.1}", self.now, self.goal) }
     }
 }
@@ -633,7 +642,7 @@ impl Hand {
             let swing = Quat::from_rotation_x(self.turn);
             let turn = yaw * swing;
             hammer = Some((Pose { at: tip + yaw * (GRIP + swing * (-GRIP)), turn }, face));
-            if matches!(self.way, Way::Flat | Way::Punch) {
+            if forge.ghost.length > 0.0 && matches!(self.way, Way::Flat | Way::Punch) {
                 chalk = Some(Pose::at(Vec3::new(ANVIL_BASE, FACE_Y + 0.12, 0.0)));
             }
         }
