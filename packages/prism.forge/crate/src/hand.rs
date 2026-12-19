@@ -85,6 +85,8 @@ pub enum RingKind {
     Contact,
     /// The tub: where the bar goes in.
     Dip,
+    /// The fire: the stretch of the bar the coals cover (its charge is how hard the bellows blow).
+    Fire,
 }
 
 /// The ring that shows where the hammer will land (or the bar touches the stone, or goes into the water): flat on the work at `at` (stage cm), `radius` cm wide.
@@ -684,7 +686,15 @@ impl Hand {
                 Some(Ring { at: Vec3::new(x, ROLLER_Y + ROLLER_R + thickest + 1.4, 0.0), radius: 3.0, kind: RingKind::Contact, charge: 0.0, on_bar, held: self.down && on_bar })
             }
             Station::Tub => Some(Ring { at: Vec3::new(TUB_X, WATER_Y + 0.3, 0.0), radius: 3.6, kind: RingKind::Dip, charge: 0.0, on_bar: self.plunge.is_none(), held: self.plunge.is_some() }),
-            Station::Fire => None,
+            Station::Fire => {
+                // the stretch of the bar over the coals; with the bar out of the bed, a broken ring where its end would go in
+                let covered = ((BED_X.0 - self.bar_x).max(0.0), (BED_X.1 - self.bar_x).min(length as f32));
+                let on_bar = covered.1 - covered.0 > 0.5;
+                let (from, to) = if on_bar { covered } else { (0.0, length as f32) };
+                let x = self.bar_x + (from + to) / 2.0;
+                let radius = ((to - from) / 2.0 + 2.4).clamp(4.5, 13.0);
+                Some(Ring { at: Vec3::new(x, BAR_FIRE_Y - 0.9, (BED_Z.0 + BED_Z.1) / 2.0), radius, kind: RingKind::Fire, charge: forge.bellows as f32, on_bar, held: forge.bellows > 0.2 })
+            }
         }
     }
 

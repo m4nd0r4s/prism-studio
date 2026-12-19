@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+- The bar reads as iron: `Kind::Iron` with an outline in its uv, dark iron when cold, a heat band when it glows (cooler at the edges and towards the tongs); the jaws of the tongs are shorter and darker so they do not hide it.
+- The coal bed is lumps of dark charcoal with a seed in the uv (`tools::coals()` is now plain `Parts`; `glow_coals` and `Lump` are gone: the game's coal shader does the glow).
+- A ring at the fire (`RingKind::Fire`).
+- The camera stands closer at every station (`layout::zoom_cm`), and the anvil is looked at from the left of its middle, where the bar is.
+
 ## 0.2.0
 - Flames are cards for a game shader (`tools::flame_cards`); the coal bed is finer and breathes with the bellows.
 - The aim ring (`Poses.ring`, `RingKind`, `tools::aim_quad`).

@@ -41,8 +41,8 @@ pub const ROLLER_HALF: f32 = 20.0;
 pub fn look_at(station: crate::Station) -> Vec3 {
     use crate::Station::*;
     match station {
-        Fire => Vec3::new(FIRE_X + 6.0, 46.0, -2.0),
-        Anvil => Vec3::new(ANVIL_X + 6.0, 74.0, 2.0),
+        Fire => Vec3::new(FIRE_X + 6.0, 54.0, -8.0),
+        Anvil => Vec3::new(ANVIL_X - 12.0, 74.0, 2.0),
         Tub => Vec3::new(TUB_X, 54.0, 0.0),
         Stone => Vec3::new(STONE_X, 70.0, 2.0),
     }
@@ -54,9 +54,9 @@ pub const PITCH: f32 = 46.0;
 pub fn zoom_cm(station: crate::Station) -> f32 {
     use crate::Station::*;
     match station {
-        Fire => 38.0,
-        Anvil => 31.0,
-        Tub => 42.0,
-        Stone => 36.0,
+        Fire => 18.0,
+        Anvil => 20.0,
+        Tub => 24.0,
+        Stone => 18.0,
     }
 }

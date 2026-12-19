@@ -7,7 +7,6 @@ use crate::shape::{Kind, Parts, paint};
 
 const IRON: &str = "#4f5a60";
 const IRON_DARK: &str = "#33404a";
-const IRON_LIGHT: &str = "#a9b3b5";
 const STONE: &str = "#978362";
 const STONE_DARK: &str = "#6f5d45";
 const SOOT: &str = "#2a2622";
@@ -115,67 +114,30 @@ pub fn hearth() -> Parts {
     p
 }
 
-/// The coals: one lump each. `lumps` says where each is and which vertices are its own, so that the glow can be repainted without rebuilding.
-pub struct Coals {
-    pub parts: Parts,
-    pub lumps: Vec<Lump>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Lump {
-    pub x: f32,
-    pub z: f32,
-    pub seed: f32,
-    pub first: usize,
-    pub end: usize,
-}
-
 /// How many lumps of coal lie in the bed.
-const COALS: u32 = 96;
+const COALS: u32 = 150;
 
-pub fn coals() -> Coals {
+/// The bed of coals: lumps of dark charcoal piled over each other. Each lump's seed is in the `x` of its uv (0 to 1) and how high on its lump a place is in the `y`, so that the game's coal
+/// shader can open glowing cracks in each lump on its own and let the embers breathe; the vertex colour is the dark of the charcoal.
+pub fn coals() -> Parts {
     let mut p = Parts::new();
-    let mut lumps = vec![];
     let (bx, bz) = (BED_X, BED_Z);
     for i in 0..COALS {
         let u = hash(i, 11);
         let v = hash(i, 12);
-        let (x, z) = (bx.0 + 3.0 + u * (bx.1 - bx.0 - 6.0), bz.0 + 3.0 + v * (bz.1 - bz.0 - 6.0));
-        let size = 2.4 + hash(i, 13) * 2.3;
+        let (x, z) = (bx.0 + 2.0 + u * (bx.1 - bx.0 - 4.0), bz.0 + 2.0 + v * (bz.1 - bz.0 - 4.0));
+        let size = 2.0 + hash(i, 13) * 2.4;
+        let seed = hash(i, 15);
+        let centre = Vec3::new(x, BED_Y + 2.4 + hash(i, 14) * 3.4, z);
+        let tone = 0.75 + 0.5 * hash(i, 16);
+        let c = paint("#2c2422", Kind::Plain);
         let first = p.len();
-        p.lump(Vec3::new(x, BED_Y + 2.6 + hash(i, 14) * 3.6, z), Vec3::new(size * 1.2, size * 0.8, size), 100 + i, paint("#c8583a", Kind::Light));
-        lumps.push(Lump { x, z, seed: hash(i, 15), first, end: p.len() });
-    }
-    Coals { parts: p, lumps }
-}
-
-/// The colour of a glowing thing at a temperature (degrees): the same ramp as the bar, as a light.
-pub fn glow(t: f32) -> [f32; 4] {
-    let c = prism_smithing::heat_colour(f64::from(t));
-    crate::shape::rgb([c[0], c[1], c[2]], Kind::Light)
-}
-
-/// Repaints the coals: hotter where the bar lies and when the fire is blown, flickering by time, and breathing with the bellows. `bar` is the stretch of the bed (x) the bar
-/// covers; `breath` is how far the bellows are pressed (0 to 1, 0.5 at rest): the bed brightens in a wave from the nozzle as the air goes in.
-pub fn glow_coals(coals: &Coals, colours: &mut [[f32; 4]], fire_heat: f32, bellows: f32, time: f32, bar: Option<(f32, f32)>, breath: f32) {
-    let push = (breath - 0.5) * 2.0 * bellows;
-    let idle = 0.5 + 0.5 * (time * 0.9).sin();
-    for lump in &coals.lumps {
-        let near = bar.map_or(0.0, |(a, b)| {
-            let d = if lump.x < a { a - lump.x } else if lump.x > b { lump.x - b } else { 0.0 };
-            (1.0 - d / 16.0).clamp(0.0, 1.0)
-        });
-        let flicker = (time * (2.0 + lump.seed * 3.0) + lump.seed * 40.0).sin() * 0.5 + 0.5;
-        let ember = 0.5 + 0.5 * flicker;
-        let middle = 1.0 - (((lump.x - 8.0) / 34.0).powi(2) + (lump.z / 30.0).powi(2)).min(1.0);
-        // the wave of air runs from the left (the nozzle) over the bed
-        let wave = (0.5 + 0.5 * (lump.x * 0.12 - time * 6.0).sin()) * push.max(0.0);
-        let t = 470.0 + (fire_heat - 930.0) * 0.25 + (middle * 200.0 + near * 90.0 + bellows * 140.0 + idle * 30.0) * ember + push * 110.0 + wave * 70.0 + lump.seed * 60.0;
-        let c = glow(t.clamp(480.0, 840.0));
-        for v in &mut colours[lump.first..lump.end] {
-            *v = c;
+        p.lump(centre, Vec3::new(size * 1.25, size * 0.85, size), 100 + i, [c[0] * tone, c[1] * tone, c[2] * tone, c[3]]);
+        for k in first..p.len() {
+            p.uv[k] = [seed, p.at[k][1] - centre.y];
         }
     }
+    p
 }
 
 /// The flames over the coals: upright cards that the game draws with a flame material (a shader that scrolls a noise up each card and cuts the flame out of it). Each card is a
@@ -354,20 +316,23 @@ pub fn roller() -> Parts {
     p
 }
 
-/// The tongs, in the frame of the bar: origin at the base end of the bar on its bottom, x along the bar. The jaws hold the first centimetres, the handles go back and a gloved fist
+/// The tongs, in the frame of the bar: origin at the base end of the bar on its bottom, x along the bar. The jaws hold the first two and a half centimetres, the handles go back and a gloved fist
 /// closes on them. `gap` is half the width of the bar there.
 pub fn tongs(gap: f32) -> Parts {
     let mut p = Parts::new();
-    let iron = plain(IRON);
+    let iron = plain("#1f272c");
     let glove = plain(LEATHER);
     for side in [-1.0_f32, 1.0] {
         let jaw = gap + 0.9;
-        p.beam(Vec3::new(7.0, 1.4, side * jaw), Vec3::new(-2.0, 1.4, side * (jaw + 0.4)), 1.6, 2.8, Vec3::Y, iron);
-        p.beam(Vec3::new(-2.0, 1.4, side * (jaw + 0.4)), Vec3::new(-14.0, 2.2, side * 2.4), 1.8, 2.4, Vec3::Y, iron);
+        // the jaws take only the first two and a half centimetres of the bar: the rest of it is seen
+        p.beam(Vec3::new(2.6, 1.2, side * jaw), Vec3::new(-2.0, 1.2, side * (jaw + 0.4)), 1.5, 2.0, Vec3::Y, iron);
+        p.beam(Vec3::new(-2.0, 1.2, side * (jaw + 0.4)), Vec3::new(-14.0, 2.2, side * 2.4), 1.8, 2.4, Vec3::Y, iron);
         p.beam(Vec3::new(-14.0, 2.2, side * 2.4), Vec3::new(-32.0, 4.0, -side * 2.0), 1.6, 1.6, Vec3::Y, iron);
         p.cylinder(Vec3::new(-32.0, 4.0, -side * 2.0), Vec3::NEG_X, 1.1, 1.1, 5.0, 6, iron, true);
+        // the lip of the jaw turns in over the bar's edge, so that it is held and not only lying between them
+        p.cube(Vec3::new(1.8, 1.4, side * (gap - 0.1)), Vec3::new(2.4, 1.0, 1.4), iron);
     }
-    p.cylinder(Vec3::new(-8.0, 0.0, 0.0), Vec3::Y, 1.3, 1.3, 3.6, 8, plain(IRON_LIGHT), true);
+    p.cylinder(Vec3::new(-8.0, 0.0, 0.0), Vec3::Y, 1.3, 1.3, 3.6, 8, plain("#3b464c"), true);
     p.cube(Vec3::new(-41.0, 4.2, 0.0), Vec3::new(11.0, 6.4, 7.0), glove);
     p.cube(Vec3::new(-40.0, 8.0, 0.0), Vec3::new(7.0, 2.0, 6.0), glove);
     p.beam(Vec3::new(-47.0, 5.0, 1.0), Vec3::new(-62.0, 14.0, 20.0), 6.5, 6.0, Vec3::Y, plain("#4a3f33"));

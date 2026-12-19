@@ -21,7 +21,7 @@ fn sane(name: &str, p: &Parts) {
 fn every_mesh_builds() {
     sane("room", &tools::room());
     sane("hearth", &tools::hearth());
-    sane("coals", &tools::coals().parts);
+    sane("coals", &tools::coals());
     sane("flames", &tools::flame_cards());
     sane("aim", &tools::aim_quad());
     sane("bellows", &tools::bellows(0.5));

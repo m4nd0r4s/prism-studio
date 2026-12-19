@@ -11,6 +11,9 @@ pub enum Kind {
     Wood = 3,
     /// Glows by itself (the colour is divided by four, the surface multiplies it again).
     Light = 4,
+    /// Iron that is worked: the colour is what it shows by itself (dark when cold, a heat colour when it glows), the uv says where the dark edge runs (`uv.y` counts the strips of the top in from a
+    /// border, and the first two are the dark outline).
+    Iron = 7,
 }
 
 fn linear(v: u8) -> f32 {
