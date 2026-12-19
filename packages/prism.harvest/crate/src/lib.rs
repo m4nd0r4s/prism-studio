@@ -47,6 +47,12 @@ pub struct Part {
     pub seconds: f32,
     /// How wide the good moment of the cut is, 0 to 1 of the time.
     pub sweet: f32,
+    /// How big the part is on the body view (half width and half height, fractions of the body), for the seam the knife follows.
+    pub size: (f32, f32),
+    /// The force the part takes best, 0 (a feather) to 1 (all the weight): thin hide wants little, bone a lot.
+    pub touch: f32,
+    /// What the hand feels about it, in a line.
+    pub feel: String,
     /// A tag the creature must have been marked with (`mark`) for this part to exist at all: a rare part only the cleverest bodies have. Empty: every body has it.
     pub needs: String,
     /// The first rule that matches sets the state; none matching, the part is `whole`.
@@ -55,7 +61,7 @@ pub struct Part {
 
 impl Default for Part {
     fn default() -> Self {
-        Part { id: String::new(), item: String::new(), spot: (0.5, 0.5), seconds: 1.2, sweet: 0.25, needs: String::new(), rules: vec![] }
+        Part { id: String::new(), item: String::new(), spot: (0.5, 0.5), seconds: 1.2, sweet: 0.25, size: (0.16, 0.14), touch: 0.5, feel: String::new(), needs: String::new(), rules: vec![] }
     }
 }
 
@@ -250,6 +256,19 @@ impl Api {
     }
     pub fn part_y(ctx: &mut HostCtx, e: EntityId, i: i64) -> f64 {
         part(ctx, e, i, |_, _, p, _| f64::from(p.spot.1))
+    }
+    /// The half width and half height of the part on the body view (fractions), the force it takes best (0 to 1) and what the hand feels about it.
+    pub fn part_rx(ctx: &mut HostCtx, e: EntityId, i: i64) -> f64 {
+        part(ctx, e, i, |_, _, p, _| f64::from(p.size.0))
+    }
+    pub fn part_ry(ctx: &mut HostCtx, e: EntityId, i: i64) -> f64 {
+        part(ctx, e, i, |_, _, p, _| f64::from(p.size.1))
+    }
+    pub fn part_touch(ctx: &mut HostCtx, e: EntityId, i: i64) -> f64 {
+        part(ctx, e, i, |_, _, p, _| f64::from(p.touch))
+    }
+    pub fn part_feel(ctx: &mut HostCtx, e: EntityId, i: i64) -> String {
+        part(ctx, e, i, |_, _, p, _| p.feel.clone())
     }
     pub fn part_seconds(ctx: &mut HostCtx, e: EntityId, i: i64) -> f64 {
         part(ctx, e, i, |_, _, p, _| f64::from(p.seconds))

@@ -21,6 +21,11 @@ fn part_state(e: Entity, i: int) -> string
 fn part_label(e: Entity, i: int) -> string
 fn part_x(e: Entity, i: int) -> float
 fn part_y(e: Entity, i: int) -> float
+/// The half width and half height of the part on the body view (fractions), the force it takes best (0 to 1) and what the hand feels about it.
+fn part_rx(e: Entity, i: int) -> float
+fn part_ry(e: Entity, i: int) -> float
+fn part_touch(e: Entity, i: int) -> float
+fn part_feel(e: Entity, i: int) -> string
 fn part_seconds(e: Entity, i: int) -> float
 fn part_sweet(e: Entity, i: int) -> float
 /// Is the part taken, or gone for good?
