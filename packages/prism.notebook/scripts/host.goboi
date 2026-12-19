@@ -28,6 +28,9 @@ fn jump(section: int, spread: int)
 fn flipping() -> bool
 /// Which page the pointer is on (0 left, 1 right, -1 none) and where on it, in the pixels of its sheet (y down from the top).
 fn pointer_side() -> int
+/// The pointer on the page under it between the pixels of the sheet (what `pointer_x` and `pointer_y` cut to whole pixels): to draw with the hand.
+fn pointer_exact_x() -> float
+fn pointer_exact_y() -> float
 fn pointer_x() -> int
 fn pointer_y() -> int
 /// What the pointer is over: -1 nothing, 0 and up a tab, 100 the left page, 101 the right page.

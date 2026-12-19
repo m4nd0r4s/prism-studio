@@ -220,6 +220,16 @@ impl Notebook {
     }
 
     /// Where the pointer is on the page under it, in the pixels of the sheet (x to the right, y down from the top), and which page: 0 left, 1 right.
+    pub fn pointer_exact(&self) -> Option<(f32, f32)> {
+        let p = self.pointer?;
+        let side = match self.hover() {
+            Hit::Left => 0,
+            Hit::Right => 1,
+            _ => return None,
+        };
+        Some((if side == 0 { p.x + PAGE.0 as f32 } else { p.x }, PAGE.1 as f32 / 2.0 - p.y))
+    }
+
     pub fn pointer_on_page(&self) -> Option<(i64, i64, i64)> {
         let p = self.pointer?;
         let side = match self.hover() {
@@ -392,6 +402,13 @@ impl NotebookApi {
     /// Which page the pointer is on (0 left, 1 right, -1 none) and where on it, in the pixels of its sheet (y down from the top).
     pub fn pointer_side(ctx: &mut HostCtx) -> i64 {
         ctx.world().resource::<Notebook>().pointer_on_page().map_or(-1, |p| p.0)
+    }
+    /// The pointer on the page under it between the pixels of the sheet (what `pointer_x` and `pointer_y` cut to whole pixels): to draw with the hand.
+    pub fn pointer_exact_x(ctx: &mut HostCtx) -> f64 {
+        ctx.world().resource::<Notebook>().pointer_exact().map_or(-1.0, |p| f64::from(p.0))
+    }
+    pub fn pointer_exact_y(ctx: &mut HostCtx) -> f64 {
+        ctx.world().resource::<Notebook>().pointer_exact().map_or(-1.0, |p| f64::from(p.1))
     }
     pub fn pointer_x(ctx: &mut HostCtx) -> i64 {
         ctx.world().resource::<Notebook>().pointer_on_page().map_or(-1, |p| p.1)

@@ -369,3 +369,84 @@ fn seals_are_chained_one_after_the_other() {
     let written = text::write(&three);
     assert_eq!(text::parse(&written).unwrap(), three, "the chain survives its own text: {written}");
 }
+
+// ---- a real mouse: sparse samples (fast strokes), the whole-texel grid of the page, a wobble of the hand
+
+/// What a mouse gives for strokes drawn at some speed: points every 2 to 7 units along the stroke, each rounded to a grid (the texel of the page is 1.25 pad units) with a wobble.
+fn mouse(strokes: &[Stroke], wobble: f64, texel: f64, rng: &mut Rng) -> Vec<Stroke> {
+    let texel = texel.max(0.01);
+    strokes
+        .iter()
+        .map(|s| {
+            let mut out: Stroke = Vec::new();
+            let mut walked = 0.0;
+            let mut next = 0.0;
+            let (mut drift_x, mut drift_y) = (0.0, 0.0);
+            for i in 0..s.len() {
+                if i > 0 {
+                    walked += f64::from(s[i][0] - s[i - 1][0]).hypot(f64::from(s[i][1] - s[i - 1][1]));
+                }
+                if i == 0 || i == s.len() - 1 || walked >= next {
+                    drift_x = drift_x * 0.8 + (rng.next() - 0.5) * wobble;
+                    drift_y = drift_y * 0.8 + (rng.next() - 0.5) * wobble;
+                    let (x, y) = (f64::from(s[i][0]) + drift_x, f64::from(s[i][1]) + drift_y);
+                    out.push([((x / texel).round() * texel) as f32, ((y / texel).round() * texel) as f32]);
+                    next = walked + 2.0 + rng.next() * 5.0;
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+fn mouse_test(all: Vec<Fixture>, wobble: f64, texel: f64, rounds: usize, seed: u64) -> (usize, usize, Vec<String>) {
+    let mut rng = Rng(seed);
+    let (mut ok, mut total, mut bad) = (0, 0, Vec::new());
+    for _ in 0..rounds {
+        for f in &all {
+            total += 1;
+            let r = recognise(&mouse(&f.strokes, wobble, texel, &mut rng));
+            match &r.seal {
+                None => bad.push(format!("{}: {}", f.name, r.warnings.first().cloned().unwrap_or_default())),
+                Some(got) => {
+                    let d = extra_differences(&f.seal, got);
+                    if d.is_empty() {
+                        ok += 1;
+                    } else {
+                        bad.push(format!("{}: {}", f.name, d.join(", ")));
+                    }
+                }
+            }
+        }
+    }
+    bad.sort();
+    bad.dedup();
+    (ok, total, bad)
+}
+
+#[test]
+fn a_real_mouse_reads_the_nineteen_seals() {
+    let (ok, total, bad) = mouse_test(fixtures(), 1.5, 1.25, 20, 0x0A11);
+    let rate = ok as f64 / total as f64;
+    println!("mouse, 19 seals: {ok}/{total} = {:.0}%\n{bad:#?}", rate * 100.0);
+    assert!(rate >= 0.8, "{ok}/{total}: {bad:#?}");
+}
+
+#[test]
+fn a_real_mouse_reads_the_new_marks() {
+    let (ok, total, bad) = mouse_test(extras(), 1.5, 1.25, 20, 0x0B22);
+    let rate = ok as f64 / total as f64;
+    println!("mouse, new marks: {ok}/{total} = {:.0}%\n{bad:#?}", rate * 100.0);
+    assert!(rate >= 0.7, "{ok}/{total}: {bad:#?}");
+}
+
+#[test]
+fn the_grid_of_the_page_is_not_what_limits_the_mouse_but_the_wobble_of_the_hand() {
+    // measured: rounding to whole pixels or not changes the rate by noise only; a bigger wobble is what costs the small marks (anchor, filter, matter, spark)
+    let (whole, total, _) = mouse_test(fixtures(), 1.5, 1.25, 30, 0x0C33);
+    let (fine, _, _) = mouse_test(fixtures(), 1.5, 0.05, 30, 0x0C33);
+    let (steady, _, _) = mouse_test(fixtures(), 0.5, 1.25, 30, 0x0C33);
+    println!("19 seals with a real mouse: whole pixels {whole}/{total}, between pixels {fine}/{total}, a steady hand {steady}/{total}");
+    assert!(whole as f64 / total as f64 >= 0.78 && fine as f64 / total as f64 >= 0.78, "{whole} {fine} of {total}");
+    assert!(steady >= whole, "a steadier hand reads better: {steady} vs {whole}");
+}
