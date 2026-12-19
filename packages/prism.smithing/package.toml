@@ -1,6 +1,6 @@
 [package]
 id = "prism.smithing"
-version = "0.1.0"
+version = "0.2.0"
 name = "Smithing"
 description = "A bar of hot metal made of slices, each with its own volume, heat and temper: it is hammered, heated, quenched and ground by hand, never created, and the finished piece is measured on itself. Draws the bar on a sheet; the game decides what the piece is for."
 authors = ["Prism"]

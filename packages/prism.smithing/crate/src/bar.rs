@@ -356,8 +356,8 @@ impl Bar {
         } else if (self.at(eye.at) - s).abs() < eye.half_length + 0.8 {
             let c = eye.at.floor() as usize;
             let x = self.at(eye.at);
-            eye.half_length = (eye.half_length + 0.11 * q).min(1.75);
-            eye.gap = (eye.gap + 0.15 * q).min(2.1);
+            eye.half_length = (eye.half_length + 0.11 * q).min(1.9);
+            eye.gap = (eye.gap + 0.15 * q).min(2.7);
             let t = self.thick_at(c);
             let near_end = x.min(self.length() - x) < eye.half_length + 0.45;
             spoil = Some((c, 0.5 * (eye.gap / t - 0.95).max(0.0) + if near_end { 0.4 } else { 0.0 }));

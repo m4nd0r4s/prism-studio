@@ -356,6 +356,18 @@ impl InventoryApi {
             }
         });
     }
+    /// Breaks a piece, or makes it whole (for tests and trades).
+    pub fn set_broken(ctx: &mut HostCtx, uid: i64, broken: bool) {
+        with(ctx, |b| {
+            if let Some(i) = b.find(uid as u32) {
+                b.pieces[i].broken = broken;
+                if broken {
+                    b.pieces[i].wear = 1.0;
+                }
+                b.touch();
+            }
+        });
+    }
     /// Whether this kind of item stacks (a pile of salt) or each one is a piece of its own (a hide, a blade).
     pub fn stacks(ctx: &mut HostCtx, item: String) -> bool {
         with(ctx, |b| b.def(&item).stack > 1)

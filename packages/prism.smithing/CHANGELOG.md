@@ -1,4 +1,11 @@
 # Changelog
 
+## 0.2.0
+- Pieces with a real eye (`Shape::Axe`, `Hammer`; the eye caps in `Bar::punch` are wider so a sturdy haft fits), a spear head (`Shape::Spear`) and a chisel (`Shape::Chisel`).
+- `wood`: a haft carved by hand from a block (`Wood`, `Tool`, `stroke`, three species); cuts are made by distance travelled, so the result does not depend on the frame rate.
+- `fit`: the head on its haft (`fit_eye`, `fit_tang`, `tang_of`, `blow`, `finish`): the wedge, the test blows on a dummy, a haft that splits, and the stats of head + haft + fit.
+- `repair`: a worn or broken piece rebuilt as a bar (`worn_bar`), mended by hand and judged (`assess`: wear left, durability kept).
+- `skill`: the smith's level and body help and never gate (`Skill`: steadier hand, cold-iron tolerance, small quality bonus; Strength a harder blow, Dexterity a finer aim).
+
 ## 0.1.0
 - First version: the bar, the judge, the drawing, the `Forge` resource and the `smith` module.

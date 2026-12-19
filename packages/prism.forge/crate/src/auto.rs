@@ -21,6 +21,8 @@ pub enum Plan {
     Chisel,
     /// A worn blade mended: the nicks hammered shut hot, the edge reground.
     Repair,
+    /// A finished head that is only given its haft: the test smith goes straight to the haft bench.
+    Mount,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -66,12 +68,18 @@ impl Auto {
 
     /// A test smith with a plan; `haft`: it goes on to carve, mount and try the piece.
     pub fn with(plan: Plan, haft: bool) -> Auto {
-        Auto { on: true, plan, haft, ..Auto::default() }
+        let phase = if plan == Plan::Mount { Phase::Carve } else { Phase::default() };
+        Auto { on: true, plan, haft, phase, ..Auto::default() }
     }
 
     /// Where the test smith is, for the logs of a run.
     pub fn phase(&self) -> String {
         format!("{:?}", self.phase)
+    }
+
+    /// Where the test smith is, down to the try of the mounting it is at (for the shots of a run).
+    pub fn stage(&self) -> String {
+        if self.phase == Phase::Mount { format!("Mount{}", self.tries) } else { self.phase() }
     }
 
     /// The test smith's work is done.
@@ -155,6 +163,7 @@ impl Auto {
                         self.strike = 1;
                     }
                     let grind_for = match self.plan {
+                        Plan::Eyed { edge: true } => 26.0,
                         Plan::Eyed { .. } | Plan::Chisel => 8.0,
                         Plan::Repair => 14.0,
                         Plan::Spear => 30.0,
@@ -213,7 +222,7 @@ impl Auto {
                 // punch an eye from both faces, then widen it, hot
                 if go(&mut input, Station::Anvil) {
                     let eye = forge.bar.eye_size();
-                    let wide = eye.is_some_and(|e| e.length >= 3.0 && e.opening >= 1.9);
+                    let wide = eye.is_some_and(|e| e.length >= 3.0 && e.opening >= 2.2);
                     if wide || self.strike > 60 {
                         self.phase = if matches!(self.plan, Plan::Eyed { edge: true }) { Phase::Grind } else { Phase::Harden };
                         self.clock = 0.0;
@@ -240,16 +249,19 @@ impl Auto {
             Phase::Point => {
                 // taper the end on its edge, from both sides, to a point
                 if go(&mut input, Station::Anvil) {
-                    if forge.reading().tip_width < 0.85 || self.strike >= 30 {
+                    let pointed = forge.reading().tip_width < 0.85;
+                    // the base is drawn down to a tang that goes into the end of a haft
+                    let tanged = prism_smithing::fit::tang_of(&forge.bar).0 * 2.0 <= 2.6;
+                    if (pointed && tanged) || self.strike >= 70 {
                         self.phase = Phase::Grind;
                         self.clock = 0.0;
                         self.strike = 0;
-                    } else if middle < 900.0 || forge.bar.t[N - 8] < 880.0 {
+                    } else if middle < 900.0 || forge.bar.t[N - 8] < 880.0 || forge.bar.t[8] < 880.0 {
                         self.phase = Phase::Heat;
                     } else if hand.way != Way::Edge {
                         input.change_way = true;
                     } else {
-                        let spot = length * (0.84 + 0.14 * f64::from(self.strike % 5) / 5.0);
+                        let spot = if !pointed { length * (0.84 + 0.14 * f64::from(self.strike % 5) / 5.0) } else { length * (0.03 + 0.1 * f64::from(self.strike % 5) / 5.0) };
                         input.point = at_anvil(spot);
                         if hand.charging() {
                             input.released = true;
@@ -299,7 +311,7 @@ impl Auto {
                     let Some(wood) = hand.wood.as_ref() else { return input };
                     let fit = hand.fit(forge);
                     let entered = fit.as_ref().is_some_and(|f| f.entered);
-                    if entered || wood.broken || self.carved > 220 {
+                    if entered || wood.broken || self.carved > 520 {
                         self.phase = Phase::Mount;
                         self.tries = 0;
                         self.clock = 0.0;
@@ -354,4 +366,20 @@ impl Auto {
         }
         input
     }
+}
+
+/// The test smith beats a bar into the piece of its plan with no screen at all (for the debug command that puts a forged head in the bag, and for tests): the bar as it ends.
+pub fn headless(bar: prism_smithing::Bar, goal_length: f64, plan: Plan) -> prism_smithing::Bar {
+    let mut forge = Forge::new(bar, prism_smithing::Ghost { length: goal_length, ..Default::default() });
+    let mut hand = Hand::start(0);
+    let mut auto = Auto::with(plan, false);
+    let mut events = Vec::new();
+    for _ in 0..40_000 {
+        let input = auto.act(&hand, &forge, 0.05);
+        if hand.finish || !hand.open || (auto.done() && !hand.confirm) {
+            break;
+        }
+        hand.step(0.05, &input, &mut forge, &mut events);
+    }
+    forge.bar
 }

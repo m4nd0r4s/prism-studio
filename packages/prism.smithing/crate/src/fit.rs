@@ -188,7 +188,7 @@ pub fn blow(bar: &mut Bar, wood: &mut Wood, fit: &Fit, reading: &Reading, test: 
             return Blow { outcome: Outcome::FlewOff, depth: 0.0, note: "The head flew off the haft." };
         }
     }
-    if e * if fit.eyed { 1.0 } else { 0.5 } > 6.0 + 60.0 * wood.strength() {
+    if e * if fit.eyed { 1.0 } else { 0.5 } > 10.0 + 90.0 * wood.strength() {
         wood.broken = true;
         return Blow { outcome: Outcome::HaftBroke, depth: 0.0, note: "The haft broke at its thinnest place." };
     }

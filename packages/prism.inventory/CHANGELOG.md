@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.0
+- Gobo module: `set_broken(uid, broken)` marks a piece broken (wear 1) or whole, for a repair.
+
 ## 1.5.1
 - Menu actions `Unroll` and `Roll` for the hide (a carried hide unrolls, a laid one rolls up, a rolled one on the ground unrolls or is picked up).
 - Drops land within `DROP_REACH` (2.4 m) of the hero (`within_reach`), so what is dropped can be picked up again with the game's 3 m pick-up reach.

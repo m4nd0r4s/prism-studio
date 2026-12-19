@@ -162,6 +162,12 @@ mod pieces {
             }
             hand.step(0.05, &input, &mut forge, &mut events);
             if std::env::var("PV_TRACE").is_ok() && events.len() % 1 == 0 { eprintln!("{} {:?} way={:?} t_mid={:.0} len={:.1} eye={:?}", auto.phase(), hand.station, hand.way, forge.bar.t[40], forge.bar.length(), forge.bar.eye.as_ref().map(|e| (e.open, e.a.is_some(), e.b.is_some()))); }
+            if std::env::var("PV_CARVE").is_ok() && auto.phase() == "Carve" {
+                if let Some(w) = hand.wood.as_ref() {
+                    let f = hand.fit(&forge);
+                    eprintln!("carve {} broken={} thin_end={:.2} depth={:?} text={:?} chips={}", auto.phase(), w.broken, w.thinnest(prism_smithing::wood::N - 3), f.as_ref().map(|f| (f.depth, f.seat, f.slack)), f.map(|f| f.text), w.chips);
+                }
+            }
             if !hand.open {
                 break;
             }
@@ -178,6 +184,80 @@ mod pieces {
         let r = measure(&forge.bar);
         assert!(r.eye.is_some(), "no eye: {:?}", forge.bar.eye);
         assert_eq!(r.shape, Shape::Axe, "{:?} tip {} edges {:?}", r.shape, r.tip_sharp, r.edges);
+    }
+
+    #[test]
+    fn the_pavio_axe_bar_ends_as_an_axe_with_a_haft_that_fits() {
+        let (hand, forge, _) = make(Bar::new(11.0 * 0.82, 6.5 * 1.08, 2.6 * 1.1), 11.0, Plan::Eyed { edge: true }, true);
+        let r = measure(&forge.bar);
+        assert_eq!(r.shape, Shape::Axe, "{:?} tip {} edges {:?}", r.shape, r.tip_sharp, r.edges);
+        let fit = hand.fit(&forge).expect("a haft");
+        assert!(!hand.haft_broke, "haft broke {fit:?} eye {:?} bar {:.1} haft {:?}", forge.bar.eye_size(), forge.bar.length(), hand.wood.as_ref().map(|w| (w.length, w.mean_radius())));
+        assert!(hand.slide.is_some(), "not mounted: {fit:?}");
+    }
+
+    #[test]
+    fn the_test_smith_carves_a_haft_from_any_billet() {
+        let mut broke = Vec::new();
+        let dt: f64 = std::env::var("PV_DT").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0 / 60.0);
+        for seed in [3u32, 7, 11, 19, 23, 41, 77, 1234, 99991, 2654435761] {
+            let mut forge = Forge::new(Bar::new(11.0 * 0.82, 6.5 * 1.08, 2.6 * 1.1), Ghost { length: 11.0, ..Ghost::default() });
+            let mut hand = Hand::start(0);
+            let mut auto = Auto::with(Plan::Eyed { edge: true }, true);
+            let mut events = Vec::new();
+            let mut brought = false;
+            for _ in 0..((3000.0 / dt) as usize) {
+                let mut input = auto.act(&hand, &forge, dt);
+                if hand.finish && !brought {
+                    hand.finish = false;
+                    hand.confirm = false;
+                    hand.bring_wood(Wood::new(0, 50.0, 3.4, 3.4, seed));
+                    input.station = Some(Station::Haft);
+                    brought = true;
+                } else if hand.finish {
+                    break;
+                }
+                hand.step(dt, &input, &mut forge, &mut events);
+                if auto.done() && !hand.confirm && !hand.finish {
+                    break;
+                }
+            }
+            if hand.haft_broke || hand.wood.as_ref().is_none_or(|w| w.broken) || hand.slide.is_none() {
+                broke.push((seed, hand.haft_broke, hand.wood.as_ref().map(|w| (w.broken, w.chips)), hand.slide.is_some(), auto.phase(), hand.fit(&forge).map(|f| f.text)));
+            }
+        }
+        assert!(broke.is_empty(), "failed with seeds {broke:?}");
+    }
+
+    #[test]
+    fn the_pavio_spear_bar_is_drawn_to_a_point_and_a_tang_and_mounted() {
+        let mut forge = Forge::new(Bar::new(24.0 * 0.58, 4.6 * 1.04, 1.0), Ghost { length: 24.0, ..Ghost::default() });
+        let mut hand = Hand::start(0);
+        let mut auto = Auto::with(Plan::Spear, true);
+        let mut events = Vec::new();
+        let mut brought = false;
+        let dt: f64 = std::env::var("PV_DT").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0 / 60.0);
+        for _ in 0..200_000 {
+            let mut input = auto.act(&hand, &forge, dt);
+            if hand.finish && !brought {
+                hand.finish = false;
+                hand.confirm = false;
+                hand.bring_wood(Wood::new(0, 70.0, 3.4, 3.4, 5));
+                input.station = Some(Station::Haft);
+                brought = true;
+            } else if hand.finish {
+                break;
+            }
+            hand.step(dt, &input, &mut forge, &mut events);
+            if auto.done() && !hand.confirm && !hand.finish {
+                break;
+            }
+        }
+        let r = measure(&forge.bar);
+        assert_eq!(r.shape, Shape::Spear, "{:?}", r.shape);
+        let fit = hand.fit(&forge).expect("a haft");
+        assert!(fit.entered, "{fit:?} phase {}", auto.phase());
+        assert!(hand.slide.is_some() && !hand.haft_broke, "{fit:?}");
     }
 
     #[test]

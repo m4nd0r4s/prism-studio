@@ -39,6 +39,19 @@ fn set_field(uid: int, key: string, value: string) -> bool
 fn measure(uid: int, name: string) -> float
 /// The number of the weapon in the hands (0 when the hands hold none), broken or not.
 fn wielded() -> int
+/// The piece with pages that the hands hold (a grimoire), 0 when none.
+fn held_book() -> int
+/// How many pages the item has to write on (0: it has none), and how many points of steadiness it adds.
+fn page_limit(item: string) -> int
+fn steady_of(item: string) -> int
+/// The pages written on a piece, and what each says: its name and its text.
+fn pages_of(uid: int) -> int
+fn page_name(uid: int, page: int) -> string
+fn page_text(uid: int, page: int) -> string
+/// Writes a page of a piece (the one of that name again if there is one): its number, -1 when there is no room, -2 when the piece has no pages.
+fn page_write(uid: int, name: string, text: string) -> int
+/// Tears a page out of a piece: true when there was one.
+fn page_tear(uid: int, page: int) -> bool
 /// Reads a field of a piece (the same names, and "history", "parts", "measure:length", "part:blade").
 fn field(uid: int, key: string) -> string
 /// The number of the piece that can be reached and has this name (the least worn one first), 0 when there is none.
@@ -47,6 +60,8 @@ fn uid_of(item: string) -> int
 fn place_of(uid: int) -> string
 /// How worn a piece is, from 0 (new) to 1 (about to break). For making things in a test or a trade.
 fn set_wear(uid: int, wear: float)
+/// Breaks a piece, or makes it whole (for tests and trades).
+fn set_broken(uid: int, broken: bool)
 /// Whether this kind of item stacks (a pile of salt) or each one is a piece of its own (a hide, a blade).
 fn stacks(item: string) -> bool
 /// What a piece is called (its own name if it has one), and the name of its kind of item.

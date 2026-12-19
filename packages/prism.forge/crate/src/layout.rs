@@ -63,7 +63,7 @@ pub fn zoom_cm(station: crate::Station) -> f32 {
         Tub => 24.0,
         Stone => 18.0,
         Haft => 26.0,
-        Mount => 32.0,
+        Mount => 40.0,
     }
 }
 

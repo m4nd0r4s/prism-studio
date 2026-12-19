@@ -7,6 +7,8 @@ use crate::bar::lim;
 /// Slices along the haft and directions round it.
 pub const N: usize = 100;
 pub const K: usize = 16;
+/// How far the blade travels between two cuts (cm).
+const CUT_EVERY: f64 = 0.4;
 
 /// A kind of wood: how heavy, how hard to cut, how easily it tears along the grain and how much blow it takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,6 +107,8 @@ pub struct Wood {
     pub cuts: u32,
     pub chips: u32,
     pub broken: bool,
+    /// The distance the blade has travelled since its last cut (cm).
+    pub carry: f64,
     /// Has a tool touched it.
     pub touched: bool,
     grain: f64,
@@ -135,6 +139,7 @@ impl Wood {
             cuts: 0,
             chips: 0,
             broken: false,
+            carry: 0.0,
             touched: false,
             grain: (mix(seed, 1, 0) - 0.5) * 0.16,
             side: mix(seed, 2, 0) * TAU,
@@ -405,9 +410,11 @@ pub struct Grip {
 pub fn stroke(wood: &mut Wood, tool: Tool, x0: f64, x1: f64, t: f64, fine: f64) -> Cut {
     let dir = if x1 >= x0 { 1.0 } else { -1.0 };
     let mut total = Cut::default();
-    let steps = ((x1 - x0).abs() / 0.4).ceil().max(1.0) as usize;
-    for s in 0..=steps {
-        let x = x0 + (x1 - x0) * s as f64 / steps as f64;
+    // one cut for every 0.4 cm the blade travels, however it is sampled (a fast frame or a slow one cuts the same)
+    wood.carry += (x1 - x0).abs();
+    while wood.carry >= CUT_EVERY {
+        wood.carry -= CUT_EVERY;
+        let x = x1 - dir * wood.carry;
         let c = wood.cut(tool, x, t, dir, fine);
         total.removed += c.removed;
         total.torn += c.torn;

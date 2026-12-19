@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+- Two more stations: 5 Haft (the drawknife, sandpaper and saw on a block of wood) and 6 Mount (slide the head on, drive the wedge, try it on the dummy); the camera at the mount stands wider.
+- The test smith (`Auto`) forges axes, maces, hammers, spears (drawn to a point and a tang) and chisels, mends worn pieces (`Plan::Repair`), carves a haft from any billet and mounts it (`Plan::Mount`); `Auto::stage()` names the phase and the mounting try for shots; `auto::headless` beats a bar with no screen.
+- `Hand::with_skill`: the smith's level and body steady the hand (the aim ring shrinks), shown by `forge::steady()`.
+
 ## 0.3.1
 - Forging without a guide: a `Ghost` of length 0 draws no chalk, and a measure with no goal shows only its own number (`Measure::text`, `progress`, `fit`).
 
