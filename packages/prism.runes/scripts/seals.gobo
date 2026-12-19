@@ -1,0 +1,120 @@
+// prism.runes: the Hours, the states and the hand's mode as enums over the `runes` host module (which speaks in text). A game writes
+//     use pkg::prism_runes::seals
+// and keeps a seal as the text `pad_read` gave. Casting from a slot:
+//     let seal = slot_text
+//     let chance = seals::stability_of(seal, circle, seals::Mode::Formal, seals::casca())
+//     let read = if runes::succeeds(chance, rand::float()) { seal } else { runes::misread(seal, seed) }
+//     let level = seals::level_of(runes::saturation(read, circle))
+use runes
+
+enum Hour {
+    Shadow,
+    Mire,
+    Frost,
+    Haste,
+    Vigour,
+    Bond,
+    Light,
+    Wind,
+    Ember,
+    Halt,
+    Poison,
+    Void,
+}
+
+/// How far an Hour has got on a creature: saturation 10 is Light, 30 is Strong.
+enum Level {
+    None,
+    Light,
+    Strong,
+}
+
+/// How the hand wrote the seal: cursive is quick and less stable, illuminated has art and is steadier.
+enum Mode {
+    Formal,
+    Cursive,
+    Illuminated,
+}
+
+fn hour_id(hour: Hour) -> string {
+    match hour {
+        Hour::Shadow => { "shadow" }
+        Hour::Mire => { "mire" }
+        Hour::Frost => { "frost" }
+        Hour::Haste => { "haste" }
+        Hour::Vigour => { "vigour" }
+        Hour::Bond => { "bond" }
+        Hour::Light => { "light" }
+        Hour::Wind => { "wind" }
+        Hour::Ember => { "ember" }
+        Hour::Halt => { "halt" }
+        Hour::Poison => { "poison" }
+        Hour::Void => { "void" }
+    }
+}
+
+fn hour_from(id: string) -> Hour {
+    return if id == "shadow" { Hour::Shadow }
+    else if id == "mire" { Hour::Mire }
+    else if id == "frost" { Hour::Frost }
+    else if id == "haste" { Hour::Haste }
+    else if id == "vigour" { Hour::Vigour }
+    else if id == "bond" { Hour::Bond }
+    else if id == "light" { Hour::Light }
+    else if id == "wind" { Hour::Wind }
+    else if id == "ember" { Hour::Ember }
+    else if id == "halt" { Hour::Halt }
+    else if id == "poison" { Hour::Poison }
+    else { Hour::Void }
+}
+
+fn level_from(id: string) -> Level {
+    return if id == "strong" { Level::Strong } else if id == "light" { Level::Light } else { Level::None }
+}
+
+fn level_id(level: Level) -> string {
+    match level {
+        Level::None => { "none" }
+        Level::Light => { "light" }
+        Level::Strong => { "strong" }
+    }
+}
+
+fn mode_id(mode: Mode) -> string {
+    match mode {
+        Mode::Formal => { "formal" }
+        Mode::Cursive => { "cursive" }
+        Mode::Illuminated => { "illuminated" }
+    }
+}
+
+/// The hour of the day of Casca, the Hour of the place where the Occultist starts: Vigour is its home magic, Poison the hard one.
+fn casca() -> int { 8 }
+
+/// No place: nothing is cheaper or steadier.
+fn nowhere() -> int { -1 }
+
+/// The Hour a seal is written in.
+fn hour_of(seal: string) -> Hour {
+    hour_from(runes::hour(seal))
+}
+
+/// The state a saturation gives.
+fn level_of(saturation: float) -> Level {
+    level_from(runes::level(saturation))
+}
+
+/// What the Hour does to a creature at that level ("Burning: damage for 3 s"); empty for `Level::None`.
+fn state(hour: Hour, level: Level) -> string {
+    runes::hour_state(hour_id(hour), level_id(level))
+}
+
+/// The chance, in percent, that the world reads the seal right, for a mage of this Circle writing in this mode at this hour of the place.
+fn stability_of(seal: string, circle: int, mode: Mode, home_hour: int) -> int {
+    runes::stability(seal, circle, mode_id(mode), home_hour)
+}
+
+/// The same Hour turned over: Ember and Frost, Vigour and Poison.
+fn opposite(hour: Hour) -> Hour {
+    hour_from(runes::hour_opposite(hour_id(hour)))
+}

@@ -1,0 +1,99 @@
+// The interface of prism.runes (made by `cargo test` in crate/): the runes module.
+module runes
+/// A pen touches the pad: a new stroke begins.
+fn pad_begin()
+/// The pen moves to a point of the pad, in pad units (centre 0 0, y down, `pad_half` to each side).
+fn pad_point(x: float, y: float)
+/// The pen lifts: the stroke is done.
+fn pad_end()
+fn pad_undo()
+fn pad_clear()
+/// How many strokes are on the pad.
+fn pad_strokes() -> int
+/// Half the width of the pad in pad units (109.375), and the radius of the guide circle the wick is drawn on (84).
+fn pad_half() -> float
+fn guide_radius() -> float
+/// Reads the strokes: the seal as text with its `quality=` (how well it was drawn), or "" when there is no seal to read. Ask
+/// `pad_warnings` and `pad_parts` after it.
+fn pad_read() -> string
+/// How well the last reading was drawn, 0 to 1.
+fn pad_quality() -> float
+/// What the last reading could not read, a line each ("The frame is missing: ...").
+fn pad_warnings() -> string
+/// The parts of the last reading, a line each: `kind|what it was read as|percent|strokes` (the strokes are numbers from 0, split by commas).
+fn pad_parts() -> string
+/// The strokes of the pad as text, and the way back (to replay a drawing).
+fn pad_dump() -> string
+fn pad_load(text: string)
+/// The text is a seal that can be read.
+fn valid(seal: string) -> bool
+/// The seal written in its fixed form, quality kept.
+fn canonical(seal: string) -> string
+/// How well the seal was drawn, 0 to 1 (0.7 when it was written and not drawn), and the seal with another quality.
+fn quality(seal: string) -> float
+fn with_quality(seal: string, quality: float) -> string
+/// What the seal says, in plain English.
+fn read(seal: string) -> string
+/// What the seal does for a Circle: the state, the damage or healing, the time.
+fn describe(seal: string, circle: int) -> string
+/// The Hour of the seal ("ember", "vigour", ...).
+fn hour(seal: string) -> string
+/// The Heat a cast costs (the whole chain), with the discount of the hour of the place (`home_hour` -1: no place; Casca is 8).
+fn heat(seal: string, home_hour: int) -> int
+/// The Heat an armed seal (one with a spark) holds until it fires: half its cost.
+fn armed_hold(seal: string, home_hour: int) -> int
+/// The load of the seal (chain included), the runes of its biggest seal, and how many seals it has.
+fn load(seal: string) -> int
+fn rune_count(seal: string) -> int
+fn seal_count(seal: string) -> int
+/// The lowest Circle (1 to 7) that can write the seal, and whether it fits a Circle (its runes and seals; the load only lowers the stability).
+fn circle_needed(seal: string) -> int
+fn fits(seal: string, circle: int) -> bool
+/// The stability (5 to 97, a percent): the chance the world reads the seal right. The calligraphy is the quality of the seal;
+/// `mode` is "formal", "cursive" or "illuminated"; `home_hour` -1: no place.
+fn stability(seal: string, circle: int, mode: string, home_hour: int) -> int
+/// The same with the rest of what the hand brings: the art (0 to 1), the real matter at hand (0 to 1), the runes only guessed and unknown,
+/// and the condition of the scroll or object (0 to 100; -1: as new).
+fn stability_with(seal: string, circle: int, mode: string, home_hour: int, art: float, real_matter: float, guessed: int, unknown: int, condition: float) -> int
+/// True if the world reads the seal right: `roll` is 0 to 1 (a random number) and `stability` the percent.
+fn succeeds(stability: int, roll: float) -> bool
+/// The seal the world reads when the writing fails (the same seed gives the same mistake), and what went wrong ("Ember read as Frost").
+fn misread(seal: string, seed: int) -> string
+fn misread_what(seal: string, seed: int) -> string
+/// The saturation of its Hour that one target gathers from the seal over the whole wick (10 makes the light state, 30 the strong one).
+fn saturation(seal: string, circle: int) -> float
+/// Damage to one target over the whole wick (negative: it heals).
+fn damage(seal: string, circle: int) -> float
+/// The power of one application per target, how many targets are reached, the seconds the wick burns (0: a flash) and the area.
+fn power(seal: string, circle: int) -> float
+fn targets(seal: string) -> float
+fn duration(seal: string) -> float
+fn area(seal: string) -> float
+/// Which state a saturation gives: "none", "light" (from 10) or "strong" (from 30).
+fn level(saturation: float) -> string
+fn light_at() -> float
+fn strong_at() -> float
+/// The saturation left after `dt` more seconds, `since_touch` seconds after the last touch (it only falls 2 s after, then by 2 a second).
+fn saturation_after(saturation: float, since_touch: float, dt: float) -> float
+/// What the same Hour on the same target again within 10 s gives: 1, then 0.5, then 0.25 (`repeats`: how many came before).
+fn callus(repeats: int) -> float
+/// Seconds of immunity to every state that takes control away, after one of them (6).
+fn control_immunity() -> float
+/// "Ember" for "ember".
+fn hour_name(hour: string) -> string
+/// The same rune turned over: it cancels the state of the other ("frost" for "ember").
+fn hour_opposite(hour: string) -> string
+/// The hour of the day of its region (0, 2, ..., 22; -1 if it is no Hour).
+fn hour_of_day(hour: string) -> int
+/// What the Hour does to a creature at a level ("light" or "strong"): "Burning: damage for 3 s".
+fn hour_state(hour: string, level: string) -> string
+/// Damage per point of power: Ember 1, Mire 0.8, Frost 0.7, ... Vigour -1 (it heals).
+fn hour_damage(hour: string) -> float
+/// A strong state of this Hour takes control away (they share one immunity).
+fn hour_takes_control(hour: string) -> bool
+/// The twelve Hours in dial order, split by commas.
+fn hours() -> string
+/// Heat after `dt` seconds of cooling (10 a second).
+fn cooled(heat: float, dt: float) -> float
+/// The percent of the maximum life that a Heat burns (each point above 100 is 1%; Vigour does not mend it).
+fn burn_percent(heat: float) -> float

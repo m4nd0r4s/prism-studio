@@ -1,0 +1,17 @@
+[package]
+id = "prism.runes"
+version = "0.1.0"
+name = "Runes"
+description = "The language of drawn seals (Magia das Horas): the rules of a seal (heat, power, load, stability, misreading), a recogniser that reads strokes into a seal, a plain-English reader and the runes Gobo module. The game draws the pad and casts the spell."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["gameplay", "magic", "drawing", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
