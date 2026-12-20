@@ -1,0 +1,282 @@
+// prism.hints: teach the keys of a game as the player meets things. A project writes
+//     use pkg::prism_hints::hints
+// and, once, at the start of the game, says which keys there are and where they come from (the input map, never typed text):
+//     hints::one("bag", "Bag", "open the bag", input::bindings(Action::Bag))
+//     hints::row("bag_use", "bag", "use the item", input::bindings(Action::BagUse))   // a topic may have several rows
+//     hints::one("camera", "Moving", "turn the camera", hints::join(input::bindings(Action::TurnLeft), input::bindings(Action::TurnRight)))
+// Then, where the game meets something for the first time:
+//     hints::teach("bag")     // a key prompt, once per profile (queued behind another one that is showing)
+//     hints::done("bag")      // the action was done: the prompt goes away
+// and every frame:
+//     hints::tick(dt)
+//     hints::draw_prompt(prompt_slot)            // the prompt, in a slot (an entity of the UI) of the game
+//     hints::draw_card(card_slot, ["move", "talk", "bag"])   // the keys that matter now, only those already met
+//     hints::draw_help(help_slot, "Keys")        // all the keys met so far, grouped; what is not met yet shows as ???
+// Text of the game that names a key can say `<bag>` and `hints::expand(text)` writes the key that the map has now; `hints::alias("eat", "belt", bindings)` names a key for
+// such texts without a line of its own, and `hints::keys_of(bindings)` gives the keys of some bindings as text.
+// The book itself (the rows, what was met, what waits, the names of the keys) is the Rust host module `hintbook`; this file saves it and draws it.
+// The look is the project's: classes `hint_prompt`, `hint_row`, `hint_caps`, `hint_cap`, `hint_cap_text`, `hint_text`, `hint_card`,
+// `hint_group`, `hint_dim`, `hint_help` in its style (see the README).
+use ecs::Entity
+use hintbook
+use ui
+use ui::Widget
+use input
+use save
+
+/// The most rows of the card.
+fn card_rows() -> int { 5 }
+
+fn met_key() -> string { "hints.met" }
+fn card_key() -> string { "prefs.hints_card" }
+
+/// Says what a key does, in a topic that `one` made (it takes that topic's group in the help screen). `topic` is what is taught together:
+/// the prompt shows every row of a topic.
+fn row(id: string, topic: string, text: string, bindings: [string]) {
+    hintbook::define(id, topic, text, bindings)
+}
+
+/// Two lists of bindings as one: the caps of the first and of the second are shown side by side (`[` `]`, `Q` `E` `R` `F`).
+fn join(first: [string], second: [string]) -> [string] {
+    var both: [string] = []
+    for spec in first { both.push(spec) }
+    both.push("|")
+    for spec in second { both.push(spec) }
+    return both
+}
+
+/// A topic of one row (the id is the topic).
+fn one(id: string, group: string, text: string, bindings: [string]) {
+    hintbook::heading(id, group)
+    hintbook::define(id, id, text, bindings)
+}
+
+/// How long a prompt stays when nothing is pressed, in seconds (9 by default; shorter when others wait).
+fn set_hold(seconds: float) {
+    hintbook::set_hold(seconds)
+}
+
+/// Forgets every key met and saves that: the prompts come again (a test, or a "show me the tips again" button).
+fn forget() {
+    hintbook::load("")
+    save::set_string(met_key(), "")
+    save::flush()
+}
+
+/// Forget what was met and read it again from the profile (a new profile starts empty). Call it when a game opens.
+fn reload() {
+    hintbook::load(save::get_string(met_key(), ""))
+}
+
+fn ensure() {
+    if not hintbook::loaded() { reload() }
+}
+
+/// What was met is saved in the profile when it changes.
+fn keep() {
+    if hintbook::changed() { save::set_string(met_key(), hintbook::saved()) }
+}
+
+/// The key of this topic is used for something else too (`G` talks and picks up): pressing it does not end the prompt or count as the action;
+/// the game says `done`.
+fn manual(topic: string) {
+    hintbook::manual(topic)
+}
+
+/// The next prompt that came up since the last call, or empty: log it to see in what order a player was taught.
+fn started() -> string {
+    ensure()
+    return hintbook::started()
+}
+
+/// Was the topic shown to the player already?
+fn known(topic: string) -> bool {
+    ensure()
+    return hintbook::is_met(topic)
+}
+
+/// Does the topic exist?
+fn defined(topic: string) -> bool {
+    return hintbook::defined(topic)
+}
+
+/// Shows the key prompt of a topic, once: it is saved as met when it comes up. A prompt that is showing makes the next one wait.
+fn teach(topic: string) {
+    ensure()
+    hintbook::teach(topic)
+}
+
+/// Like `teach`, but at once, before the ones that wait.
+fn teach_now(topic: string) {
+    ensure()
+    hintbook::teach_now(topic)
+    keep()
+}
+
+/// The action of a topic was done: its prompt goes away (if it was showing), and it will not be taught.
+fn done(topic: string) {
+    ensure()
+    hintbook::done(topic)
+    keep()
+}
+
+/// Is a prompt on screen now?
+fn showing() -> bool {
+    return hintbook::current() != ""
+}
+
+/// The topic on screen now, or empty.
+fn current() -> string {
+    return hintbook::current()
+}
+
+/// Call it every frame: it counts the seconds of the prompt, takes it away when its key is pressed and brings the next one.
+fn tick(dt: float) {
+    ensure()
+    hintbook::tick(dt, input::last_pressed())
+    keep()
+}
+
+/// What to show for a key, one cap for each key to press.
+fn caps(id: string) -> [string] {
+    return hintbook::caps(id, input::gamepad_connected())
+}
+
+/// The key of a row as text (`G`, `LMB`, `WASD`); several keys are told with a space (`[ ]`, `Q E R F`).
+fn key(id: string) -> string {
+    return caps(id).join(" ")
+}
+
+/// The keys of some bindings as text, for a line that names a key that has no row: `hints::keys_of(input::bindings(Action::Light))`.
+fn keys_of(bindings: [string]) -> string {
+    return hintbook::caps_for(bindings, input::gamepad_connected()).join(" ")
+}
+
+/// The first key of a list of bindings as a short label (`G`, `LMB`, `1`): what a slot of the hotbar shows. Empty when there is none.
+fn first_key(bindings: [string]) -> string {
+    let caps = hintbook::caps_for(bindings, input::gamepad_connected())
+    if caps.is_empty() { return "" }
+    return caps[0]
+}
+
+/// Writes the keys of the map into a text: `press <talk>` becomes `press G`.
+fn expand(text: string) -> string {
+    return hintbook::expand(text, input::gamepad_connected())
+}
+
+// ---- drawing ----
+
+fn cap_widget(label: string) -> Widget {
+    return ui::panel("class: hint_cap", [ui::text(label, "class: hint_cap_text")])
+}
+
+/// A row with no text is a name for a key (`<eat>` in a text): it is never drawn.
+fn alias(id: string, topic: string, bindings: [string]) {
+    hintbook::define(id, topic, "", bindings)
+}
+
+fn row_widget(id: string) -> Widget {
+    var caps_row: [Widget] = []
+    for cap in caps(id) { caps_row.push(cap_widget(cap)) }
+    return ui::row("class: hint_row", [ui::row("class: hint_caps", caps_row), ui::text(hintbook::text(id), "class: hint_text")])
+}
+
+/// Draws the prompt of the topic that is showing in a slot, and hides the slot when none is. Call it every frame: it draws again only when the prompt changes.
+fn draw_prompt(slot: Entity) {
+    let topic = hintbook::current()
+    var ids: [string] = []
+    if topic != "" { ids = hintbook::rows_of(topic) }
+    ui::set_visible(slot, not ids.is_empty())
+    if ids.is_empty() { return }
+    let _drawn = ui::fill(slot, rows_column("hint_prompt", ids))
+}
+
+fn rows_column(class: string, ids: [string]) -> Widget {
+    var widgets: [Widget] = []
+    for id in ids { if hintbook::text(id) != "" { widgets.push(row_widget(id)) } }
+    return ui::column("class: {class}", widgets)
+}
+
+/// Does the player want the key card? (The setting of the game; on by default, kept for every profile.)
+fn card_on() -> bool {
+    return save::get_bool(card_key(), true)
+}
+
+fn set_card(on: bool) {
+    save::set_bool(card_key(), on)
+    save::flush()
+}
+
+/// The ids of `ids` that were met, at most five, in the order given: the rows of the key card.
+fn card_ids(ids: [string]) -> [string] {
+    ensure()
+    var met: [string] = []
+    if not card_on() { return met }
+    for id in ids {
+        if met.len() < card_rows() and hintbook::text(id) != "" and hintbook::is_met(hintbook::topic(id)) { met.push(id) }
+    }
+    return met
+}
+
+/// The key card: the rows of `ids` that were met, at most five, in the order given. Hidden when there are none or the player turned it off.
+fn draw_card(slot: Entity, ids: [string]) {
+    let rows = card_ids(ids)
+    ui::set_visible(slot, not rows.is_empty())
+    if rows.is_empty() { return }
+    let _drawn = ui::fill(slot, rows_column("hint_card", rows))
+}
+
+/// The help screen: every key met so far, by group, in three columns. In a group that has met some, what is not met yet shows as `???`; a group with none is not there.
+fn draw_help(slot: Entity, title: string) {
+    ensure()
+    let ids = hintbook::ids()
+    var groups: [string] = []
+    for id in ids {
+        let group = hintbook::group(id)
+        if not groups.contains(group) and hintbook::text(id) != "" { groups.push(group) }
+    }
+    var first: [Widget] = []
+    var second: [Widget] = []
+    var third: [Widget] = []
+    var rows_first = 0
+    var rows_second = 0
+    var rows_third = 0
+    var hidden = 0
+    for group in groups {
+        var shown = 0
+        for id in ids { if hintbook::group(id) == group and hintbook::text(id) != "" and hintbook::is_met(hintbook::topic(id)) { shown += 1 } }
+        if shown == 0 {
+            for id in ids { if hintbook::group(id) == group and hintbook::text(id) != "" { hidden += 1 } }
+            continue
+        }
+        var block: [Widget] = [ui::text(group, "class: hint_group")]
+        var unmet = 0
+        for id in ids {
+            if hintbook::group(id) != group or hintbook::text(id) == "" { continue }
+            if hintbook::is_met(hintbook::topic(id)) {
+                block.push(row_widget(id))
+            } else {
+                unmet += 1
+            }
+        }
+        if unmet > 0 {
+            block.push(ui::row("class: hint_row", [ui::row("class: hint_caps", [cap_widget("???")]), ui::text("{unmet} more to meet", "class: hint_dim")]))
+            hidden += unmet
+        }
+        let size = block.len()
+        if rows_first <= rows_second and rows_first <= rows_third {
+            for widget in block { first.push(widget) }
+            rows_first += size
+        } else if rows_second <= rows_third {
+            for widget in block { second.push(widget) }
+            rows_second += size
+        } else {
+            for widget in block { third.push(widget) }
+            rows_third += size
+        }
+    }
+    var page: [Widget] = [ui::text(title, "class: hint_group")]
+    page.push(ui::row("class: hint_columns", [ui::column("class: hint_column", first), ui::column("class: hint_column", second), ui::column("class: hint_column", third)]))
+    if hidden > 0 { page.push(ui::text("Keys you have not met yet stay hidden", "class: hint_dim")) }
+    let _drawn = ui::fill(slot, ui::column("class: hint_help", page))
+}

@@ -1,0 +1,46 @@
+// The interface of prism.hints (made by `cargo test` in crate/): the hintbook module.
+module hintbook
+/// The heading of a topic in the help screen (call it before its rows; a game calls it from `hints::one`).
+fn heading(topic: string, group: string)
+/// Says what a key does (a row of keys) in a topic: the prompt of a topic shows all its rows. `bindings` are the input map's, as `input::bindings` gives them.
+fn define(id: string, topic: string, text: string, bindings: [string])
+/// The key of this topic is used for something else too (`G` talks and picks up): pressing it does not end the prompt; the game says `done`.
+fn manual(topic: string)
+/// Takes what the profile saved (the topics met, told with commas); what waits and what shows is forgotten.
+fn load(saved: string)
+/// Was `load` called since the game opened?
+fn loaded() -> bool
+/// The topics met, told with commas: what to save.
+fn saved() -> string
+/// True once after something was met (then the game saves).
+fn changed() -> bool
+/// Seconds a prompt stays when nothing is pressed.
+fn set_hold(seconds: float)
+fn is_met(topic: string) -> bool
+fn defined(topic: string) -> bool
+/// Queues the prompt of a topic, once.
+fn teach(topic: string)
+/// Shows the prompt of a topic at once, before the ones that wait.
+fn teach_now(topic: string)
+/// The action of a topic was done.
+fn done(topic: string)
+/// One frame: `pressed` is `input::last_pressed()`.
+fn tick(dt: float, pressed: string)
+/// The next prompt that came up since the last call, or empty.
+fn started() -> string
+/// The topic on screen now, or empty.
+fn current() -> string
+/// The ids of the rows of a topic.
+fn rows_of(topic: string) -> [string]
+/// Every row id, in the order they were defined.
+fn ids() -> [string]
+/// The topic of a row, its group and its text (empty when there is no such row).
+fn topic(id: string) -> string
+fn group(id: string) -> string
+fn text(id: string) -> string
+/// The caps of a row, one for each key to press (`pad`: a gamepad is connected).
+fn caps(id: string, pad: bool) -> [string]
+/// The caps of some bindings (as `input::bindings` gives them), for a text that names a key without a row: `Space`, `LMB`.
+fn caps_for(bindings: [string], pad: bool) -> [string]
+/// Writes the keys of the map into a text: `press <talk>` becomes `press G`.
+fn expand(text: string, pad: bool) -> string

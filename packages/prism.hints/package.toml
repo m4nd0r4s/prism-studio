@@ -1,0 +1,17 @@
+[package]
+id = "prism.hints"
+version = "0.1.0"
+name = "Hints"
+description = "Teaches the keys of a game as the player meets things: a key prompt the first time a system shows up (read from the input map, shown once, saved as learned), a small key card for what matters right now, and a help screen that lists only the keys already met."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["ui", "input", "tutorial", "help", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

@@ -1045,7 +1045,7 @@ impl Hand {
             hud.state = mend.text.clone();
             if self.confirm {
                 hud.confirm = format!("Finish mending?  wear left {:.0}%  keeps {:.0}% of its durability", mend.wear * 100.0, mend.cap * 100.0);
-                hud.confirm_detail = "Enter yes   Esc go on".into();
+                hud.confirm_detail = "<forge_accept> yes   <forge_leave> go on".into();
             }
         }
         if matches!(self.station, Station::Haft | Station::Mount) {
@@ -1060,7 +1060,7 @@ impl Hand {
             hud.state = fit.as_ref().map_or("Put a billet of wood on the bench".into(), |f| f.text.clone());
             if let Some(f) = self.finished(forge).filter(|_| self.confirm) {
                 hud.confirm = format!("Finish the piece?  {} ({:.0})", judge::grade(f.quality), f.quality * 100.0);
-                hud.confirm_detail = if self.slide.is_none() && self.needs_haft { "Not mounted yet: the head will not be on the haft.   Enter yes   Esc go on".to_string() } else { "Enter yes   Esc go on".to_string() };
+                hud.confirm_detail = if self.slide.is_none() && self.needs_haft { "Not mounted yet: the head will not be on the haft.   <forge_accept> yes   <forge_leave> go on".to_string() } else { "<forge_accept> yes   <forge_leave> go on".to_string() };
             }
         }
         if self.said_for > 0.0 {
@@ -1069,9 +1069,9 @@ impl Hand {
         if self.confirm {
             hud.confirm = format!("Finish it as it is?  {} ({:.0})  {:.2} kg", judge::grade(reading.quality), reading.quality * 100.0, reading.weight / 1000.0);
             hud.confirm_detail = if reading.edges[0] + reading.edges[1] < 0.5 {
-                "No edge: without one it is a blunt club.   Enter yes   Esc go on".to_string()
+                "No edge: without one it is a blunt club.   <forge_accept> yes   <forge_leave> go on".to_string()
             } else {
-                "Enter yes   Esc go on".to_string()
+                "<forge_accept> yes   <forge_leave> go on".to_string()
             };
         }
         hud
@@ -1098,20 +1098,20 @@ impl Hand {
     /// One line of what to do here.
     fn hint(&self) -> String {
         match self.station {
-            Station::Fire => "Move the bar over the coals  \u{b7}  hold the button or Space: bellows  \u{b7}  yellow forges, white burns".to_string(),
-            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike  \u{b7}  Q E face  \u{b7}  R way", capitalise(&self.tool_words())),
-            Station::Tub => "Move to set the depth  \u{b7}  click to dip  \u{b7}  R the other end  \u{b7}  only red-hot steel hardens".to_string(),
-            Station::Stone => "Hold over the bar to grind  \u{b7}  R turns the bar  \u{b7}  near the end it grinds the tip".to_string(),
+            Station::Fire => "Move the bar over the coals  \u{b7}  hold the button or <forge_bellows>: bellows  \u{b7}  yellow forges, white burns".to_string(),
+            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike  \u{b7}  <forge_turn_back> <forge_turn_on> face  \u{b7}  <forge_way> way", capitalise(&self.tool_words())),
+            Station::Tub => "Move to set the depth  \u{b7}  click to dip  \u{b7}  <forge_way> the other end  \u{b7}  only red-hot steel hardens".to_string(),
+            Station::Stone => "Hold over the bar to grind  \u{b7}  <forge_way> turns the bar  \u{b7}  near the end it grinds the tip".to_string(),
             Station::Haft => match self.tool {
-                Tool::Knife => "Drawknife: hold and drag along the stick, with the grain  \u{b7}  Q E turn the stick  \u{b7}  R sandpaper, saw".to_string(),
-                Tool::Sand => "Sandpaper: hold and rub to smooth ridges  \u{b7}  Q E turn the stick  \u{b7}  R saw, drawknife".to_string(),
-                Tool::Saw => "Saw: click where to cut the stick off  \u{b7}  Q E turn  \u{b7}  R drawknife, sandpaper".to_string(),
+                Tool::Knife => "Drawknife: hold and drag along the stick, with the grain  \u{b7}  <forge_turn_back> <forge_turn_on> turn the stick  \u{b7}  <forge_way> sandpaper, saw".to_string(),
+                Tool::Sand => "Sandpaper: hold and rub to smooth ridges  \u{b7}  <forge_turn_back> <forge_turn_on> turn the stick  \u{b7}  <forge_way> saw, drawknife".to_string(),
+                Tool::Saw => "Saw: click where to cut the stick off  \u{b7}  <forge_turn_back> <forge_turn_on> turn  \u{b7}  <forge_way> drawknife, sandpaper".to_string(),
             },
             Station::Mount => match (self.step, self.slide) {
-                _ if self.wood.is_none() => "No haft yet: carve one at key 5".to_string(),
+                _ if self.wood.is_none() => "No haft yet: carve one at key <forge_haft>".to_string(),
                 (_, None) => "Click to slide the head onto the haft  \u{b7}  the haft must go into the eye".to_string(),
-                (Step::Test, _) => "Click to strike the dummy with the piece  \u{b7}  R back to the wedge  \u{b7}  Enter finishes".to_string(),
-                _ => "Click to drive the wedge in  \u{b7}  R try it on the dummy  \u{b7}  Enter finishes".to_string(),
+                (Step::Test, _) => "Click to strike the dummy with the piece  \u{b7}  <forge_way> back to the wedge  \u{b7}  <forge_accept> finishes".to_string(),
+                _ => "Click to drive the wedge in  \u{b7}  <forge_way> try it on the dummy  \u{b7}  <forge_accept> finishes".to_string(),
             },
         }
     }
