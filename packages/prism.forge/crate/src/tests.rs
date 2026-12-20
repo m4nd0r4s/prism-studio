@@ -413,31 +413,41 @@ mod master {
         prism_smithing::Ghost { length: all, profile: vec![(0.0, tang_half), (at(tang), tang_half), (at(tang) + 0.01, half * 0.55), (at(tang) + 0.12 * head / all, half), (at(tang) + 0.7 * head / all, half), (1.0, tip)], thick }
     }
 
-    /// The test smith forges the master sword's blade by hand: stock welded to two layers, folded once more, drawn to 80 cm a stretch at a time, ground, quenched in halves and tempered.
+    /// The test smith forges the master sword by hand: stock folded to four layers, drawn to 80 cm a stretch at a time, ground, quenched in halves, tempered, and given its grip.
     #[test]
-    fn the_test_smith_forges_a_layered_sword_blade_that_meets_the_masters_order() {
+    fn the_test_smith_forges_a_layered_sword_that_meets_the_masters_order() {
         let mut forge = Forge::new(Bar::new(34.0, 3.44, 1.3), sword_ghost());
         let mut hand = Hand::start(0);
         let mut auto = Auto::layered(Plan::Blade, true, 2);
         let mut events = Vec::new();
+        let mut wood = Some(prism_smithing::wood::Wood::new(0, 26.0, 4.4, 4.4, 5));
         let mut clock = 0.0;
-        for _ in 0..360_000 {
-            let input = auto.act(&hand, &forge, 1.0 / 60.0);
+        for _ in 0..500_000 {
+            let mut input = auto.act(&hand, &forge, 1.0 / 60.0);
+            if hand.finish && wood.is_some() {
+                hand.finish = false;
+                hand.confirm = false;
+                hand.bring_wood(wood.take().unwrap());
+                input.station = Some(crate::Station::Haft);
+            } else if hand.finish {
+                break;
+            }
             hand.step(1.0 / 60.0, &input, &mut forge, &mut events);
             events.clear();
             clock += 1.0 / 60.0;
-            if hand.finish || !hand.open || auto.done() || auto.phase() == "Carve" {
+            if !hand.open || (auto.done() && !hand.confirm && !hand.finish) {
                 break;
             }
         }
         let r = measure(&forge.bar);
-        assert!(auto.phase() == "Carve" || auto.done(), "the blade was never finished: {} after {clock:.0} s", auto.phase());
+        assert!(auto.done() || hand.finish, "the sword was never finished: {} after {clock:.0} s", auto.phase());
         assert!((68.0..=80.0).contains(&r.length), "blade length {:.1}", r.length);
         assert!((3.7..=5.3).contains(&r.mean_width), "blade width {:.2}", r.mean_width);
         assert!(r.layers >= 4, "layers {}", r.layers);
         assert!(r.welded >= 0.75, "joins taken {:.2}", r.welded);
         assert!(forge.bar.burnt < 0.05, "the iron burnt: {:.2}", forge.bar.burnt);
         assert!(r.cracks == 0, "cracks {}", r.cracks);
-        assert!(r.quality >= 0.6, "a hand of {:.2}: {:?}", r.quality, r.notes);
+        let finished = hand.finished(&forge).expect("the grip is carved");
+        assert!(finished.quality >= 0.63, "a hand of {:.2} (blade {:.2}, grip {:.2}, fit {:.2})", finished.quality, r.quality, finished.grip, finished.fit);
     }
 }

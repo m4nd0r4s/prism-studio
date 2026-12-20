@@ -1,6 +1,7 @@
 //! A smith for the hands-free runs: heats the bar, draws it out with the cross-peen, grinds both sides, hardens it, tempers it and asks to finish.
 use bevy::math::Vec3;
 use prism_smithing::Forge;
+use prism_smithing::wood::Tool;
 use prism_smithing::bar::{Bar, N};
 
 use crate::Station;
@@ -49,6 +50,10 @@ pub struct Auto {
     flip_at: f64,
     /// Where the test smith is in carving and mounting.
     carved: u32,
+    /// Strokes spent on the grip.
+    gripped: u32,
+    /// Strokes spent smoothing the grip.
+    sanded: u32,
     pointer: f64,
     tries: u32,
     phase: Phase,
@@ -73,6 +78,8 @@ enum Phase {
     Point,
     Fix,
     Carve,
+    /// Carve the part the hand holds down to a grip.
+    Grip,
     Mount,
     /// Heat the bar all along and fold it over.
     FoldHeat,
@@ -597,7 +604,8 @@ impl Auto {
                     let fit = hand.fit(forge);
                     let entered = fit.as_ref().is_some_and(|f| f.entered);
                     if entered || wood.broken || self.carved > 520 {
-                        self.phase = Phase::Mount;
+                        self.phase = if matches!(self.plan, Plan::Blade) && wood.length > 20.0 && !wood.broken { Phase::Grip } else { Phase::Mount };
+                        self.pointer = 17.0;
                         self.tries = 0;
                         self.clock = 0.0;
                     } else {
@@ -608,6 +616,35 @@ impl Auto {
                             self.pointer = wood.length + 0.5;
                             input.turn = 2;
                             self.carved += 1;
+                            input.down = false;
+                        } else {
+                            input.down = true;
+                        }
+                        input.point = Vec3::new(base + self.pointer as f32, BENCH_TOP + 5.5, 0.0);
+                    }
+                }
+            }
+            Phase::Grip => {
+                // the part the hand holds is thinned to about the girth of a hand with the drawknife, then rubbed smooth with the sandpaper, turning the stick between strokes
+                if go(&mut input, Station::Haft) {
+                    let Some(wood) = hand.wood.as_ref() else { return input };
+                    let grip = wood.grip();
+                    let thinning = grip.girth > 11.6 && self.gripped < 260;
+                    let smoothing = !thinning && grip.ridge > 0.006 && self.sanded < 400;
+                    let wanted = if smoothing { Tool::Sand } else { Tool::Knife };
+                    if wood.broken || (!thinning && !smoothing && hand.tool == Tool::Knife) {
+                        self.phase = Phase::Mount;
+                        self.tries = 0;
+                        self.clock = 0.0;
+                    } else if hand.tool != wanted {
+                        input.change_way = true;
+                    } else {
+                        let base = haft_base(wood.length as f32);
+                        self.pointer -= dt * 14.0;
+                        if self.pointer < -0.5 {
+                            self.pointer = 17.0;
+                            input.turn = if smoothing { 1 } else { 2 };
+                            if smoothing { self.sanded += 1 } else { self.gripped += 1 }
                             input.down = false;
                         } else {
                             input.down = true;
