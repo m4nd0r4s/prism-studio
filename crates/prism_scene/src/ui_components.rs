@@ -32,7 +32,7 @@ pub enum UiKind {
 }
 
 /// Every widget carries this: its kind, its style class and the controller methods its events call.
-#[derive(Component, Reflect, Default, Clone, Debug, PartialEq)]
+#[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub struct UiWidget {
     /// What it is.
@@ -43,6 +43,25 @@ pub struct UiWidget {
     pub on_click: String,
     /// The controller method a change (slider, toggle, text input) calls.
     pub on_change: String,
+    /// Text that is the world's own writing (a book, a note, a seal, calligraphy): the readable font
+    /// never replaces it, however it is asked for. Holds for the widgets below it too.
+    pub diegetic: bool,
+    /// Text of this widget shows in the readable font while Shift is held over it (or always, when the
+    /// player asked for that). On by default; `false` keeps the game's own font.
+    pub readable_on_shift: bool,
+}
+
+impl Default for UiWidget {
+    fn default() -> Self {
+        UiWidget {
+            kind: UiKind::default(),
+            class: String::new(),
+            on_click: String::new(),
+            on_change: String::new(),
+            diegetic: false,
+            readable_on_shift: true,
+        }
+    }
 }
 
 /// A slider: a value in `min..=max`, dragged along the track.

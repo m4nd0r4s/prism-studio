@@ -1115,6 +1115,14 @@ pub const PROPS: &[(&str, &str)] = &[
     ("border_color", "a colour"),
     ("font_size", "pixels"),
     ("font", "a font asset path"),
+    (
+        "readable_on_shift",
+        "true (default) or false: the text shows in the readable font while Shift is held over it, or always when the player asked",
+    ),
+    (
+        "diegetic",
+        "true for the world's own writing (a book, a note, a seal): the readable font never replaces it",
+    ),
     ("text_align", "left, center, right"),
     ("z", "a global z index"),
     (
@@ -1276,6 +1284,10 @@ fn emit(key: &str, v: &Value, out: &mut Vec<Part>) -> Result<(), String> {
         "font" => {
             let p = v.as_str().ok_or_else(|| bad("a font path"))?;
             out.push(("TextFont", "font".into(), crate::value::quote(p)));
+        }
+        "readable_on_shift" | "diegetic" => {
+            let b = v.as_bool().ok_or_else(|| bad("true or false"))?;
+            out.push(("UiWidget", key.to_string(), b.to_string()));
         }
         "text_align" => {
             let r = word(
@@ -1452,6 +1464,8 @@ const SPECIAL: &[&str] = &[
     "class",
     "on_click",
     "on_change",
+    "diegetic",
+    "readable_on_shift",
     "name",
     "value",
     "min",
@@ -1542,6 +1556,11 @@ impl Builder {
             let s = str_prop(k);
             if !s.is_empty() {
                 w.push((k.to_string(), Value::Str(s)));
+            }
+        }
+        for k in ["diegetic", "readable_on_shift"] {
+            if let Some(on) = prop(k).and_then(Value::as_bool) {
+                w.push((k.to_string(), Value::Bool(on)));
             }
         }
         e.components.push(ComponentData {
@@ -1765,6 +1784,39 @@ mod tests {
         );
         assert_eq!(widgets(&scene)[2].on_click, "start");
         assert_eq!(widgets(&scene)[2].kind, WidgetKind::Button);
+    }
+
+    #[test]
+    fn a_widget_can_opt_out_of_the_readable_font() {
+        let mut b = Builder::new();
+        let plain = b.add(WidgetKind::Text, "menu", "id: plain", &[]).unwrap();
+        let sign = b
+            .add(WidgetKind::Text, "sign", "id: sign; diegetic: true", &[])
+            .unwrap();
+        let note = b
+            .add(
+                WidgetKind::Text,
+                "note",
+                "id: note; readable_on_shift: false",
+                &[],
+            )
+            .unwrap();
+        let col = b
+            .add(WidgetKind::Panel, "", "id: root", &[plain, sign, note])
+            .unwrap();
+        let scene = b.scene(col, "root");
+        let ron = |id: &str| {
+            scene
+                .entities
+                .iter()
+                .find(|e| e.id == id)
+                .and_then(|e| e.component("UiWidget"))
+                .map(|c| c.value.to_ron())
+                .unwrap()
+        };
+        assert!(!ron("plain").contains("diegetic") && !ron("plain").contains("readable_on_shift"));
+        assert!(ron("sign").contains("diegetic: true"), "{}", ron("sign"));
+        assert!(ron("note").contains("readable_on_shift: false"), "{}", ron("note"));
     }
 
     #[test]
