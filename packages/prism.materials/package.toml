@@ -1,0 +1,17 @@
+[package]
+id = "prism.materials"
+version = "1.0.0"
+name = "Materials"
+description = "One model of matter for every trade: eight properties from 0 to 10 for each material (data assets), the durability formula of a made piece (type base x material x work x layers x fit x hand x tool), the two bars of a piece (integrity and edge or finish), what a blow costs them, rust by rain and swamp, sharpening and polishing."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["gameplay", "crafting", "materials", "durability", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

@@ -1,0 +1,14 @@
+[package]
+name = "prism_materials"
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.materials: the eight properties of matter, the durability formula, wear and rust, and the materials Gobo module"
+
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["bevy_asset", "bevy_log"] }
+bevy_gobo = "0.0"
+gobo = "0.0"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }

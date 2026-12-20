@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use bevy::prelude::Resource;
 
+use prism_materials::{Cost, Factors, Props, Table, wear};
+
 use crate::ItemDef;
 
 /// The pack: columns and rows of its grid.
@@ -143,6 +145,8 @@ pub struct Meta {
     pub measures: Vec<(String, f32)>,
     /// What is written on its pages, one entry per page: (a name, the text). A grimoire keeps its seals here; the item data says how many pages it has.
     pub pages: Vec<(String, String)>,
+    /// How its integrity came to be: `base` (the points of its type) and the six factors `material`, `work`, `layers`, `fit`, `hand`, `tool`. Empty for what nobody made by the formula.
+    pub factors: Vec<(String, f32)>,
 }
 
 impl Meta {
@@ -162,6 +166,12 @@ impl Meta {
                 self.materials.push((name.trim().into(), origin.trim().into()));
             }
             "note" => self.history.push(value.into()),
+            "factor" => {
+                let Some((name, number)) = value.split_once('=') else { return false };
+                let Ok(number) = number.trim().parse::<f32>() else { return false };
+                self.factors.retain(|(n, _)| n != name.trim());
+                self.factors.push((name.trim().into(), number));
+            }
             "page" => {
                 let Some((name, text)) = value.split_once('|') else { return false };
                 match self.pages.iter().position(|(n, _)| n == name) {
@@ -190,6 +200,29 @@ impl Meta {
         self.measures.iter().find(|(n, _)| n == name).map_or(0.0, |(_, v)| *v)
     }
 
+    /// One factor of the durability formula (`base`, `material`, `work`, `layers`, `fit`, `hand`, `tool`), None when it was not recorded.
+    pub fn factor(&self, name: &str) -> Option<f32> {
+        self.factors.iter().find(|(n, _)| n == name).map(|(_, v)| *v)
+    }
+
+    /// The factors as the formula holds them, when the piece has them.
+    pub fn formula(&self) -> Option<Factors> {
+        let mut f = Factors::new(self.factor("base")?);
+        for (name, value) in &self.factors {
+            f.set(name, *value);
+        }
+        Some(f)
+    }
+
+    /// Records the factors of the formula (the base and the six).
+    pub fn set_formula(&mut self, f: &Factors) {
+        self.factors.clear();
+        self.factors.push(("base".into(), f.base));
+        for (n, v) in f.named() {
+            self.factors.push((n.into(), v));
+        }
+    }
+
     /// The material of a part, empty when the piece has no such part.
     pub fn part(&self, name: &str) -> &str {
         self.parts.iter().find(|(p, _)| p == name).map_or("", |(_, m)| m.as_str())
@@ -207,13 +240,17 @@ impl Meta {
             "charges" => self.charges.to_string(),
             "material" => self.materials.iter().map(|(n, o)| if o.is_empty() { n.clone() } else { format!("{n} ({o})") }).collect::<Vec<_>>().join(", "),
             "history" => self.history.join("; "),
+            "factors" => self.factors.iter().map(|(n, v)| format!("{n}={v:.2}")).collect::<Vec<_>>().join(", "),
             "parts" => self.parts.iter().map(|(p, m)| format!("{p}={m}")).collect::<Vec<_>>().join(", "),
             "pages" => self.pages.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join(", "),
             other => match other.strip_prefix("measure:") {
                 Some(name) => format!("{}", self.measure(name)),
                 None => match other.strip_prefix("part:") {
                     Some(name) => self.part(name).to_string(),
-                    None => String::new(),
+                    None => match other.strip_prefix("factor:") {
+                        Some(name) => self.factor(name).map(|v| format!("{v}")).unwrap_or_default(),
+                        None => String::new(),
+                    },
                 },
             },
         }
@@ -243,6 +280,9 @@ impl Meta {
         for (n, v) in &self.measures {
             out.push(format!("measure={}", escape(&format!("{n}={v}"))));
         }
+        for (n, v) in &self.factors {
+            out.push(format!("factor={}", escape(&format!("{n}={v}"))));
+        }
         for (n, t) in &self.pages {
             out.push(format!("page={}", escape(&format!("{n}|{t}"))));
         }
@@ -261,6 +301,17 @@ impl Meta {
         }
         meta
     }
+}
+
+/// A bar of ten cells for a share (0 to 1), as text.
+pub fn text_bar(share: f32) -> String {
+    let filled = (share.clamp(0.0, 1.0) * 10.0).round() as usize;
+    format!("[{}{}]", "#".repeat(filled), ".".repeat(10 - filled))
+}
+
+/// A number with a decimal only when it has one (8 and 8.5).
+fn trim(v: f32) -> String {
+    if (v - v.round()).abs() < 0.05 { format!("{}", v.round() as i32) } else { format!("{v:.1}") }
 }
 
 fn escape(text: &str) -> String {
@@ -296,8 +347,10 @@ pub struct Piece {
     pub count: u32,
     pub rot: u8,
     pub place: Place,
-    /// How worn it is: 0 as new, 1 about to break.
+    /// How worn it is: 0 as new, 1 about to break (the integrity bar, as the share used).
     pub wear: f32,
+    /// The edge of a blade or the finish of anything else: 1 keen or bright, 0 dull or pitted. Use, rust and the whetstone move it.
+    pub edge: f32,
     /// A number of its own for this session, so that a script can name this one thing (0 until the piece is in a bag).
     pub uid: u32,
     /// Set for a made, named or charged piece: it is one of a kind and never stacks.
@@ -308,7 +361,7 @@ pub struct Piece {
 
 impl Piece {
     pub fn new(name: &str, place: Place) -> Piece {
-        Piece { name: name.to_string(), count: 1, rot: 0, place, wear: 0.0, uid: 0, meta: None, broken: false }
+        Piece { name: name.to_string(), count: 1, rot: 0, place, wear: 0.0, edge: 1.0, uid: 0, meta: None, broken: false }
     }
     /// What it is called: its own name if it has one.
     pub fn shown(&self) -> String {
@@ -337,6 +390,10 @@ pub enum Action {
     /// Roll the laid hide up again.
     Roll,
     Inspect,
+    /// Put the edge back on the whetstone.
+    Sharpen,
+    /// Bring the finish of metal back on the whetstone.
+    Polish,
 }
 
 impl Action {
@@ -354,6 +411,8 @@ impl Action {
             Action::Unroll => "Unroll",
             Action::Roll => "Roll up",
             Action::Inspect => "Inspect",
+            Action::Sharpen => "Sharpen",
+            Action::Polish => "Polish",
         }
     }
     /// Does the script do it (it takes time and has an effect), instead of the bag moving the piece.
@@ -407,6 +466,18 @@ pub fn extent(c: &[(i32, i32)]) -> (i32, i32) {
     (c.iter().map(|p| p.0).max().unwrap_or(0) + 1, c.iter().map(|p| p.1).max().unwrap_or(0) + 1)
 }
 
+/// The two bars of a piece: how much of its integrity is left out of its maximum, and its edge (a blade) or finish (anything else), 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bars {
+    pub integrity: f32,
+    pub max: f32,
+    pub edge: f32,
+    pub edged: bool,
+}
+
+/// What things made of these categories lose with time (the rest only wears by use and by wet). Paper does not age, but the wet ruins it.
+const AGES: [&str; 4] = ["food", "body", "leather", "cloth"];
+
 #[derive(Resource, Default)]
 pub struct Inventory {
     /// The item definitions by name (filled by the plugin once the data assets are loaded).
@@ -429,6 +500,10 @@ pub struct Inventory {
     pub why: String,
     /// Blows taken so far: which piece of armour takes the next one.
     blows: u32,
+    /// The materials of the game (filled by the plugin from `prism.materials`): the corrosion of a piece, what it is made of.
+    pub table: Table,
+    /// How wet it is where the hero stands (0 to 1: rain, swamp). What lies in the open rusts by it.
+    pub wet: f32,
 }
 
 impl Inventory {
@@ -809,6 +884,11 @@ impl Inventory {
                     out.push(Action::Use);
                 }
             }
+            if let Some(whet) = self.whet_action(idx)
+                && self.whetstone().is_some()
+            {
+                out.push(whet);
+            }
             let wearable = Worn::parse(&def.wear).is_some();
             let wieldable = def.has("weapon") || def.has("offhand");
             if worn || in_hands {
@@ -1007,6 +1087,46 @@ impl Inventory {
         if max > 0.0 { Some((((1.0 - p.wear.clamp(0.0, 1.0)) * max).ceil(), max)) } else { None }
     }
 
+    /// The id of the material that counts most for a piece: its head or blade if it was made with one, else the material of its item. Empty when the table does not know it.
+    pub fn matter_of(&self, idx: usize) -> String {
+        let p = &self.pieces[idx];
+        if let Some(m) = &p.meta {
+            for part in ["head", "blade"] {
+                if !m.part(part).is_empty() {
+                    return m.part(part).to_string();
+                }
+            }
+        }
+        let def = self.def(&p.name);
+        self.table.id_of(&def.material).unwrap_or_default().to_string()
+    }
+
+    /// The eight properties of the material of a piece (all zero when unknown).
+    pub fn props_of(&self, idx: usize) -> Props {
+        self.table.props(&self.matter_of(idx))
+    }
+
+    /// A piece with the flag `cuts` has an edge; anything else that wears has a finish.
+    pub fn edged(&self, idx: usize) -> bool {
+        self.def(&self.pieces[idx].name).flags.iter().any(|f| f == "cuts")
+    }
+
+    /// The two bars of a piece, None for what has none (food, a hide, a scroll: it is used up or it spoils instead).
+    pub fn bars(&self, idx: usize) -> Option<Bars> {
+        let def = self.def(&self.pieces[idx].name);
+        if !def.breaks() {
+            return None;
+        }
+        let (now, max) = self.condition(idx)?;
+        Some(Bars { integrity: now, max, edge: self.pieces[idx].edge.clamp(0.0, 1.0), edged: self.edged(idx) })
+    }
+
+    /// Takes a cost off the two bars of a piece: points of integrity and a share of the edge. True when it broke just now.
+    pub fn wear_by(&mut self, idx: usize, cost: Cost) -> bool {
+        self.pieces[idx].edge = (self.pieces[idx].edge - cost.edge).clamp(0.0, 1.0);
+        self.wear_piece(idx, cost.integrity)
+    }
+
     /// Wears a piece by points (or by the kind's wear per use when it has no points). True when it broke just now.
     pub fn wear_piece(&mut self, idx: usize, points: f32) -> bool {
         if self.pieces[idx].broken {
@@ -1025,6 +1145,55 @@ impl Inventory {
             return true;
         }
         false
+    }
+
+    /// What is left of the edge of the weapon in the hands (1 when none is held).
+    pub fn wield_edge(&self) -> f32 {
+        (0..self.pieces.len()).find(|&i| matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _)) && self.def(&self.pieces[i].name).has("weapon")).map_or(1.0, |i| self.pieces[i].edge)
+    }
+
+    /// The word a piece gives its edge ("keen", "dull"...) or its finish ("bright", "rough"...).
+    pub fn edge_word(&self, idx: usize) -> &'static str {
+        wear::edge_word(self.pieces[idx].edge, self.edged(idx))
+    }
+
+    /// What a piece can be put to a whetstone for: Sharpen for an edge that is not keen, Polish for the finish of metal or glass, None when it needs nothing or cannot.
+    pub fn whet_action(&self, idx: usize) -> Option<Action> {
+        let p = &self.pieces[idx];
+        if p.broken || p.edge > 0.97 || !self.def(&p.name).breaks() {
+            return None;
+        }
+        if self.edged(idx) {
+            return Some(Action::Sharpen);
+        }
+        matches!(self.table.get(&self.matter_of(idx)).map(|m| m.category.as_str()), Some("metal" | "crystal")).then_some(Action::Polish)
+    }
+
+    /// The whetstone the hero carries (reachable, not broken): its index.
+    pub fn whetstone(&self) -> Option<usize> {
+        (0..self.pieces.len()).find(|&i| self.pieces[i].name == "Whetstone" && !self.pieces[i].broken && self.carried(i))
+    }
+
+    /// Puts the edge (or the finish) back to keen. The stone takes a little metal: the most the piece can take falls by `GRIND_LOSS`. Why not, when it is refused.
+    pub fn whet(&mut self, idx: usize) -> Result<(), &'static str> {
+        if self.whet_action(idx).is_none() {
+            return Err("It needs nothing of the stone");
+        }
+        let (_, max) = self.condition(idx).ok_or("It does not wear")?;
+        let kept = (max * (1.0 - wear::GRIND_LOSS)).max(1.0);
+        let left = 1.0 - self.pieces[idx].wear;
+        let meta = self.pieces[idx].meta.get_or_insert_with(Meta::default);
+        meta.durability = kept;
+        self.pieces[idx].wear = (1.0 - left * max / kept).clamp(0.0, 1.0);
+        self.pieces[idx].edge = 1.0;
+        self.touch();
+        Ok(())
+    }
+
+    /// A smith or a mending gave the edge back whole (the repairs call this).
+    pub fn regrind(&mut self, idx: usize) {
+        self.pieces[idx].edge = 1.0;
+        self.touch();
     }
 
     /// The piece with pages held in the hands (a grimoire): its index.
@@ -1075,10 +1244,33 @@ impl Inventory {
 
     /// A blow landed with the weapon in the hands: it wears. The name of the weapon if it broke.
     pub fn wield_hit(&mut self, points: f32) -> Option<String> {
-        let idx = (0..self.pieces.len()).find(|&i| matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _)) && !self.pieces[i].broken && self.def(&self.pieces[i].name).has("weapon"))?;
-        let name = self.pieces[idx].shown();
-        self.wear_piece(idx, points).then_some(name)
+        self.wield_wear(Cost { integrity: points, edge: 0.0 })
     }
+
+    /// The weapon in the hands pays a cost (a blow that landed, a blow it stopped). The name of the weapon if it broke.
+    pub fn wield_wear(&mut self, cost: Cost) -> Option<String> {
+        let idx = self.wield_index()?;
+        let name = self.pieces[idx].shown();
+        self.wear_by(idx, cost).then_some(name)
+    }
+
+    fn wield_index(&self) -> Option<usize> {
+        (0..self.pieces.len()).find(|&i| matches!(self.pieces[i].place, Place::Strap(Strap::Hands, _)) && !self.pieces[i].broken && self.def(&self.pieces[i].name).has("weapon"))
+    }
+
+    /// The properties of the head of the weapon in the hands (None when none is held).
+    pub fn wield_props(&self) -> Option<Props> {
+        self.wield_index().map(|i| self.props_of(i))
+    }
+
+    /// Whether the weapon in the hands cuts or pierces (it has an edge) rather than crushes: a made piece says it by its measures.
+    pub fn wield_edged(&self) -> bool {
+        self.wield_index().is_some_and(|i| match self.pieces[i].meta.as_ref().filter(|m| !m.measures.is_empty()) {
+            Some(m) => self.edged(i) && (m.measure("edge") > 0.0 || m.measure("point") > 0.5),
+            None => self.edged(i),
+        })
+    }
+
 
     /// The hero took a blow of this much: one piece of the armour that was worn takes it (the chest more than the rest) and wears. The name of the piece if it broke.
     pub fn armour_hit(&mut self, blow: f32) -> Option<String> {
@@ -1099,7 +1291,7 @@ impl Inventory {
             pick -= weight(i);
         }
         let name = self.pieces[chosen].shown();
-        self.wear_piece(chosen, 1.0 + blow / 8.0).then_some(name)
+        self.wear_by(chosen, wear::worn(blow)).then_some(name)
     }
 
     /// One use of the piece: a portion if it has charges (it goes with the last one), else the piece itself. True when it is gone.
@@ -1146,12 +1338,27 @@ impl Inventory {
         for (n, o) in &meta.materials {
             out.push(if o.is_empty() { format!("Of {n}") } else { format!("Of {n}: {o}") });
         }
-        if p.broken {
+        if let Some(bars) = self.bars(idx) {
+            if p.broken {
+                out.push("Broken: it wants repair".into());
+            }
+            out.push(format!("Integrity {} {:.0}/{:.0}", text_bar(bars.integrity / bars.max), bars.integrity, bars.max));
+            out.push(format!("{} {} {:.0}% ({})", if bars.edged { "Edge" } else { "Finish" }, text_bar(bars.edge), bars.edge * 100.0, self.edge_word(idx)));
+        } else if p.broken {
             out.push("Broken: it wants repair".into());
-        } else if let Some((now, max)) = self.condition(idx) {
-            out.push(format!("Condition {now:.0}/{max:.0}"));
         } else if p.wear > 0.08 {
             out.push(format!("Worn {}%", (p.wear * 100.0) as i32));
+        }
+        if let Some(f) = meta.formula() {
+            let n = |name: &str| f.get(name).unwrap_or(1.0);
+            out.push(format!("material x{:.2}  work x{:.2}  layers x{:.2}", n("material"), n("work"), n("layers")));
+            out.push(format!("fit x{:.2}  hand x{:.2}  tool x{:.2}", n("fit"), n("hand"), n("tool")));
+            if let Some(v) = f.verdict() {
+                out.push(v);
+            }
+        }
+        if let Some(m) = self.table.get(&self.matter_of(idx)) {
+            out.push(format!("{}: hardness {}, toughness {}, corrosion {}", m.name, trim(m.props.hardness), trim(m.props.toughness), trim(m.props.corrosion)));
         }
         let engraved = meta.seal.contains('|');
         if !engraved && (def.charges > 0 || meta.charges > 0) {
@@ -1272,9 +1479,21 @@ impl Inventory {
         self.laid = false;
     }
 
-    /// Time passes: things wear out, faster on the ground. The names of what broke.
+    /// How open a piece lies to the weather: on the ground most, in the pack least.
+    fn exposure(place: Place) -> f32 {
+        match place {
+            Place::Ground(..) => 1.5,
+            Place::Pack(..) => 0.4,
+            Place::Strap(Strap::Hands, _) | Place::Worn(_) | Place::Hide(..) => 1.0,
+            Place::Strap(..) => 0.7,
+        }
+    }
+
+    /// Time passes. What is organic ages by its corrosion (faster on the ground and the hide, and in the wet: it rots). What lies in the wet rusts: its edge or finish goes by its corrosion,
+    /// and when that is gone and the corrosion is high the rust eats the integrity. The names of what broke.
     pub fn tick(&mut self, dt: f32) -> Vec<String> {
         let mut broke = vec![];
+        let minutes = dt / 60.0;
         let mut i = 0;
         while i < self.pieces.len() {
             if self.pieces[i].broken {
@@ -1282,12 +1501,27 @@ impl Inventory {
                 continue;
             }
             let def = self.def(&self.pieces[i].name);
-            let weather = match self.pieces[i].place {
+            let place = self.pieces[i].place;
+            let (corrosion, category) = self.table.get(&self.matter_of(i)).map_or((0.0, String::new()), |m| (m.props.corrosion, m.category.clone()));
+            let place_age = match place {
                 Place::Ground(..) => 2.0,
                 Place::Hide(..) => 1.4,
                 _ => 1.0,
             };
-            self.pieces[i].wear += def.wear_minute / 60.0 * weather * dt;
+            if AGES.contains(&category.as_str()) {
+                self.pieces[i].wear += wear::spoil(corrosion) * place_age * (1.0 + self.wet) * minutes;
+            }
+            if category == "paper" && self.wet > 0.0 {
+                self.pieces[i].wear += wear::spoil(corrosion) * 4.0 * self.wet * Self::exposure(place) * minutes;
+            }
+            if def.breaks() && self.wet > 0.0 {
+                let exposure = Self::exposure(place);
+                let rusted = wear::rust(corrosion, self.wet, exposure, minutes);
+                self.pieces[i].edge = (self.pieces[i].edge - rusted).max(0.0);
+                if self.pieces[i].edge <= 0.0 {
+                    self.pieces[i].wear += wear::rot(corrosion, self.wet, exposure, minutes);
+                }
+            }
             if self.pieces[i].wear >= 1.0 && def.breaks() {
                 self.pieces[i].wear = 1.0;
                 self.pieces[i].broken = true;
@@ -1363,7 +1597,7 @@ impl Inventory {
                 Place::Ground(x, z) => format!("G{x:.2},{z:.2}"),
             };
             let meta = p.meta.as_ref().map(Meta::encode).unwrap_or_default();
-            out.push(format!("{}|{}|{}|{}|{:.3}|{}|{}", p.name, p.count, p.rot, place, p.wear, meta, u8::from(p.broken)));
+            out.push(format!("{}|{}|{}|{}|{:.3}|{}|{}|{:.3}", p.name, p.count, p.rot, place, p.wear, meta, u8::from(p.broken), p.edge));
         }
         out.join(";")
     }
@@ -1466,5 +1700,6 @@ fn parse_piece(token: &str) -> Option<Piece> {
     };
     let meta = f.next().filter(|m| !m.is_empty()).map(Meta::decode);
     let broken = f.next() == Some("1");
-    Some(Piece { name, count, rot, place, wear, uid: 0, meta, broken })
+    let edge = f.next().and_then(|e| e.parse().ok()).unwrap_or(1.0);
+    Some(Piece { name, count, rot, place, wear, edge, uid: 0, meta, broken })
 }

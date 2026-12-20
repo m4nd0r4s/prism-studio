@@ -1,0 +1,28 @@
+// The interface of prism.materials (made by `cargo test` in crate/): the materials module.
+module materials
+/// The material data is loaded.
+fn ready() -> bool
+/// Whether the table has a material with this id.
+fn known(id: string) -> bool
+/// What the player reads for a material id, and its category ("metal", "wood", "bone", "leather", "food"...). Empty when unknown.
+fn name(id: string) -> string
+fn category(id: string) -> string
+/// One of the eight properties of a material (`density`, `hardness`, `toughness`, `elasticity`, `window`, `corrosion`, `affinity`, `purity`), 0 for an unknown one.
+fn prop(id: string, name: string) -> float
+/// The eight properties of a material in one line, for a sheet.
+fn line(id: string) -> string
+/// The maker's hand (0.9 to 1.15) from a fundamental (1 is an ordinary body) and a rank (0 to 4).
+fn hand(attr: float, rank: int) -> float
+/// Tells the game who is making things: the fundamental of the trade and the rank. Pieces made after this carry the hand it gives.
+fn set_maker(attr: float, rank: int)
+/// The hand factor of the maker told last.
+fn maker_hand() -> float
+/// How wet it is where the hero stands, 0 to 1. Rain and swamp rust what lies in the open.
+fn set_wet(wet: float)
+fn wet() -> float
+/// The points of integrity the formula gives: base x material x work x layers x fit x hand x tool.
+fn integrity(base: float, material: float, work: float, layers: float, fit: float, hand: float, tool: float) -> float
+/// How much of its blow a weapon with this edge keeps (0.75 to 1).
+fn edge_power(edge: float) -> float
+/// The word for an edge (keen, good, dull, ruined) or a finish (bright, good, rough, pitted).
+fn edge_word(edge: float, edged: bool) -> string

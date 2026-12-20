@@ -1,3 +1,4 @@
+use prism_materials::{Factors, Matter, Props, Table};
 use prism_inventory::{Action, Added, Inventory, ItemDef, Meta, Place, Strap, Worn, cells, extent, read};
 
 fn def(text: &str) -> ItemDef {
@@ -11,7 +12,12 @@ fn bag() -> Inventory {
         def("name: \"Long thing\", shape: \"XXXX\", weight: 1.0"),
         def("name: \"Bulk\", shape: \"XX/XX\", weight: 2.0, flags: [\"hard\"]"),
         def("name: \"Knife\", shape: \"XX\", weight: 0.3, flags: [\"cuts\", \"bare\"]"),
-        def("name: \"Hide roll\", kind: \"hide\", shape: \"XXX\", weight: 1.2, back: 2, hands: 2, wear_minute: 60.0"),
+        def("name: \"Whetstone\", kind: \"tool\", shape: \"X\", weight: 0.3, material: \"whetstone\""),
+        def("name: \"Iron Sword\", kind: \"weapon\", shape: \"XXXX\", weight: 1.0, belt: 2, back: 2, hands: 1, material: \"iron\", durability: 80.0, flags: [\"cuts\", \"bare\"]"),
+        def("name: \"Iron Mace\", kind: \"weapon\", shape: \"XXX\", weight: 2.0, belt: 2, back: 2, hands: 1, material: \"iron\", durability: 80.0, flags: [\"hard\", \"bare\"]"),
+        def("name: \"Bronze Helm\", kind: \"armour\", shape: \"XX\", weight: 1.0, wear: \"head\", material: \"bronze\", durability: 60.0, defense: 0.1"),
+        def("name: \"Oak Staff\", kind: \"tool\", shape: \"XXXX\", weight: 1.0, material: \"oak\", durability: 40.0"),
+        def("name: \"Hide roll\", kind: \"hide\", shape: \"XXX\", weight: 1.2, back: 2, hands: 2, material: \"hide\""),
         def("name: \"Anvil\", shape: \"X\", weight: 30.0"),
         def("name: \"material\", shape: \"X\", weight: 0.1"),
         def("name: \"Hat\", shape: \"XX\", weight: 0.2, wear: \"head\""),
@@ -24,6 +30,8 @@ fn bag() -> Inventory {
     ] {
         b.defs.insert(d.name.clone(), d);
     }
+    let m = |id: &str, category: &str, hardness: f32, corrosion: f32| Matter { id: id.into(), name: id.into(), category: category.into(), props: Props { hardness, toughness: 5.0, corrosion, ..Props::default() }, note: String::new() };
+    b.table = Table::from_matters([m("hide", "leather", 2.0, 4.0), m("iron", "metal", 8.0, 5.0), m("bronze", "metal", 5.5, 1.5), m("oak", "wood", 4.5, 2.0), m("whetstone", "stone", 9.0, 0.3)]);
     b.ready = true;
     b
 }
@@ -153,7 +161,7 @@ fn a_hide_that_wears_out_spills_what_it_held() {
     b.hero = (0.0, 0.0);
     b.lay_hide((0.5, 0.5)).unwrap();
     b.put(1, Place::Hide(0, 0), 0);
-    let broke = b.tick(61.0);
+    let broke = b.tick(3600.0);
     assert_eq!(broke, vec!["Hide roll".to_string()]);
     assert!(!b.laid);
     assert_eq!(b.pieces.len(), 1);
@@ -393,7 +401,7 @@ fn inspect_tells_who_made_it_of_what_and_how_worn() {
     let i = b.find(uid).unwrap();
     b.pieces[i].wear = 0.25;
     let text = b.inspect(i).join("\n");
-    for want in ["\"Boarbiter\" (Sword)", "Fine weapon", "Made by Aldo, Day 12 in Casca", "Of hide: moss boar you hunted", "Condition 30/40", "first blood; a boar"] {
+    for want in ["\"Boarbiter\" (Sword)", "Fine weapon", "Made by Aldo, Day 12 in Casca", "Of hide: moss boar you hunted", "Integrity [########..] 30/40", "first blood; a boar"] {
         assert!(text.contains(want), "{want} not in {text}");
     }
 }
@@ -488,4 +496,170 @@ fn the_hide_unrolls_and_rolls_from_the_menu_and_drops_land_within_reach() {
     let far = b.within_reach((10.0, 0.0));
     assert!((far.0.hypot(far.1) - prism_inventory::DROP_REACH).abs() < 1e-4);
     assert_eq!(b.within_reach((1.0, 1.0)), (1.0, 1.0));
+}
+
+fn wield(b: &mut Inventory, name: &str) -> usize {
+    b.add(name);
+    let i = b.pieces.iter().position(|p| p.name == name).unwrap();
+    b.equip(i).unwrap();
+    i
+}
+
+#[test]
+fn a_piece_has_two_bars_and_a_blow_takes_from_both() {
+    let mut b = bag();
+    let i = wield(&mut b, "Iron Sword");
+    let bars = b.bars(i).unwrap();
+    assert_eq!((bars.integrity, bars.max, bars.edge, bars.edged), (80.0, 80.0, 1.0, true));
+    let hide = prism_materials::wear::blow(8.0, 3.0, false, true);
+    let plate = prism_materials::wear::blow(8.0, 8.0, false, true);
+    assert!(b.wield_wear(hide).is_none());
+    let (after_hide, edge_hide) = (b.pieces[i].wear, b.pieces[i].edge);
+    assert!(edge_hide < 1.0 && after_hide > 0.0);
+    b.pieces[i].wear = 0.0;
+    b.pieces[i].edge = 1.0;
+    assert!(b.wield_wear(plate).is_none());
+    assert!(b.pieces[i].wear > after_hide && b.pieces[i].edge < edge_hide, "armour wears more than a hide");
+    assert!(b.wield_edge() < 1.0 && b.wield_edged());
+    assert_eq!(b.wield_props().map(|p| p.hardness), Some(8.0));
+}
+
+#[test]
+fn a_mace_keeps_its_edge_and_a_blow_stopped_costs_integrity() {
+    let mut b = bag();
+    let i = wield(&mut b, "Iron Mace");
+    assert!(!b.edged(i));
+    assert!(b.wield_wear(prism_materials::wear::block(24.0)).is_none());
+    assert!(b.pieces[i].wear > 2.9 / 80.0, "a block of 24 costs three points");
+    assert!(b.pieces[i].edge > 0.99);
+}
+
+#[test]
+fn rust_takes_the_finish_by_corrosion_and_only_when_wet() {
+    let mut b = bag();
+    wield(&mut b, "Iron Sword");
+    b.add("Bronze Helm");
+    b.tick(600.0);
+    assert!(b.pieces.iter().all(|p| p.edge == 1.0), "dry weather rusts nothing");
+    b.wet = 0.8;
+    b.tick(600.0);
+    let sword = b.pieces.iter().find(|p| p.name == "Iron Sword").unwrap().edge;
+    let helm = b.pieces.iter().find(|p| p.name == "Bronze Helm").unwrap().edge;
+    assert!(sword < 0.8 && helm > sword + 0.1, "iron rusts and bronze barely does: {sword} {helm}");
+}
+
+#[test]
+fn what_lies_on_the_ground_rusts_faster_than_what_is_in_the_pack() {
+    let mut b = bag();
+    b.hero = (0.0, 0.0);
+    b.add("Iron Sword");
+    b.add("Iron Mace");
+    let mace = b.pieces.iter().position(|p| p.name == "Iron Mace").unwrap();
+    b.pieces[mace].place = Place::Ground(1.0, 1.0);
+    b.wet = 1.0;
+    b.tick(300.0);
+    let sword = b.pieces.iter().find(|p| p.name == "Iron Sword").unwrap().edge;
+    let mace = b.pieces.iter().find(|p| p.name == "Iron Mace").unwrap().edge;
+    assert!(mace < sword, "{mace} {sword}");
+}
+
+#[test]
+fn rust_eats_the_integrity_only_when_the_finish_is_gone() {
+    let mut b = bag();
+    b.add("Iron Mace");
+    b.wet = 1.0;
+    b.pieces[0].edge = 0.0;
+    let before = b.pieces[0].wear;
+    b.tick(3600.0);
+    assert!(b.pieces[0].wear > before, "an iron mace with no finish left wears in the wet");
+    let mut c = bag();
+    c.add("Bronze Helm");
+    c.wet = 1.0;
+    c.pieces[0].edge = 0.0;
+    c.tick(3600.0);
+    assert_eq!(c.pieces[0].wear, 0.0, "bronze does not rot away");
+}
+
+#[test]
+fn a_whetstone_gives_the_edge_back_and_takes_a_little_metal() {
+    let mut b = bag();
+    let i = wield(&mut b, "Iron Sword");
+    assert!(b.actions(i).iter().all(|a| *a != Action::Sharpen), "nothing to sharpen on a keen blade");
+    b.pieces[i].edge = 0.2;
+    assert!(!b.actions(i).contains(&Action::Sharpen), "no stone, no sharpening");
+    b.add("Whetstone");
+    let i = b.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    assert!(b.actions(i).contains(&Action::Sharpen));
+    b.pieces[i].wear = 0.5;
+    b.whet(i).unwrap();
+    assert_eq!(b.pieces[i].edge, 1.0);
+    let (left, max) = b.condition(i).unwrap();
+    assert!(max < 80.0 && max > 79.0, "the stone takes a little metal: {max}");
+    assert!((left - 40.0).abs() < 1.5, "the points left stay about the same: {left}");
+    assert!(b.whet(i).is_err(), "a keen blade needs nothing");
+}
+
+#[test]
+fn metal_is_polished_and_other_things_are_not() {
+    let mut b = bag();
+    b.add("Whetstone");
+    b.add("Bronze Helm");
+    b.add("Oak Staff");
+    let helm = b.pieces.iter().position(|p| p.name == "Bronze Helm").unwrap();
+    let staff = b.pieces.iter().position(|p| p.name == "Oak Staff").unwrap();
+    b.pieces[helm].edge = 0.3;
+    b.pieces[staff].edge = 0.3;
+    assert_eq!(b.whet_action(helm), Some(Action::Polish));
+    assert_eq!(b.whet_action(staff), None);
+    b.whet(helm).unwrap();
+    assert_eq!(b.pieces[helm].edge, 1.0);
+}
+
+#[test]
+fn the_sheet_says_who_made_it_the_bars_and_the_six_factors() {
+    let mut b = bag();
+    let i = wield(&mut b, "Iron Sword");
+    let mut meta = Meta { maker: "Ana".into(), when: "Day 4".into(), place: "Smithy".into(), grade: "Fine".into(), durability: 90.0, ..Meta::default() };
+    meta.set_formula(&Factors { material: 1.0, work: 1.2, layers: 1.1, fit: 0.8, hand: 1.05, tool: 1.0, ..Factors::new(100.0) });
+    b.pieces[i].meta = Some(meta);
+    b.pieces[i].edge = 0.4;
+    let sheet = b.inspect(i).join("\n");
+    assert!(sheet.contains("Made by Ana"), "{sheet}");
+    assert!(sheet.contains("Integrity [##########] 90/90"), "{sheet}");
+    assert!(sheet.contains("Edge [####......] 40% (dull)"), "{sheet}");
+    assert!(sheet.contains("material x1.00  work x1.20  layers x1.10"), "{sheet}");
+    assert!(sheet.contains("fit x0.80  hand x1.05  tool x1.00"), "{sheet}");
+    assert!(sheet.contains("best: work; weakest: fit"), "{sheet}");
+    assert!(sheet.contains("iron: hardness 8, toughness 5, corrosion 5"), "{sheet}");
+}
+
+#[test]
+fn the_bars_and_the_factors_survive_a_save() {
+    let mut b = bag();
+    let i = wield(&mut b, "Iron Sword");
+    let mut meta = Meta::default();
+    meta.set_formula(&Factors { work: 1.2, hand: 1.1, ..Factors::new(100.0) });
+    b.pieces[i].meta = Some(meta);
+    b.pieces[i].edge = 0.37;
+    b.pieces[i].wear = 0.25;
+    let text = b.dump();
+    let mut c = bag();
+    c.restore(&text);
+    let j = c.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    assert!((c.pieces[j].edge - 0.37).abs() < 0.001);
+    let f = c.pieces[j].meta.as_ref().unwrap().formula().unwrap();
+    assert_eq!((f.base, f.work, f.hand), (100.0, 1.2, 1.1));
+}
+
+#[test]
+fn paper_does_not_age_but_the_wet_ruins_it() {
+    let mut b = bag();
+    b.table = Table::from_matters(b.table.iter().cloned().chain([Matter { id: "parchment".into(), name: "parchment".into(), category: "paper".into(), props: Props { corrosion: 0.9, ..Props::default() }, note: String::new() }]));
+    b.defs.insert("Scroll".into(), def("name: \"Scroll\", kind: \"scroll\", shape: \"X\", weight: 0.1, material: \"parchment\""));
+    b.add("Scroll");
+    b.tick(36_000.0);
+    assert_eq!(b.pieces[0].wear, 0.0, "ten hours of dry air do nothing to paper");
+    b.wet = 1.0;
+    b.tick(3600.0);
+    assert!(b.pieces[0].wear > 0.0, "an hour in the rain does");
 }

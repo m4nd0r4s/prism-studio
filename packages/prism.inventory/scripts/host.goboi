@@ -91,6 +91,26 @@ fn wield_hit(points: float) -> string
 fn wield_broken() -> bool
 /// The share of a blow that the armour worn keeps off, from 0 to 0.75.
 fn armour_cut() -> float
+/// The weapon in the hands pays for a blow it landed or stopped: points of integrity and a share of the edge. The name of the weapon if it broke just now, else empty.
+fn wield_wear(integrity: float, edge: float) -> string
+/// What is left of the edge of the weapon in the hands (1 keen, 0 dull; 1 when the hands are bare), its head's hardness (0 when none), and whether the head cuts or pierces.
+fn wield_edge() -> float
+fn wield_hardness() -> float
+fn wield_edged() -> bool
+/// The edge (or finish) of a piece, 0 to 1, and its integrity left as a share of its most (1 as new). -1 when there is no such piece.
+fn edge(uid: int) -> float
+/// The inspect card of a piece as text (lines joined by " / "), empty when there is no such piece.
+fn card(uid: int) -> string
+fn integrity(uid: int) -> float
+/// Sets the edge of a piece (for tests, and for the trades that grind and polish).
+fn set_edge(uid: int, edge: float)
+/// What the whetstone can do for this piece now: "Sharpen", "Polish" or empty. Whether the hero carries a whetstone.
+fn whet_action(uid: int) -> string
+fn has_whetstone() -> bool
+/// Puts the piece to the whetstone: its edge (or finish) comes back and the stone takes a little metal. Empty when it was done, else why not.
+fn whet(uid: int) -> string
+/// The edge of a piece comes back whole (a smith's mending).
+fn regrind(uid: int)
 /// The hero took a blow of this much: a piece of armour wears. The name of the piece if it broke just now, else empty.
 fn armour_hit(blow: float) -> string
 /// What lies on the ground within `reach` metres of the hero (the nearest one's name), empty when nothing.

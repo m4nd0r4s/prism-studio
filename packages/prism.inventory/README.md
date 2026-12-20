@@ -10,7 +10,7 @@ One file per item in `assets/data/items/<id>.item.data.ron` (the extension `item
 ( version: 1, type: "Item", values: (
     id: "bread", name: "Bread", kind: "food", look: "loaf", colour: "#b87a30", accent: "#d8a050",
     shape: "XX", weight: 0.3, thick: 0.08, hands: 1, back: 0, belt: 1, hip: 1,
-    wear_minute: 0.02, stack: 3, flags: ["smell"],
+    stack: 3, flags: ["smell"],
     text: "Eat it to take the edge off hunger.",
 ) )
 ```
@@ -29,6 +29,10 @@ The save is text: `dump()` / `restore()`. `Name=n;...` lists also load (kits, re
 ## Unique pieces, durability, belt
 
 An instance can carry metadata (`Meta`: custom name, maker, when, place, grade, materials as `name@origin`, seal, notes, durability and charges) and then it never stacks. Items with `durability` wear by use and stay in the bag as `broken` at zero. A belt item (`belt_slots`, worn at the waist) gives 1 to 3 quick slots; with no belt there is 1. `Inventory::actions(idx)` is what the right-click menu offers for a piece, `inspect(idx)` the text of the inspect card.
+
+## Two bars, factors, wear and rust
+
+Every piece that breaks has Integrity (points; zero breaks it, only a repair brings it back) and Edge or Finish (0 to 1; dull is not broken, a whetstone restores it, `Sharpen` for edged pieces and `Polish` for metal and glass). `wear_by(Cost)` takes from both (`prism_materials::wear` has the numbers: a blow, a block, a worn armour). A made piece carries the factors of its durability (`Meta.factors`) and the inspect card tells the maker, the bars and the factors. `Inventory.wet` (0 to 1, from the `Wetness` resource of prism.materials) makes the open rust by the corrosion of the material; the pack protects, the ground exposes. A carried item named "Whetstone" turns on the whet actions; `whet` takes `GRIND_LOSS` of the maximum each time.
 
 ## Gobo module `inventory`
 

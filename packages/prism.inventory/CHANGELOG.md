@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0
+- Depends on `prism.materials`. Two bars on every piece that breaks: Integrity (points, breaks at zero) and Edge/Finish (`Piece.edge`, 0 to 1, saved as an optional 8th field). `Inventory::bars`, `wear_by(Cost)`, `wield_wear`, `wield_edge`, `edge_word`.
+- The factors of a made piece (`Meta.factors`, setter key `factor` as "work=1.12"; `formula()`, `set_formula()`) are saved with it and shown on the inspect card with the maker, the two bars, the verdict ("best: x; weakest: y") and the properties of its material.
+- Wear by use: `wield_wear(integrity, edge)` host fn; armour wears by `wear::worn(blow)`.
+- Rust and rot by wet (`Inventory.wet`, from the `Wetness` resource): what lies in the open loses its edge or finish by the corrosion of its material; organic things age by corrosion (`spoil`), no more `wear_minute` in item data. Paper is ruined only by wet.
+- Whetstone: a carried item named "Whetstone" adds the actions `Sharpen` (edged) and `Polish` (metal, crystal) to a piece below 97% edge; `whet(idx)` restores the edge and takes a little of the maximum (`GRIND_LOSS`). `regrind` for a smith's service. Gobo: `edge`, `integrity`, `set_edge`, `whet_action`, `has_whetstone`, `whet`, `regrind`, `wield_hardness`, `wield_edged`.
+- Removed `ItemDef.wear_minute`.
+
 ## 1.6.0
 - Gobo module: `set_broken(uid, broken)` marks a piece broken (wear 1) or whole, for a repair.
 

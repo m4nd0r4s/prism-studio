@@ -38,8 +38,7 @@ pub struct ItemDef {
     pub wear: String,
     /// What it looks like on the body ("hat", "hood", "jerkin", "bracers", "boots", "dagger", "sword", "pouch", "lamp"): empty, the look of the item.
     pub gear: String,
-    /// How much it wears in a minute (1 breaks it), and by each use.
-    pub wear_minute: f32,
+    /// How much it wears by each use (1 breaks it). What wears with time is read from the material (its corrosion).
     pub wear_use: f32,
     /// How many fit in one piece of the bag.
     pub stack: u32,
@@ -94,7 +93,6 @@ impl Default for ItemDef {
             hip: 0,
             wear: String::new(),
             gear: String::new(),
-            wear_minute: 0.0,
             wear_use: 0.0,
             stack: 1,
             flags: vec![],
@@ -168,7 +166,16 @@ fn start(server: Res<AssetServer>, mut folder: ResMut<ItemsFolder>) {
 }
 
 /// Takes the item definitions in when the folder is loaded, then the text of a save that waited for them.
-fn collect(server: Res<AssetServer>, folder: Res<ItemsFolder>, defs: Res<Assets<ItemDef>>, mut inventory: ResMut<Inventory>) {
+fn collect(server: Res<AssetServer>, folder: Res<ItemsFolder>, defs: Res<Assets<ItemDef>>, mut inventory: ResMut<Inventory>, table: Option<Res<prism_materials::Table>>, wet: Option<Res<prism_materials::Wetness>>) {
+    // the materials of `prism.materials` (the corrosion of a piece) and how wet it is where the hero stands
+    if let Some(t) = table
+        && t.is_changed()
+    {
+        inventory.table = (*t).clone();
+    }
+    if let Some(w) = wet {
+        inventory.wet = w.0;
+    }
     if !inventory.ready
         && let Some(handle) = &folder.handle
         && server.is_loaded_with_dependencies(handle)
@@ -441,6 +448,62 @@ impl InventoryApi {
     /// The share of a blow that the armour worn keeps off, from 0 to 0.75.
     pub fn armour_cut(ctx: &mut HostCtx) -> f64 {
         with(ctx, |b| f64::from(b.defense()))
+    }
+    /// The weapon in the hands pays for a blow it landed or stopped: points of integrity and a share of the edge. The name of the weapon if it broke just now, else empty.
+    pub fn wield_wear(ctx: &mut HostCtx, integrity: f64, edge: f64) -> String {
+        with(ctx, |b| b.wield_wear(prism_materials::Cost { integrity: integrity as f32, edge: edge as f32 }).unwrap_or_default())
+    }
+    /// What is left of the edge of the weapon in the hands (1 keen, 0 dull; 1 when the hands are bare), its head's hardness (0 when none), and whether the head cuts or pierces.
+    pub fn wield_edge(ctx: &mut HostCtx) -> f64 {
+        with(ctx, |b| f64::from(b.wield_edge()))
+    }
+    pub fn wield_hardness(ctx: &mut HostCtx) -> f64 {
+        with(ctx, |b| f64::from(b.wield_props().map_or(0.0, |p| p.hardness)))
+    }
+    pub fn wield_edged(ctx: &mut HostCtx) -> bool {
+        with(ctx, |b| b.wield_edged())
+    }
+    /// The edge (or finish) of a piece, 0 to 1, and its integrity left as a share of its most (1 as new). -1 when there is no such piece.
+    pub fn edge(ctx: &mut HostCtx, uid: i64) -> f64 {
+        with(ctx, |b| b.find(uid as u32).map_or(-1.0, |i| f64::from(b.pieces[i].edge)))
+    }
+    /// The inspect card of a piece as text (lines joined by " / "), empty when there is no such piece.
+    pub fn card(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).map_or(String::new(), |i| b.inspect(i).join(" / ")))
+    }
+    pub fn integrity(ctx: &mut HostCtx, uid: i64) -> f64 {
+        with(ctx, |b| b.find(uid as u32).map_or(-1.0, |i| f64::from(1.0 - b.pieces[i].wear)))
+    }
+    /// Sets the edge of a piece (for tests, and for the trades that grind and polish).
+    pub fn set_edge(ctx: &mut HostCtx, uid: i64, edge: f64) {
+        with(ctx, |b| {
+            if let Some(i) = b.find(uid as u32) {
+                b.pieces[i].edge = (edge as f32).clamp(0.0, 1.0);
+                b.touch();
+            }
+        });
+    }
+    /// What the whetstone can do for this piece now: "Sharpen", "Polish" or empty. Whether the hero carries a whetstone.
+    pub fn whet_action(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).and_then(|i| b.whet_action(i)).map(|a| a.label().to_string()).unwrap_or_default())
+    }
+    pub fn has_whetstone(ctx: &mut HostCtx) -> bool {
+        with(ctx, |b| b.whetstone().is_some())
+    }
+    /// Puts the piece to the whetstone: its edge (or finish) comes back and the stone takes a little metal. Empty when it was done, else why not.
+    pub fn whet(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| match b.find(uid as u32) {
+            Some(i) => b.whet(i).err().unwrap_or_default().to_string(),
+            None => "Nothing there".into(),
+        })
+    }
+    /// The edge of a piece comes back whole (a smith's mending).
+    pub fn regrind(ctx: &mut HostCtx, uid: i64) {
+        with(ctx, |b| {
+            if let Some(i) = b.find(uid as u32) {
+                b.regrind(i);
+            }
+        });
     }
     /// The hero took a blow of this much: a piece of armour wears. The name of the piece if it broke just now, else empty.
     pub fn armour_hit(ctx: &mut HostCtx, blow: f64) -> String {
