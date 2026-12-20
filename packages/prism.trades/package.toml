@@ -1,0 +1,17 @@
+[package]
+id = "prism.trades"
+version = "0.1.0"
+name = "Trades"
+description = "How a character enters a trade and grows in it: a master who watches and offers to teach (the spark, or asking for it), gestures that the game measures and says in words with the master commenting each mistake once, and a path of trade techniques (active ones for the key slots, passive ones always on) unlocked by rank and by experiences."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["rpg", "crafts", "progression", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

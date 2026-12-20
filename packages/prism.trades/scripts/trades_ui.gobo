@@ -1,0 +1,23 @@
+// Draws the two things of this package that live on the game's screen: the master's voice (who speaks and the line) and the feedback of a measured gesture.
+// The nodes are the game's: it makes them in its UI file and says their ids here. Call `show` every frame.
+use trades
+use ui
+
+/// The master's voice in a panel with two texts (the name and the line). The panel is shown only while there is a line. `said` is the line as it is to be shown
+/// (`trades::voice_line()`, after whatever the game does to its words: the key names of its input map, for one).
+fn show_voice(panel: string, who: string, line: string, said: string) {
+    ui::set_visible(ui::find(panel), said != "")
+    if said == "" { return }
+    ui::set_text(ui::find(who), trades::voice_who())
+    ui::set_text(ui::find(line), said)
+}
+
+/// The feedback line of the last measured gesture: one text node for a gesture that went right, another (another look) for a mistake. The other one is hidden.
+fn show_feedback(right: string, wrong: string) {
+    let words = trades::feedback()
+    let good = trades::feedback_ok()
+    ui::set_visible(ui::find(right), words != "" and good)
+    ui::set_visible(ui::find(wrong), words != "" and not good)
+    if words == "" { return }
+    ui::set_text(ui::find(if good { right } else { wrong }), words)
+}

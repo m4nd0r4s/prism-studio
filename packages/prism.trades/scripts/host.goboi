@@ -1,0 +1,75 @@
+// The interface of prism.trades (made by `cargo test` in crate/): the trades module.
+module trades
+/// How many trades the game has.
+fn count() -> int
+fn id(i: int) -> string
+fn name(trade: string) -> string
+fn master_name(trade: string) -> string
+/// The key of the master among the people of the game ("smith"), empty when the master is not in the world yet.
+fn master_key(trade: string) -> string
+/// The trade of a master by the key of the person (empty when the person is no master of the book).
+fn trade_of_master(key: string) -> string
+fn master_place(trade: string) -> string
+/// What makes the master notice the player, in words.
+fn master_how(trade: string) -> string
+fn master_exists(trade: string) -> bool
+fn entered(trade: string) -> bool
+fn noticed(trade: string) -> bool
+fn watching(trade: string) -> bool
+fn rank(trade: string) -> int
+/// The game says the rank of the trade (it only goes up): what the rank asks for is learned.
+fn set_rank(trade: string, rank: int)
+/// Something the trade watches for happened. True when it made the master notice the player.
+fn event(trade: string, name: string) -> bool
+/// How many times it happened.
+fn count_of(trade: string, name: string) -> int
+/// Takes the player in (`asked`: they went to the master). What the master says; empty when they were in already.
+fn enter(trade: string, asked: bool) -> string
+/// The player speaks to the master: the offer is answered or the trade is asked for. What the master says, empty when there is nothing new.
+fn talk(trade: string) -> string
+/// A gesture was measured: `mistake` is empty when it was right, `said` the words (empty: the book's). The feedback line shows it; the master comments a mistake once.
+fn measure(trade: string, gesture: string, mistake: string, said: string)
+/// The words of the last measured gesture, while they stay on screen.
+fn feedback() -> string
+/// Was the last measured gesture right?
+fn feedback_ok() -> bool
+fn feedback_left() -> float
+fn say(who: string, line: string)
+fn voice_who() -> string
+fn voice_line() -> string
+/// Seconds left of the line on screen (0 when none).
+fn voice_left() -> float
+/// A line for the toast: what was learned, said by the master. Empty when none waits.
+fn next_news() -> string
+fn technique_count(trade: string) -> int
+fn technique_id(trade: string, i: int) -> string
+fn technique_name(id: string) -> string
+fn technique_text(id: string) -> string
+fn technique_icon(id: string) -> string
+/// "active" or "passive".
+fn technique_kind(id: string) -> string
+/// "work" or "fight".
+fn technique_side(id: string) -> string
+/// "spark", "craft", "turn" or "mastery".
+fn technique_post(id: string) -> string
+/// A number of the technique, from the data.
+fn technique_number(id: string, name: string) -> float
+fn technique_live(id: string) -> bool
+/// Why a technique does nothing yet (empty when it does).
+fn technique_why(id: string) -> string
+/// "25 breath", "free", "always on".
+fn technique_price(id: string) -> string
+fn technique_wait(id: string) -> int
+/// Does the player know it? (A passive is known the same way: the game asks it where the passive does its work.)
+fn known(id: string) -> bool
+/// A number of a technique, but only when the player knows it (0 when not): what a passive changes where it works.
+fn passive(id: string, number: string) -> float
+/// How many techniques of the trade the player knows, and the id of each in the order the book lists them.
+fn known_count(trade: string) -> int
+fn known_id(trade: string, i: int) -> string
+/// What the master says about the next technique to earn.
+fn next_hint(trade: string) -> string
+/// Gives the technique whatever it asks (a direction, a test).
+fn grant(id: string) -> bool
+/// Forgets the state of a trade (a test).
+fn forget(trade: string)

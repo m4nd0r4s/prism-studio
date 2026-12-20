@@ -1,0 +1,16 @@
+[package]
+name = "prism_trades"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.trades: masters who notice and teach, measured gestures with comments, and the trade techniques (the book, the saved state and the trades Gobo module)"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its copy with
+# `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+[dependencies]
+bevy = { version = "0.20", default-features = false }
+bevy_gobo = "0.0"
+gobo = "0.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

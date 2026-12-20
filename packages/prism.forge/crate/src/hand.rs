@@ -418,6 +418,11 @@ impl Hand {
         self.said_for = 4.0;
     }
 
+    /// What the iron said last and how long it still stays on screen (4 s right after it was said: a repeated line starts over).
+    pub fn last_said(&self) -> (&str, f64) {
+        (&self.said, self.said_for)
+    }
+
     pub fn charge(&self) -> f64 {
         if self.charging { self.charge } else { 0.0 }
     }
