@@ -175,6 +175,18 @@ pub const ICONS: &[Icon] = &[
     Icon { kind: "guard", rows: ["#######", "#aabaa#", "#aabaa#", "#bbbbb#", ".#aba#.", "..#a#..", "...#..."], palette: [[0x3a, 0x6a, 0xc2], [0xff, 0xd9, 0x4a], [0xff, 0xfb, 0xe0]] },
     // a star
     Icon { kind: "master", rows: ["...#...", "..#b#..", "#######", ".#bbb#.", "..#b#..", ".#b#b#.", ".#...#."], palette: [[0xa0, 0x6a, 0xd6], [0xff, 0xd9, 0x4a], [0xff, 0xfb, 0xe0]] },
+    // a mine mouth under timber
+    Icon { kind: "mine", rows: [".#####.", "#aaaaa#", "#a###a#", "#a#b#a#", "#a#b#a#", "#a#b#a#", "#######"], palette: [[0x8a, 0x82, 0x7a], [0x2a, 0x22, 0x1e], [0xd6, 0xa4, 0x41]] },
+    // a rock slope with a seam
+    Icon { kind: "quarry", rows: ["...#...", "..#a#..", ".#aab#.", ".#abba#", "#aabaa#", "#aaaaab#", "#######"], palette: [[0x9a, 0x94, 0x8c], [0xc2, 0x6a, 0x3a], [0xff, 0xfb, 0xe0]] },
+    // mud with an iron nodule
+    Icon { kind: "bog", rows: [".......", "..###..", ".#bbb#.", "#aabaa#", "#aaaaa#", ".#####.", "......."], palette: [[0x5a, 0x46, 0x36], [0xb0, 0x58, 0x3a], [0xff, 0xfb, 0xe0]] },
+    // a lump of clay beside water
+    Icon { kind: "clay", rows: [".......", "..###..", ".#aaa#.", "#aaaaa#", "#######", "#bbbbb#", "#######"], palette: [[0xc4, 0x9a, 0x6c], [0x4a, 0x7a, 0x96], [0xff, 0xfb, 0xe0]] },
+    // salt crystals
+    Icon { kind: "salt", rows: ["...#...", "..#a#..", ".#aaa#.", "#aabaa#", "#a#a#a#", "#######", "......."], palette: [[0xf4, 0xf0, 0xe6], [0xc9, 0xd2, 0xda], [0xff, 0xfb, 0xe0]] },
+    // a vein named for the miner: a gem in the rock
+    Icon { kind: "vein", rows: ["#######", "#aaaaa#", "#aabaa#", "#abbba#", "#aabaa#", "#aaaaa#", "#######"], palette: [[0x6a, 0x66, 0x62], [0xe0, 0x45, 0x3a], [0xff, 0xfb, 0xe0]] },
     // anything else: a flag
     Icon { kind: "flag", rows: ["#####..", "#bbbaa.", "#bbbaa.", "#aaaa#.", "#####..", "#......", "#......"], palette: [[0xc2, 0x4a, 0x3a], [0xff, 0xd9, 0x4a], [0xff, 0xfb, 0xe0]] },
 ];
