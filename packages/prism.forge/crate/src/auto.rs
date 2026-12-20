@@ -37,6 +37,16 @@ pub struct Auto {
     pub folds: u32,
     /// The length the bar had when the work began: it is drawn out to it again after a fold.
     start_length: f64,
+    /// The weld that is going on is the one of a stack of two bars (it does not use up a fold).
+    stack_weld: bool,
+    /// For a bar longer than the bed: the place along it (cm) that is to be brought to heat next (an end that is to be drawn down).
+    focus: Option<f64>,
+    /// A long blade is hardened in two halves: 0 the tip half, 1 the half at the tang.
+    half: u8,
+    /// Seconds the bar is held out of the fire before the next half is tempered (the heated half must not stay in the fire while the bar slides).
+    retreat: f64,
+    /// When the stone side was last changed.
+    flip_at: f64,
     /// Where the test smith is in carving and mounting.
     carved: u32,
     pointer: f64,
@@ -74,6 +84,22 @@ enum Phase {
 }
 
 impl Auto {
+    /// The blade has spread wider than the chalk asks (the test smith narrows it with blows on the edge).
+    fn wants_narrower(&self, forge: &Forge) -> bool {
+        let half = forge.ghost.profile.iter().map(|p| p.1).fold(0.0, f64::max);
+        half > 0.0 && forge.reading().mean_width > half * 2.0 * self.width_scale(forge)
+    }
+
+    /// The blade is narrower than the chalk asks.
+    fn wants_wider(&self, forge: &Forge) -> bool {
+        let half = forge.ghost.profile.iter().map(|p| p.1).fold(0.0, f64::max);
+        half > 0.0 && forge.reading().mean_width < half * 2.0 * 0.885 * self.width_scale(forge)
+    }
+    /// A long blade is drawn a little narrower than its ghost: the stock has only so much metal, and a blade as wide as the ghost ends thinner than a blade should be.
+    fn width_scale(&self, forge: &Forge) -> f64 {
+        if forge.ghost.length > 60.0 { 0.95 } else { 1.05 }
+    }
+
     pub fn on() -> Auto {
         Auto { on: true, ..Auto::default() }
     }
@@ -130,31 +156,66 @@ impl Auto {
         };
         // the next of 14 places along the bar (from the last struck) that is hot enough to be drawn
         let long_bar = length > f64::from(BED_X.1 - BED_X.0) - 4.0;
-        let hot_spot = (0..14u32).map(|k| (self.strike + k) % 14).map(|k| (f64::from(k) + 0.5) / 14.0 * length).find(|&cm| [-3.0, 0.0, 3.0].iter().all(|d| forge.bar.t[forge.bar.index((cm + d).clamp(0.0, length)) as usize] > 880.0));
-        let at_anvil = |cm: f64| Vec3::new(ANVIL_BASE + cm as f32, level(hand.plane(forge)), 0.0);
+        let hot_over = |cm: f64, t: f64| [-3.0, 0.0, 3.0].iter().all(|d| forge.bar.t[forge.bar.index((cm + d).clamp(0.0, length)) as usize] > t);
+        let hot_at = |cm: f64| hot_over(cm, 880.0);
+        // what is worth drawing: the thickest part of the blade first, so it is thinned evenly (the tang end is left out, it stays thick)
+        let worth = {
+            let thickest = (0..N).filter(|&i| forge.bar.at(i as f64 + 0.5) > 8.0).map(|i| local_thick(&forge.bar, i)).fold(0.0, f64::max);
+            (0.75 * thickest).clamp(0.34, 1.3)
+        };
+        // a long blade is drawn where it is hot and still thick: a stretch struck thin would be a weak place in the blade
+        let thick_enough = |cm: f64| local_thick(&forge.bar, forge.bar.index(cm.clamp(0.0, length)) as usize) > worth;
+        let spots = || (0..14u32).map(|k| (self.strike + k) % 14).map(|k| (f64::from(k) + 0.5) / 14.0 * length);
+        let thick_of = |cm: f64| local_thick(&forge.bar, forge.bar.index(cm.clamp(0.0, length)) as usize);
+        let hot_spot = spots()
+            .filter(|&cm| hot_at(cm) && thick_enough(cm))
+            .max_by(|&a, &b| thick_of(a).total_cmp(&thick_of(b)))
+            .or_else(|| spots().filter(|&cm| hot_at(cm) && thick_of(cm) > 0.2).max_by(|&a, &b| thick_of(a).total_cmp(&thick_of(b))));
+        // the blow goes on the middle of the bar where it is (a long bar that is bent would be driven further out of true by blows beside its middle)
+        let at_anvil = |cm: f64| Vec3::new(ANVIL_BASE + cm as f32, level(hand.plane(forge)), {
+            let i = (forge.bar.index(cm.clamp(0.0, length)) as usize).min(N - 1);
+            // the blow lands on the middle of the section; a bend that has crept in there is struck back: the blow lands a little to the outside of the bend, which turns the section the other way
+            let bend: f64 = forge.bar.ang[i.saturating_sub(2)..(i + 3).min(N)].iter().sum();
+            // and a section with more metal on one side than the other is struck on the heavy side, which thins it: left so, the dip would bend the blade
+            let (mut a, mut b) = (0.0, 0.0);
+            for j in 0..prism_smithing::M {
+                if j < prism_smithing::M / 2 { a += forge.bar.v[i * prism_smithing::M + j]; } else { b += forge.bar.v[i * prism_smithing::M + j]; }
+            }
+            let heavy = if a + b > 0.0 { (b - a) / (a + b) } else { 0.0 };
+            let back = if hand.way == Way::Flat { (bend * 90.0 + heavy * 10.0).clamp(-1.5, 1.5) } else { 0.0 };
+            (forge.bar.axis()[i].1 + forge.bar.y0[i] + forge.bar.width_at(i) / 2.0 + back) as f32
+        });
         match self.phase {
             Phase::Heat | Phase::Reheat => {
                 if self.phase == Phase::Heat && forge.bar.layers > 1 && forge.bar.welded() < 0.9 {
                     // a stack of two bars laid together: weld it first
                     self.phase = Phase::WeldHeat;
+                    self.stack_weld = true;
                     self.strike = 0;
                 } else if self.phase == Phase::Heat && self.folds > 0 {
                     self.phase = Phase::FoldHeat;
                 } else if go(&mut input, Station::Fire) {
-                    input.point = fire_point(&forge.bar, &mut self.fire_slice);
-                    input.down = true;
-                    // a bar longer than the bed cannot be heated all along at once: its ends only need to be forging orange
-                    let wanted = if length > f64::from(BED_X.1 - BED_X.0) - 4.0 { 960.0 } else { 1080.0 };
-                    if coldest > wanted {
-                        self.phase = if self.phase == Phase::Heat { Phase::Draw } else { Phase::Draw };
+                    input.point = fire_point(&forge.bar, &mut self.fire_slice, if long_bar { self.focus } else { None }, worth);
+                    // the bellows are let go before the iron burns (above 1290): a smith watches the colour
+                    input.down = forge.bar.hottest() < 1190.0;
+                    // a bar longer than the bed cannot be heated all along at once: a stretch of it is brought to forging heat and drawn, then the next
+                    let ready = match (long_bar, self.focus) {
+                        (true, Some(cm)) => forge.bar.t[forge.bar.index(cm.clamp(0.0, length)) as usize] >= 1010.0 && forge.bar.t[forge.bar.index((cm - 5.0).clamp(0.0, length)) as usize] >= 960.0 && forge.bar.t[forge.bar.index((cm + 5.0).clamp(0.0, length)) as usize] >= 960.0,
+                        // there is a thick enough stretch hot enough to be drawn, with some heat to spare
+                        (true, None) => spots().any(|cm| hot_over(cm, 960.0) && thick_enough(cm)),
+                        _ => coldest > 1080.0,
+                    };
+                    if ready {
+                        self.phase = Phase::Draw;
                         self.strike = 0;
+                        self.focus = None;
                     }
                 }
             }
             Phase::FoldHeat => {
                 if go(&mut input, Station::Fire) {
-                    input.point = fire_point(&forge.bar, &mut self.fire_slice);
-                    input.down = true;
+                    input.point = fire_point(&forge.bar, &mut self.fire_slice, None, worth);
+                    input.down = forge.bar.hottest() < 1190.0;
                     if coldest > 1060.0 {
                         self.phase = Phase::FoldDo;
                         self.clock = 0.0;
@@ -196,7 +257,10 @@ impl Auto {
                     // the next blow goes where the join is weakest among the parts that are hot enough to weld
                     let spot = (0..N).filter(|&i| forge.bar.weld[i] < 0.93 && Bar::welding_heat(forge.bar.t[i]) > 0.25).min_by(|&a, &b| forge.bar.weld[a].total_cmp(&forge.bar.weld[b]));
                     if forge.bar.welded() >= 0.96 {
-                        self.folds = self.folds.saturating_sub(1);
+                        if !self.stack_weld {
+                            self.folds = self.folds.saturating_sub(1);
+                        }
+                        self.stack_weld = false;
                         self.phase = Phase::Draw;
                         self.strike = 0;
                         self.clock = 0.0;
@@ -223,10 +287,14 @@ impl Auto {
             }
             Phase::Draw => {
                 if go(&mut input, Station::Anvil) {
-                    if length >= target * 0.99 && self.folds > 0 {
+                    // while folds are to come the bar is drawn back only to the length it began with, then folded again
+                    let goal = if self.folds > 0 { self.start_length.min(target) } else { target };
+                    // a long blade is as good a few centimetres short: the tang is drawn out of the end afterwards
+                    let near = if long_bar { 0.97 } else { 0.99 };
+                    if length >= goal * near && self.folds > 0 {
                         self.phase = Phase::FoldHeat;
                         self.strike = 0;
-                    } else if length >= target * 0.99 || (self.plan == Plan::Repair) {
+                    } else if length >= target * near || (self.plan == Plan::Repair) {
                         self.phase = match self.plan {
                             Plan::Eyed { .. } => Phase::Eye,
                             Plan::Spear => Phase::Point,
@@ -239,8 +307,15 @@ impl Auto {
                         self.strike = 0;
                     } else if middle < 880.0 && !long_bar || long_bar && hot_spot.is_none() {
                         self.phase = Phase::Reheat;
+                    } else if self.wants_narrower(forge) && hand.way != Way::Edge {
+                        // the bar has spread wider than the chalk: it is struck on its edge, which narrows it and thickens it
+                        input.change_way = true;
+                    } else if !self.wants_narrower(forge) && hand.way != Way::Flat {
+                        input.change_way = true;
                     } else {
-                        if hand.face != 1 {
+                        // the cross-peen draws the bar longer; where the blade is narrower than the chalk the straight peen spreads it
+                        let want_face = if self.wants_wider(forge) { 2 } else { 1 };
+                        if hand.way == Way::Flat && hand.face != want_face {
                             input.face_step = 1;
                         }
                         // a long bar is struck only where it is hot, the next hot spot along it
@@ -271,17 +346,38 @@ impl Auto {
                         input.point = Vec3::new(base + length as f32 - 0.5, ROLLER_Y + ROLLER_R + 1.0, 0.0);
                     }
                     input.down = true;
-                    if self.clock > 3.0 * pass && self.strike == 0 && !matches!(self.plan, Plan::Eyed { .. } | Plan::Chisel) {
-                        input.change_way = true;
-                        self.strike = 1;
-                    }
                     let grind_for = match self.plan {
                         Plan::Eyed { edge: true } => 26.0,
                         Plan::Eyed { .. } | Plan::Chisel => 8.0,
                         Plan::Repair => 24.0,
                         Plan::Spear => 30.0,
-                        _ => 6.0 * pass,
+                        _ => 6.0 * pass * if long_bar { 2.0 } else { 1.0 },
                     };
+                    if long_bar && !matches!(self.plan, Plan::Eyed { .. } | Plan::Chisel) {
+                        // a long blade is ground on the side that has the more metal left, so the two sides come out even (a blade ground unevenly bends in the dip)
+                        if self.clock - self.flip_at > 1.5 || self.clock < self.flip_at {
+                            let mut heavy = 0.0;
+                            // the stone goes to the side that has the more metal left over the stretch it is on
+                            let along = f64::from(k) * length;
+                            for i in (0..N).filter(|&i| (forge.bar.at(i as f64 + 0.5) - along).abs() < 7.0) {
+                                for j in 0..prism_smithing::M {
+                                    let v = forge.bar.v[i * prism_smithing::M + j];
+                                    heavy += if j < prism_smithing::M / 2 { -v } else { v };
+                                }
+                            }
+                            // first both edges are brought up; after that the stone goes to the side with more metal left
+                            let mean_edge = |side: f64| (0..N).map(|i| forge.bar.edge_sharp(i, side) * forge.bar.ds[i]).sum::<f64>() / length;
+                            let (a, c) = (mean_edge(1.0), mean_edge(-1.0));
+                            let want_other = if a.min(c) < 0.3 { c < a } else { heavy < 0.0 };
+                            if hand.other_side != want_other {
+                                input.change_way = true;
+                                self.flip_at = self.clock;
+                            }
+                        }
+                    } else if self.clock > 3.0 * pass && self.strike == 0 && !matches!(self.plan, Plan::Eyed { .. } | Plan::Chisel) {
+                        input.change_way = true;
+                        self.strike = 1;
+                    }
                     if self.clock > grind_for {
                         self.phase = if self.plan == Plan::Repair { Phase::Confirm } else { Phase::Harden };
                     }
@@ -289,39 +385,111 @@ impl Auto {
             }
             Phase::Harden => {
                 if go(&mut input, Station::Fire) {
-                    input.point = fire_point(&forge.bar, &mut self.fire_slice);
-                    input.down = true;
-                    if coldest > 790.0 {
-                        self.phase = Phase::Dip;
-                        self.holding = false;
+                    if long_bar {
+                        // a blade longer than the bed is hardened a half at a time: the half is heated to hardening red, all along, and dipped
+                        // the base half is heated a little past the middle and dipped that far, so the seam between the halves is quenched whole
+                        let (from, to) = if self.half == 0 { (0.5 * length, length) } else { (0.0, 0.6 * length) };
+                        input.point = fire_point(&forge.bar, &mut self.fire_slice, Some((from + to) / 2.0), worth);
+                        input.down = forge.bar.hottest() < 900.0;
+                        let all_hot = (0..N).filter(|&i| {
+                            let c = forge.bar.at(i as f64 + 0.5);
+                            c >= from && c <= to
+                        }).all(|i| forge.bar.t[i] > 795.0);
+                        if all_hot {
+                            self.phase = Phase::Dip;
+                            self.holding = false;
+                        }
+                    } else {
+                        input.point = fire_point(&forge.bar, &mut self.fire_slice, None, worth);
+                        // hardening heat is a red-orange (about 800): the bellows are let go before the iron goes past it
+                        input.down = forge.bar.hottest() < 900.0;
+                        if coldest > 790.0 {
+                            self.phase = Phase::Dip;
+                            self.holding = false;
+                        }
                     }
                 }
             }
             Phase::Dip => {
                 if go(&mut input, Station::Tub) {
                     if !self.holding {
-                        input.point = Vec3::new(TUB_X, WATER_Y - length as f32, 0.0);
+                        if long_bar {
+                            // the half that is dipped: the tip half goes in tip first; the half at the tang is turned and goes in base first
+                            let depth = if self.half == 0 { 0.5 * length } else { 0.6 * length };
+                            if (self.half == 1) != hand.other_side {
+                                input.change_way = true;
+                                return input;
+                            }
+                            input.point = Vec3::new(TUB_X, WATER_Y + 14.0 - depth as f32, 0.0);
+                        } else {
+                            input.point = Vec3::new(TUB_X, WATER_Y - length as f32, 0.0);
+                        }
                         input.pressed = true;
                         input.down = true;
                         self.holding = true;
                     } else if hand.plunge_done() {
-                        self.phase = Phase::Temper;
+                        if long_bar && self.half == 0 {
+                            self.half = 1;
+                            self.phase = Phase::Harden;
+                        } else {
+                            self.half = 0;
+                            self.clock = 0.0;
+                            self.phase = Phase::Temper;
+                        }
                     }
                 }
             }
             Phase::Temper => {
-                if go(&mut input, Station::Fire) {
-                    input.point = Vec3::new((BED_X.0 + BED_X.1) / 2.0, BAR_FIRE_Y, 0.0);
-                    input.down = forge.bar.hottest() < 215.0;
-                    if forge.bar.hottest() >= 215.0 {
-                        self.phase = Phase::Cool;
-                        self.clock = 0.0;
+                if self.retreat > 0.0 {
+                    // a long bar cannot be drawn out of the fire at the fire: it is taken to the anvil, away from the coals, for a moment
+                    if go(&mut input, Station::Anvil) {
+                        self.retreat -= dt;
+                    }
+                } else if go(&mut input, Station::Fire) {
+                    if long_bar {
+                        // a long blade is tempered a half at a time: held in the fire only till the half is straw to purple (about 250), far short of the heat that would take the hardness out
+                        // the halves overlap for hardening; for tempering they split at the middle, so the hot seam of the other half does not count
+                        let (from, to) = if self.half == 0 { (0.5 * length, length) } else { (0.0, 0.5 * length) };
+                        let in_half = |i: usize| {
+                            let c = forge.bar.at(i as f64 + 0.5);
+                            c >= from && c <= to
+                        };
+                        let coldest_in = (0..N).filter(|&i| in_half(i)).map(|i| forge.bar.t[i]).fold(f64::MAX, f64::min);
+                        let hottest_in = (0..N).filter(|&i| in_half(i)).map(|i| forge.bar.t[i]).fold(0.0, f64::max);
+                        // the fire is held under the coldest stretch of the half, so the heat comes up evenly along it
+                        let coldest_at = (0..N).filter(|&i| in_half(i)).min_by(|&a, &b| forge.bar.t[a].total_cmp(&forge.bar.t[b])).map_or((from + to) / 2.0, |i| forge.bar.at(i as f64 + 0.5));
+                        input.point = fire_point(&forge.bar, &mut self.fire_slice, Some(coldest_at), worth);
+                        // a hot spot left over from the dip only stops the bellows; the half is done when its coldest stretch is straw (or after a long time)
+                        input.down = hottest_in < 240.0;
+                        if coldest_in >= 225.0 || (hottest_in >= 300.0 && coldest_in >= 170.0) || self.clock > 25.0 {
+                            self.clock = 0.0;
+                            if self.half == 0 {
+                                self.half = 1;
+                                self.retreat = 0.7;
+                            } else {
+                                self.half = 0;
+                                self.phase = Phase::Cool;
+                                self.clock = 0.0;
+                            }
+                        }
+                    } else {
+                        input.point = Vec3::new((BED_X.0 + BED_X.1) / 2.0, BAR_FIRE_Y, 0.0);
+                        input.down = forge.bar.hottest() < 215.0;
+                        if forge.bar.hottest() >= 215.0 {
+                            self.phase = Phase::Cool;
+                            self.clock = 0.0;
+                        }
                     }
                 }
             }
             Phase::Cool => {
                 input.point = Vec3::new(FIRE_X - 200.0, BAR_FIRE_Y, 0.0);
-                if self.clock > 3.0 {
+                // a bar longer than the bed is still over the coals however far it is slid: it is taken to the anvil
+                let away = !long_bar || go(&mut input, Station::Anvil);
+                if !away {
+                    self.clock = 0.0;
+                }
+                if away && self.clock > 3.0 {
                     input.enter = true;
                     self.phase = Phase::Confirm;
                 }
@@ -369,7 +537,11 @@ impl Auto {
                         self.phase = Phase::Grind;
                         self.clock = 0.0;
                         self.strike = 0;
-                    } else if middle < 900.0 || forge.bar.t[N - 8] < 880.0 || forge.bar.t[8] < 880.0 {
+                    } else if long_bar && forge.bar.t[forge.bar.index((if !pointed { length * 0.9 } else { length * 0.08 }).clamp(0.0, length)) as usize] < 900.0 {
+                        // a long blade: only the end that is worked is heated
+                        self.focus = Some(if !pointed { length * 0.9 } else { length * 0.08 });
+                        self.phase = Phase::Heat;
+                    } else if !long_bar && (middle < 900.0 || forge.bar.t[N - 8] < 880.0 || forge.bar.t[8] < 880.0) {
                         self.phase = Phase::Heat;
                     } else if hand.way != Way::Edge {
                         input.change_way = true;
@@ -484,15 +656,27 @@ impl Auto {
 }
 
 /// Where the test smith holds a bar in the fire: its middle over the coals, or (a bar longer than the bed) its coldest part, so that a long blade is heated a stretch at a time.
-fn fire_point(bar: &Bar, holding: &mut usize) -> Vec3 {
+/// The thickness of a stretch of the bar about a slice (a few centimetres): one thin slice does not make a thin stretch.
+fn local_thick(bar: &Bar, i: usize) -> f64 {
+    let (lo, hi) = (i.saturating_sub(3), (i + 3).min(N - 1));
+    (lo..=hi).map(|k| bar.thick_at(k)).sum::<f64>() / (hi - lo + 1) as f64
+}
+
+fn fire_point(bar: &Bar, holding: &mut usize, focus: Option<f64>, worth: f64) -> Vec3 {
     let mid = (BED_X.0 + BED_X.1) / 2.0;
     let length = bar.length();
     if length <= f64::from(BED_X.1 - BED_X.0) - 4.0 {
         return Vec3::new(mid, BAR_FIRE_Y, 0.0);
     }
+    if let Some(cm) = focus {
+        return Vec3::new(mid + (length / 2.0 - cm) as f32, BAR_FIRE_Y, 0.0);
+    }
     // it stays on a cold stretch till that is hot, then goes to the coldest one
-    if bar.t[*holding] > 1130.0 || *holding >= N {
-        *holding = (0..N).min_by(|&a, &b| bar.t[a].total_cmp(&bar.t[b])).unwrap_or(N / 2);
+    if *holding >= N || bar.t[*holding] > 1130.0 || local_thick(bar, *holding) < worth * 0.8 {
+        // the next stretch to heat is the coldest of those that are still thick enough to be drawn (the thin ones are done)
+        let thick: Vec<usize> = (0..N).filter(|&i| local_thick(bar, i) >= worth && bar.at(i as f64 + 0.5) > 8.0).collect();
+        let pool = if thick.is_empty() { (0..N).collect() } else { thick };
+        *holding = pool.into_iter().min_by(|&a, &b| bar.t[a].total_cmp(&bar.t[b])).unwrap_or(N / 2);
     }
     let at = bar.at(*holding as f64 + 0.5);
     Vec3::new(mid + (length / 2.0 - at) as f32, BAR_FIRE_Y, 0.0)

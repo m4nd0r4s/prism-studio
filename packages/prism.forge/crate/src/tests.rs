@@ -395,3 +395,49 @@ mod pieces {
         assert!(fit.entered && hand.slide.is_some(), "{fit:?} phase {}", auto.phase());
     }
 }
+
+#[cfg(test)]
+mod master {
+    use super::*;
+    use crate::auto::{Auto, Plan};
+    use prism_smithing::bar::Bar;
+    use prism_smithing::judge::measure;
+
+    /// The chalk the game draws for the sword pattern (75 cm blade, 4.5 wide, 0.5 thick, point 0.6) with a 6 cm tang.
+    fn sword_ghost() -> prism_smithing::Ghost {
+        let (head, half, thick, tang, point) = (75.0_f64, 2.25_f64, 0.5_f64, 6.0_f64, 0.6_f64);
+        let all = head + tang;
+        let at = |cm: f64| cm / all;
+        let tip = half * (1.0 - 0.9 * point);
+        let tang_half = (half * 0.35).clamp(0.5, 0.9);
+        prism_smithing::Ghost { length: all, profile: vec![(0.0, tang_half), (at(tang), tang_half), (at(tang) + 0.01, half * 0.55), (at(tang) + 0.12 * head / all, half), (at(tang) + 0.7 * head / all, half), (1.0, tip)], thick }
+    }
+
+    /// The test smith forges the master sword's blade by hand: stock welded to two layers, folded once more, drawn to 80 cm a stretch at a time, ground, quenched in halves and tempered.
+    #[test]
+    fn the_test_smith_forges_a_layered_sword_blade_that_meets_the_masters_order() {
+        let mut forge = Forge::new(Bar::new(34.0, 3.44, 1.3), sword_ghost());
+        let mut hand = Hand::start(0);
+        let mut auto = Auto::layered(Plan::Blade, true, 2);
+        let mut events = Vec::new();
+        let mut clock = 0.0;
+        for _ in 0..360_000 {
+            let input = auto.act(&hand, &forge, 1.0 / 60.0);
+            hand.step(1.0 / 60.0, &input, &mut forge, &mut events);
+            events.clear();
+            clock += 1.0 / 60.0;
+            if hand.finish || !hand.open || auto.done() || auto.phase() == "Carve" {
+                break;
+            }
+        }
+        let r = measure(&forge.bar);
+        assert!(auto.phase() == "Carve" || auto.done(), "the blade was never finished: {} after {clock:.0} s", auto.phase());
+        assert!((68.0..=80.0).contains(&r.length), "blade length {:.1}", r.length);
+        assert!((3.7..=5.3).contains(&r.mean_width), "blade width {:.2}", r.mean_width);
+        assert!(r.layers >= 4, "layers {}", r.layers);
+        assert!(r.welded >= 0.75, "joins taken {:.2}", r.welded);
+        assert!(forge.bar.burnt < 0.05, "the iron burnt: {:.2}", forge.bar.burnt);
+        assert!(r.cracks == 0, "cracks {}", r.cracks);
+        assert!(r.quality >= 0.6, "a hand of {:.2}: {:?}", r.quality, r.notes);
+    }
+}
