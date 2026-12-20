@@ -67,6 +67,10 @@ pub struct Taste {
     /// 0 to 1.
     pub mark: f64,
     pub filling: f64,
+    /// How much smoke it has taken.
+    pub smoke: f64,
+    /// Raised dough that went into the heat before it had risen (a dense, heavy loaf).
+    pub dense: bool,
 }
 
 pub fn taste(o: &Piece) -> Taste {
@@ -77,14 +81,38 @@ pub fn taste(o: &Piece) -> Taste {
     let ing = ingredient(o.kind);
     let juice = mean(&o.water) / ing.water;
     let worst = o.crust[0].max(o.crust[1]);
-    let (done, mut mark) = if o.kind == Kind::Meat {
-        if middle < 48.0 {
-            (Done::RawInside, 0.15)
-        } else if middle < 57.0 {
+    let off = o.kind.hotter();
+    let dense = o.kind == Kind::Dough && o.proof < 0.5;
+    let (done, mut mark): (Done, f64) = if o.kind == Kind::Bone {
+        (Done::Firm, 1.0)
+    } else if o.kind == Kind::Egg {
+        if middle < 62.0 {
+            (Done::RawInside, 0.2)
+        } else if middle < 70.0 {
             (Done::Rare, 0.8)
-        } else if middle < 65.0 {
+        } else if middle < 88.0 {
+            (Done::JustRight, 1.0)
+        } else {
+            (Done::Overdone, 0.5)
+        }
+    } else if o.kind == Kind::Dough {
+        if middle < 86.0 {
+            (Done::RawInside, 0.15)
+        } else if dense {
+            (Done::Hard, 0.5)
+        } else if o.crust[1] > 2.2 || o.crust[0] > 2.2 {
+            (Done::Overdone, 0.4)
+        } else {
+            (Done::JustRight, 1.0)
+        }
+    } else if o.kind.flesh() {
+        if middle < 48.0 + off {
+            (Done::RawInside, 0.15)
+        } else if middle < 57.0 + off {
+            (Done::Rare, 0.8)
+        } else if middle < 65.0 + off {
             (Done::Pink, 1.0)
-        } else if middle < 74.0 {
+        } else if middle < 74.0 + off {
             (Done::JustRight, 0.75)
         } else if soft > 0.75 {
             (Done::FallingApart, 0.95)
@@ -112,8 +140,12 @@ pub fn taste(o: &Piece) -> Taste {
     if worst > 2.6 {
         mark *= 0.35;
     }
-    let filling = ing.filling * o.area * o.height() * 0.012 * if middle < 48.0 && o.kind == Kind::Meat { 0.5 } else { 1.0 };
-    Taste { middle, done, crust, brown, worst, soft, juice, mark, filling }
+    // food that is smoked well is kept by the smoke even when the heat was gentle
+    if o.smoked > 0.5 && o.kind.flesh() && matches!(done, Done::RawInside | Done::Rare) {
+        mark = mark.max(0.5 + o.smoked * 0.4);
+    }
+    let filling = ing.filling * o.area * o.height() * 0.012 * if middle < 48.0 && o.kind.flesh() { 0.5 } else { 1.0 };
+    Taste { middle, done, crust, brown, worst, soft, juice, mark, filling, smoke: o.smoked, dense }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +202,7 @@ fn mean(v: impl Iterator<Item = f64>) -> f64 {
 pub fn dish(stove: &Stove, plate: &[Piece]) -> Option<Dish> {
     let stew = !stove.pot.is_empty();
     let all: Vec<&Piece> = if stew { plate.iter().chain(stove.pot.iter()).collect() } else { plate.iter().collect() };
+    let all: Vec<&Piece> = all.into_iter().filter(|o| o.kind != Kind::Bone).collect();
     if all.is_empty() {
         return None;
     }

@@ -12,7 +12,7 @@ pub mod stove;
 pub mod taste;
 
 pub use food::{AMB, CM, Face, Heat, Ingredient, K, Kind, Piece, Poly, area, centre, cut, ingredient, shape, shortest, warm};
-pub use stove::{Flavour, Stove};
+pub use stove::{Fire, Flavour, Stove};
 pub use taste::{Crust, Dish, Done, Grade, Taste, dish, taste};
 
 /// What a game keeps while someone cooks: the stove with its pan and pot, and the plate that is served from.

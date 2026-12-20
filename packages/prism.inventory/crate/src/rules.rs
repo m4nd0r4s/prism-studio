@@ -477,6 +477,8 @@ pub struct Bars {
 
 /// What things made of these categories lose with time (the rest only wears by use and by wet). Paper does not age, but the wet ruins it.
 const AGES: [&str; 4] = ["food", "body", "leather", "cloth"];
+/// Minutes of play in a game day.
+const DAY_MINUTES: f32 = 36.0;
 
 #[derive(Resource, Default)]
 pub struct Inventory {
@@ -1514,7 +1516,10 @@ impl Inventory {
                 _ => 1.0,
             };
             if AGES.contains(&category.as_str()) {
-                self.pieces[i].wear += wear::spoil(corrosion) * place_age * (1.0 + self.wet) * minutes;
+                // a piece that says how many days it keeps (a dish: salted, smoked or fresh) goes by that, in game days of 36 minutes; the rest by its matter
+                let keeps = self.pieces[i].meta.as_ref().map_or(0.0, |m| m.measure("keeps"));
+                let rate = if keeps > 0.0 { 1.0 / (keeps * DAY_MINUTES) } else { wear::spoil(corrosion) };
+                self.pieces[i].wear += rate * place_age * (1.0 + self.wet) * minutes;
             }
             if category == "paper" && self.wet > 0.0 {
                 self.pieces[i].wear += wear::spoil(corrosion) * 4.0 * self.wet * Self::exposure(place) * minutes;

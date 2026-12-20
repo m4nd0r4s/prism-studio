@@ -14,10 +14,60 @@ pub enum Kind {
     Carrot,
     Potato,
     Mushroom,
+    /// The dark, strong meat of the armoured beasts.
+    DarkMeat,
+    /// A thin leg of an insect: it cooks in a moment.
+    Leg,
+    Fish,
+    /// The flesh of a fungus beast: it is cooked like meat and goes wrong if it is not done right.
+    Fungus,
+    Garlic,
+    Turnip,
+    Cabbage,
+    Pumpkin,
+    Fava,
+    Egg,
+    Fruit,
+    Dough,
+    /// A bone: it gives its savour to the pot and is never eaten.
+    Bone,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Meat, Kind::Onion, Kind::Carrot, Kind::Potato, Kind::Mushroom];
+    pub const ALL: [Kind; 18] = [
+        Kind::Meat,
+        Kind::Onion,
+        Kind::Carrot,
+        Kind::Potato,
+        Kind::Mushroom,
+        Kind::DarkMeat,
+        Kind::Leg,
+        Kind::Fish,
+        Kind::Fungus,
+        Kind::Garlic,
+        Kind::Turnip,
+        Kind::Cabbage,
+        Kind::Pumpkin,
+        Kind::Fava,
+        Kind::Egg,
+        Kind::Fruit,
+        Kind::Dough,
+        Kind::Bone,
+    ];
+    /// Flesh: it is judged by the heat of its middle, not by how soft it has gone.
+    pub fn flesh(self) -> bool {
+        matches!(self, Kind::Meat | Kind::DarkMeat | Kind::Leg | Kind::Fish | Kind::Fungus)
+    }
+    /// How many degrees its middle needs more (or less) than red meat to be done.
+    pub fn hotter(self) -> f64 {
+        match self {
+            Kind::Fish => -7.0,
+            Kind::Leg => -2.0,
+            Kind::DarkMeat => 4.0,
+            Kind::Fungus => 2.0,
+            _ => 0.0,
+        }
+    }
 }
 
 pub struct Ingredient {
@@ -44,6 +94,19 @@ pub fn ingredient(kind: Kind) -> &'static Ingredient {
         Kind::Carrot => &Ingredient { name: "Carrot", colour: [0xf0, 0x8a, 0x3c], height: 2.2, water: 0.87, sweet: 0.3, savour: 0.04, filling: 3.0, width: 128.0, depth: 34.0, soft: 0.72 },
         Kind::Potato => &Ingredient { name: "Potato", colour: [0xec, 0xd4, 0x88], height: 3.0, water: 0.78, sweet: 0.06, savour: 0.05, filling: 7.0, width: 92.0, depth: 66.0, soft: 0.6 },
         Kind::Mushroom => &Ingredient { name: "Mushroom", colour: [0xb8, 0x98, 0x78], height: 1.6, water: 0.9, sweet: 0.03, savour: 0.6, filling: 2.0, width: 62.0, depth: 56.0, soft: 1.2 },
+        Kind::DarkMeat => &Ingredient { name: "Dark meat", colour: [0x7a, 0x30, 0x3a], height: 2.4, water: 0.7, sweet: 0.02, savour: 0.62, filling: 9.0, width: 112.0, depth: 70.0, soft: 0.9 },
+        Kind::Leg => &Ingredient { name: "Moth leg", colour: [0xb8, 0xa0, 0x70], height: 1.2, water: 0.7, sweet: 0.05, savour: 0.4, filling: 3.0, width: 96.0, depth: 28.0, soft: 1.0 },
+        Kind::Fish => &Ingredient { name: "Fish", colour: [0xc8, 0xb4, 0xa8], height: 2.2, water: 0.78, sweet: 0.02, savour: 0.45, filling: 7.0, width: 124.0, depth: 54.0, soft: 1.3 },
+        Kind::Fungus => &Ingredient { name: "Fungus meat", colour: [0xa0, 0x92, 0x7a], height: 2.4, water: 0.82, sweet: 0.03, savour: 0.55, filling: 6.0, width: 100.0, depth: 62.0, soft: 1.1 },
+        Kind::Garlic => &Ingredient { name: "Garlic", colour: [0xf0, 0xec, 0xe0], height: 1.6, water: 0.6, sweet: 0.05, savour: 0.35, filling: 0.5, width: 40.0, depth: 34.0, soft: 1.0 },
+        Kind::Turnip => &Ingredient { name: "Turnip", colour: [0xe8, 0xe0, 0xd8], height: 3.0, water: 0.9, sweet: 0.12, savour: 0.05, filling: 5.0, width: 86.0, depth: 72.0, soft: 0.65 },
+        Kind::Cabbage => &Ingredient { name: "Cabbage", colour: [0x9a, 0xc0, 0x70], height: 2.2, water: 0.92, sweet: 0.1, savour: 0.08, filling: 2.0, width: 100.0, depth: 84.0, soft: 1.1 },
+        Kind::Pumpkin => &Ingredient { name: "Pumpkin", colour: [0xe8, 0x92, 0x30], height: 2.6, water: 0.9, sweet: 0.3, savour: 0.06, filling: 5.0, width: 96.0, depth: 70.0, soft: 0.8 },
+        Kind::Fava => &Ingredient { name: "Fava beans", colour: [0x88, 0xa0, 0x58], height: 1.4, water: 0.7, sweet: 0.04, savour: 0.18, filling: 6.0, width: 64.0, depth: 40.0, soft: 0.5 },
+        Kind::Egg => &Ingredient { name: "Egg", colour: [0xf0, 0xe8, 0xd0], height: 3.2, water: 0.75, sweet: 0.01, savour: 0.3, filling: 4.0, width: 44.0, depth: 34.0, soft: 1.0 },
+        Kind::Fruit => &Ingredient { name: "Wild fruit", colour: [0xb0, 0x3c, 0x58], height: 2.0, water: 0.84, sweet: 0.4, savour: 0.03, filling: 2.0, width: 50.0, depth: 46.0, soft: 1.3 },
+        Kind::Dough => &Ingredient { name: "Dough", colour: [0xe8, 0xd4, 0xa8], height: 2.6, water: 0.42, sweet: 0.03, savour: 0.02, filling: 11.0, width: 110.0, depth: 80.0, soft: 1.0 },
+        Kind::Bone => &Ingredient { name: "Bone", colour: [0xe0, 0xd8, 0xc0], height: 1.6, water: 0.1, sweet: 0.0, savour: 1.15, filling: 0.0, width: 96.0, depth: 30.0, soft: 0.1 },
     }
 }
 
@@ -52,8 +115,8 @@ pub fn shape(kind: Kind) -> Poly {
     let i = ingredient(kind);
     let n = 18;
     let e = match kind {
-        Kind::Meat => 3.2,
-        Kind::Carrot => 2.6,
+        Kind::Meat | Kind::DarkMeat | Kind::Pumpkin | Kind::Dough => 3.2,
+        Kind::Carrot | Kind::Leg | Kind::Bone | Kind::Fava => 2.6,
         _ => 2.0,
     };
     (0..n)
@@ -61,7 +124,7 @@ pub fn shape(kind: Kind) -> Poly {
             let a = k as f64 / n as f64 * std::f64::consts::TAU;
             let (c, s) = (a.cos(), a.sin());
             let q = (c.abs().powf(e) + s.abs().powf(e)).powf(-1.0 / e);
-            let taper = if kind == Kind::Carrot { 1.0 - 0.35 * c } else { 1.0 };
+            let taper = if matches!(kind, Kind::Carrot | Kind::Fish) { 1.0 - 0.35 * c } else { 1.0 };
             [c * q * i.width / 2.0, s * q * i.depth / 2.0 * taper]
         })
         .collect()
@@ -143,6 +206,16 @@ pub struct Piece {
     pub at: [f64; 2],
     /// Turning over: 1 down to 0 (for the picture only).
     pub turn: f64,
+    /// How good the ingredient was when it came out of the bag, 0 to 1 (a lot of quality 5 is 1).
+    pub quality: f64,
+    /// Which ingredient of the game's list it came from (the game fills it; the package does not read it).
+    pub source: u16,
+    /// Dough only: how far it has risen, 0 to 1.
+    pub proof: f64,
+    /// How much smoke it has taken, 0 to 1.
+    pub smoked: f64,
+    /// Which vessels warmed it (the game sets the bits: pan 1, pot 2, grill 4, spit 8, oven 16, smoker 32).
+    pub how: u8,
 }
 
 impl Piece {
@@ -164,6 +237,11 @@ impl Piece {
             inside: 1.0,
             at: [0.0; 2],
             turn: 0.0,
+            quality: 0.6,
+            source: 0,
+            proof: 0.0,
+            smoked: 0.0,
+            how: 0,
         }
     }
     pub fn whole(kind: Kind) -> Piece {
@@ -181,6 +259,14 @@ impl Piece {
     }
     pub fn height(&self) -> f64 {
         ingredient(self.kind).height.min(self.thick)
+    }
+    /// Dough rises in the warm: `room` is the air round it in degrees (about 28 to 36 is best; hot kills the yeast, cold sleeps).
+    pub fn rise(&mut self, dt: f64, room: f64) {
+        if self.kind != Kind::Dough || self.proof >= 1.0 {
+            return;
+        }
+        let best = (1.0 - (room - 32.0).abs() / 14.0).clamp(0.0, 1.0);
+        self.proof = (self.proof + dt * 0.0045 * best).min(1.0);
     }
 }
 
@@ -206,7 +292,7 @@ pub fn warm(o: &mut Piece, dt: f64, bottom: Face, top: Face, wet: bool) -> Heat 
     let dz = o.thick / K as f64;
     let r = (1.45e-3 * d / (dz * dz)).min(0.45);
     let ing = ingredient(o.kind);
-    let meat = o.kind == Kind::Meat;
+    let meat = o.kind.flesh();
     let (mut heat, mut steam) = (0.0, 0.0);
     for _ in 0..n {
         for (i, f) in [(0, bottom), (K - 1, top)] {
@@ -256,7 +342,7 @@ pub fn warm(o: &mut Piece, dt: f64, bottom: Face, top: Face, wet: bool) -> Heat 
                 o.dry[l] = dry.clamp(0.0, 1.0);
                 let tc = o.temp[i] + (f.temp - o.temp[i]) * 0.62 * o.dry[l];
                 if good && tc > 112.0 {
-                    o.crust[l] += d * ((tc - 150.0) / 24.0).exp() * 0.0088 * if matches!(o.kind, Kind::Onion | Kind::Carrot) { 1.35 } else { 1.0 };
+                    o.crust[l] += d * ((tc - 150.0) / 24.0).exp() * 0.0088 * if matches!(o.kind, Kind::Onion | Kind::Carrot | Kind::Pumpkin | Kind::Fruit | Kind::Turnip) { 1.35 } else if o.kind == Kind::Dough { 0.2 } else { 1.0 };
                 }
             }
         }

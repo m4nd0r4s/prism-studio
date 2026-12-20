@@ -11,6 +11,30 @@ pub struct Flavour {
     pub sour: f64,
 }
 
+/// A small fire of its own, the way the firebox is: logs burn down into a fire that comes and goes with the wood.
+#[derive(Clone, Debug, Default)]
+pub struct Fire {
+    pub wood: f64,
+    /// How alive it is, 0 to 1.
+    pub fire: f64,
+}
+
+impl Fire {
+    /// Adds a log. False when the box is full.
+    pub fn add_wood(&mut self) -> bool {
+        if self.wood > WOOD_MAX {
+            return false;
+        }
+        self.wood += 0.5;
+        true
+    }
+    pub fn step(&mut self, dt: f64, blow: f64) {
+        let want = (self.wood * 0.4).min(1.0) * (1.0 + blow * 0.5);
+        self.fire += (want - self.fire) * (dt / 18.0).min(1.0);
+        self.wood = (self.wood - dt * self.fire * (0.0032 + blow * 0.004)).max(0.0);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Stove {
     /// Firewood in the firebox, in logs of half a unit each (at most about five).
@@ -35,11 +59,65 @@ pub struct Stove {
     pub steam: f64,
     /// The pot ran dry with food in it.
     pub burnt: bool,
+    /// How much of the pot's size the vessel has (ml), and how well it keeps its heat (1 is the plain iron pot, below 1 loses heat faster).
+    pub pot_cap: f64,
+    pub pot_keep: f64,
+    /// What burnt food has left on the pan, 0 clean to 1 black: it spoils what is fried next and slows the heat. `scrub` takes it off.
+    pub foul: f64,
+    /// The coals under the grill and the spit.
+    pub hearth: Fire,
+    pub grill: Vec<Piece>,
+    pub spit: Vec<Piece>,
+    /// Somebody is turning the spit (the crank).
+    pub cranking: bool,
+    crank: f64,
+    /// The clay oven: its own fire, the heat of the inside, and what bakes.
+    pub oven_fire: Fire,
+    pub oven_temp: f64,
+    pub oven: Vec<Piece>,
+    /// The smoker: a small fire, green chips on it, the heat and the density of the smoke inside, and what hangs in it.
+    pub smoke_fire: Fire,
+    pub chips: f64,
+    pub smoke_temp: f64,
+    pub smoke_density: f64,
+    pub smoker: Vec<Piece>,
 }
 
 impl Default for Stove {
     fn default() -> Self {
-        Stove { wood: 0.0, fire: 0.0, plate: AMB, oil: 0.0, pull: 0.0, pan: Vec::new(), pot: Vec::new(), water: 0.0, pot_temp: AMB, stock: Flavour::default(), time: 0.0, smoke: false, damp: 0.0, steam: 0.0, burnt: false }
+        Stove {
+            wood: 0.0,
+            fire: 0.0,
+            plate: AMB,
+            oil: 0.0,
+            pull: 0.0,
+            pan: Vec::new(),
+            pot: Vec::new(),
+            water: 0.0,
+            pot_temp: AMB,
+            stock: Flavour::default(),
+            time: 0.0,
+            smoke: false,
+            damp: 0.0,
+            steam: 0.0,
+            burnt: false,
+            pot_cap: 1200.0,
+            pot_keep: 1.0,
+            foul: 0.0,
+            hearth: Fire::default(),
+            grill: Vec::new(),
+            spit: Vec::new(),
+            cranking: false,
+            crank: 0.0,
+            oven_fire: Fire::default(),
+            oven_temp: AMB,
+            oven: Vec::new(),
+            smoke_fire: Fire::default(),
+            chips: 0.0,
+            smoke_temp: AMB,
+            smoke_density: 0.0,
+            smoker: Vec::new(),
+        }
     }
 }
 
@@ -68,7 +146,7 @@ impl Stove {
 
     /// Pours water in the pot (300 ml). False when it is full.
     pub fn add_water(&mut self) -> bool {
-        if self.water > 1100.0 {
+        if self.water > self.pot_cap - 100.0 {
             return false;
         }
         let q = self.water;
@@ -113,7 +191,7 @@ impl Stove {
         let (oil, damp) = (self.oil, self.damp);
         for i in 0..self.pan.len() {
             let r = self.pan[i].at[0].hypot(self.pan[i].at[1]);
-            let grip = (if oil > 0.1 { 0.0052 } else { 0.003 }) * (1.0 - 0.35 * damp.min(1.0));
+            let grip = (if oil > 0.1 { 0.0052 } else { 0.003 }) * (1.0 - 0.35 * damp.min(1.0)) * (1.0 - 0.4 * self.foul);
             let below = Face { temp: self.plate_at(r), grip, damp };
             let above = Face { temp: AMB + 20.0, grip: 0.00006 + damp * 0.0002, damp: 0.0 };
             let h = warm(&mut self.pan[i], dt, below, above, false);
@@ -130,7 +208,7 @@ impl Stove {
             self.oil = (self.oil - dt * 0.004).max(0.0);
         }
         if self.water > 0.0 {
-            let e = self.fire * 1250.0 * dt / (self.water + 60.0) * 0.62 - (self.pot_temp - AMB) * 0.0011 * dt;
+            let e = self.fire * 1250.0 * dt / (self.water + 60.0) * 0.62 - (self.pot_temp - AMB) * 0.0011 * dt / self.pot_keep.max(0.2);
             self.pot_temp += e;
             if self.pot_temp > 100.0 {
                 self.water = (self.water - (self.pot_temp - 100.0) * self.water * 0.00022 - dt * 0.03).max(0.0);
@@ -152,6 +230,84 @@ impl Stove {
             }
             if self.water < 8.0 && !self.pot.is_empty() {
                 self.burnt = true;
+            }
+        }
+        // what burns in the pan stays on it
+        let charred = self.pan.iter().filter(|o| o.crust[0].max(o.crust[1]) > 2.6).count() as f64;
+        self.foul = (self.foul + charred * dt * 0.004).min(1.0);
+        self.step_more(dt, blow);
+    }
+
+    /// Scrubs the pan (`amount` 0 to 1 of the foulness).
+    pub fn scrub(&mut self, amount: f64) {
+        self.foul = (self.foul - amount).max(0.0);
+    }
+
+    /// The temperature of the bars of the grill: the coals under them.
+    pub fn grill_temp(&self) -> f64 {
+        AMB + self.hearth.fire * 210.0
+    }
+
+    /// The grill, the spit, the oven and the smoker.
+    fn step_more(&mut self, dt: f64, blow: f64) {
+        self.hearth.step(dt, blow);
+        self.oven_fire.step(dt, 0.0);
+        self.smoke_fire.step(dt, 0.0);
+        // the grill: the bars burn the face that lies on them, the air over the coals warms the other a little
+        let bars = self.grill_temp();
+        let air = AMB + self.hearth.fire * 70.0;
+        for o in &mut self.grill {
+            let below = Face { temp: bars, grip: 0.0016, damp: 0.0 };
+            let above = Face { temp: air, grip: 0.0004, damp: 0.0 };
+            warm(o, dt, below, above, false);
+        }
+        // the spit: the face to the coals takes the fire; turning it spreads the heat
+        if self.cranking {
+            self.crank += dt;
+            if self.crank >= 3.0 {
+                self.crank = 0.0;
+                for o in &mut self.spit {
+                    o.flip();
+                }
+            }
+        }
+        for o in &mut self.spit {
+            let toward = Face { temp: AMB + self.hearth.fire * 260.0, grip: 0.0013, damp: 0.0 };
+            let away = Face { temp: AMB + self.hearth.fire * 45.0, grip: 0.0003, damp: 0.0 };
+            warm(o, dt, toward, away, false);
+        }
+        // the oven: a clay dome that takes a long time to heat and keeps it
+        let want = AMB + self.oven_fire.fire * 300.0;
+        let mut taken = 0.0;
+        // a pie: what is baked under a dough lid (anything but the dough, with dough in the oven) browns only a quarter as fast
+        let lidded = self.oven.iter().any(|o| o.kind == crate::Kind::Dough);
+        for o in &mut self.oven {
+            let floor = Face { temp: self.oven_temp * 0.85 + AMB * 0.15, grip: 0.0016, damp: 0.0 };
+            let air = Face { temp: self.oven_temp, grip: 0.0011, damp: 0.0 };
+            let before = o.crust;
+            taken += warm(o, dt, floor, air, false).heat;
+            if lidded && o.kind != crate::Kind::Dough {
+                for l in 0..o.crust.len() {
+                    o.crust[l] = before[l] + (o.crust[l] - before[l]) * 0.25;
+                }
+            }
+        }
+        self.oven_temp += (want - self.oven_temp) * (dt * 0.012) - taken * 0.0016;
+        self.oven_temp = self.oven_temp.clamp(AMB, 340.0);
+        // the smoker: gentle heat and thick smoke; the chips burn away
+        let fire = self.smoke_fire.fire;
+        self.chips = (self.chips - dt * 0.0012 * (0.3 + fire)).max(0.0);
+        let want_density = if fire > 0.03 { (self.chips * 0.6 + fire * 0.15).min(1.0) } else { 0.0 };
+        self.smoke_density += (want_density - self.smoke_density) * (dt / 10.0).min(1.0);
+        let want_temp = AMB + fire * 85.0 - self.chips * 9.0;
+        self.smoke_temp += (want_temp.max(AMB) - self.smoke_temp) * (dt * 0.02).min(1.0);
+        for o in &mut self.smoker {
+            let face = Face { temp: self.smoke_temp, grip: 0.0006, damp: self.smoke_density * 0.5 };
+            warm(o, dt, face, face, false);
+            o.smoked = (o.smoked + dt * self.smoke_density * 0.0016 / (0.5 + o.thick * 0.5)).min(1.0);
+            // smoke dries
+            for w in &mut o.water {
+                *w = (*w - dt * 0.000004 * (self.smoke_temp - AMB).max(0.0)).max(0.2);
             }
         }
     }

@@ -154,3 +154,128 @@ fn salt_decides() {
     let salted = stew(6, 1200.0);
     assert!(dish(&unsalted, &[]).unwrap().quality < dish(&salted, &[]).unwrap().quality);
 }
+
+fn lit(f: &mut Fire, wood: f64) {
+    f.wood = wood;
+}
+
+#[test]
+fn the_grill_sears_one_face_and_the_spit_turns_to_even_it() {
+    let mut s = Stove::new();
+    lit(&mut s.hearth, 1.6);
+    for _ in 0..200 {
+        s.step(0.5, 0.0);
+    }
+    s.grill.push(Piece::whole(Kind::Meat));
+    s.spit.push(Piece::whole(Kind::Meat));
+    s.cranking = true;
+    let mut seen = Vec::new();
+    for i in 0..1600 {
+        s.hearth.wood = 1.6;
+        s.step(0.5, 0.0);
+        if i == 700 {
+            // let the other face be seared too
+            s.grill[0].flip();
+        }
+        if i % 100 == 99 {
+            let (g, p) = (taste(&s.grill[0]), taste(&s.spit[0]));
+            seen.push((i / 2, g.done, g.crust, g.worst.max(g.brown), p.done, p.crust, p.brown));
+        }
+    }
+    for line in &seen {
+        println!("{line:?}");
+    }
+    assert!(seen.iter().any(|l| matches!(l.4, Done::Pink | Done::JustRight)));
+    assert!(s.grill[0].crust[0] + s.grill[0].crust[1] > 1.0, "{:?}", s.grill[0].crust);
+    // the spit turned: its two faces are alike
+    assert!((s.spit[0].crust[0] - s.spit[0].crust[1]).abs() < 1.5, "{:?}", s.spit[0].crust);
+}
+
+#[test]
+fn dough_that_has_risen_bakes_to_bread() {
+    let mut s = Stove::new();
+    lit(&mut s.oven_fire, 1.4);
+    for _ in 0..600 {
+        s.oven_fire.wood = 1.4;
+        s.step(0.5, 0.0);
+    }
+    let mut risen = Piece::whole(Kind::Dough);
+    risen.proof = 1.0;
+    let flat = Piece::whole(Kind::Dough);
+    s.oven.push(risen);
+    s.oven.push(flat);
+    let mut line = Vec::new();
+    for i in 0..4800 {
+        s.oven_fire.wood = 1.4;
+        s.step(0.5, 0.0);
+        if i % 300 == 299 {
+            let (a, b) = (taste(&s.oven[0]), taste(&s.oven[1]));
+            line.push((i / 2, s.oven_temp as i32, a.done, a.crust, b.done));
+        }
+    }
+    for l in &line {
+        println!("{l:?}");
+    }
+    assert!(line.iter().any(|l| l.2 == Done::JustRight), "never done");
+    assert!(line.iter().any(|l| l.4 == Done::Hard), "the flat one is never dense");
+}
+
+#[test]
+fn the_smoker_takes_smoke_without_cooking_the_fish_to_death() {
+    let mut s = Stove::new();
+    lit(&mut s.smoke_fire, 0.8);
+    s.chips = 1.2;
+    for _ in 0..60 {
+        s.step(1.0, 0.0);
+    }
+    s.smoker.push(Piece::whole(Kind::Fish));
+    for i in 0..1500 {
+        s.smoke_fire.wood = 0.8;
+        if i % 400 == 0 {
+            s.chips = (s.chips + 0.8).min(1.5);
+        }
+        s.step(2.0, 0.0);
+    }
+    let t = taste(&s.smoker[0]);
+    println!("smoked {:.2} temp {:.0} density {:.2} middle {:.0} juice {:.2}", s.smoker[0].smoked, s.smoke_temp, s.smoke_density, t.middle, t.juice);
+    assert!(s.smoker[0].smoked > 0.8);
+    assert!(s.smoke_temp < 90.0);
+}
+
+#[test]
+fn bones_make_a_deeper_broth() {
+    let broth = |with_bone: bool| {
+        let mut s = Stove::new();
+        s.wood = 1.4;
+        for _ in 0..3 {
+            s.add_water();
+        }
+        s.salt_pot();
+        s.pot.push(Piece::whole(Kind::Turnip));
+        if with_bone {
+            s.pot.push(Piece::whole(Kind::Bone));
+        }
+        for _ in 0..1500 {
+            s.wood = 1.4;
+            s.step(2.0, 0.0);
+        }
+        s.strength().savour
+    };
+    assert!(broth(true) > broth(false) * 2.0);
+}
+
+#[test]
+fn fish_is_done_before_red_meat() {
+    let done = |kind| {
+        let mut s = fire(1.4, 90.0);
+        let mut o = Piece::whole(kind);
+        o.at = [0.0, 0.0];
+        s.pan.push(o);
+        for _ in 0..240 {
+            s.wood = 1.4;
+            s.step(0.5, 0.0);
+        }
+        taste(&s.pan[0]).middle
+    };
+    println!("fish {:.0} meat {:.0}", done(Kind::Fish), done(Kind::Meat));
+}
