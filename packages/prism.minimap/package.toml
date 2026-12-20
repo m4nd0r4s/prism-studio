@@ -1,6 +1,6 @@
 [package]
 id = "prism.minimap"
-version = "1.0.0"
+version = "1.1.0"
 name = "Minimap"
 description = "A round pixel-art map that turns with the camera: pins on entities, a goal that stays on the rim when it is far, and a dotted route."
 authors = ["Prism"]

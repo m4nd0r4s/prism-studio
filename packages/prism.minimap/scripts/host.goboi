@@ -14,5 +14,39 @@ fn show_way(way: Way, shown: bool)
 fn reach(metres: float)
 /// Shows or hides the compass around the map.
 fn compass(shown: bool)
+/// Adds a place of the world: an id, the name to show, what it is (`smithy`, `bakery`, `tavern`, `market`, `archive`, `temple`, `healing`, `guard`, `master`, or any other word for a flag; it is also its icon), where it is, and how close counts as a visit. It stays off the map until it is heard of or visited.
+fn place_add(id: string, name: string, kind: string, at: Vec3, reach: float)
+/// Somebody told of this place: it shows faded until it is visited. True when that was news.
+fn place_hear(id: string) -> bool
+/// The player was there: it shows in colour. True when that was news (walking up to a place does this by itself).
+fn place_visit(id: string) -> bool
+/// How well a place is known: 0 not at all, 1 heard of, 2 visited.
+fn place_state(id: string) -> int
+/// The id of the closest place of a kind to a point, or empty when there is none.
+fn place_nearest(kind: string, to: Vec3) -> string
+/// Where a place is (y 0), or where the middle of the map is when there is no such place.
+fn place_at(id: string) -> Vec3
+/// The name of a place, or empty.
+fn place_name(id: string) -> string
+/// What is known of the places, as text for the save (`smithy.3=2,bakery.1=1`).
+fn places_save() -> string
+/// Takes text that `places_save` wrote (before or after the places are added).
+fn places_load(text: string)
+/// Goes up whenever what is known changes: save when it does.
+fn places_version() -> int
+/// Forgets every place.
+fn places_clear()
+/// The name of the place under the pointer on a map with `hover`, or empty.
+fn hover_name() -> string
+/// How well the place under the pointer is known (0 when none): 1 heard of, 2 visited.
+fn hover_state() -> int
+/// Puts the pointer on the maps with `hover` where a mouse is not (-0.5 to 0.5 across the map, y down): a test, or a gamepad cursor.
+fn pointer_at(x: float, y: float)
+/// Puts that pointer on the icon of a place, by its id (a test that wants to see a name on hover).
+fn pointer_over(id: string)
+/// The mouse leads again.
+fn pointer_clear()
+/// Where the icon of the place under the pointer is on the screen, in logical pixels from the top left of the window.
+fn hover_at() -> Vec2
 /// Shows or hides the pin of an entity that has a `MapPin`.
 fn show_pin(pin: Entity, shown: bool)

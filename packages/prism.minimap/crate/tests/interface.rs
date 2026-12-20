@@ -49,6 +49,7 @@ fn drawn(turn: f32, goal: Option<Vec2>, pins: &[(Vec2, PinLook)]) -> Canvas {
         reach: 50.0,
         dots: &[],
         pins,
+        places: &[],
         goal,
         route: &[],
         compass: false,
@@ -110,4 +111,46 @@ fn the_trail_stands_still_while_one_walks() {
     let (before, after) = (guide(0.0).trail(2.0, 10.0), guide(1.0).trail(2.0, 10.0));
     assert!(before.len() == 6 && before[0].distance(Vec2::ZERO) < 1e-3);
     assert!(after[0].distance(before[1]) < 1e-3);
+}
+
+#[test]
+fn a_place_shows_faded_when_heard_of_and_in_colour_when_visited() {
+    use prism_minimap::ScenePlace;
+    let draw = |state: u8, hovered: bool| {
+        // state 0: the player knows nothing of it, so the game gives the map nothing to draw
+        let places: Vec<ScenePlace> = if state == 0 { vec![] } else { vec![ScenePlace { at: Vec2::new(20.0, 0.0), kind: "smithy", state, hovered }] };
+        let mut canvas = Canvas::new(104);
+        Scene {
+            picture: &land(),
+            centre: Vec2::ZERO,
+            turn: 0.0,
+            heading: 0.0,
+            reach: 50.0,
+            dots: &[],
+            pins: &[],
+            places: &places,
+            goal: None,
+            route: &[],
+            compass: false,
+            now: 0.0,
+        }
+        .draw(&mut canvas);
+        canvas
+    };
+    let (none, heard, visited, hovered) = (draw(0, false), draw(1, false), draw(2, false), draw(2, true));
+    let differs = |a: &Canvas, b: &Canvas| a.data.iter().zip(&b.data).filter(|(x, y)| x != y).count();
+    assert!(differs(&none, &heard) > 5, "a place heard of is on the map");
+    assert!(differs(&heard, &visited) > 5, "and faded until it is visited");
+    assert!(differs(&visited, &hovered) > 20, "the pointer frames it");
+}
+
+#[test]
+fn the_pointer_maps_back_to_the_world() {
+    let (radius, reach, turn, centre) = (40.0_f32, 80.0_f32, 0.7_f32, Vec2::new(5.0, -3.0));
+    let (s, c) = turn.sin_cos();
+    let world = Vec2::new(23.0, 11.0);
+    let d = (world - centre) * (radius / reach);
+    let texels = Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
+    let back = prism_minimap::to_world(texels, radius, reach, turn, centre);
+    assert!(back.distance(world) < 1e-3, "{back}");
 }
