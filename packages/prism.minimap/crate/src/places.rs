@@ -188,6 +188,8 @@ pub const ICONS: &[Icon] = &[
     // a vein named for the miner: a gem in the rock
     Icon { kind: "vein", rows: ["#######", "#aaaaa#", "#aabaa#", "#abbba#", "#aabaa#", "#aaaaa#", "#######"], palette: [[0x6a, 0x66, 0x62], [0xe0, 0x45, 0x3a], [0xff, 0xfb, 0xe0]] },
     // anything else: a flag
+    // the grower's gardens: a sprout over a bed of soil
+    Icon { kind: "garden", rows: ["...#...", "..#b#..", ".#bbb#.", "..#b#..", "#######", "#aaaaa#", "#######"], palette: [[0x7a, 0x56, 0x36], [0x6a, 0xc0, 0x4a], [0xff, 0xfb, 0xe0]] },
     Icon { kind: "flag", rows: ["#####..", "#bbbaa.", "#bbbaa.", "#aaaa#.", "#####..", "#......", "#......"], palette: [[0xc2, 0x4a, 0x3a], [0xff, 0xd9, 0x4a], [0xff, 0xfb, 0xe0]] },
 ];
 
