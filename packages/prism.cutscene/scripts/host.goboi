@@ -1,0 +1,88 @@
+// The interface of prism.cutscene (made by `cargo test` in crate/): the cinema module and its enums.
+/// How a move starts and ends: `Soft` is the gentle default of a dolly.
+@module("cinema") enum Easing { Linear, In, Out, InOut, Soft }
+/// How fast a body goes: metres per second 1.4, 3, 4.6, 6.2 and 8.
+@module("cinema") enum Gait { Stroll, Walk, Jog, Run, Sprint }
+/// What a text card is for: a big title, a caption low on the left, a tag high on the left, a line to read.
+@module("cinema") enum CardKind { Title, Caption, Tag, Quote }
+module cinema
+/// Starts a cutscene: the clock goes to 0 and the cards, the subtitle and the log of cues are cleared. A capture begins here.
+fn begin()
+/// Ends it: the bars and the fade go, and a capture is written out and the game exits.
+fn end()
+/// Is a cutscene running?
+fn active() -> bool
+/// Seconds since `begin` (the clock of the cutscene: fixed steps while capturing).
+fn time() -> float
+/// Is the cutscene being captured to frames?
+fn capturing() -> bool
+/// A cut: the camera is there at once. `yaw` 0 looks from +z towards -z, 90 from +x (degrees); `pitch` is the height of the eye over the ground in degrees; `zoom` is how much it takes in.
+fn camera_cut(target: Vec3, yaw: float, pitch: float, zoom: float)
+/// All of the view to a new one in `seconds`: a dolly, a turn, a crane and a push in together.
+fn camera_go(target: Vec3, yaw: float, pitch: float, zoom: float, seconds: float, ease: Easing)
+/// A dolly: the point the camera looks at slides to another.
+fn camera_dolly(target: Vec3, seconds: float, ease: Easing)
+/// An orbit: the camera turns about what it looks at by this many degrees (positive turns to the right).
+fn camera_orbit(degrees: float, seconds: float, ease: Easing)
+/// A crane: the eye rises or falls (degrees over the ground) while the zoom changes.
+fn camera_crane(pitch: float, zoom: float, seconds: float, ease: Easing)
+/// The camera looks along a smooth curve through the points, at a steady pace.
+fn camera_track(points: [Vec3], seconds: float, ease: Easing)
+/// The camera stays on an actor (plus an offset); `lag` is how quickly it catches up: 0 sticks to the actor, 4 trails a little.
+fn camera_follow(actor: string, offset: Vec3, lag: float)
+/// The camera stops following.
+fn camera_free()
+/// The screen shakes by this many metres, fading.
+fn camera_shake(metres: float)
+/// Is a camera move still going?
+fn camera_busy() -> bool
+/// What the camera looks at now.
+fn camera_target() -> Vec3
+/// The turn of the camera now, in degrees.
+fn camera_yaw() -> float
+/// Names an actor and puts it somewhere facing a way (degrees). The game gives it a body (the hero, a resident).
+fn cast(name: string, at: Vec3, heading: float)
+/// The actor goes back to the game.
+fn dismiss(name: string)
+fn has(name: string) -> bool
+/// Where an actor is now.
+fn pos(name: string) -> Vec3
+/// Which way an actor faces, in degrees.
+fn heading(name: string) -> float
+/// How fast an actor goes, in metres per second.
+fn speed(name: string) -> float
+/// The way from one point to another in degrees (0 faces +z).
+fn bearing(from: Vec3, to: Vec3) -> float
+/// A route between two points that goes round what is in the way (the streets of a city), or the straight line.
+fn route(from: Vec3, to: Vec3) -> [Vec3]
+/// The actor walks through the points at a gait, facing the way it goes; it ends facing `end_heading` degrees (999 for as it is).
+/// It starts when what it was told before is done.
+fn walk(name: string, route: [Vec3], gait: Gait, end_heading: float)
+/// The same at a speed of your own, in metres per second.
+fn walk_at(name: string, route: [Vec3], speed: float, end_heading: float)
+/// The actor turns on the spot to face a heading in degrees.
+fn turn(name: string, degrees: float)
+/// The actor stands for this many seconds before it does the next thing.
+fn pause(name: string, seconds: float)
+/// The actor plays a clip once (`rate` 1 is as recorded; `upper` keeps the legs to the walk). It is busy for as long as the clip lasts.
+fn play(name: string, clip: Clip, rate: float, upper: bool)
+/// What the actor does when it stands (sitting, talking) until `idle_free`.
+fn idle(name: string, clip: Clip)
+fn idle_free(name: string)
+/// Has the actor something left to do from what it was told?
+fn busy(name: string) -> bool
+/// Forgets what the actor was told.
+fn stop(name: string)
+/// The letterbox bars close to this height, in percent of the screen height each (12 makes a wide film frame), in `seconds`.
+fn letterbox(percent: float, seconds: float)
+/// The screen fades to a colour (0 to 1 each) by `alpha` (1 covers it) in `seconds`.
+fn fade(red: float, green: float, blue: float, alpha: float, seconds: float)
+fn fade_busy() -> bool
+/// Shows a text card for `seconds` (it fades in and out). `sub` is the smaller line under it.
+fn card(kind: CardKind, text: string, sub: string, seconds: float)
+fn card_busy() -> bool
+/// A subtitle at the bottom: who speaks (may be empty) and what they say.
+fn subtitle(speaker: string, text: string, seconds: float)
+fn subtitle_busy() -> bool
+/// Writes a sound or music cue in the log of the timeline. A capture takes its soundtrack from this log. `kind` is "sound", "music" or "stop".
+fn cue(kind: string, name: string, volume: float, pitch: float)

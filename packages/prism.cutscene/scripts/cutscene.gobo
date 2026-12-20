@@ -1,0 +1,208 @@
+// prism.cutscene: a cutscene is a coroutine. A project writes
+//     use pkg::prism_cutscene::cutscene
+//     use cinema::{Easing, Gait, CardKind}
+//     coro fn arrival() {
+//         cutscene::begin(12.0)                                              // letterbox bars, the clock of the cutscene starts
+//         cutscene::cut(Vec3::new(0.0, 1.0, 0.0), 30.0, 25.0, 6.0)           // a cut: where to look, turn, height of the eye, zoom
+//         all {                                                              // things that happen together
+//             cutscene::walk("hero", Vec3::new(8.0, 0.0, 4.0), Gait::Run)    // walks, facing the way it goes, and waits until it arrives
+//             cutscene::dolly(Vec3::new(8.0, 1.0, 4.0), 3.0, Easing::Soft)   // a dolly that takes 3 seconds
+//         }
+//         cutscene::title("Casca", "the city of the Rings", 3.0)
+//         cutscene::finish()
+//     }
+// The timeline is plain Gobo: `wait`, `all { .. }` (every branch must end), `race { .. }` (the first one ends the others), loops and ifs.
+// What moves (the camera, the actors) and what is drawn (bars, fades, cards) is the host module `cinema`; this file waits for it.
+use cinema
+use cinema::{Easing, Gait, CardKind}
+use math::Vec3
+use motion::Clip
+use time::wait
+use asset
+use audio
+
+/// Starts a cutscene: letterbox bars of `bars` percent of the screen height each (0 for none; 12 is a wide film frame) close in over a second.
+fn begin(bars: float) {
+    cinema::begin()
+    if bars > 0.0 { cinema::letterbox(bars, 1.0) }
+}
+
+/// Ends it: the bars open, the fade goes, and a capture is saved. Nothing of the cutscene is on screen afterwards.
+fn finish() {
+    cinema::end()
+}
+
+/// Seconds to wait (for a shot that lasts).
+coro fn hold(seconds: float) {
+    wait(seconds)
+}
+
+// ---- the camera
+
+/// A cut: the camera is there at once. `yaw` 0 looks from the south (+z), 90 from the east; `pitch` is the height of the eye in degrees; `zoom` how much it takes in.
+fn cut(target: Vec3, yaw: float, pitch: float, zoom: float) {
+    cinema::camera_cut(target, yaw, pitch, zoom)
+}
+
+/// Everything to a new view in `seconds`, and waits for it.
+coro fn go(target: Vec3, yaw: float, pitch: float, zoom: float, seconds: float, ease: Easing) {
+    cinema::camera_go(target, yaw, pitch, zoom, seconds, ease)
+    wait(seconds)
+}
+
+/// A dolly: the camera slides to look at another point.
+coro fn dolly(target: Vec3, seconds: float, ease: Easing) {
+    cinema::camera_dolly(target, seconds, ease)
+    wait(seconds)
+}
+
+/// An orbit: the camera turns round what it looks at.
+coro fn orbit(degrees: float, seconds: float, ease: Easing) {
+    cinema::camera_orbit(degrees, seconds, ease)
+    wait(seconds)
+}
+
+/// A crane: the eye rises or falls while the camera comes in or out.
+coro fn crane(pitch: float, zoom: float, seconds: float, ease: Easing) {
+    cinema::camera_crane(pitch, zoom, seconds, ease)
+    wait(seconds)
+}
+
+/// The camera looks along a smooth curve through the points.
+coro fn track(points: [Vec3], seconds: float, ease: Easing) {
+    cinema::camera_track(points, seconds, ease)
+    wait(seconds)
+}
+
+/// The camera stays on an actor from now on (`offset` is added to where it stands; `lag` 0 sticks, 4 trails a little).
+fn follow(actor: string, offset: Vec3, lag: float) {
+    cinema::camera_follow(actor, offset, lag)
+}
+
+fn unfollow() {
+    cinema::camera_free()
+}
+
+fn shake(metres: float) {
+    cinema::camera_shake(metres)
+}
+
+// ---- the actors
+
+/// Where an actor stands now.
+fn where_is(actor: string) -> Vec3 {
+    cinema::pos(actor)
+}
+
+/// What an actor is told with `end_heading` when it should end as it is.
+fn keep_heading() -> float {
+    999.0
+}
+
+/// The actor walks straight to a point at a gait, facing the way it goes, and the timeline waits until it is there.
+coro fn walk(actor: string, to: Vec3, gait: Gait) {
+    cinema::walk(actor, [to], gait, keep_heading())
+    wait_until { not cinema::busy(actor) }
+}
+
+/// The same, and it ends facing `end_heading` degrees.
+coro fn walk_facing(actor: string, to: Vec3, gait: Gait, end_heading: float) {
+    cinema::walk(actor, [to], gait, end_heading)
+    wait_until { not cinema::busy(actor) }
+}
+
+/// The actor walks the way the game's streets go (a straight line where the game knows none).
+coro fn go_to(actor: string, to: Vec3, gait: Gait) {
+    cinema::walk(actor, cinema::route(cinema::pos(actor), to), gait, keep_heading())
+    wait_until { not cinema::busy(actor) }
+}
+
+/// The same, ending turned towards a point (somebody to talk to).
+coro fn go_to_facing(actor: string, to: Vec3, gait: Gait, towards: Vec3) {
+    cinema::walk(actor, cinema::route(cinema::pos(actor), to), gait, cinema::bearing(to, towards))
+    wait_until { not cinema::busy(actor) }
+}
+
+/// Through several points, one after the other without stopping.
+coro fn walk_through(actor: string, route: [Vec3], gait: Gait) {
+    cinema::walk(actor, route, gait, keep_heading())
+    wait_until { not cinema::busy(actor) }
+}
+
+/// Turns the actor to face a point.
+coro fn face(actor: string, towards: Vec3) {
+    cinema::turn(actor, cinema::bearing(cinema::pos(actor), towards))
+    wait_until { not cinema::busy(actor) }
+}
+
+/// Turns the actor to a heading in degrees.
+coro fn turn(actor: string, degrees: float) {
+    cinema::turn(actor, degrees)
+    wait_until { not cinema::busy(actor) }
+}
+
+/// The actor plays a clip once, over the whole body, and the timeline waits until it is over.
+coro fn act(actor: string, clip: Clip, rate: float) {
+    cinema::play(actor, clip, rate, false)
+    wait_until { not cinema::busy(actor) }
+}
+
+/// The same with the upper body only (the legs go on walking).
+coro fn act_upper(actor: string, clip: Clip, rate: float) {
+    cinema::play(actor, clip, rate, true)
+    wait_until { not cinema::busy(actor) }
+}
+
+/// The actor stands for a time.
+coro fn stand(actor: string, seconds: float) {
+    cinema::pause(actor, seconds)
+    wait_until { not cinema::busy(actor) }
+}
+
+// ---- the picture
+
+/// The screen goes to black (or any colour) and the timeline waits.
+coro fn fade_out(seconds: float) {
+    cinema::fade(0.0, 0.0, 0.0, 1.0, seconds)
+    wait(seconds)
+}
+
+/// From black to the picture.
+coro fn fade_in(seconds: float) {
+    cinema::fade(0.0, 0.0, 0.0, 0.0, seconds)
+    wait(seconds)
+}
+
+/// Starts from black: the picture is covered at once, and `fade_in` brings it back.
+fn start_black() {
+    cinema::fade(0.0, 0.0, 0.0, 1.0, 0.0)
+}
+
+/// A big title in the middle, for `seconds`; the timeline waits.
+coro fn title(text: string, sub: string, seconds: float) {
+    cinema::card(CardKind::Title, text, sub, seconds)
+    wait(seconds)
+}
+
+/// Shows a card and goes on at once (it fades by itself).
+fn card(kind: CardKind, text: string, sub: string, seconds: float) {
+    cinema::card(kind, text, sub, seconds)
+}
+
+/// A line of dialogue under the picture; the timeline waits while it shows.
+coro fn say(speaker: string, text: string, seconds: float) {
+    cinema::subtitle(speaker, text, seconds)
+    wait(seconds)
+}
+
+// ---- sound
+
+/// A sound at a volume and a pitch (1 is as recorded). It plays now (a capture has it in its soundtrack: everything that plays while a cutscene runs is logged).
+fn sound(path: string, volume: float, pitch: float) {
+    audio::play(asset::audio(path), volume, pitch)
+}
+
+/// A piece of music that starts now (it fades in over `fade` seconds).
+fn music(path: string, volume: float, fade: float) {
+    audio::play_music(asset::audio(path), fade)
+}

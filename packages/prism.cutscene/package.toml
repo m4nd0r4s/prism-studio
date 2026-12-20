@@ -1,0 +1,17 @@
+[package]
+id = "prism.cutscene"
+version = "0.1.0"
+name = "Cutscene"
+description = "Cutscenes and trailers as a Gobo script: a camera that dollies, orbits, cranes, tracks a path or follows an actor with easing; actors that walk and run along a route facing the way they go with the gait of their speed; letterbox, fades, text cards and subtitles; sound and music cues; and a deterministic fixed-step frame capture (PNG frames, then ffmpeg). The game connects its own camera and bodies; the package keeps the timeline."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["cinematic", "camera", "trailer", "video", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = { "prism.motion" = "^1.0" }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
