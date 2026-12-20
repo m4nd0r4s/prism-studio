@@ -29,7 +29,7 @@ fn every_mesh_builds() {
     sane("tub", &tools::tub());
     sane("water", &tools::water(1.0, 0.5));
     sane("frame", &tools::grindstone_frame());
-    sane("roller", &tools::roller());
+    sane("wheel", &tools::grind_wheel());
     sane("tongs", &tools::tongs(1.5));
     for face in 0..3 {
         sane("hammer", &tools::hammer(face));

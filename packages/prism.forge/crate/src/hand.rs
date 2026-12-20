@@ -260,12 +260,14 @@ const SWING_SECS: f32 = 0.09;
 pub const BLOW_SECS: f32 = 0.7;
 const RECOVER_SECS: f32 = 0.25;
 const PLUNGE_SECS: f32 = 1.7;
+/// How long a blade can be and still be seen whole at the anvil and the stone (cm).
+const LONG_BLADE: f32 = 54.0;
 const HOVER_TURN: f32 = 0.25;
 const RAISED_TURN: f32 = 1.85;
 /// From the hammer's face to the hand that holds it, at rest on the work.
 const GRIP: Vec3 = Vec3::new(0.0, 6.8, 43.0);
 /// How far the hammer is turned about the upright (radians): the haft goes towards the player and to the right.
-const HAMMER_YAW: f32 = 0.55;
+const HAMMER_YAW: f32 = 2.24;
 /// The top of the horn where the bar lies on it.
 pub const HORN_TOP: f32 = 76.0;
 /// Where the bar's base end waits on the anvil: a little in from the left edge of the face.
@@ -438,8 +440,13 @@ impl Hand {
     pub fn zoom(&self, forge: &Forge) -> f32 {
         let base = zoom_cm(self.station);
         if matches!(self.station, Station::Fire | Station::Anvil | Station::Stone) {
-            // a long blade is seen whole
-            return base.max((forge.bar.length() as f32 + 10.0) * 0.28);
+            // a blade up to a good arm's length is seen whole; a longer one is seen a stretch at a time (the camera follows the blow), so that it is not a thread next to the anvil
+            let seen = if self.station == Station::Fire { forge.bar.length() as f32 } else { (forge.bar.length() as f32).min(LONG_BLADE) };
+            return base.max((seen + 10.0) * 0.28);
+        }
+        if self.station == Station::Tub {
+            // the bar hangs from the tongs over the water: the whole of it, the tongs and the tub are in view, the longer the bar the further the camera stands
+            return base.max((forge.bar.length() as f32 + 40.0) * 0.44);
         }
         if self.station != Station::Mount {
             return base;
@@ -452,9 +459,21 @@ impl Hand {
     /// Where the camera looks at this station (a long bar on the anvil is followed to its middle).
     pub fn look(&self, forge: &Forge) -> Vec3 {
         let base = look_at(self.station);
-        if self.station == Station::Anvil {
-            let mid = ANVIL_BASE + forge.bar.length() as f32 / 2.0;
-            return Vec3::new(base.x.max(mid - 6.0), base.y, base.z);
+        let length = forge.bar.length() as f32;
+        if self.station == Station::Tub {
+            return Vec3::new(base.x, WATER_Y + (length + 37.0) / 2.0 - 4.0, base.z);
+        }
+        if matches!(self.station, Station::Anvil | Station::Stone) {
+            let start = if self.station == Station::Anvil { ANVIL_BASE } else { self.bar_x };
+            if length > LONG_BLADE {
+                // the camera follows the pointer along the bar, and keeps the end it is working in view
+                let half = self.zoom(forge) * 1.6;
+                let x = self.aim.x.clamp(start + half - 14.0, start + length - half + 14.0);
+                return Vec3::new(x, base.y, base.z);
+            }
+            if self.station == Station::Anvil {
+                return Vec3::new(base.x.max(start + length / 2.0 - 6.0), base.y, base.z);
+            }
         }
         base
     }

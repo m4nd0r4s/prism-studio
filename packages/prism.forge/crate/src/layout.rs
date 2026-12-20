@@ -38,6 +38,12 @@ pub const TUB_RADIUS: f32 = 31.0;
 pub const ROLLER_Y: f32 = 64.0;
 pub const ROLLER_R: f32 = 14.0;
 pub const ROLLER_HALF: f32 = 20.0;
+/// Half the length of the grinding bench, the radius and width of the grinding wheel, and the heights of its rail and of its fork (cm).
+pub const BENCH_HALF: f32 = 62.0;
+pub const WHEEL_R: f32 = 10.0;
+pub const WHEEL_W: f32 = 5.0;
+pub const WHEEL_RAIL_Y: f32 = 120.0;
+pub const WHEEL_FORK: f32 = 30.0;
 
 /// The camera: what it looks at on each station (y matters: it moves the picture up and down).
 pub fn look_at(station: crate::Station) -> Vec3 {
@@ -46,7 +52,7 @@ pub fn look_at(station: crate::Station) -> Vec3 {
         Fire => Vec3::new(FIRE_X + 6.0, 54.0, -8.0),
         Anvil => Vec3::new(ANVIL_X - 12.0, 74.0, 2.0),
         Tub => Vec3::new(TUB_X, 54.0, 0.0),
-        Stone => Vec3::new(STONE_X, 70.0, 2.0),
+        Stone => Vec3::new(STONE_X, 88.0, 2.0),
         Haft => Vec3::new(HAFT_X, 66.0, 2.0),
         Mount => Vec3::new(MOUNT_X, 70.0, 2.0),
     }
@@ -61,7 +67,7 @@ pub fn zoom_cm(station: crate::Station) -> f32 {
         Fire => 18.0,
         Anvil => 20.0,
         Tub => 24.0,
-        Stone => 18.0,
+        Stone => 24.0,
         Haft => 26.0,
         Mount => 40.0,
     }

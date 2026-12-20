@@ -263,56 +263,69 @@ pub fn water(time: f32, ripple: f32) -> Parts {
     p
 }
 
-/// The frame of the grindstone: two legs, a trough of water under the roller and the crank. Origin: the floor under the middle of the roller.
+/// The grinding bench: a long plank the bar lies on (its top is where the bar rests at the stone), on four legs, with a rail behind it that carries the wheel along the bar and a bucket of water at the end.
+/// Origin: the middle of the bench on the floor.
 pub fn grindstone_frame() -> Parts {
     let mut p = Parts::new();
     let wood = paint(WOOD_DARK, Kind::Wood);
-    for x in [-ROLLER_HALF - 8.0, ROLLER_HALF + 8.0] {
-        for z in [-13.0, 13.0] {
-            p.beam(Vec3::new(x, 0.0, z * 1.5), Vec3::new(x, ROLLER_Y + 2.0, z * 0.45), 6.0, 6.0, Vec3::X, wood);
+    let top = ROLLER_Y + ROLLER_R;
+    let half = BENCH_HALF;
+    for x in [-half + 6.0, half - 6.0] {
+        for z in [-10.0, 10.0] {
+            p.beam(Vec3::new(x, 0.0, z * 1.3), Vec3::new(x, top - 5.0, z), 6.0, 6.0, Vec3::X, wood);
         }
-        p.cube_grain(Vec3::new(x, ROLLER_Y + 4.0, 0.0), Vec3::new(8.0, 6.0, 22.0), paint(WOOD, Kind::Wood), 2);
     }
-    p.cube(Vec3::new(0.0, 33.0, 0.0), Vec3::new(2.0 * ROLLER_HALF + 8.0, 5.0, 28.0), paint(WOOD, Kind::Wood));
-    for z in [-14.0, 14.0] {
-        p.cube(Vec3::new(0.0, 38.0, z), Vec3::new(2.0 * ROLLER_HALF + 8.0, 6.0, 3.0), paint(WOOD, Kind::Wood));
+    // the plank, with a lip at the back and a strip of dark wood where the bar lies
+    p.cube_grain(Vec3::new(0.0, top - 2.6, 0.0), Vec3::new(2.0 * half, 5.0, 28.0), paint(WOOD, Kind::Wood), 2);
+    p.cube(Vec3::new(0.0, top - 0.1, -13.0), Vec3::new(2.0 * half, 3.0, 2.0), wood);
+    // the rail the wheel runs on: two posts at the back and a beam across them
+    for x in [-half - 2.0, half + 2.0] {
+        p.beam(Vec3::new(x, 0.0, -17.0), Vec3::new(x, WHEEL_RAIL_Y, -17.0), 5.0, 5.0, Vec3::X, wood);
     }
-    p.quad([Vec3::new(-ROLLER_HALF, 36.2, 12.0), Vec3::new(ROLLER_HALF, 36.2, 12.0), Vec3::new(ROLLER_HALF, 36.2, -12.0), Vec3::new(-ROLLER_HALF, 36.2, -12.0)], Vec3::Y, [Vec2::ZERO; 4], plain("#2f5a74"));
-    p.cylinder(Vec3::new(-ROLLER_HALF - 12.0, ROLLER_Y, 0.0), Vec3::X, 2.0, 2.0, 2.0 * ROLLER_HALF + 28.0, 8, plain(IRON), true);
-    p.beam(Vec3::new(ROLLER_HALF + 14.0, ROLLER_Y, 0.0), Vec3::new(ROLLER_HALF + 14.0, ROLLER_Y - 12.0, 10.0), 2.4, 2.4, Vec3::X, plain(IRON));
-    p.cylinder(Vec3::new(ROLLER_HALF + 14.0, ROLLER_Y - 12.0, 10.0), Vec3::X, 1.8, 1.8, 10.0, 8, paint(WOOD, Kind::Wood), true);
+    p.beam(Vec3::new(-half - 4.0, WHEEL_RAIL_Y, -17.0), Vec3::new(half + 4.0, WHEEL_RAIL_Y, -17.0), 4.0, 4.0, Vec3::Z, plain(IRON));
+    // the bucket of water the stone is wetted from, at the end of the bench
+    let bucket = Vec3::new(half + 16.0, 0.0, 4.0);
+    p.cylinder(bucket + Vec3::Y * 9.0, Vec3::Y, 8.0, 10.0, 18.0, 12, paint(WOOD, Kind::Wood), true);
+    p.cylinder(bucket + Vec3::Y * 18.2, Vec3::Y, 7.2, 7.2, 0.4, 12, plain("#2f5a74"), true);
+    p.cylinder(bucket + Vec3::Y * 6.0, Vec3::Y, 9.2, 9.2, 1.4, 12, plain(IRON), true);
+    p.cylinder(bucket + Vec3::Y * 13.0, Vec3::Y, 9.6, 9.6, 1.4, 12, plain(IRON), true);
     p
 }
 
-/// The roller of the grindstone, with facets of different tones so that its turning shows. Origin: the middle of its axis, along x.
-pub fn roller() -> Parts {
+/// The grinding wheel with the fork and the carriage that hold it, and the crank. A stone wheel: faceted, in speckled tones so that its turning shows. Origin: the middle of the axle (axis along z, the
+/// wheel turns in the x-y plane), the fork reaches up to the rail.
+pub fn grind_wheel() -> Parts {
     let mut p = Parts::new();
-    let sides = 14;
+    let sides = 22;
+    let stone = ["#b9a98a", "#a89878", "#c8b894", "#9c8c6e", "#b2a284"];
     for i in 0..sides {
         let (a, b) = (i as f32 / sides as f32 * std::f32::consts::TAU, (i + 1) as f32 / sides as f32 * std::f32::consts::TAU);
-        let tone = hash(i, 77);
-        let hex = if i % 2 == 0 { "#c2b08a" } else if tone < 0.5 { "#6f5d45" } else { "#978362" };
-        let c = plain(hex);
-        let q = |t: f32, x: f32| Vec3::new(x, t.cos() * ROLLER_R, t.sin() * ROLLER_R);
+        let c = plain(stone[(hash(i, 91) * stone.len() as f32) as usize % stone.len()]);
+        let q = |t: f32, z: f32| Vec3::new(t.cos() * WHEEL_R, t.sin() * WHEEL_R, z);
         let mid = (a + b) / 2.0;
-        p.quad([q(a, -ROLLER_HALF), q(b, -ROLLER_HALF), q(b, ROLLER_HALF), q(a, ROLLER_HALF)], Vec3::new(0.0, mid.cos(), mid.sin()), [Vec2::ZERO; 4], c);
+        p.quad([q(a, -WHEEL_W / 2.0), q(b, -WHEEL_W / 2.0), q(b, WHEEL_W / 2.0), q(a, WHEEL_W / 2.0)], Vec3::new(mid.cos(), mid.sin(), 0.0), [Vec2::ZERO; 4], c);
     }
-    for (x, n) in [(-ROLLER_HALF, -Vec3::X), (ROLLER_HALF, Vec3::X)] {
-        let mid = p.vertex(Vec3::new(x, 0.0, 0.0), n, Vec2::ZERO, plain("#6f5d45"));
-        let ring = p.len() as u32;
+    // the two faces of the wheel: a lighter stone ring with a darker band, so the turning is seen on the face too
+    for (z, n) in [(-WHEEL_W / 2.0, -Vec3::Z), (WHEEL_W / 2.0, Vec3::Z)] {
         for i in 0..sides {
-            let a = i as f32 / sides as f32 * std::f32::consts::TAU;
-            p.vertex(Vec3::new(x, a.cos() * ROLLER_R, a.sin() * ROLLER_R), n, Vec2::ZERO, plain("#6f5d45"));
-        }
-        for i in 0..sides as u32 {
-            let (a, b) = (ring + i, ring + (i + 1) % sides as u32);
-            if x < 0.0 {
-                p.index.extend([mid, b, a]);
-            } else {
-                p.index.extend([mid, a, b]);
-            }
+            let (a, b) = (i as f32 / sides as f32 * std::f32::consts::TAU, (i + 1) as f32 / sides as f32 * std::f32::consts::TAU);
+            let tone = if i % 2 == 0 { "#d3c4a2" } else { "#8e7f63" };
+            let q = |t: f32, r: f32| Vec3::new(t.cos() * r, t.sin() * r, z);
+            let quad = [q(a, 2.2), q(b, 2.2), q(b, WHEEL_R), q(a, WHEEL_R)];
+            let quad = if z < 0.0 { quad } else { [quad[1], quad[0], quad[3], quad[2]] };
+            p.quad(quad, n, [Vec2::ZERO; 4], plain(tone));
         }
     }
+    p.cylinder(Vec3::ZERO, Vec3::Z, 2.2, 2.2, WHEEL_W + 5.0, 10, plain(IRON), true);
+    // the fork: two arms either side of the wheel up to a carriage that rides the rail
+    for z in [-WHEEL_W / 2.0 - 1.6, WHEEL_W / 2.0 + 1.6] {
+        p.beam(Vec3::new(0.0, 0.0, z), Vec3::new(0.0, WHEEL_FORK, z), 1.6, 2.2, Vec3::X, plain(IRON));
+    }
+    p.cube(Vec3::new(0.0, WHEEL_FORK, 0.0), Vec3::new(9.0, 5.0, WHEEL_W + 8.0), paint(WOOD_DARK, Kind::Wood));
+    // the crank on the far side
+    let z = WHEEL_W / 2.0 + 4.6;
+    p.beam(Vec3::new(0.0, 0.0, z), Vec3::new(7.0, 5.0, z), 1.2, 1.2, Vec3::Z, plain(IRON));
+    p.cylinder(Vec3::new(7.0, 5.0, z + 1.6), Vec3::Z, 1.1, 1.1, 3.6, 6, paint(WOOD, Kind::Wood), true);
     p
 }
 
