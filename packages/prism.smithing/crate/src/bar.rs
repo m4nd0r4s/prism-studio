@@ -8,6 +8,10 @@ pub const M: usize = 16;
 pub const DENSITY: f64 = 7.85;
 /// How much slag the smith's plain stock iron has (0 clean, 1 all inclusions): the quality of a plain bar is told for this much; each fold works a share of it out.
 pub const STOCK_SLAG: f64 = 0.30;
+/// How much carbon plain iron holds (0 soft, 1 hard steel): iron is the neutral point, steel is above it and a bar folded too many times falls back under it.
+pub const IRON_CARBON: f64 = 0.30;
+/// Folds up to this many make the metal better; each one after it burns away carbon and 5% of the bar.
+pub const SWEET_FOLDS: u32 = 6;
 
 fn ones() -> Vec<f64> {
     vec![1.0; N]
@@ -23,6 +27,10 @@ fn one_layer() -> u32 {
 
 fn stock_slag() -> f64 {
     STOCK_SLAG
+}
+
+fn iron_carbon() -> f64 {
+    IRON_CARBON
 }
 
 /// A face of the hammer: how far it reaches along the bar (`sx`) and across it (`sy`), and how much of what it moves goes sideways (`a`: 0 spreads, 1 only lengthens).
@@ -114,6 +122,40 @@ pub struct Bar {
     pub slag: f64,
     #[serde(default)]
     pub delam: f64,
+    /// How much carbon the metal holds (`IRON_CARBON` is plain iron: hardens as it always did), how deep the hard case of a case-hardened bar goes (0 none, 1 as deep as the box could make it),
+    /// the carbon of the steel core of a laminated bar (0: none), and how many times it was folded.
+    #[serde(default = "iron_carbon")]
+    pub carbon: f64,
+    #[serde(default)]
+    pub case_depth: f64,
+    #[serde(default)]
+    pub core: f64,
+    #[serde(default)]
+    pub folds: u32,
+    /// Flaws that look sound and are not: a join struck too cool (a cold shut), scale shut between the faces of a join made with no flux, and a bubble of slag a hard blow trapped. Along the slices.
+    #[serde(default = "zeros")]
+    pub shut: Vec<f64>,
+    #[serde(default = "zeros")]
+    pub trapped: Vec<f64>,
+    #[serde(default = "zeros")]
+    pub bubble: Vec<f64>,
+    /// What is left of such flaws in the earlier joins (a fold hides them in the metal for good), 0 to 1.
+    #[serde(default)]
+    pub hidden: f64,
+    /// The finish: how bright the surface was polished (0 to 1), how much of it the oil blued, and whether a spot for a rune was engraved (cm from the end, or negative: none).
+    #[serde(default)]
+    pub polish: f64,
+    #[serde(default)]
+    pub blue: f64,
+    #[serde(default = "no_rune")]
+    pub rune_at: f64,
+    /// Seconds the graver has been cutting the spot it is at.
+    #[serde(default)]
+    pub engraving: f64,
+}
+
+fn no_rune() -> f64 {
+    -1.0
 }
 
 impl Bar {
@@ -141,7 +183,28 @@ impl Bar {
             flux: zeros(),
             slag: STOCK_SLAG,
             delam: 0.0,
+            carbon: IRON_CARBON,
+            case_depth: 0.0,
+            core: 0.0,
+            folds: 0,
+            shut: zeros(),
+            trapped: zeros(),
+            bubble: zeros(),
+            hidden: 0.0,
+            polish: 0.0,
+            blue: 0.0,
+            rune_at: -1.0,
+            engraving: 0.0,
         }
+    }
+
+    /// Three bars laid one on the other, not welded yet: an iron face, a steel core and an iron face (`core` is the carbon of the steel). Welded, it is a laminated bar.
+    pub fn laminated(length: f64, width: f64, thick: f64, core: f64) -> Bar {
+        let mut bar = Bar::new(length, width, thick * 3.0);
+        bar.layers = 3;
+        bar.weld = zeros();
+        bar.core = core;
+        bar
     }
 
     /// Two bars of this size laid one on the other, not yet welded: a stack twice as thick that must be brought to welding heat, fluxed and struck to become one piece.
@@ -245,6 +308,7 @@ impl Bar {
         let f = FACES[face.min(FACES.len() - 1)];
         let (mut x, mut gave, mut near, mut dp) = (0.0, 0.0, 0usize, 9.0);
         self.hits += 1;
+        self.roughen();
         for i in 0..N {
             let cx = x + self.ds[i] / 2.0;
             x += self.ds[i];
@@ -312,23 +376,110 @@ impl Bar {
     }
 
     /// A flat blow at `s` presses the two faces of the stack together where they are hot enough and fluxed. Nothing else makes a weld.
+    ///
+    /// Whether the join can close at a slice: it is in the middle of the bar, or the slice on the middle side of it is already welded.
+    pub fn ready(&self, i: usize) -> bool {
+        let length = self.length();
+        let mid = length / 2.0;
+        let cx: f64 = self.ds[..i].iter().sum::<f64>() + self.ds[i] / 2.0;
+        let toward = if cx < mid { (i + 1).min(N - 1) } else { i.saturating_sub(1) };
+        (cx - mid).abs() < 0.12 * length || self.weld[toward] >= 0.5
+    }
+
+    /// The join closes from the middle out, so that the slag and the scale are squeezed to the edges: a blow where the middle side is not welded yet makes nothing, and a hard one there (or a hard first
+    /// blow anywhere) shuts a bubble of slag inside. A blow a little too cool for welding makes a **cold shut**: the faces stick and look joined, and are not. With no flux the scale stays between them
+    /// (a weak spot that looks welded). None of the three shows on the bar: only the ring of a tap tells (`tap`), and a good weld struck over a cold shut mends it.
     fn weld_blow(&mut self, s: f64, reach: f64, force: f64) {
         if self.layers < 2 {
             return;
         }
+        let length = self.length();
+        let mid = length / 2.0;
+        let press = lim(force / 0.45, 0.0, 1.0);
+        let mut centres = [0.0; N];
         let mut x = 0.0;
         for i in 0..N {
-            let cx = x + self.ds[i] / 2.0;
+            centres[i] = x + self.ds[i] / 2.0;
             x += self.ds[i];
+        }
+        // the middle first, then outwards on both sides: the join closes in that order
+        let order: Vec<usize> = (0..N).filter(|&i| centres[i] < mid).rev().chain((0..N).filter(|&i| centres[i] >= mid)).collect();
+        for i in order {
+            let cx = centres[i];
             let dx = cx - s;
-            if dx.abs() > reach * 3.2 || self.weld[i] >= 1.0 {
+            if dx.abs() > reach * 3.2 {
                 continue;
             }
-            let clean = 0.1 + 0.9 * lim(self.flux[i] * 1.25, 0.0, 1.0);
-            let press = lim(force / 0.45, 0.0, 1.0);
-            let by = 0.55 * Self::welding_heat(self.t[i]) * clean * press * (-dx * dx / (2.0 * reach * reach)).exp();
-            self.weld[i] = (self.weld[i] + by).min(1.0);
+            let g = (-dx * dx / (2.0 * reach * reach)).exp();
+            let heat = Self::welding_heat(self.t[i]);
+            let cool = smooth(1010.0, 1130.0, self.t[i]) * (1.0 - heat);
+            let fluxed = lim(self.flux[i] * 1.25, 0.0, 1.0);
+            // from the middle out: this slice is in the middle, or the one on the middle side of it is welded
+            let ready = self.ready(i);
+            if self.weld[i] >= 1.0 && self.shut[i] <= 0.0 {
+                continue;
+            }
+            if !ready {
+                // outside in: nothing takes, and a hard blow shuts the slag in
+                if force > 0.55 && heat > 0.3 {
+                    self.bubble[i] = (self.bubble[i] + (force - 0.55) * 2.2 * g).min(1.0);
+                }
+                continue;
+            }
+            let proper = 0.55 * heat * press * g * fluxed;
+            let dirty = 0.55 * heat * press * g * (1.0 - fluxed) * 0.4;
+            let tack = 0.55 * cool * press * g * fluxed * 0.9;
+            let before = self.weld[i];
+            self.weld[i] = (self.weld[i] + proper + dirty + tack).min(1.0);
+            self.shut[i] = (self.shut[i] + tack).min(1.0);
+            self.trapped[i] = (self.trapped[i] + dirty).min(1.0);
+            // a hot clean blow closes what a cool one only stuck, and a light one on the middle side pushes a bubble and some slag out
+            if proper > 0.0 {
+                self.shut[i] = (self.shut[i] - 1.4 * proper).max(0.0);
+                if force <= 0.55 {
+                    self.bubble[i] = (self.bubble[i] - 0.6 * proper).max(0.0);
+                    self.slag = (self.slag - 0.0001 * g).max(0.02);
+                }
+            }
+            // the first blow on a join that is still open: hard, it shuts a bubble in
+            if before < 0.15 && force > 0.7 && heat > 0.3 {
+                self.bubble[i] = (self.bubble[i] + (force - 0.7) * 1.6 * g).min(1.0);
+            }
         }
+    }
+
+    /// How much of the join of the layers is really sound along the bar, 0 to 1: a cold shut, scale and a bubble look welded and are not. 1 for a solid bar.
+    pub fn sound(&self) -> f64 {
+        if self.layers < 2 {
+            return 1.0;
+        }
+        (0..N).map(|i| (self.weld[i] - self.shut[i] - self.trapped[i]).max(0.0) * (1.0 - 0.7 * self.bubble[i])).sum::<f64>() / N as f64
+    }
+
+    /// The hidden flaw of the metal, 0 to 1: what the earlier joins left shut in it, and what the latest has now.
+    pub fn flawed(&self) -> f64 {
+        let now = (0..N).map(|i| (self.shut[i] + self.trapped[i]).min(self.weld[i]).max(self.bubble[i] * 0.7).min(1.0)).sum::<f64>() / N as f64;
+        (self.hidden + now).min(1.0)
+    }
+
+    /// Listens to the bar struck lightly with the hammer at `s` cm from its end. `sense` is the smith's ear (1 ordinary, up to 2: Perception).
+    /// Gives how sound it rings, 0 (a dull thud) to 1 (a clear ring), and how sure the ear is: a poor ear can take one for the other.
+    pub fn tap(&self, s: f64, sense: f64) -> (f64, f64) {
+        let u = self.index(s.clamp(0.0, self.length())) as usize;
+        let (mut bad, mut seen) = (0.0, 0.0);
+        for i in u.saturating_sub(3)..(u + 4).min(N) {
+            let w = 1.0 - (i as f64 - u as f64).abs() / 4.0;
+            bad += w * (self.shut[i] + self.trapped[i]).min(self.weld[i].max(0.05)).max(self.bubble[i] * 0.8).min(1.0);
+            seen += w;
+        }
+        let local = if seen > 0.0 { bad / seen } else { 0.0 };
+        // the older joins ring through the whole bar
+        let dull = (local + 0.6 * self.hidden).min(1.0);
+        let sure = lim(0.35 + 0.35 * (sense - 0.5), 0.2, 1.0);
+        // a poor ear is off by an amount that depends on where it listens
+        let n = (s * 12.9898 + f64::from(self.hits) * 0.37).sin() * 43758.547;
+        let slip = (n - n.floor() - 0.5) * 2.0 * (1.0 - sure) * 0.5;
+        (lim(1.0 - dull + slip, 0.0, 1.0), sure)
     }
 
     /// Flux (borax) thrown on the part of the bar from `from` to `to` cm: it sticks only to iron that is hot (above a dull red). Gives how much of the bar took it, 0 to 1.
@@ -354,9 +505,9 @@ impl Bar {
         if self.layers < 2 { 1.0 } else { self.weld.iter().sum::<f64>() / N as f64 }
     }
 
-    /// What is wrong with the joins of the layers, 0 to 1: the earlier ones left open, and the latest as it stands.
+    /// What is wrong with the joins of the layers, 0 to 1: the earlier ones left open or shut with a flaw, and the latest as it stands (a cold shut, scale and a bubble count, though they do not show).
     pub fn laminated_flaw(&self) -> f64 {
-        (self.delam + if self.layers < 2 { 0.0 } else { 1.0 - self.welded() }).min(1.0)
+        (self.delam + self.hidden + if self.layers < 2 { 0.0 } else { 1.0 - self.sound() }).min(1.0)
     }
 
     /// Folds the bar over on itself in the middle: half as long, twice as thick, two more layers laid together and not welded yet. It must be hot all along or it cracks at the bend.
@@ -367,6 +518,9 @@ impl Bar {
         }
         if self.eye.is_some() {
             return Err("It has an eye: fold before punching it.");
+        }
+        if self.core > 0.0 {
+            return Err("A laminated bar is not folded: the steel core would mix into the iron.");
         }
         if self.coldest() < 820.0 {
             return Err("Too cold to fold: it would crack at the bend. Heat it all along.");
@@ -402,6 +556,11 @@ impl Bar {
             }
         }
         self.delam = (self.delam + if self.layers < 2 { 0.0 } else { 1.0 - self.welded() }).min(1.0);
+        // what the join hid in itself stays in the metal for good
+        self.hidden = (self.hidden + if self.layers < 2 { 0.0 } else { (self.welded() - self.sound()).max(0.0) }).min(1.0);
+        self.shut = zeros();
+        self.trapped = zeros();
+        self.bubble = zeros();
         self.ds = ds;
         self.dy = dy;
         self.v = v;
@@ -417,6 +576,22 @@ impl Bar {
         self.weld = zeros();
         self.layers = (self.layers * 2).min(64);
         self.slag *= 0.55;
+        self.folds += 1;
+        // the case is worked into the core, and a little of every fold is lost to the scale
+        self.case_depth = 0.0;
+        self.polish = 0.0;
+        self.blue = 0.0;
+        for v in self.v.iter_mut() {
+            *v *= 0.99;
+        }
+        if self.folds > SWEET_FOLDS {
+            // too many folds: the carbon burns out (steel goes back to soft iron) and 5% of the bar with it
+            self.carbon = (self.carbon - 0.14).max(0.0);
+            for v in self.v.iter_mut() {
+                *v *= 0.95;
+            }
+            self.burnt += 0.05;
+        }
         Ok(())
     }
 
@@ -424,6 +599,7 @@ impl Bar {
     pub fn hit_edge(&mut self, s: f64, side: f64, force: f64) -> f64 {
         let (mut x, mut gave, mut near, mut dp) = (0.0, 0.0, 0usize, 9.0);
         self.hits += 1;
+        self.roughen();
         let sx = 2.6;
         for i in 0..N {
             let cx = x + self.ds[i] / 2.0;
@@ -640,8 +816,17 @@ impl Bar {
         }
     }
 
-    /// Dips the bar: what was between 760 and 950 hardens. Too hot cracks; unequal sides bend. `from`/`to`: the part dipped, in cm from the end.
+    /// Dips the bar in water: what was between 760 and 950 hardens. Too hot cracks; unequal sides bend. `from`/`to`: the part dipped, in cm from the end.
     pub fn quench(&mut self, from: f64, to: f64) {
+        self.quench_in(from, to, false);
+    }
+
+    /// Dips the bar in water or in oil. Oil is gentler: steel is less likely to crack in it and it hardens a little less. Steel (more carbon) hardens harder than iron and cracks sooner in water;
+    /// a bar with little carbon never gets really hard. A polished bar dipped in oil at the heat of blue (a little over 270 degrees, after tempering) takes the blue of oil bluing, which keeps rust off.
+    pub fn quench_in(&mut self, from: f64, to: f64, oil: bool) {
+        let gain = self.carbon - IRON_CARBON;
+        let k = lim(1.0 + 1.2 * gain, 0.5, 1.35) * if oil { 0.9 } else { 1.0 };
+        let crack_from = 1040.0 - 200.0 * gain.max(0.0) + if oil { 160.0 } else { 0.0 };
         let mut x = 0.0;
         for i in 0..N {
             let cx = x + self.ds[i] / 2.0;
@@ -650,7 +835,11 @@ impl Bar {
                 continue;
             }
             let t = self.t[i];
-            self.hard[i] = (self.hard[i] * if t < 720.0 { 1.0 } else { 0.0 }).max(smooth(735.0, 790.0, t) * (1.0 - 0.45 * smooth(960.0, 1150.0, t)));
+            if oil && self.polish > 0.2 && (240.0..=420.0).contains(&t) {
+                self.blue = (self.blue + 0.34 * self.polish).min(1.0);
+            }
+            let hardened = (smooth(735.0, 790.0, t) * (1.0 - 0.45 * smooth(960.0, 1150.0, t)) * k).min(1.0);
+            self.hard[i] = (self.hard[i] * if t < 720.0 { 1.0 } else { 0.0 }).max(hardened);
             if t > 720.0 {
                 self.tempered_at[i] = 20.0;
             }
@@ -663,14 +852,56 @@ impl Bar {
                 }
             }
             if t > 735.0 {
-                self.ang[i] += 0.05 * (b - a) / (a + b) * self.ds[i];
-                if t > 1040.0 {
-                    let by = 0.6 * smooth(1040.0, 1200.0, t) + self.strain[i] * 0.5;
+                self.ang[i] += 0.05 * (b - a) / (a + b) * self.ds[i] * if oil { 0.5 } else { 1.0 };
+                if t > crack_from {
+                    let by = 0.6 * smooth(crack_from, crack_from + 160.0, t) + self.strain[i] * 0.5;
                     self.spoil(i, by);
                 }
             }
             self.t[i] = 25.0;
         }
+    }
+
+    /// The finish is struck off by the hammer: the polish, the blue and the engraved spot.
+    fn roughen(&mut self) {
+        self.polish = 0.0;
+        self.blue = 0.0;
+        self.rune_at = -1.0;
+    }
+
+    /// Holds the grindstone's soft wheel on the bar, `dt` seconds: the surface goes bright. It takes no metal and gives no heat worth speaking of.
+    pub fn polish_by(&mut self, dt: f64, force: f64) -> f64 {
+        let before = self.polish;
+        self.polish = (self.polish + dt * force * 0.32).min(1.0);
+        self.polish - before
+    }
+
+    /// The graver cuts a small flat for a rune at `s` cm from the end. It skates off hard metal: it only bites iron that is soft or has been tempered to blue. True when it bit.
+    pub fn engrave_at(&mut self, s: f64, dt: f64) -> bool {
+        let i = (self.index(s.clamp(0.0, self.length())) as usize).min(N - 1);
+        if self.firm(i) > 0.55 {
+            return false;
+        }
+        self.engraving += dt;
+        if self.engraving >= 1.6 {
+            self.rune_at = s;
+            self.engraving = 0.0;
+        }
+        true
+    }
+
+    /// The bar rests in a closed box of charcoal and ground bone in the fire for `hours` at `heat` degrees: the carbon creeps into the iron from the outside. Too cool does nothing, too hot
+    /// burns the iron and melts the case away. Gives the depth of the case that was added.
+    pub fn cement(&mut self, hours: f64, heat: f64, bone: f64) -> f64 {
+        let window = smooth(790.0, 880.0, heat) * (1.0 - smooth(990.0, 1080.0, heat));
+        let scorch = smooth(1100.0, 1230.0, heat);
+        let by = hours * 0.17 * window * (0.7 + 0.3 * lim(bone, 0.0, 1.0));
+        self.case_depth = (self.case_depth + by - hours * 0.2 * scorch).clamp(0.0, 1.0);
+        self.carbon = IRON_CARBON + 0.5 * self.case_depth;
+        if scorch > 0.0 {
+            self.burnt += hours * 0.05 * scorch;
+        }
+        by
     }
 
     /// The tip against the stone: the edge of a chisel or an axe. `y` is where across the width the stone touches.

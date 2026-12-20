@@ -10,17 +10,23 @@ pub struct Skill {
     pub level: f64,
     pub might: f64,
     pub fine: f64,
+    /// The smith's ear and eye (Perception, 1 is ordinary): it makes the ring of a tapped bar clearer.
+    pub sense: f64,
 }
 
 impl Default for Skill {
     fn default() -> Self {
-        Skill { level: 0.0, might: 1.0, fine: 1.0 }
+        Skill { level: 0.0, might: 1.0, fine: 1.0, sense: 1.0 }
     }
 }
 
 impl Skill {
     pub fn new(level: f64, might: f64, fine: f64) -> Skill {
-        Skill { level: lim(level, 0.0, TOP_LEVEL), might: might.max(0.2), fine: fine.max(0.2) }
+        Skill { level: lim(level, 0.0, TOP_LEVEL), might: might.max(0.2), fine: fine.max(0.2), sense: 1.0 }
+    }
+
+    pub fn with_sense(self, sense: f64) -> Skill {
+        Skill { sense: lim(sense, 0.2, 3.0), ..self }
     }
 
     /// How far a blow wanders from the aim (in the units of the aim ring) for a blow of this strength (0 to 1): harder blows wander more; a trained hand and a fine one wander less.

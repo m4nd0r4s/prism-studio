@@ -1,6 +1,6 @@
 //! The judge: what a forged bar is. `measure` reads the shape (length, width, weight, balance, edge, firmness), `Notes` grades it, and `quality` is the single number
 //! the game keeps. A port of `mede` of `ferro.js`.
-use crate::bar::{Bar, DENSITY, EyeSize, M, N, STOCK_SLAG, lim};
+use crate::bar::{Bar, DENSITY, EyeSize, IRON_CARBON, M, N, STOCK_SLAG, lim};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Notes {
@@ -85,6 +85,45 @@ pub struct Reading {
     pub layers: u32,
     pub welded: f64,
     pub slag: f64,
+    /// How often it was folded; what is hidden in it (a cold shut, trapped scale, a bubble: 0 sound, 1 all flaw), which does not show on the bar.
+    pub folds: u32,
+    pub hidden: f64,
+    /// The carbon of the metal (plain iron is `IRON_CARBON`), the depth of its case (a case-hardened bar), and whether it is laminated (steel core between iron faces).
+    pub carbon: f64,
+    pub case_depth: f64,
+    pub laminated: bool,
+    /// The hottest the hardened metal was tempered at (degrees; 0 when it is not hardened): `temper_word` says the colour.
+    pub temper: f64,
+    /// The finish: polished (0 to 1), blued (0 to 1), and where the rune spot is engraved (cm from the end; negative: none).
+    pub polish: f64,
+    pub blue: f64,
+    pub rune_at: f64,
+}
+
+/// The colour the oxide of tempering shows at a heat (degrees), in words: palest straw, straw, bronze, purple, blue, and grey when the temper is gone.
+pub fn temper_word(heat: f64) -> &'static str {
+    match heat {
+        h if h <= 0.0 => "",
+        h if h < 180.0 => "glass hard, not tempered",
+        h if h < 215.0 => "pale straw",
+        h if h < 250.0 => "straw",
+        h if h < 280.0 => "bronze",
+        h if h < 305.0 => "purple",
+        h if h < 345.0 => "blue",
+        _ => "grey, soft",
+    }
+}
+
+/// What the temper does to the piece, in words: straw is hard and brittle, blue is tough and springy.
+pub fn temper_note(heat: f64) -> &'static str {
+    match heat {
+        h if h <= 0.0 => "",
+        h if h < 180.0 => "left glass hard: it will chip",
+        h if h < 250.0 => "tempered to straw: a hard edge that can chip",
+        h if h < 305.0 => "tempered to bronze: a hard edge that holds",
+        h if h < 345.0 => "tempered to blue: tough and springy",
+        _ => "tempered right out: it is soft again",
+    }
 }
 
 pub fn measure(b: &Bar) -> Reading {
@@ -134,19 +173,33 @@ pub fn measure(b: &Bar) -> Reading {
     if sickle {
         warp = crooked * 0.6;
     }
+    let (mut temper_sum, mut temper_weight) = (0.0, 0.0);
+    for i in 0..N {
+        if b.hard[i] > 0.3 {
+            temper_sum += b.tempered_at[i] * b.hard[i];
+            temper_weight += b.hard[i];
+        }
+    }
+    let temper = if temper_weight > 0.0 { temper_sum / temper_weight } else { 0.0 };
     let tip_width = b.width_at(N - 1);
     let tip = 1.0 - lim((tip_width - 0.35) / 1.6, 0.0, 1.0);
     let best = a.max(c);
+    // steel holds an edge better than iron; a laminated bar has its steel in the core, which is what the ground edge shows
+    let laminated = b.core > 0.0 && b.layers >= 3;
+    let edge_gain = if laminated { lim(b.core - IRON_CARBON, 0.0, 0.6) } else { lim(b.carbon - IRON_CARBON, -0.3, 0.6) };
+    // a hard case on a tough core is not brittle through; the iron faces of a laminated bar are tough
+    let brittle_eff = brittle * (1.0 - 0.5 * b.case_depth) * if laminated { 0.4 } else { 1.0 };
+    let tough = 1.0 + 0.12 * b.case_depth + if laminated { 0.22 } else { 0.0 };
     // joins left open between the layers count as cracks, and the slag worked out by folding makes the metal cut and hold better than the plain stock
     let flaw = b.laminated_flaw();
     let tri = f64::from(cracks) + if flaw > 0.1 { 3.0 * flaw } else { 0.0 };
     let clean = lim(STOCK_SLAG - b.slag, -0.2, 0.3);
     let notes = Notes {
-        cutting: 100.0 * lim(best * (0.35 + 0.65 * firm) * (1.0 - 0.15 * tri.min(3.0)) * (1.0 + 0.35 * clean), 0.0, 1.0),
+        cutting: 100.0 * lim(best * (0.35 + 0.65 * firm) * (1.0 - 0.15 * tri.min(3.0)) * (1.0 + 0.35 * clean) * (1.0 + 0.45 * edge_gain + 0.06 * b.polish), 0.0, 1.0),
         point: 100.0 * tip * (0.6 + 0.4 * firm),
-        strength: 100.0 * lim((1.0 - 0.75 * brittle) * lim(thinnest / 0.28, 0.0, 1.0) * (1.0 - 0.22 * tri.min(4.0)) * (0.45 + 0.55 * firm) * (1.0 + 0.45 * clean) * (1.0 - 0.6 * flaw), 0.0, 1.0),
+        strength: 100.0 * lim((1.0 - 0.75 * brittle_eff) * lim(thinnest / 0.28, 0.0, 1.0) * (1.0 - 0.22 * tri.min(4.0)) * (0.45 + 0.55 * firm) * (1.0 + 0.45 * clean) * (1.0 - 0.6 * flaw) * tough, 0.0, 1.0),
         lightness: 100.0 * lim(1.0 - (mass_moment(b) / 1e6 - 0.05) / 1.6, 0.0, 1.0),
-        finish: 100.0 * lim(1.0 - warp / length * 9.0 - 0.12 * tri.min(5.0) - (b.burnt * 0.5).min(0.3), 0.0, 1.0),
+        finish: 100.0 * lim(1.0 - warp / length * 9.0 - 0.12 * tri.min(5.0) - (b.burnt * 0.5).min(0.3) + 0.06 * b.polish, 0.0, 1.0),
     };
     let quality = (notes.cutting * 0.3 + notes.strength * 0.3 + notes.finish * 0.25 + notes.point * 0.05 + notes.lightness * 0.1) / 100.0;
     let mean_width = width_sum / blade.max(1e-9);
@@ -179,7 +232,7 @@ pub fn measure(b: &Bar) -> Reading {
         tip_sharp,
         edges: [a, c],
         firm,
-        brittle,
+        brittle: brittle_eff,
         cracks,
         warp,
         notes,
@@ -187,6 +240,15 @@ pub fn measure(b: &Bar) -> Reading {
         layers: b.layers,
         welded: b.welded(),
         slag: b.slag,
+        folds: b.folds,
+        hidden: b.flawed(),
+        carbon: b.carbon,
+        case_depth: b.case_depth,
+        laminated,
+        temper,
+        polish: b.polish,
+        blue: b.blue,
+        rune_at: b.rune_at,
     }
 }
 

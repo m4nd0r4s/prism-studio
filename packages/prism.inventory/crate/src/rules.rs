@@ -1503,6 +1503,11 @@ impl Inventory {
             let def = self.def(&self.pieces[i].name);
             let place = self.pieces[i].place;
             let (corrosion, category) = self.table.get(&self.matter_of(i)).map_or((0.0, String::new()), |m| (m.props.corrosion, m.category.clone()));
+            // oil bluing (a measure of the piece, 0 to 1) halves the rust a blade takes
+            let blued = self.pieces[i].meta.as_ref().map_or(0.0, |m| m.measure("blued")).clamp(0.0, 1.0);
+            // a polished face keeps less scale and fewer pits for the rust to start in
+            let polished = self.pieces[i].meta.as_ref().map_or(0.0, |m| m.measure("polish")).clamp(0.0, 1.0);
+            let corrosion = if category == "metal" { corrosion * (1.0 - 0.5 * blued - 0.2 * polished) } else { corrosion };
             let place_age = match place {
                 Place::Ground(..) => 2.0,
                 Place::Hide(..) => 1.4,

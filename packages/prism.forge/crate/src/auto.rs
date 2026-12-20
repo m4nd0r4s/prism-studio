@@ -24,6 +24,8 @@ pub enum Plan {
     Repair,
     /// A finished head that is only given its haft: the test smith goes straight to the haft bench.
     Mount,
+    /// The bar (the case-hardening box, the crucible) is held over the coals at a red-orange or more; the test smith never lets go of it.
+    Hold { heat: u32 },
 }
 
 #[derive(Default, Clone, Debug)]
@@ -87,6 +89,8 @@ enum Phase {
     /// Throw the flux, heat it to welding and strike the layers together.
     WeldHeat,
     WeldHit,
+    /// Keep the bar in the fire at the heat of the plan.
+    Hold,
     Done,
 }
 
@@ -113,7 +117,11 @@ impl Auto {
 
     /// A test smith with a plan; `haft`: it goes on to carve, mount and try the piece.
     pub fn with(plan: Plan, haft: bool) -> Auto {
-        let phase = if plan == Plan::Mount { Phase::Carve } else { Phase::default() };
+        let phase = match plan {
+            Plan::Mount => Phase::Carve,
+            Plan::Hold { .. } => Phase::Hold,
+            _ => Phase::default(),
+        };
         Auto { on: true, plan, haft, phase, ..Auto::default() }
     }
 
@@ -193,6 +201,21 @@ impl Auto {
             (forge.bar.axis()[i].1 + forge.bar.y0[i] + forge.bar.width_at(i) / 2.0 + back) as f32
         });
         match self.phase {
+            Phase::Hold => {
+                if go(&mut input, Station::Fire) {
+                    let heat = match self.plan {
+                        Plan::Hold { heat } => f64::from(heat),
+                        _ => 900.0,
+                    };
+                    input.point = Vec3::new((BED_X.0 + BED_X.1) / 2.0, BAR_FIRE_Y, 0.0);
+                    let mean = forge.bar.t.iter().sum::<f64>() / N as f64;
+                    input.down = mean < heat;
+                    // a pot throws its charcoal cover on once it is hot
+                    if mean > heat - 150.0 && forge.bar.flux.iter().sum::<f64>() / (N as f64) < 0.5 {
+                        input.flux = true;
+                    }
+                }
+            }
             Phase::Heat | Phase::Reheat => {
                 if self.phase == Phase::Heat && forge.bar.layers > 1 && forge.bar.welded() < 0.9 {
                     // a stack of two bars laid together: weld it first
@@ -246,13 +269,14 @@ impl Auto {
                 if go(&mut input, Station::Fire) {
                     input.point = Vec3::new((BED_X.0 + BED_X.1) / 2.0, BAR_FIRE_Y, 0.0);
                     let hottest = forge.bar.hottest();
-                    let fluxed = forge.bar.flux.iter().sum::<f64>() / N as f64;
+                    let open: Vec<usize> = (0..N).filter(|&i| forge.bar.weld[i] < 0.93).collect();
+                    let fluxed = open.iter().map(|&i| forge.bar.flux[i]).sum::<f64>() / open.len().max(1) as f64;
                     let weakest = (0..N).filter(|&i| forge.bar.weld[i] < 0.93).map(|i| forge.bar.t[i]).fold(f64::MAX, f64::min);
-                    if coldest > 800.0 && fluxed < 0.5 {
+                    if coldest > 800.0 && fluxed < 0.85 {
                         input.flux = true;
                     }
                     input.down = hottest < 1262.0 && weakest < 1225.0;
-                    if weakest >= 1195.0 && fluxed > 0.5 {
+                    if weakest >= 1195.0 && fluxed > 0.8 {
                         self.phase = Phase::WeldHit;
                         self.clock = 0.0;
                         self.strike = 0;
@@ -261,8 +285,12 @@ impl Auto {
             }
             Phase::WeldHit => {
                 if go(&mut input, Station::Anvil) {
-                    // the next blow goes where the join is weakest among the parts that are hot enough to weld
-                    let spot = (0..N).filter(|&i| forge.bar.weld[i] < 0.93 && Bar::welding_heat(forge.bar.t[i]) > 0.25).min_by(|&a, &b| forge.bar.weld[a].total_cmp(&forge.bar.weld[b]));
+                    // the join closes from the middle out: the next light blow goes to the open part nearest the middle that is hot enough to weld and has a welded neighbour towards the middle
+                    let mid = forge.bar.length() / 2.0;
+                    let centre = |i: usize| forge.bar.ds[..i].iter().sum::<f64>() + forge.bar.ds[i] / 2.0;
+                    let spot = (0..N)
+                        .filter(|&i| forge.bar.weld[i] < 0.93 && Bar::welding_heat(forge.bar.t[i]) > 0.25 && forge.bar.ready(i))
+                        .min_by(|&a, &b| (centre(a) - mid).abs().total_cmp(&(centre(b) - mid).abs()));
                     if forge.bar.welded() >= 0.96 {
                         if !self.stack_weld {
                             self.folds = self.folds.saturating_sub(1);
@@ -271,7 +299,7 @@ impl Auto {
                         self.phase = Phase::Draw;
                         self.strike = 0;
                         self.clock = 0.0;
-                    } else if spot.is_none() || self.clock > 14.0 {
+                    } else if spot.is_none() || self.clock > 14.0 || forge.bar.flux[spot.unwrap_or(0)] < 0.72 {
                         self.phase = Phase::WeldHeat;
                         self.strike = 0;
                         self.clock = 0.0;
@@ -372,10 +400,13 @@ impl Auto {
                                     heavy += if j < prism_smithing::M / 2 { -v } else { v };
                                 }
                             }
+                            // and a little of the whole bar's imbalance, so a stretch that is even does not leave the bar lopsided
+                            let side_sum = |top: bool| (0..N).map(|i| (0..prism_smithing::M).filter(|&j| (j < prism_smithing::M / 2) == top).map(|j| forge.bar.v[i * prism_smithing::M + j]).sum::<f64>()).sum::<f64>();
+                            heavy += 2.0 * (side_sum(false) - side_sum(true));
                             // first both edges are brought up; after that the stone goes to the side with more metal left
                             let mean_edge = |side: f64| (0..N).map(|i| forge.bar.edge_sharp(i, side) * forge.bar.ds[i]).sum::<f64>() / length;
                             let (a, c) = (mean_edge(1.0), mean_edge(-1.0));
-                            let want_other = if a.min(c) < 0.3 { c < a } else { heavy < 0.0 };
+                            let want_other = if a.min(c) < 0.3 && (a - c).abs() > 0.06 && heavy.abs() < 0.5 { c < a } else { heavy < 0.0 };
                             if hand.other_side != want_other {
                                 input.change_way = true;
                                 self.flip_at = self.clock;

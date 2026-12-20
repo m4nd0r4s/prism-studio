@@ -36,6 +36,30 @@ impl Ghost {
     }
 }
 
+/// The colour the oxide of tempering leaves on polished steel, by the heat it was tempered at (degrees): pale straw, straw, bronze, purple, blue, pale blue, and plain grey when the temper is gone.
+pub fn oxide_colour(t: f64) -> [u8; 3] {
+    const RAMP: [(f64, [f64; 3]); 8] = [
+        (150.0, [150.0, 152.0, 156.0]),
+        (190.0, [214.0, 208.0, 168.0]),
+        (225.0, [228.0, 188.0, 88.0]),
+        (260.0, [188.0, 118.0, 40.0]),
+        (285.0, [140.0, 60.0, 128.0]),
+        (315.0, [52.0, 76.0, 196.0]),
+        (345.0, [112.0, 152.0, 206.0]),
+        (380.0, [128.0, 130.0, 138.0]),
+    ];
+    let t = t.clamp(RAMP[0].0, RAMP[7].0);
+    for pair in RAMP.windows(2) {
+        let ((t0, a), (t1, b)) = (pair[0], pair[1]);
+        if t <= t1 {
+            let k = (t - t0) / (t1 - t0);
+            let mix = |i: usize| (a[i] + (b[i] - a[i]) * k).round() as u8;
+            return [mix(0), mix(1), mix(2)];
+        }
+    }
+    [128, 130, 138]
+}
+
 /// The colour of steel at a temperature in degrees: grey, then dull red, cherry, orange, yellow, white.
 pub fn heat_colour(t: f64) -> [u8; 4] {
     const RAMP: [(f64, [f64; 3]); 12] = [

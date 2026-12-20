@@ -3,7 +3,7 @@
 //! Lengths are centimetres, as the sim's.
 use bevy::math::{Vec2, Vec3};
 use prism_smithing::bar::{Bar, M, N};
-use prism_smithing::heat_colour;
+use prism_smithing::{heat_colour, oxide_colour};
 
 use crate::shape::{Kind, Parts, rgb};
 
@@ -12,15 +12,50 @@ const DARK_IRON: f32 = 0.6;
 
 /// The colour of one place of the bar: a heat colour above red heat (cherry, orange, yellow, white), dark iron below it with the colours of tempering kept. `shade` darkens the sides.
 pub fn heat_paint(t: f64, hard: f64, crack: f64, shade: f32) -> [f32; 4] {
+    finish_paint(t, hard, crack, shade, Finish::default())
+}
+
+/// What the surface of a cold bar says about its history: the heat the quenched steel was tempered at (it leaves a colour of oxide that stays), how bright it was polished and how much oil bluing it has.
+#[derive(Clone, Copy, Default)]
+pub struct Finish {
+    pub tempered_at: f64,
+    pub polish: f64,
+    pub blue: f64,
+}
+
+/// `heat_paint` with the finish: a quenched bar tempered to straw, bronze, purple or blue keeps that colour as it cools; polish brightens the iron and oil bluing turns it blue.
+pub fn finish_paint(t: f64, hard: f64, crack: f64, shade: f32, finish: Finish) -> [f32; 4] {
     let mut c = heat_colour(t);
     if hard > 0.5 && t < 450.0 {
         c = [c[0].saturating_sub(10), c[1].saturating_add(4), c[2].saturating_add(18), 255];
+    }
+    let mut bright = 0.0f32;
+    if t < 400.0 {
+        if hard > 0.2 && (150.0..=380.0).contains(&finish.tempered_at) {
+            let o = oxide_colour(finish.tempered_at);
+            let w = (0.55 + 0.45 * finish.polish).clamp(0.0, 1.0);
+            let mix = |a: u8, b: u8| (f64::from(a) * (1.0 - w) + f64::from(b) * w) as u8;
+            c = [mix(c[0], o[0]), mix(c[1], o[1]), mix(c[2], o[2]), 255];
+            bright = 0.6;
+        }
+        if finish.blue > 0.05 {
+            let w = (finish.blue * 0.85).clamp(0.0, 1.0);
+            let mix = |a: u8, b: u8| (f64::from(a) * (1.0 - w) + f64::from(b) * w) as u8;
+            c = [mix(c[0], 40), mix(c[1], 62), mix(c[2], 130), 255];
+            bright = bright.max(0.5);
+        }
+        if finish.polish > 0.05 {
+            bright = bright.max((finish.polish as f32).min(1.0) * 0.8);
+            let w = 0.3 * finish.polish;
+            let lift = |a: u8| (f64::from(a) * (1.0 - w) + 205.0 * w) as u8;
+            c = [lift(c[0]), lift(c[1]), lift(c[2]), 255];
+        }
     }
     let glows = t >= 560.0 && crack < 0.5;
     let k = |v: u8, s: f32| (f32::from(v) * s).clamp(0.0, 255.0) as u8;
     // the colours of tempering (straw, purple, blue) keep their brightness; the rest of the cold iron goes dark
     let tempered = (((t - 180.0) / 120.0).clamp(0.0, 1.0) * (1.0 - ((t - 340.0) / 100.0).clamp(0.0, 1.0))) as f32;
-    let s = shade * (1.0 - 0.8 * crack as f32) * if glows { 1.0 } else { DARK_IRON + 0.5 * tempered };
+    let s = shade * (1.0 - 0.8 * crack as f32) * if glows { 1.0 } else { DARK_IRON + 0.5 * tempered.max(bright) };
     let rgb3 = [k(c[0], s), k(c[1], s), k(c[2], s)];
     rgb(rgb3, Kind::Iron)
 }
@@ -54,6 +89,7 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
     let mut heat = vec![0.0f64; N + 1];
     let mut hard = vec![0.0f64; N + 1];
     let mut crack = vec![0.0f64; N + 1];
+    let mut temper = vec![0.0f64; N + 1];
     for b in 0..=N {
         for i in slice(b) {
             let mut e = bar.y0[i];
@@ -67,6 +103,7 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
             }
             heat[b] += bar.t[i] / 2.0;
             hard[b] += bar.hard[i] / 2.0;
+            temper[b] += bar.tempered_at[i] / 2.0;
             crack[b] = crack[b].max(bar.crack[i]);
         }
     }
@@ -83,7 +120,16 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
         }
         // a glowing bar is hottest along its middle: the edges a step cooler make a band of heat on the top, and the sides are darker
         let rim = if k == 0 || k == M { 120.0 } else if k == 1 || k == M - 1 { 45.0 } else { 0.0 };
-        heat_paint(if heat[b] > 640.0 { heat[b] - rim - GRADIENT * (1.0 - b as f64 / N as f64).powi(2) } else { heat[b] }, hard[b], crack[b], shade)
+        let finish = Finish { tempered_at: temper[b], polish: bar.polish, blue: bar.blue };
+        // folded steel shows its layers on the top as fine wavy lines across the bar (clearer the more folds, up to the sweet spot)
+        let pattern = if k > 0 && k < M && bar.folds >= 3 && bar.weld[b.min(N - 1)] > 0.9 {
+            let lines = f64::from(bar.folds.min(prism_smithing::bar::SWEET_FOLDS)) * 1.5;
+            let wave = ((k as f64 / M as f64) * lines * std::f64::consts::TAU + (b as f64 * 0.35).sin() * 1.6).sin();
+            1.0 - 0.14 * wave.max(0.0) * (f64::from(bar.folds.min(prism_smithing::bar::SWEET_FOLDS)) / 6.0)
+        } else {
+            1.0
+        };
+        finish_paint(if heat[b] > 640.0 { heat[b] - rim - GRADIENT * (1.0 - b as f64 / N as f64).powi(2) } else { heat[b] }, hard[b], crack[b], shade * pattern as f32, finish)
     };
     let mut p = Parts::new();
     let rows = (M + 1) as u32;

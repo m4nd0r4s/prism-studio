@@ -19,8 +19,8 @@ pub mod skill;
 pub mod wood;
 
 pub use bar::{Bar, FACES, M, N};
-pub use draw::{Ghost, View, heat_colour};
-pub use judge::{Notes, Reading, grade, measure};
+pub use draw::{Ghost, View, heat_colour, oxide_colour};
+pub use judge::{Notes, Reading, grade, measure, temper_note, temper_word};
 
 /// The temperature of a fire without air, and what the bellows add at most.
 pub const FIRE_BASE: f64 = 930.0;
@@ -37,6 +37,8 @@ pub struct Forge {
     pub elapsed: f64,
     /// The fuel of the fire: 0 plain wood, 1 fine charcoal, which burns hotter and cools slower (a steadier fire).
     pub fuel: f64,
+    /// The bar is held high over the coals, in the warm air above the fire instead of in it: it takes a low heat (straw, bronze, blue) and never more, which is how a hardened piece is tempered.
+    pub tempering: bool,
 }
 
 impl Default for Forge {
@@ -47,7 +49,7 @@ impl Default for Forge {
 
 impl Forge {
     pub fn new(bar: Bar, ghost: Ghost) -> Forge {
-        Forge { bar, ghost, fire_heat: FIRE_BASE, bellows: 0.0, elapsed: 0.0, fuel: 0.0 }
+        Forge { bar, ghost, fire_heat: FIRE_BASE, bellows: 0.0, elapsed: 0.0, fuel: 0.0, tempering: false }
     }
 
     /// Time passes. `fire`: the part of the bar (cm from its end) that lies in the fire, if any; `blowing`: the bellows are being worked.
@@ -58,7 +60,9 @@ impl Forge {
         let rate = if goal < self.fire_heat { rate * (1.0 - 0.5 * self.fuel) } else { rate };
         self.fire_heat += (goal - self.fire_heat) * (1.0 - (-rate * dt).exp());
         let speed = if fire.is_some() { 1.25 } else { 0.9 };
-        self.bar.pass(dt * speed, fire.map(|(a, b)| (self.fire_heat, a, b)));
+        // held high, the bar meets only the warm air over the coals: 250 degrees, 450 with the bellows (straw to blue is between)
+        let heat = if self.tempering { 250.0 + 200.0 * self.bellows } else { self.fire_heat };
+        self.bar.pass(dt * speed, fire.map(|(a, b)| (heat, a, b)));
         self.elapsed += dt;
     }
 

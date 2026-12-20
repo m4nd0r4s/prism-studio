@@ -41,6 +41,32 @@ impl Way {
     }
 }
 
+/// What the grindstone does at the stone: grind the edge, polish the surface with the soft wheel, or cut a spot for a rune with the graver.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum StoneMode {
+    #[default]
+    Edge,
+    Polish,
+    Engrave,
+}
+
+impl StoneMode {
+    pub fn next(self) -> StoneMode {
+        match self {
+            StoneMode::Edge => StoneMode::Polish,
+            StoneMode::Polish => StoneMode::Engrave,
+            StoneMode::Engrave => StoneMode::Edge,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            StoneMode::Edge => "grinding the edge",
+            StoneMode::Polish => "polishing",
+            StoneMode::Engrave => "engraving a rune spot",
+        }
+    }
+}
+
 /// The plane the pointer is looked for on at a station.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Plane {
@@ -71,6 +97,10 @@ pub struct Input {
     /// Throw flux on the bar (at the fire or the anvil), and fold it over on itself (at the anvil).
     pub flux: bool,
     pub fold: bool,
+    /// Held at the fire: the bar is held high over the coals, in the warm air (tempering). Pressed at the anvil (`tap`): strike the bar lightly where the pointer is and listen. Pressed at the tub: oil or water.
+    pub high: bool,
+    pub tap: bool,
+    pub oil: bool,
 }
 
 /// What happened, for the sound and the sparks: where (stage cm) and how strongly.
@@ -96,6 +126,12 @@ pub enum Event {
     Folded { at: Vec3 },
     /// A blow pressed layers together: how much of the join this blow welded (a share of the bar).
     Welded { at: Vec3, share: f32 },
+    /// The bar was tapped lightly and listened to: how sound it rang (0 dull to 1 clear) and how sure the ear is.
+    Tapped { at: Vec3, ring: f32, sure: f32 },
+    /// The bar was dipped in oil (with the heat it had).
+    Oiled { at: Vec3, heat: f32 },
+    /// The graver cut a spot for a rune.
+    Engraved { at: Vec3 },
 }
 
 /// What a ring on the work says about the blow or the touch it marks.
@@ -293,6 +329,13 @@ pub struct Hand {
     pub face: usize,
     pub way: Way,
     pub other_side: bool,
+    /// The tub holds oil instead of water; what the stone does; the player has a graver (the enchanter's tool).
+    pub oil: bool,
+    pub stone_mode: StoneMode,
+    pub graver: bool,
+    /// A job that is not a piece (the case-hardening box, the crucible) writes its own line of state and keys here; the HUD shows them in place of the bar's.
+    pub job_state: String,
+    pub job_hint: String,
     pub confirm: bool,
     /// Set when the player has agreed to finish; the game makes the weapon.
     pub finish: bool,
@@ -349,6 +392,11 @@ impl Default for Hand {
             face: 0,
             way: Way::Flat,
             other_side: false,
+            oil: false,
+            stone_mode: StoneMode::Edge,
+            graver: false,
+            job_state: String::new(),
+            job_hint: String::new(),
             confirm: false,
             finish: false,
             level: 0,
@@ -569,6 +617,20 @@ impl Hand {
         if input.flip && self.station == Station::Anvil {
             self.other_side = !self.other_side;
         }
+        if input.flip && self.station == Station::Stone {
+            self.stone_mode = self.stone_mode.next();
+            self.say(match self.stone_mode {
+                StoneMode::Edge => "The stone grinds the edge.",
+                StoneMode::Polish => "The soft wheel polishes the piece bright: no metal is taken. A hammer blow undoes it.",
+                StoneMode::Engrave => {
+                    if self.graver { "The graver cuts a small flat for a rune: hold it on the spot. It skates off hard steel." } else { "Engraving needs a graver (the enchanter's tool): you have none." }
+                }
+            });
+        }
+        if input.oil && self.station == Station::Tub {
+            self.oil = !self.oil;
+            self.say(if self.oil { "The tub holds oil: gentler on steel. Polished, at the heat of blue, it takes a blue skin that keeps the rust off." } else { "The tub holds water again." });
+        }
         if input.leave {
             if self.confirm {
                 self.confirm = false;
@@ -604,6 +666,11 @@ impl Hand {
         };
         let blowing = self.station == Station::Fire && (input.down || input.bellows);
         forge.bar.tolerance = self.skill.tolerance();
+        let high = self.station == Station::Fire && input.high;
+        if high && !forge.tempering {
+            self.say("Held high over the coals: the iron takes a low heat. Watch it go straw, bronze, blue, and dip it to stop.");
+        }
+        forge.tempering = high;
         forge.step(dt, fire, blowing);
         if input.flux && matches!(self.station, Station::Fire | Station::Anvil) {
             let took = forge.bar.add_flux(0.0, length);
@@ -622,9 +689,22 @@ impl Hand {
                 Ok(()) => {
                     self.bar_x = ANVIL_BASE;
                     events.push(Event::Folded { at: Vec3::new(ANVIL_BASE + forge.bar.length() as f32 / 2.0, FACE_Y + 1.0, 0.0) });
-                    self.say(format!("Folded over: {} layers lie together, not welded yet. Flux it, heat it yellow-white and strike it all along.", forge.bar.layers));
+                    let note = if forge.bar.folds > prism_smithing::bar::SWEET_FOLDS { " Past the sixth fold the carbon burns out: this one cost 5% of the iron and some of its hardness." } else { "" };
+                    self.say(format!("Fold {}: {} layers lie together, not welded yet. Flux it, heat it yellow-white and strike it all along, lightly, from the middle out.{note}", forge.bar.folds, forge.bar.layers));
                 }
                 Err(why) => self.say(why),
+            }
+        }
+        if input.tap && self.station == Station::Anvil {
+            let (along, _) = self.spot(forge, input.point);
+            let at = Vec3::new(self.bar_x + along as f32, FACE_Y + 2.0, 0.0);
+            if forge.bar.hottest() > 450.0 {
+                self.say("Too hot to hear the ring: let it cool, then tap it.");
+            } else {
+                let (ring, sure) = forge.bar.tap(along, self.skill.sense);
+                events.push(Event::Tapped { at, ring: ring as f32, sure: sure as f32 });
+                let words = if ring > 0.8 { "A clear ring." } else if ring > 0.55 { "A little dull there." } else { "A dull thud: it is not sound in there." };
+                self.say(format!("{words}{}", if sure < 0.6 { " (You cannot be quite sure of your ear.)" } else { "" }));
             }
         }
         let shape = forge.reading().shape;
@@ -724,7 +804,9 @@ impl Hand {
             self.say(format!("The layers weld under the blow: {:.0}% of the join is sound.", forge.bar.welded() * 100.0));
         } else if forge.bar.layers > 1 && forge.bar.welded() < 0.97 && !cracked && matches!(self.way, Way::Flat) {
             let t = forge.bar.t[slice.min(N - 1)];
-            if t < 1130.0 {
+            if prism_smithing::bar::Bar::welding_heat(t) > 0.3 && forge.bar.flux[slice.min(N - 1)] >= 0.3 && !forge.bar.ready(slice.min(N - 1)) {
+                self.say("The slag has nowhere to go: start in the middle of the bar and work out to the ends, with light blows.");
+            } else if t < 1130.0 {
                 self.say("Too cool to weld: it has to be yellow-white. Back to the fire.");
             } else if t > 1290.0 {
                 self.say("Burning: too hot to weld. Pull it out.");
@@ -760,7 +842,7 @@ impl Hand {
             let length = forge.bar.length();
             let hottest = forge.bar.hottest();
             let (from, to) = if self.other_side { (-1.0, f64::from(depth)) } else { (length - f64::from(depth), 1e9) };
-            forge.bar.quench(from, to);
+            forge.bar.quench_in(from, to, self.oil);
             self.plunge = Some(Plunge { elapsed: 0.0, depth });
             self.say(if hottest < 735.0 {
                 "It was too cold to harden: only the iron cooled."
@@ -769,7 +851,7 @@ impl Hand {
             } else {
                 "Hardened. A brief touch of fire to a straw colour takes the brittleness out."
             });
-            events.push(Event::Dipped { at: Vec3::new(TUB_X, WATER_Y, 0.0), heat: hottest as f32 });
+            events.push(if self.oil { Event::Oiled { at: Vec3::new(TUB_X, WATER_Y, 0.0), heat: hottest as f32 } } else { Event::Dipped { at: Vec3::new(TUB_X, WATER_Y, 0.0), heat: hottest as f32 } });
         }
     }
 
@@ -780,7 +862,21 @@ impl Hand {
         let along = f64::from(input.point.x - base);
         let held = input.down && along > -4.0 && along < length + 3.0;
         self.wheel += dt * if held { 9.0 } else { 1.2 };
-        if held {
+        if held && self.stone_mode == StoneMode::Polish {
+            forge.bar.polish_by(f64::from(dt), 1.0);
+            events.push(Event::Grinding { at: Vec3::new(input.point.x, ROLLER_Y + ROLLER_R, 0.0), heat: 20.0 });
+        } else if held && self.stone_mode == StoneMode::Engrave {
+            if !self.graver {
+                self.say("You have no graver: the enchanter's tool cuts the spot for a rune.");
+            } else if forge.bar.engrave_at(along.clamp(0.0, length), f64::from(dt)) {
+                if forge.bar.rune_at >= 0.0 && (forge.bar.rune_at - along).abs() < 0.01 {
+                    events.push(Event::Engraved { at: Vec3::new(input.point.x, ROLLER_Y + ROLLER_R, 0.0) });
+                    self.say("A small flat is cut for a rune: the spot where it will be set.");
+                }
+            } else {
+                self.say("The graver skates off: this steel is too hard. Temper it to blue, or cut the spot before it is hardened.");
+            }
+        } else if held {
             let side = if self.other_side { -1.0 } else { 1.0 };
             if along > length - 1.2 {
                 forge.bar.grind_tip(f64::from(input.point.z), f64::from(dt), 1.0);
@@ -1161,6 +1257,13 @@ impl Hand {
         if self.said_for > 0.0 {
             hud.said = self.said.clone();
         }
+        if !self.job_state.is_empty() {
+            hud.state = self.job_state.clone();
+            hud.hint = self.job_hint.clone();
+            hud.grade = String::new();
+            hud.measures.clear();
+            return hud;
+        }
         if self.confirm {
             hud.confirm = format!("Finish it as it is?  {} ({:.0})  {:.2} kg", judge::grade(reading.quality), reading.quality * 100.0, reading.weight / 1000.0);
             hud.confirm_detail = if reading.layers > 1 && reading.welded < 0.9 {
@@ -1186,7 +1289,31 @@ impl Hand {
         };
         let cracks = if reading.cracks > 0 { format!("  \u{b7}  cracks {}", reading.cracks) } else { String::new() };
         let layers = if reading.layers > 1 { format!("  \u{b7}  {} layers, {:.0}% welded", reading.layers, reading.welded * 100.0) } else { String::new() };
-        format!("{edge}  \u{b7}  {tip}  \u{b7}  {temper}{cracks}{layers}")
+        let folds = if reading.folds > 0 { format!("  \u{b7}  {} folds", reading.folds) } else { String::new() };
+        let steel = if reading.laminated {
+            "  \u{b7}  steel core between iron faces".to_string()
+        } else if reading.case_depth > 0.05 {
+            format!("  \u{b7}  case steel, {:.0}% deep", reading.case_depth * 100.0)
+        } else if reading.carbon > prism_smithing::bar::IRON_CARBON + 0.1 {
+            "  \u{b7}  steel".to_string()
+        } else {
+            String::new()
+        };
+        let colour = if reading.temper > 0.0 { format!("  \u{b7}  temper: {}", prism_smithing::judge::temper_word(reading.temper)) } else { String::new() };
+        let finish = {
+            let mut f = String::new();
+            if reading.polish > 0.3 {
+                f.push_str("  \u{b7}  polished");
+            }
+            if reading.blue > 0.3 {
+                f.push_str("  \u{b7}  blued");
+            }
+            if reading.rune_at >= 0.0 {
+                f.push_str("  \u{b7}  rune spot");
+            }
+            f
+        };
+        format!("{edge}  \u{b7}  {tip}  \u{b7}  {temper}{colour}{steel}{cracks}{layers}{folds}{finish}")
     }
 
     fn tool_words(&self) -> String {
@@ -1196,10 +1323,10 @@ impl Hand {
     /// One line of what to do here.
     fn hint(&self) -> String {
         match self.station {
-            Station::Fire => "Move the bar over the coals  \u{b7}  hold the button or <forge_bellows>: bellows  \u{b7}  <forge_flux> flux (hot iron)  \u{b7}  yellow forges, white burns".to_string(),
-            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike  \u{b7}  <forge_turn_back> <forge_turn_on> face  \u{b7}  <forge_way> way  \u{b7}  <forge_fold> fold  \u{b7}  <forge_flux> flux", capitalise(&self.tool_words())),
-            Station::Tub => "Move to set the depth  \u{b7}  click to dip  \u{b7}  <forge_way> the other end  \u{b7}  only red-hot steel hardens".to_string(),
-            Station::Stone => "Hold over the bar to grind  \u{b7}  <forge_way> turns the bar  \u{b7}  near the end it grinds the tip".to_string(),
+            Station::Fire => "Move the bar over the coals  \u{b7}  hold the button or <forge_bellows>: bellows  \u{b7}  <forge_flux> flux (hot iron)  \u{b7}  hold <forge_high> to temper (the bar held high, low heat)  \u{b7}  yellow forges, white burns".to_string(),
+            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike  \u{b7}  <forge_turn_back> <forge_turn_on> face  \u{b7}  <forge_way> way  \u{b7}  <forge_fold> fold  \u{b7}  <forge_flux> flux  \u{b7}  <forge_tap> tap and listen", capitalise(&self.tool_words())),
+            Station::Tub => format!("Move to set the depth  \u{b7}  click to dip  \u{b7}  <forge_way> the other end  \u{b7}  <forge_oil> water or oil (now {})  \u{b7}  only red-hot steel hardens", if self.oil { "oil" } else { "water" }),
+            Station::Stone => format!("Hold over the bar: {}  \u{b7}  <forge_flip> edge, polish, graver  \u{b7}  <forge_way> turns the bar  \u{b7}  near the end it grinds the tip", self.stone_mode.name()),
             Station::Haft => match self.tool {
                 Tool::Knife => "Drawknife: hold and drag along the stick, with the grain  \u{b7}  <forge_turn_back> <forge_turn_on> turn the stick  \u{b7}  <forge_way> sandpaper, saw".to_string(),
                 Tool::Sand => "Sandpaper: hold and rub to smooth ridges  \u{b7}  <forge_turn_back> <forge_turn_on> turn the stick  \u{b7}  <forge_way> saw, drawknife".to_string(),

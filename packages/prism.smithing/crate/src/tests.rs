@@ -301,12 +301,18 @@ mod skill_and_repair {
 
 // ---- weld and fold
 
-/// Strikes the whole stack along its length, in passes, at the heat it has now.
+/// Strikes the whole stack along its length, in passes, as a smith does: light blows, from the middle out, at the heat it has now.
 fn strike_along(b: &mut Bar, passes: usize) {
-    for pass in 0..passes {
-        for k in 0..10 {
-            b.hit((k as f64 + 0.5) / 10.0 * b.length(), 0.0, 0.7, 0);
-            let _ = pass;
+    strike_with(b, passes + 1, 0.45);
+}
+
+fn strike_with(b: &mut Bar, passes: usize, force: f64) {
+    let mut fractions: Vec<f64> = (0..20).map(|k| (k as f64 + 0.5) / 20.0).collect();
+    fractions.sort_by(|a, c| (a - 0.5).abs().total_cmp(&(c - 0.5).abs()));
+    for _ in 0..passes {
+        for f in &fractions {
+            let s = f * b.length();
+            b.hit(s, 0.0, force, 0);
         }
     }
 }
@@ -316,9 +322,9 @@ fn folding_keeps_the_metal_halves_the_length_and_doubles_the_thickness() {
     let mut b = hot(30.0, 3.0, 1.2, 1000.0);
     let (v0, l0, t0) = (b.volume(), b.length(), b.thick_at(30));
     b.fold().unwrap();
-    assert!((b.volume() - v0).abs() < 1e-6);
+    assert!((b.volume() / v0 - 0.99).abs() < 1e-6, "a little is lost to the scale at every fold");
     assert!((b.length() - l0 / 2.0).abs() < 0.05, "{}", b.length());
-    assert!((b.thick_at(30) / t0 - 2.0).abs() < 0.05, "{} {}", b.thick_at(30), t0);
+    assert!((b.thick_at(30) / t0 - 2.0 * 0.99).abs() < 0.05, "{} {}", b.thick_at(30), t0);
     assert_eq!(b.layers, 2);
     assert!(b.welded() < 0.01, "a fold is not a weld");
     assert!(b.slag < crate::bar::STOCK_SLAG);
@@ -448,3 +454,210 @@ fn a_thick_stack_keeps_its_heat_long_enough_to_weld() {
     }
     assert!(inside > 2.0, "{inside} s inside the window: a hand needs a few seconds");
 }
+
+// ---- the fold in full, flaws that do not show, tapping
+
+fn weld_stack(t: f64, flux: bool, force: f64, centre_out: bool) -> Bar {
+    let mut b = Bar::stacked(24.0, 3.0, 1.0);
+    b.t.fill(t);
+    if flux {
+        b.add_flux(0.0, 100.0);
+    }
+    if centre_out {
+        strike_with(&mut b, 3, force);
+    } else {
+        for _ in 0..3 {
+            for k in 0..10 {
+                b.hit((k as f64 + 0.5) / 10.0 * 24.0, 0.0, force, 0);
+            }
+        }
+    }
+    b
+}
+
+#[test]
+fn a_weld_closes_from_the_middle_out_and_not_from_the_ends() {
+    let good = weld_stack(1230.0, true, 0.5, true);
+    assert!(good.welded() > 0.9 && good.sound() > 0.9, "{} {}", good.welded(), good.sound());
+    // outside in: the ends are struck first, nothing takes there, and a hard blow shuts a bubble in
+    let mut wrong = Bar::stacked(24.0, 3.0, 1.0);
+    wrong.t.fill(1230.0);
+    wrong.add_flux(0.0, 100.0);
+    wrong.hit(1.0, 0.0, 0.8, 0);
+    assert!(wrong.welded() < 0.05, "{}", wrong.welded());
+    assert!(wrong.bubble[1] > 0.1, "{:?}", &wrong.bubble[..4]);
+}
+
+#[test]
+fn a_hard_first_blow_traps_a_bubble_and_a_light_one_does_not() {
+    let hard = weld_stack(1230.0, true, 0.95, true);
+    let light = weld_stack(1230.0, true, 0.5, true);
+    assert!(hard.bubble.iter().sum::<f64>() > 0.2, "{}", hard.bubble.iter().sum::<f64>());
+    assert!(light.bubble.iter().sum::<f64>() < 0.01);
+    assert!(hard.flawed() > light.flawed() + 0.05, "{} {}", hard.flawed(), light.flawed());
+}
+
+#[test]
+fn a_cold_shut_looks_welded_and_rings_dull_until_it_is_struck_again_hot() {
+    let mut b = weld_stack(1105.0, true, 0.45, true);
+    assert!(b.welded() > 0.35, "it sticks and looks joined: {}", b.welded());
+    assert!(b.sound() < b.welded() - 0.2, "but it is not sound: {} {}", b.sound(), b.welded());
+    let (ring, _) = b.tap(12.0, 2.0);
+    assert!(ring < 0.45, "a dull thud: {ring}");
+    // struck again at welding heat the shut closes
+    b.t.fill(1230.0);
+    b.add_flux(0.0, 100.0);
+    strike_along(&mut b, 3);
+    assert!(b.sound() > 0.85, "{}", b.sound());
+    assert!(b.tap(12.0, 2.0).0 > 0.8);
+}
+
+#[test]
+fn scale_shut_in_with_no_flux_is_a_flaw_that_looks_like_a_weld() {
+    let mut dirty = Bar::stacked(24.0, 3.0, 1.0);
+    dirty.t.fill(1230.0);
+    for _ in 0..6 {
+        for s in [12.0, 10.0, 14.0, 8.0, 16.0, 6.0, 18.0] {
+            dirty.hit(s, 0.0, 0.8, 0);
+        }
+    }
+    assert!(dirty.trapped.iter().sum::<f64>() > 0.5, "{}", dirty.trapped.iter().sum::<f64>());
+    assert!(dirty.sound() < dirty.welded());
+    assert!(dirty.tap(12.0, 2.0).0 < 0.7);
+}
+
+#[test]
+fn a_good_ear_hears_the_flaw_better_than_a_poor_one() {
+    let b = weld_stack(1105.0, true, 0.45, true);
+    let good = (0..8).map(|k| b.tap(3.0 + k as f64 * 2.5, 2.0).0).sum::<f64>() / 8.0;
+    let poor = (0..8).map(|k| b.tap(3.0 + k as f64 * 2.5, 0.5).1).sum::<f64>() / 8.0;
+    assert!(poor < b.tap(12.0, 2.0).1 && good < 0.6, "{good} {poor}");
+    // a sound bar rings clear to anybody
+    let sound = weld_stack(1230.0, true, 0.5, true);
+    assert!(sound.tap(12.0, 2.0).0 > 0.9);
+}
+
+fn folded_times(n: u32) -> Bar {
+    let mut b = hot(40.0, 3.0, 1.0, 1000.0);
+    b.carbon = 0.7;
+    for _ in 0..n {
+        b.t.fill(1000.0);
+        b.fold().unwrap();
+        b.t.fill(1230.0);
+        b.add_flux(0.0, 100.0);
+        strike_along(&mut b, 3);
+        b.t.fill(1050.0);
+        for _ in 0..4 {
+            for k in 0..14 {
+                b.hit((k as f64 + 0.5) / 14.0 * b.length(), 0.0, 0.9, 1);
+            }
+        }
+    }
+    b
+}
+
+#[test]
+fn up_to_six_folds_make_it_better_and_after_that_the_carbon_burns_away() {
+    let six = folded_times(6);
+    let eight = folded_times(8);
+    assert_eq!(six.folds, 6);
+    assert!((six.carbon - 0.7).abs() < 1e-9, "no carbon lost up to six folds: {}", six.carbon);
+    assert!(eight.carbon < 0.5, "two more folds burn it: {}", eight.carbon);
+    assert!(eight.burnt >= 0.1);
+    assert!(eight.volume() < six.volume() * 0.97, "each fold past six also burns 5% of the metal: {} {}", eight.volume(), six.volume());
+}
+
+#[test]
+fn a_laminated_bar_welds_and_is_not_folded() {
+    let mut b = Bar::laminated(24.0, 3.0, 1.0, 0.85);
+    assert_eq!((b.layers, b.core), (3, 0.85));
+    b.t.fill(1230.0);
+    b.add_flux(0.0, 100.0);
+    strike_along(&mut b, 4);
+    assert!(b.welded() > 0.9, "{}", b.welded());
+    b.t.fill(1000.0);
+    assert!(b.fold().unwrap_err().contains("laminated"));
+}
+
+// ---- steel, case, tempering, finishes
+
+fn quenched(carbon: f64, heat: f64, oil: bool) -> Bar {
+    let mut b = hot(20.0, 3.0, 0.8, heat);
+    b.carbon = carbon;
+    b.quench_in(-1.0, 1e9, oil);
+    b
+}
+
+#[test]
+fn steel_hardens_harder_than_iron_and_cracks_sooner_in_water_but_oil_is_gentler() {
+    let iron = quenched(crate::bar::IRON_CARBON, 800.0, false);
+    let steel = quenched(0.8, 800.0, false);
+    let soft = quenched(0.05, 800.0, false);
+    assert!(steel.hard[40] >= iron.hard[40] && iron.hard[40] > soft.hard[40], "{} {} {}", steel.hard[40], iron.hard[40], soft.hard[40]);
+    // too hot for steel, fine for iron
+    let hot_iron = quenched(crate::bar::IRON_CARBON, 980.0, false);
+    let hot_steel = quenched(0.85, 980.0, false);
+    assert!(hot_steel.crack.iter().sum::<f64>() + hot_steel.strain.iter().sum::<f64>() > hot_iron.crack.iter().sum::<f64>() + hot_iron.strain.iter().sum::<f64>());
+    let oiled = quenched(0.85, 980.0, true);
+    assert!(oiled.crack.iter().sum::<f64>() + oiled.strain.iter().sum::<f64>() < hot_steel.crack.iter().sum::<f64>() + hot_steel.strain.iter().sum::<f64>());
+}
+
+#[test]
+fn the_box_makes_a_case_only_in_the_right_heat_and_the_hours_deepen_it() {
+    let mut b = Bar::new(20.0, 3.0, 1.0);
+    assert_eq!(b.cement(3.0, 500.0, 1.0), 0.0, "too cool");
+    let mut slow = Bar::new(20.0, 3.0, 1.0);
+    let mut long = Bar::new(20.0, 3.0, 1.0);
+    slow.cement(2.0, 920.0, 1.0);
+    long.cement(6.0, 920.0, 1.0);
+    assert!(long.case_depth > slow.case_depth && slow.case_depth > 0.2, "{} {}", slow.case_depth, long.case_depth);
+    assert!(long.carbon > crate::bar::IRON_CARBON + 0.3);
+    // bone helps, a scorching fire burns the case away and the iron with it
+    let mut no_bone = Bar::new(20.0, 3.0, 1.0);
+    no_bone.cement(4.0, 920.0, 0.0);
+    let mut with_bone = Bar::new(20.0, 3.0, 1.0);
+    with_bone.cement(4.0, 920.0, 1.0);
+    assert!(with_bone.case_depth > no_bone.case_depth);
+    let mut scorched = Bar::new(20.0, 3.0, 1.0);
+    scorched.cement(4.0, 1250.0, 1.0);
+    assert!(scorched.case_depth < 0.05 && scorched.burnt > 0.1);
+}
+
+#[test]
+fn tempering_marks_the_bar_and_an_oil_dip_at_blue_after_a_polish_blues_it() {
+    let mut b = hot(20.0, 3.0, 0.8, 800.0);
+    b.quench(-1.0, 1e9);
+    assert!(b.hard[40] > 0.8);
+    // held over the fire it takes straw, then blue: the sim keeps the hottest it has been
+    b.t.fill(235.0);
+    b.pass(0.01, None);
+    let straw = b.tempered_at[40];
+    b.t.fill(310.0);
+    b.pass(0.01, None);
+    assert!(b.tempered_at[40] > straw + 50.0);
+    // polish takes no metal, the hammer undoes it
+    let v = b.volume();
+    assert!(b.polish_by(2.0, 1.0) > 0.0 && b.polish > 0.5);
+    assert!((b.volume() - v).abs() < 1e-9);
+    b.t.fill(300.0);
+    b.quench_in(-1.0, 1e9, true);
+    assert!(b.blue > 0.2, "{}", b.blue);
+    b.t.fill(900.0);
+    b.hit(10.0, 0.0, 0.5, 0);
+    assert!(b.polish == 0.0 && b.blue == 0.0);
+}
+
+#[test]
+fn the_graver_skates_off_hard_metal_and_bites_soft() {
+    let mut soft = Bar::new(20.0, 3.0, 1.0);
+    for _ in 0..40 {
+        soft.engrave_at(10.0, 0.05);
+    }
+    assert!((soft.rune_at - 10.0).abs() < 0.01);
+    let mut hard = hot(20.0, 3.0, 0.8, 800.0);
+    hard.quench(-1.0, 1e9);
+    assert!(!hard.engrave_at(10.0, 1.0));
+    assert!(hard.rune_at < 0.0);
+}
+
+
