@@ -35,6 +35,8 @@ pub struct Forge {
     /// How hard the bellows have been worked (0 to 1).
     pub bellows: f64,
     pub elapsed: f64,
+    /// The fuel of the fire: 0 plain wood, 1 fine charcoal, which burns hotter and cools slower (a steadier fire).
+    pub fuel: f64,
 }
 
 impl Default for Forge {
@@ -45,14 +47,15 @@ impl Default for Forge {
 
 impl Forge {
     pub fn new(bar: Bar, ghost: Ghost) -> Forge {
-        Forge { bar, ghost, fire_heat: FIRE_BASE, bellows: 0.0, elapsed: 0.0 }
+        Forge { bar, ghost, fire_heat: FIRE_BASE, bellows: 0.0, elapsed: 0.0, fuel: 0.0 }
     }
 
     /// Time passes. `fire`: the part of the bar (cm from its end) that lies in the fire, if any; `blowing`: the bellows are being worked.
     pub fn step(&mut self, dt: f64, fire: Option<(f64, f64)>, blowing: bool) {
         self.bellows = if blowing { (self.bellows + dt * 3.2).min(1.0) } else { (self.bellows - dt * 0.9).max(0.0) };
-        let goal = FIRE_BASE + self.bellows * FIRE_BELLOWS;
+        let goal = FIRE_BASE * (1.0 + 0.06 * self.fuel) + self.bellows * FIRE_BELLOWS;
         let rate = if self.bellows > 0.5 { 0.5 } else { 0.22 };
+        let rate = if goal < self.fire_heat { rate * (1.0 - 0.5 * self.fuel) } else { rate };
         self.fire_heat += (goal - self.fire_heat) * (1.0 - (-rate * dt).exp());
         let speed = if fire.is_some() { 1.25 } else { 0.9 };
         self.bar.pass(dt * speed, fire.map(|(a, b)| (self.fire_heat, a, b)));

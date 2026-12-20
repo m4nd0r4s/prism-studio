@@ -28,10 +28,13 @@ pub struct Species {
     pub dark: [u8; 3],
 }
 
-pub const SPECIES: [Species; 3] = [
+pub const SPECIES: [Species; 6] = [
     Species { id: "ash", name: "Ash", text: "takes a blow", density: 0.68, hardness: 1.0, tears: 0.7, strength: 1.0, light: [0xe8, 0xd8, 0xb8], dark: [0xc2, 0xb0, 0x8a] },
     Species { id: "oak", name: "Oak", text: "hard and heavy", density: 0.76, hardness: 1.35, tears: 1.15, strength: 0.9, light: [0xc2, 0xb0, 0x8a], dark: [0x6f, 0x5d, 0x45] },
     Species { id: "walnut", name: "Walnut", text: "soft and handsome", density: 0.6, hardness: 0.75, tears: 0.85, strength: 0.65, light: [0x97, 0x83, 0x62], dark: [0x4a, 0x3f, 0x33] },
+    Species { id: "pine", name: "Pine", text: "light, soft and resinous", density: 0.45, hardness: 0.6, tears: 1.0, strength: 0.45, light: [0xe8, 0xd8, 0xa0], dark: [0xc8, 0xa8, 0x68] },
+    Species { id: "willow", name: "Willow", text: "light and supple", density: 0.42, hardness: 0.5, tears: 0.7, strength: 0.5, light: [0xd8, 0xc8, 0xa0], dark: [0x9a, 0x8a, 0x60] },
+    Species { id: "yew", name: "Yew", text: "the best wood for a bow", density: 0.68, hardness: 1.1, tears: 0.6, strength: 1.15, light: [0xd8, 0xa0, 0x60], dark: [0x8a, 0x4a, 0x2a] },
 ];
 
 /// The species of an id ("ash", "oak", "walnut"), or ash.
