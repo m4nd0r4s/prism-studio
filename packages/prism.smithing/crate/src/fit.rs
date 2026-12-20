@@ -159,6 +159,8 @@ pub struct Test {
     pub loose: f64,
     /// How tightly the wedge was driven, 0 to 1.
     pub wedge: f64,
+    /// How hard the guard and the pommel hold the grip against the shoulder of the blade, 0 to 1 (the pommel is peened over the tang).
+    pub clamp: f64,
 }
 
 /// What a blow did.
@@ -181,7 +183,7 @@ pub fn energy(head_g: f64, haft_g: f64, haft_cm: f64, fit: &Fit) -> f64 {
 pub fn blow(bar: &mut Bar, wood: &mut Wood, fit: &Fit, reading: &Reading, test: &mut Test) -> Blow {
     test.blows += 1;
     let e = energy(reading.weight, wood.weight(), wood.length, fit);
-    let slack = (fit.slack - 0.25 * test.wedge).max(0.0);
+    let slack = (fit.slack - 0.25 * test.wedge - 0.3 * test.clamp).max(0.0);
     if fit.eyed {
         test.loose += (slack - 0.2).max(0.0) * e / 16.0;
         if test.loose > 1.0 {
@@ -242,7 +244,7 @@ pub fn finish(head_quality: f64, wood: &Wood, fit: &Fit, test: &Test) -> Finishe
     let grip = wood.grip().grade / 100.0;
     let fit_note = fit.note();
     let quality = lim(head_quality * 0.64 + grip * 0.16 + fit_note * 0.2, 0.0, 1.0);
-    let loose = (fit.slack - 0.25 * test.wedge).max(0.0);
+    let loose = (fit.slack - 0.25 * test.wedge - 0.3 * test.clamp).max(0.0);
     let durability = lim((0.55 + 0.45 * wood.strength()) * (1.0 - 0.6 * loose), 0.35, 1.0);
     Finished { quality, durability, haft_length: wood.length, haft_radius: wood.mean_radius(), grip, fit: fit_note }
 }

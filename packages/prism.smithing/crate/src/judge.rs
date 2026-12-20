@@ -1,6 +1,6 @@
 //! The judge: what a forged bar is. `measure` reads the shape (length, width, weight, balance, edge, firmness), `Notes` grades it, and `quality` is the single number
 //! the game keeps. A port of `mede` of `ferro.js`.
-use crate::bar::{Bar, DENSITY, EyeSize, M, N, lim};
+use crate::bar::{Bar, DENSITY, EyeSize, M, N, STOCK_SLAG, lim};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Notes {
@@ -81,6 +81,10 @@ pub struct Reading {
     pub warp: f64,
     pub notes: Notes,
     pub quality: f64,
+    /// Layers laid together (1 is a solid bar), how well they are welded (0 to 1) and how much slag is left in the metal (the stock iron has `STOCK_SLAG`).
+    pub layers: u32,
+    pub welded: f64,
+    pub slag: f64,
 }
 
 pub fn measure(b: &Bar) -> Reading {
@@ -133,11 +137,14 @@ pub fn measure(b: &Bar) -> Reading {
     let tip_width = b.width_at(N - 1);
     let tip = 1.0 - lim((tip_width - 0.35) / 1.6, 0.0, 1.0);
     let best = a.max(c);
-    let tri = f64::from(cracks);
+    // joins left open between the layers count as cracks, and the slag worked out by folding makes the metal cut and hold better than the plain stock
+    let flaw = b.laminated_flaw();
+    let tri = f64::from(cracks) + if flaw > 0.1 { 3.0 * flaw } else { 0.0 };
+    let clean = lim(STOCK_SLAG - b.slag, -0.2, 0.3);
     let notes = Notes {
-        cutting: 100.0 * lim(best * (0.35 + 0.65 * firm) * (1.0 - 0.15 * tri.min(3.0)), 0.0, 1.0),
+        cutting: 100.0 * lim(best * (0.35 + 0.65 * firm) * (1.0 - 0.15 * tri.min(3.0)) * (1.0 + 0.35 * clean), 0.0, 1.0),
         point: 100.0 * tip * (0.6 + 0.4 * firm),
-        strength: 100.0 * lim((1.0 - 0.75 * brittle) * lim(thinnest / 0.28, 0.0, 1.0) * (1.0 - 0.22 * tri.min(4.0)) * (0.45 + 0.55 * firm), 0.0, 1.0),
+        strength: 100.0 * lim((1.0 - 0.75 * brittle) * lim(thinnest / 0.28, 0.0, 1.0) * (1.0 - 0.22 * tri.min(4.0)) * (0.45 + 0.55 * firm) * (1.0 + 0.45 * clean) * (1.0 - 0.6 * flaw), 0.0, 1.0),
         lightness: 100.0 * lim(1.0 - (mass_moment(b) / 1e6 - 0.05) / 1.6, 0.0, 1.0),
         finish: 100.0 * lim(1.0 - warp / length * 9.0 - 0.12 * tri.min(5.0) - (b.burnt * 0.5).min(0.3), 0.0, 1.0),
     };
@@ -177,6 +184,9 @@ pub fn measure(b: &Bar) -> Reading {
         warp,
         notes,
         quality: quality.clamp(0.0, 1.0),
+        layers: b.layers,
+        welded: b.welded(),
+        slag: b.slag,
     }
 }
 

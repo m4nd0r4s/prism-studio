@@ -192,6 +192,16 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
                     let shade = if s == 2 { 0.3 } else { 0.78 };
                     wall(&mut p, (lv(t0, in0, steps0[s].0, steps0[s].1), lv(t0, in0, steps0[s + 1].0, steps0[s + 1].1)), (lv(t1, in1, steps1[s].0, steps1[s].1), lv(t1, in1, steps1[s + 1].0, steps1[s + 1].1)), colour(b, k, shade));
                 }
+            } else if bar.layers > 1 {
+                // the layers show on the sides as bands with a dark line between them; where the latest join is still open its two bands are dark
+                let bands = bar.layers.min(8) as usize;
+                let at = |g: Vec3, t: Vec3, f: f32| g + (t - g) * f;
+                for q in 0..bands {
+                    let (f0, f1) = (q as f32 / bands as f32, (q + 1) as f32 / bands as f32);
+                    let open = bar.weld[b.min(N - 1)] < 0.5 && (q + 1 == bands / 2 || q == bands / 2);
+                    let shade = if open { 0.3 } else if q % 2 == 0 { 1.0 } else { 0.7 };
+                    wall(&mut p, (at(g0, t0, f0), at(g0, t0, f1)), (at(g1, t1, f0), at(g1, t1, f1)), colour(b, k, 0.78 * shade));
+                }
             } else {
                 wall(&mut p, (g0, t0), (g1, t1), c);
             }

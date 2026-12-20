@@ -298,3 +298,153 @@ mod skill_and_repair {
         assert!(assess(&broken, broken.volume()).wear > assess(&worn, worn.volume()).wear);
     }
 }
+
+// ---- weld and fold
+
+/// Strikes the whole stack along its length, in passes, at the heat it has now.
+fn strike_along(b: &mut Bar, passes: usize) {
+    for pass in 0..passes {
+        for k in 0..10 {
+            b.hit((k as f64 + 0.5) / 10.0 * b.length(), 0.0, 0.7, 0);
+            let _ = pass;
+        }
+    }
+}
+
+#[test]
+fn folding_keeps_the_metal_halves_the_length_and_doubles_the_thickness() {
+    let mut b = hot(30.0, 3.0, 1.2, 1000.0);
+    let (v0, l0, t0) = (b.volume(), b.length(), b.thick_at(30));
+    b.fold().unwrap();
+    assert!((b.volume() - v0).abs() < 1e-6);
+    assert!((b.length() - l0 / 2.0).abs() < 0.05, "{}", b.length());
+    assert!((b.thick_at(30) / t0 - 2.0).abs() < 0.05, "{} {}", b.thick_at(30), t0);
+    assert_eq!(b.layers, 2);
+    assert!(b.welded() < 0.01, "a fold is not a weld");
+    assert!(b.slag < crate::bar::STOCK_SLAG);
+}
+
+#[test]
+fn a_cold_bar_will_not_fold_and_a_short_one_neither() {
+    let mut cold = hot(30.0, 3.0, 1.2, 600.0);
+    assert!(cold.fold().unwrap_err().contains("cold"));
+    let mut short = hot(5.0, 3.0, 1.2, 1000.0);
+    assert!(short.fold().unwrap_err().contains("short"));
+    assert_eq!(cold.layers, 1);
+}
+
+#[test]
+fn a_weld_needs_the_heat_the_flux_and_the_blows() {
+    let stack = |t: f64, flux: bool| {
+        let mut b = Bar::stacked(24.0, 3.0, 1.0);
+        b.t.fill(t);
+        if flux {
+            b.add_flux(0.0, 100.0);
+        }
+        strike_along(&mut b, 3);
+        b.welded()
+    };
+    let good = stack(1230.0, true);
+    assert!(good > 0.9, "hot and fluxed: {good}");
+    assert!(stack(1000.0, true) < 0.05, "too cool does not weld");
+    assert!(stack(1230.0, false) < good * 0.35, "no flux leaves scale between the faces: {}", stack(1230.0, false));
+    assert!(stack(1230.0, true) > stack(1230.0, false));
+}
+
+#[test]
+fn flux_sticks_only_to_hot_iron_and_burns_off_in_the_fire() {
+    let mut cold = hot(20.0, 3.0, 1.2, 300.0);
+    assert!(cold.add_flux(0.0, 20.0) < 0.01);
+    assert!(cold.flux.iter().all(|f| *f == 0.0));
+    let mut b = hot(20.0, 3.0, 1.2, 1150.0);
+    assert!(b.add_flux(0.0, 20.0) > 0.99);
+    b.t.fill(1250.0);
+    for _ in 0..80 {
+        b.pass(0.5, Some((1300.0, 0.0, 100.0)));
+    }
+    assert!(b.flux.iter().all(|f| *f < 0.2), "{:?}", b.flux[10]);
+}
+
+#[test]
+fn a_good_weld_and_a_fold_make_a_better_piece_than_plain_stock_and_a_bad_one_a_worse() {
+    let plain = measure(&hot(30.0, 3.0, 1.2, 20.0));
+    // fold, flux, weld
+    let mut good = hot(30.0, 3.0, 1.2, 1000.0);
+    good.fold().unwrap();
+    good.t.fill(1230.0);
+    good.add_flux(0.0, 100.0);
+    strike_along(&mut good, 3);
+    let g = measure(&good);
+    assert!(g.welded > 0.9 && g.layers == 2, "{g:?}");
+    assert!(g.quality >= plain.quality, "folding steel never makes it worse: {} {}", g.quality, plain.quality);
+    assert!(g.slag < plain.slag);
+    // a fold left unwelded
+    let mut bad = hot(30.0, 3.0, 1.2, 1000.0);
+    bad.fold().unwrap();
+    bad.t.fill(20.0);
+    let b = measure(&bad);
+    assert!(b.quality < plain.quality - 0.05, "an open join is a flaw: {} {}", b.quality, plain.quality);
+    assert!(b.cracks >= 0 && b.welded < 0.01);
+}
+
+#[test]
+fn each_good_fold_works_more_slag_out_and_an_open_join_left_behind_stays_a_flaw() {
+    let mut b = hot(40.0, 3.0, 1.0, 1000.0);
+    let mut slag = vec![b.slag];
+    for _ in 0..3 {
+        b.t.fill(1000.0);
+        b.fold().unwrap();
+        b.t.fill(1230.0);
+        b.add_flux(0.0, 100.0);
+        strike_along(&mut b, 3);
+        assert!(b.welded() > 0.9, "{}", b.welded());
+        slag.push(b.slag);
+        // draw it out again so there is something to fold
+        b.t.fill(1050.0);
+        for _ in 0..4 {
+            for k in 0..14 {
+                b.hit((k as f64 + 0.5) / 14.0 * b.length(), 0.0, 0.9, 1);
+            }
+        }
+    }
+    assert_eq!(b.layers, 8);
+    assert!(slag.windows(2).all(|w| w[1] < w[0]), "{slag:?}");
+    assert!(b.laminated_flaw() < 0.15);
+    // fold again with the join left open: the flaw stays after the next weld
+    let mut c = hot(40.0, 3.0, 1.0, 1000.0);
+    c.fold().unwrap();
+    c.t.fill(1000.0);
+    c.fold().unwrap();
+    assert!(c.delam > 0.9, "{}", c.delam);
+}
+
+#[test]
+fn a_bar_kept_in_a_bag_comes_back_with_its_layers() {
+    let mut b = hot(30.0, 3.0, 1.2, 1000.0);
+    b.fold().unwrap();
+    b.t.fill(1230.0);
+    b.add_flux(0.0, 100.0);
+    strike_along(&mut b, 3);
+    let back = Bar::from_text(&b.to_text()).unwrap();
+    assert_eq!(back.layers, 2);
+    assert!((back.welded() - b.welded()).abs() < 1e-3);
+    assert!((back.slag - b.slag).abs() < 1e-9);
+    // a bar kept before layers existed reads as a solid one
+    let old = Bar::from_text(&Bar::new(10.0, 2.0, 1.0).to_text().replace("\"layers\":1,", "").replace("\"slag\":0.3,", "")).unwrap();
+    assert_eq!(old.layers, 1);
+    assert!((old.welded() - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_thick_stack_keeps_its_heat_long_enough_to_weld() {
+    let mut b = Bar::stacked(24.0, 3.0, 1.0);
+    b.t.fill(1250.0);
+    let mut inside = 0.0;
+    for _ in 0..200 {
+        b.pass(0.05, None);
+        if Bar::welding_heat(b.t[N / 2]) > 0.5 {
+            inside += 0.05;
+        }
+    }
+    assert!(inside > 2.0, "{inside} s inside the window: a hand needs a few seconds");
+}

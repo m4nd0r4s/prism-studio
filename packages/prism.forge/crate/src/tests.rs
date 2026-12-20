@@ -197,6 +197,18 @@ mod pieces {
     }
 
     #[test]
+    fn a_head_kept_in_the_bag_reads_the_same_when_it_is_taken_out_again() {
+        let (_, forge, _) = make(Bar::new(11.0 * 0.82, 6.5 * 1.08, 2.6 * 1.1), 11.0, Plan::Eyed { edge: true }, false);
+        let before = measure(&forge.bar);
+        let mut kept = Bar::from_text(&forge.bar.to_text()).expect("the bar comes back");
+        kept.t.fill(20.0);
+        let after = measure(&kept);
+        assert_eq!(after.shape, before.shape, "before {:?} after {:?}", before.edges, after.edges);
+        assert!((after.edges[0] - before.edges[0]).abs() < 0.05 && (after.edges[1] - before.edges[1]).abs() < 0.05, "edges {:?} then {:?}", before.edges, after.edges);
+        assert!((after.tip_sharp - before.tip_sharp).abs() < 0.05, "tip {:.2} then {:.2}", before.tip_sharp, after.tip_sharp);
+    }
+
+    #[test]
     fn the_test_smith_carves_a_haft_from_any_billet() {
         let mut broke = Vec::new();
         let dt: f64 = std::env::var("PV_DT").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0 / 60.0);
@@ -309,5 +321,77 @@ mod pieces {
         let (_, forge, _) = make(bar, 30.0, Plan::Repair, false);
         let after = prism_smithing::repair::assess(&forge.bar, volume);
         assert!(after.wear < 0.7 && after.wear < before.wear, "{before:?} {after:?}");
+    }
+
+    /// Runs a test smith with a bar until it asks to finish (the haft carved and mounted when `haft`). Gives the hand, the forge and how long it took (seconds of the game).
+    fn run(bar: Bar, ghost_length: f64, mut auto: Auto, haft_wood: Option<Wood>) -> (Hand, Forge, Auto, f64) {
+        let mut forge = Forge::new(bar, Ghost { length: ghost_length, ..Ghost::default() });
+        let mut hand = Hand::start(0);
+        let mut events = Vec::new();
+        let (mut brought, mut clock) = (false, 0.0);
+        let mut wood = haft_wood;
+        for _ in 0..400_000 {
+            let mut input = auto.act(&hand, &forge, 1.0 / 60.0);
+            if hand.finish && wood.is_some() && !brought {
+                hand.finish = false;
+                hand.confirm = false;
+                hand.bring_wood(wood.take().unwrap());
+                input.station = Some(Station::Haft);
+                brought = true;
+            } else if hand.finish {
+                break;
+            }
+            hand.step(1.0 / 60.0, &input, &mut forge, &mut events);
+            clock += 1.0 / 60.0;
+            if std::env::var("PV_TRACE").is_ok() && (clock * 60.0) as u64 % 120 == 0 {
+                eprintln!("bar_x={:.1} coldest_slice={:?}", hand.bar_x(), (0..84usize).min_by(|&a, &b| forge.bar.t[a].total_cmp(&forge.bar.t[b])));
+                eprintln!("{:6.1}s {} {:?} cold={:.0} mid={:.0} hot={:.0} flux={:.2} weld={:.2} layers={} len={:.1}", clock, auto.phase(), hand.station, forge.bar.coldest(), forge.bar.t[42], forge.bar.hottest(), forge.bar.flux.iter().sum::<f64>() / 84.0, forge.bar.welded(), forge.bar.layers, forge.bar.length());
+            }
+            if !hand.open || (auto.done() && !hand.confirm && !hand.finish) {
+                break;
+            }
+        }
+        (hand, forge, auto, clock)
+    }
+
+    #[test]
+    fn the_test_smith_welds_a_stack_of_two_bars_into_one_piece() {
+        let (_, forge, auto, took) = run(Bar::stacked(26.0, 3.2, 1.0), 0.0, Auto::with(Plan::Blade, false), None);
+        let r = measure(&forge.bar);
+        assert_eq!(r.layers, 2);
+        assert!(r.welded > 0.93, "welded {:.2} phase {} after {took:.0} s", r.welded, auto.phase());
+        assert!(forge.bar.length() > 25.0, "it is drawn out again: {:.1}", forge.bar.length());
+    }
+
+    #[test]
+    fn the_test_smith_folds_a_bar_twice_and_welds_each_fold() {
+        let (_, forge, auto, took) = run(Bar::new(30.0, 3.4, 1.6), 0.0, Auto::layered(Plan::Blade, false, 2), None);
+        let r = measure(&forge.bar);
+        assert_eq!(r.layers, 4, "phase {} after {took:.0} s", auto.phase());
+        assert!(r.welded > 0.93 && forge.bar.laminated_flaw() < 0.15, "welded {:.2} flaw {:.2}", r.welded, forge.bar.laminated_flaw());
+        assert!(r.slag < prism_smithing::bar::STOCK_SLAG * 0.5, "{}", r.slag);
+        assert!(r.quality > 0.4, "{}", r.quality);
+    }
+
+    #[test]
+    fn a_blade_is_held_by_its_tang_in_a_grip_carved_by_hand() {
+        let (hand, forge, auto, _) = run(Bar::new(30.0, 4.0, 1.8), 0.0, Auto::with(Plan::Blade, true), Some(Wood::new(0, 16.0, 4.4, 4.4, 3)));
+        let r = measure(&forge.bar);
+        assert_eq!(r.shape, Shape::Blade, "{:?}", r.shape);
+        let fit = hand.fit(&forge).expect("a grip");
+        assert!(!fit.eyed && fit.entered, "{fit:?} phase {}", auto.phase());
+        assert!(hand.slide.is_some() && !hand.haft_broke && hand.head_off.is_none(), "{fit:?}");
+    }
+
+    #[test]
+    fn a_long_sword_with_a_tang_is_drawn_heated_stretch_by_stretch_and_gripped() {
+        // the bar of a sword of 75 cm and its 6 cm tang, as the smithy draws it from the pattern
+        let (bar, ghost) = (Bar::new(34.0, 3.44, 1.3), 81.0);
+        let (hand, forge, auto, took) = run(bar, ghost, Auto::with(Plan::Blade, true), Some(Wood::new(0, 26.0, 4.4, 4.4, 5)));
+        let r = measure(&forge.bar);
+        assert_eq!(r.shape, Shape::Blade, "{:?} after {took:.0}s in {}", r.shape, auto.phase());
+        assert!(r.length > 70.0, "{:.1} cm", r.length);
+        let fit = hand.fit(&forge).unwrap_or_else(|| panic!("no grip: phase {} after {took:.0}s, open {} finish {} len {:.1} tang {:?}", auto.phase(), hand.open, hand.finish, r.length, prism_smithing::fit::tang_of(&forge.bar)));
+        assert!(fit.entered && hand.slide.is_some(), "{fit:?} phase {}", auto.phase());
     }
 }

@@ -77,5 +77,9 @@ pub fn haft_base(length: f32) -> f32 {
 pub fn mount_base(length: f32) -> f32 {
     MOUNT_X - length / 2.0 - 8.0
 }
+/// The same when something sticks out beyond the end of the stick (the blade of a piece held by its tang, `beyond` cm): the whole piece is centred.
+pub fn mount_base_with(length: f32, beyond: f32) -> f32 {
+    MOUNT_X - (length + beyond) / 2.0 - 8.0
+}
 /// How tall the dummy post is, and how thick.
 pub const DUMMY_R: f32 = 8.0;

@@ -68,6 +68,9 @@ pub struct Input {
     pub change_way: bool,
     pub enter: bool,
     pub leave: bool,
+    /// Throw flux on the bar (at the fire or the anvil), and fold it over on itself (at the anvil).
+    pub flux: bool,
+    pub fold: bool,
 }
 
 /// What happened, for the sound and the sparks: where (stage cm) and how strongly.
@@ -87,6 +90,12 @@ pub enum Event {
     Wedged { at: Vec3 },
     /// A blow of the finished piece on the dummy.
     Tried { at: Vec3, outcome: Outcome, deep: f32 },
+    /// Flux thrown on the bar: how much of it was hot enough to take it.
+    Fluxed { at: Vec3, took: f32 },
+    /// The bar was folded over on itself.
+    Folded { at: Vec3 },
+    /// A blow pressed layers together: how much of the join this blow welded (a share of the bar).
+    Welded { at: Vec3, share: f32 },
 }
 
 /// What a ring on the work says about the blow or the touch it marks.
@@ -425,6 +434,31 @@ impl Hand {
         self.bar_x
     }
 
+    /// How much of the workshop the camera shows at this station (half of the height, cm): the mounting shows a long blade whole.
+    pub fn zoom(&self, forge: &Forge) -> f32 {
+        let base = zoom_cm(self.station);
+        if matches!(self.station, Station::Fire | Station::Anvil | Station::Stone) {
+            // a long blade is seen whole
+            return base.max((forge.bar.length() as f32 + 10.0) * 0.28);
+        }
+        if self.station != Station::Mount {
+            return base;
+        }
+        let (Some(wood), Some(fit)) = (self.wood.as_ref(), self.fit(forge)) else { return base };
+        let beyond = if fit.eyed { 0.0 } else { (forge.bar.length() as f32 - fit.depth as f32).max(0.0) };
+        base.max((wood.length as f32 + beyond + 2.0 * DUMMY_R + 6.0) * 0.34)
+    }
+
+    /// Where the camera looks at this station (a long bar on the anvil is followed to its middle).
+    pub fn look(&self, forge: &Forge) -> Vec3 {
+        let base = look_at(self.station);
+        if self.station == Station::Anvil {
+            let mid = ANVIL_BASE + forge.bar.length() as f32 / 2.0;
+            return Vec3::new(base.x.max(mid - 6.0), base.y, base.z);
+        }
+        base
+    }
+
     /// The plane the pointer is read on.
     pub fn plane(&self, forge: &Forge) -> Plane {
         match self.station {
@@ -547,8 +581,30 @@ impl Hand {
         let blowing = self.station == Station::Fire && (input.down || input.bellows);
         forge.bar.tolerance = self.skill.tolerance();
         forge.step(dt, fire, blowing);
+        if input.flux && matches!(self.station, Station::Fire | Station::Anvil) {
+            let took = forge.bar.add_flux(0.0, length);
+            let at = Vec3::new(self.bar_x + length as f32 / 2.0, if self.station == Station::Fire { BAR_FIRE_Y + 1.0 } else { FACE_Y + 2.0 }, 0.0);
+            events.push(Event::Fluxed { at, took: took as f32 });
+            self.say(if took < 0.05 {
+                "The flux falls off: the iron is not hot enough yet. Heat it to at least a dull red."
+            } else if took < 0.9 {
+                "Flux only on the hot part: heat the whole bar, then throw it again."
+            } else {
+                "Fluxed: the borax runs over the iron and keeps the scale off. Weld it yellow-white, before it burns off."
+            });
+        }
+        if input.fold && self.station == Station::Anvil {
+            match forge.bar.fold() {
+                Ok(()) => {
+                    self.bar_x = ANVIL_BASE;
+                    events.push(Event::Folded { at: Vec3::new(ANVIL_BASE + forge.bar.length() as f32 / 2.0, FACE_Y + 1.0, 0.0) });
+                    self.say(format!("Folded over: {} layers lie together, not welded yet. Flux it, heat it yellow-white and strike it all along.", forge.bar.layers));
+                }
+                Err(why) => self.say(why),
+            }
+        }
         let shape = forge.reading().shape;
-        self.needs_haft = shape.eyed() || shape == prism_smithing::judge::Shape::Spear;
+        self.needs_haft = shape.eyed() || matches!(shape, prism_smithing::judge::Shape::Spear | prism_smithing::judge::Shape::Blade);
 
         match self.station {
             Station::Anvil => self.anvil(dtf, input, forge, events),
@@ -619,6 +675,7 @@ impl Hand {
             -1.0
         };
         let cold_before = forge.bar.cold_hits;
+        let welded_before = forge.bar.welded();
         let gave = match self.way {
             Way::Flat => forge.bar.hit(along, across, force, self.face),
             Way::Edge => forge.bar.hit_edge(along, side, force),
@@ -637,6 +694,20 @@ impl Hand {
             self.say("The iron hardly gives there.");
         }
         events.push(Event::Struck { at, force: force as f32, heat: heat as f32, cracked });
+        let welded = forge.bar.welded() - welded_before;
+        if forge.bar.layers > 1 && welded > 0.002 {
+            events.push(Event::Welded { at, share: welded as f32 });
+            self.say(format!("The layers weld under the blow: {:.0}% of the join is sound.", forge.bar.welded() * 100.0));
+        } else if forge.bar.layers > 1 && forge.bar.welded() < 0.97 && !cracked && matches!(self.way, Way::Flat) {
+            let t = forge.bar.t[slice.min(N - 1)];
+            if t < 1130.0 {
+                self.say("Too cool to weld: it has to be yellow-white. Back to the fire.");
+            } else if t > 1290.0 {
+                self.say("Burning: too hot to weld. Pull it out.");
+            } else if forge.bar.flux[slice.min(N - 1)] < 0.3 {
+                self.say("Scale is between the faces: the weld does not take without flux (key <forge_flux>).");
+            }
+        }
     }
 
     /// Where a blow aimed at `aim` lands in the stage.
@@ -1068,7 +1139,9 @@ impl Hand {
         }
         if self.confirm {
             hud.confirm = format!("Finish it as it is?  {} ({:.0})  {:.2} kg", judge::grade(reading.quality), reading.quality * 100.0, reading.weight / 1000.0);
-            hud.confirm_detail = if reading.edges[0] + reading.edges[1] < 0.5 {
+            hud.confirm_detail = if reading.layers > 1 && reading.welded < 0.9 {
+                format!("The {} layers are only {:.0}% welded: the piece will have a flaw.   <forge_accept> yes   <forge_leave> go on", reading.layers, reading.welded * 100.0)
+            } else if reading.edges[0] + reading.edges[1] < 0.5 {
                 "No edge: without one it is a blunt club.   <forge_accept> yes   <forge_leave> go on".to_string()
             } else {
                 "<forge_accept> yes   <forge_leave> go on".to_string()
@@ -1088,7 +1161,8 @@ impl Hand {
             "soft iron"
         };
         let cracks = if reading.cracks > 0 { format!("  \u{b7}  cracks {}", reading.cracks) } else { String::new() };
-        format!("{edge}  \u{b7}  {tip}  \u{b7}  {temper}{cracks}")
+        let layers = if reading.layers > 1 { format!("  \u{b7}  {} layers, {:.0}% welded", reading.layers, reading.welded * 100.0) } else { String::new() };
+        format!("{edge}  \u{b7}  {tip}  \u{b7}  {temper}{cracks}{layers}")
     }
 
     fn tool_words(&self) -> String {
@@ -1098,8 +1172,8 @@ impl Hand {
     /// One line of what to do here.
     fn hint(&self) -> String {
         match self.station {
-            Station::Fire => "Move the bar over the coals  \u{b7}  hold the button or <forge_bellows>: bellows  \u{b7}  yellow forges, white burns".to_string(),
-            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike  \u{b7}  <forge_turn_back> <forge_turn_on> face  \u{b7}  <forge_way> way", capitalise(&self.tool_words())),
+            Station::Fire => "Move the bar over the coals  \u{b7}  hold the button or <forge_bellows>: bellows  \u{b7}  <forge_flux> flux (hot iron)  \u{b7}  yellow forges, white burns".to_string(),
+            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike  \u{b7}  <forge_turn_back> <forge_turn_on> face  \u{b7}  <forge_way> way  \u{b7}  <forge_fold> fold  \u{b7}  <forge_flux> flux", capitalise(&self.tool_words())),
             Station::Tub => "Move to set the depth  \u{b7}  click to dip  \u{b7}  <forge_way> the other end  \u{b7}  only red-hot steel hardens".to_string(),
             Station::Stone => "Hold over the bar to grind  \u{b7}  <forge_way> turns the bar  \u{b7}  near the end it grinds the tip".to_string(),
             Station::Haft => match self.tool {
@@ -1148,17 +1222,22 @@ impl Poses {
         let reading = forge.reading();
         let fit = fit::fit_of(&forge.bar, &reading, wood);
         let mount = hand.station == Station::Mount;
-        let base = if mount { mount_base(length) } else { haft_base(length) };
+        // a piece held by a tang has its blade out beyond the end of the stick
+        let beyond = if fit.eyed { 0.0 } else { (forge.bar.length() as f32 - fit.depth as f32).max(0.0) };
+        let base = if mount { mount_base_with(length, beyond) } else { haft_base(length) };
         let axis_y = BENCH_TOP + 3.4;
         let t = hand.side as f32 / K as f32 * std::f32::consts::TAU;
         let pivot = Vec3::new(base, axis_y, 0.0);
         // the swing of the whole piece about the hand end
         let blow = hand.blow_clock.map(|c| c / BLOW_SECS);
-        let raised = 0.95f32;
+        // a long piece is not swung as high (it would leave the picture)
+        let ease = (60.0 / (length + beyond)).clamp(0.35, 1.0);
+        let raised = 0.95f32 * ease;
+        let top = 1.35f32 * ease;
         let phi = if hand.step == Step::Test && mount {
             match blow {
-                Some(k) if k < 0.3 => raised + (1.35 - raised) * (k / 0.3),
-                Some(k) if k < 0.42 => 1.35 * (1.0 - (k - 0.3) / 0.12),
+                Some(k) if k < 0.3 => raised + (top - raised) * (k / 0.3),
+                Some(k) if k < 0.42 => top * (1.0 - (k - 0.3) / 0.12),
                 Some(k) => 0.0 + raised * ((k - 0.42) / 0.58),
                 None => raised,
             }
@@ -1190,7 +1269,7 @@ impl Poses {
             self.wedge = Some(swung(Pose { at: Vec3::new(x, axis_y + 1.0 + 3.6 * (1.0 - drive) + 0.3, 0.0), turn: Quat::IDENTITY }));
         }
         if mount {
-            let reach = length.max(fit.shoulder as f32 + fit.seat as f32);
+            let reach = (length + beyond).max(fit.shoulder as f32 + fit.seat as f32);
             self.dummy = Some(Pose { at: Vec3::new(base + reach + DUMMY_R + 2.0, 0.0, 0.0), turn: Quat::IDENTITY });
         } else if hand.wood.as_ref().is_some_and(|w| !w.broken) {
             let x = (hand.aim.x - base).clamp(0.0, length);

@@ -6,6 +6,24 @@ pub const N: usize = 84;
 pub const M: usize = 16;
 /// Grams in a cubic centimetre of iron.
 pub const DENSITY: f64 = 7.85;
+/// How much slag the smith's plain stock iron has (0 clean, 1 all inclusions): the quality of a plain bar is told for this much; each fold works a share of it out.
+pub const STOCK_SLAG: f64 = 0.30;
+
+fn ones() -> Vec<f64> {
+    vec![1.0; N]
+}
+
+fn zeros() -> Vec<f64> {
+    vec![0.0; N]
+}
+
+fn one_layer() -> u32 {
+    1
+}
+
+fn stock_slag() -> f64 {
+    STOCK_SLAG
+}
 
 /// A face of the hammer: how far it reaches along the bar (`sx`) and across it (`sy`), and how much of what it moves goes sideways (`a`: 0 spreads, 1 only lengthens).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +101,19 @@ pub struct Bar {
     /// How well the smith's hands know cold iron (0 to 1): it cracks a little less and gives at a lower heat. It only helps, it never gates anything.
     pub tolerance: f64,
     pub eye: Option<Eye>,
+    /// Layers of metal laid together by folding or by welding two pieces (1 is a solid bar), and how well the latest join is welded along each slice (1 whole, 0 only lying together).
+    #[serde(default = "one_layer")]
+    pub layers: u32,
+    #[serde(default = "ones")]
+    pub weld: Vec<f64>,
+    /// The flux on each slice (borax: 1 coated): without it the scale on hot iron keeps two faces from joining. It burns off in the fire.
+    #[serde(default = "zeros")]
+    pub flux: Vec<f64>,
+    /// How much slag is left in the metal (each fold works some out), and how much of the earlier joins was left unwelded (a flaw that stays).
+    #[serde(default = "stock_slag")]
+    pub slag: f64,
+    #[serde(default)]
+    pub delam: f64,
 }
 
 impl Bar {
@@ -105,7 +136,20 @@ impl Bar {
             tip_worn: 0.0,
             tolerance: 0.0,
             eye: None,
+            layers: 1,
+            weld: ones(),
+            flux: zeros(),
+            slag: STOCK_SLAG,
+            delam: 0.0,
         }
+    }
+
+    /// Two bars of this size laid one on the other, not yet welded: a stack twice as thick that must be brought to welding heat, fluxed and struck to become one piece.
+    pub fn stacked(length: f64, width: f64, thick: f64) -> Bar {
+        let mut bar = Bar::new(length, width, thick * 2.0);
+        bar.layers = 2;
+        bar.weld = zeros();
+        bar
     }
 
     /// Distance from the end of the bar to the middle of slice `u` (fractional).
@@ -248,6 +292,7 @@ impl Bar {
                 self.strain[i] *= 1.0 - 0.5 * closes.min(1.0);
             }
         }
+        self.weld_blow(s, f.sx, force);
         if let Some(eye) = self.eye.clone()
             && eye.open
             && (self.at(eye.at) - s).abs() < eye.half_length + f.sx
@@ -259,6 +304,120 @@ impl Bar {
         }
         self.cold_blow(near, force);
         gave
+    }
+
+    /// How ready the iron of a slice is to weld: a narrow band of heat (yellow to white), too cool is no weld and above it the metal burns.
+    pub fn welding_heat(t: f64) -> f64 {
+        smooth(1130.0, 1185.0, t) * (1.0 - smooth(1262.0, 1296.0, t))
+    }
+
+    /// A flat blow at `s` presses the two faces of the stack together where they are hot enough and fluxed. Nothing else makes a weld.
+    fn weld_blow(&mut self, s: f64, reach: f64, force: f64) {
+        if self.layers < 2 {
+            return;
+        }
+        let mut x = 0.0;
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            let dx = cx - s;
+            if dx.abs() > reach * 3.2 || self.weld[i] >= 1.0 {
+                continue;
+            }
+            let clean = 0.1 + 0.9 * lim(self.flux[i] * 1.25, 0.0, 1.0);
+            let press = lim(force / 0.45, 0.0, 1.0);
+            let by = 0.55 * Self::welding_heat(self.t[i]) * clean * press * (-dx * dx / (2.0 * reach * reach)).exp();
+            self.weld[i] = (self.weld[i] + by).min(1.0);
+        }
+    }
+
+    /// Flux (borax) thrown on the part of the bar from `from` to `to` cm: it sticks only to iron that is hot (above a dull red). Gives how much of the bar took it, 0 to 1.
+    pub fn add_flux(&mut self, from: f64, to: f64) -> f64 {
+        let (mut x, mut took, mut seen) = (0.0, 0.0, 0.0);
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            if cx < from || cx > to {
+                continue;
+            }
+            seen += 1.0;
+            if self.t[i] >= 650.0 {
+                self.flux[i] = 1.0;
+                took += 1.0;
+            }
+        }
+        if seen > 0.0 { took / seen } else { 0.0 }
+    }
+
+    /// How well the latest join of the layers is welded: 1 for a solid bar.
+    pub fn welded(&self) -> f64 {
+        if self.layers < 2 { 1.0 } else { self.weld.iter().sum::<f64>() / N as f64 }
+    }
+
+    /// What is wrong with the joins of the layers, 0 to 1: the earlier ones left open, and the latest as it stands.
+    pub fn laminated_flaw(&self) -> f64 {
+        (self.delam + if self.layers < 2 { 0.0 } else { 1.0 - self.welded() }).min(1.0)
+    }
+
+    /// Folds the bar over on itself in the middle: half as long, twice as thick, two more layers laid together and not welded yet. It must be hot all along or it cracks at the bend.
+    /// The first fold also works some slag out (each one more does). Says why when it will not.
+    pub fn fold(&mut self) -> Result<(), &'static str> {
+        if self.length() < 7.0 {
+            return Err("It is too short to fold.");
+        }
+        if self.eye.is_some() {
+            return Err("It has an eye: fold before punching it.");
+        }
+        if self.coldest() < 820.0 {
+            return Err("Too cold to fold: it would crack at the bend. Heat it all along.");
+        }
+        let half = N / 2;
+        let take = |v: &Vec<f64>, a: usize| (v[a], v[N - 1 - a]);
+        let (mut ds, mut dy, mut v, mut y0, mut ang) = (vec![0.0; N], vec![0.0; N * M], vec![0.0; N * M], vec![0.0; N], vec![0.0; N]);
+        let (mut t, mut strain, mut crack, mut worn, mut flux) = (vec![0.0; N], vec![0.0; N], vec![0.0; N], vec![0.0; N], vec![0.0; N]);
+        for p in 0..half {
+            let (da, db) = take(&self.ds, p);
+            let (ya, yb) = take(&self.y0, p);
+            let (aa, ab) = take(&self.ang, p);
+            let (ta, tb) = take(&self.t, p);
+            let (sa, sb) = take(&self.strain, p);
+            let (ca, cb) = take(&self.crack, p);
+            let (wa, wb) = take(&self.worn, p);
+            let (fa, fb) = take(&self.flux, p);
+            // the two halves, one on the other: lengths and widths average, the volume adds up
+            for k in 0..2 {
+                let at = p * 2 + k;
+                ds[at] = (da + db) / 4.0;
+                y0[at] = (ya + yb) / 2.0;
+                ang[at] = (aa + ab) / 4.0;
+                t[at] = (ta + tb) / 2.0;
+                strain[at] = (sa + sb) / 2.0;
+                crack[at] = ca.max(cb);
+                worn[at] = (wa + wb) / 2.0;
+                flux[at] = fa.min(fb);
+                for j in 0..M {
+                    dy[at * M + j] = (self.dy[p * M + j] + self.dy[(N - 1 - p) * M + j]) / 2.0;
+                    v[at * M + j] = (self.v[p * M + j] + self.v[(N - 1 - p) * M + j]) / 2.0;
+                }
+            }
+        }
+        self.delam = (self.delam + if self.layers < 2 { 0.0 } else { 1.0 - self.welded() }).min(1.0);
+        self.ds = ds;
+        self.dy = dy;
+        self.v = v;
+        self.y0 = y0;
+        self.ang = ang;
+        self.t = t;
+        self.strain = strain;
+        self.crack = crack;
+        self.worn = worn;
+        self.flux = flux;
+        self.hard.fill(0.0);
+        self.tempered_at.fill(20.0);
+        self.weld = zeros();
+        self.layers = (self.layers * 2).min(64);
+        self.slag *= 0.55;
+        Ok(())
     }
 
     /// A blow with the bar standing on its edge, on the edge that is up (`side` 1 or -1): it narrows, thickens, and takes out the belly that is up.
@@ -374,11 +533,12 @@ impl Bar {
     /// The bar as one line of text (numbers to five places), to keep a forged head in a bag.
     pub fn to_text(&self) -> String {
         let mut bar = self.clone();
-        for list in [&mut bar.ds, &mut bar.dy, &mut bar.v, &mut bar.y0, &mut bar.ang, &mut bar.t, &mut bar.hard, &mut bar.tempered_at, &mut bar.strain, &mut bar.crack, &mut bar.worn] {
+        for list in [&mut bar.ds, &mut bar.dy, &mut bar.v, &mut bar.y0, &mut bar.ang, &mut bar.t, &mut bar.hard, &mut bar.tempered_at, &mut bar.strain, &mut bar.crack, &mut bar.worn, &mut bar.weld] {
             for x in list.iter_mut() {
                 *x = (*x * 1.0e5).round() / 1.0e5;
             }
         }
+        bar.flux.fill(0.0);
         serde_json::to_string(&bar).unwrap_or_default()
     }
 
@@ -464,6 +624,10 @@ impl Bar {
                 if self.t[i] > 720.0 {
                     self.hard[i] = 0.0;
                 }
+            }
+            // flux flows over the hot iron and is used up there: it is gone sooner the hotter it is
+            if self.flux[i] > 0.0 && self.t[i] > 950.0 {
+                self.flux[i] = (self.flux[i] - dt * (0.012 + 0.00035 * (self.t[i] - 950.0))).max(0.0);
             }
             if self.t[i] > 1290.0 {
                 let gone = 1.0 - 0.02 * dt * (self.t[i] - 1290.0) / 60.0;
