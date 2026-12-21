@@ -69,6 +69,11 @@ const GRADIENT: f64 = 170.0;
 /// A band across the bar of a pale colour, where the water will reach.
 const MARK: [u8; 3] = [232, 224, 192];
 
+fn smoothstep(a: f64, b: f64, v: f64) -> f64 {
+    let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// The mesh of the bar. `mark`: a place along the bar (cm from the base end) to show as a pale band across it (the line the water will reach).
 pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
     // the rings: the axis at each boundary between slices and the way it points there
@@ -129,7 +134,22 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
         } else {
             1.0
         };
-        finish_paint(if heat[b] > 640.0 { heat[b] - rim - GRADIENT * (1.0 - b as f64 / N as f64).powi(2) } else { heat[b] }, hard[b], crack[b], shade * pattern as f32, finish)
+        let mut paint = finish_paint(if heat[b] > 640.0 { heat[b] - rim - GRADIENT * (1.0 - b as f64 / N as f64).powi(2) } else { heat[b] }, hard[b], crack[b], shade * pattern as f32, finish);
+        // a bevel ground or drawn thin at an edge is bright bare steel: the thinner the strip against the body of the bar there, the brighter it shows (nothing while the iron glows)
+        if heat[b] < 560.0 {
+            let body = high[b].iter().cloned().fold(0.0f64, f64::max);
+            if body > 0.12 {
+                let ground = (1.0 - high[b][k] / body).clamp(0.0, 1.0);
+                let lift = (smoothstep(0.2, 0.75, ground) * 0.85) as f32;
+                if lift > 0.0 {
+                    let steel = rgb([222, 228, 236], Kind::Iron);
+                    for c in 0..3 {
+                        paint[c] += (steel[c] * shade.max(0.6) - paint[c]) * lift;
+                    }
+                }
+            }
+        }
+        paint
     };
     let mut p = Parts::new();
     let rows = (M + 1) as u32;
@@ -263,6 +283,17 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
             p.quad([a0, z0, z, a], n, CAP_UV, c);
         } else {
             p.quad([z0, a0, a, z], n, CAP_UV, c);
+        }
+    }
+    // a bar that is curled on its length stands on its high places: every vertex is lifted by the curl where it is along the bar
+    let camber = bar.camber();
+    if camber.iter().any(|c| *c > 1e-4) {
+        let xs: Vec<f32> = axis.iter().map(|a| a.0 as f32).collect();
+        for v in p.at.iter_mut() {
+            let b = xs.partition_point(|x| *x < v[0]).clamp(1, N);
+            let (x0, x1) = (xs[b - 1], xs[b]);
+            let k = if x1 > x0 { ((v[0] - x0) / (x1 - x0)).clamp(0.0, 1.0) } else { 0.0 };
+            v[1] += camber[b - 1] as f32 * (1.0 - k) + camber[b] as f32 * k;
         }
     }
     p

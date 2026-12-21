@@ -60,6 +60,14 @@ pub fn look_at(station: crate::Station) -> Vec3 {
 
 /// How the camera stands over the workshop, in degrees over the floor, and how much of it is seen (half of the height, in centimetres).
 pub const PITCH: f32 = 46.0;
+/// The pitch of the camera at a station: the stone is seen from nearly above, so that the wheel does not stand in front of the bar and the bevel can be seen.
+pub fn pitch(station: crate::Station) -> f32 {
+    match station {
+        crate::Station::Stone => 72.0,
+        _ => PITCH,
+    }
+}
+
 /// How much of the workshop is seen at each station (half of the height, in centimetres).
 pub fn zoom_cm(station: crate::Station) -> f32 {
     use crate::Station::*;

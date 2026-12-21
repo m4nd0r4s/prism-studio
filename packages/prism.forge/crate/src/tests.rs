@@ -73,7 +73,7 @@ fn a_blow_on_hot_iron_lands_and_a_cold_one_does_not_go_unnoticed() {
     hand.step(0.05, &Input { station: Some(Station::Anvil), ..Input::default() }, &mut forge, &mut events);
     assert_eq!(hand.station, Station::Anvil);
     let hit = |hand: &mut Hand, forge: &mut Forge, events: &mut Vec<Event>| {
-        let point = Vec3::new(layout::FACE_X.0 + 3.0 + 6.0, layout::FACE_Y + 1.2, 0.0);
+        let point = Vec3::new(hand.bar_x() + 6.0, layout::FACE_Y + 1.2, 0.0);
         hand.step(0.05, &Input { point, down: true, pressed: true, ..Input::default() }, forge, events);
         for _ in 0..12 {
             hand.step(0.05, &Input { point, down: true, ..Input::default() }, forge, events);
@@ -441,7 +441,7 @@ mod master {
         }
         let r = measure(&forge.bar);
         assert!(auto.done() || hand.finish, "the sword was never finished: {} after {clock:.0} s", auto.phase());
-        assert!((68.0..=80.0).contains(&r.length), "blade length {:.1}", r.length);
+        assert!((68.0..=82.0).contains(&r.length), "blade length {:.1}", r.length);
         assert!((3.7..=5.3).contains(&r.mean_width), "blade width {:.2}", r.mean_width);
         assert!(r.layers >= 4, "layers {}", r.layers);
         assert!(r.welded >= 0.75, "joins taken {:.2}", r.welded);

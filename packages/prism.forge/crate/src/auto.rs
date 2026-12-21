@@ -512,8 +512,8 @@ impl Auto {
                         }
                     } else {
                         input.point = Vec3::new((BED_X.0 + BED_X.1) / 2.0, BAR_FIRE_Y, 0.0);
-                        input.down = forge.bar.hottest() < 215.0;
-                        if forge.bar.hottest() >= 215.0 {
+                        input.down = forge.bar.hottest() < 250.0;
+                        if forge.bar.hottest() >= 250.0 {
                             self.phase = Phase::Cool;
                             self.clock = 0.0;
                         }
@@ -542,7 +542,7 @@ impl Auto {
                 if go(&mut input, Station::Anvil) {
                     let eye = forge.bar.eye_size();
                     let wide = eye.is_some_and(|e| e.length >= 3.0 && e.opening >= 2.2);
-                    if wide || self.strike > 60 {
+                    if wide || self.strike > 160 {
                         self.phase = if matches!(self.plan, Plan::Eyed { edge: true }) { Phase::Grind } else { Phase::Harden };
                         self.clock = 0.0;
                         self.strike = 0;
@@ -718,6 +718,13 @@ impl Auto {
                     input.enter = true;
                 }
             }
+        }
+        // at the anvil the bar is slid along so that the spot struck is over the face, as a smith moves a long blade a stretch at a time
+        if hand.station == Station::Anvil && hand.way != Way::Horn {
+            let cm = input.point.x - ANVIL_BASE;
+            let shift = (cm - (FACE_X.1 - ANVIL_BASE - 6.0)).max(0.0);
+            input.place = Some(ANVIL_BASE - shift);
+            input.point.x -= shift;
         }
         input
     }

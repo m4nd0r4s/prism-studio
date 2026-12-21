@@ -10,6 +10,17 @@ pub const DENSITY: f64 = 7.85;
 pub const STOCK_SLAG: f64 = 0.30;
 /// How much carbon plain iron holds (0 soft, 1 hard steel): iron is the neutral point, steel is above it and a bar folded too many times falls back under it.
 pub const IRON_CARBON: f64 = 0.30;
+/// How fast a bar gives its heat to the air (1 was the first guess: a knife blade went from yellow to dull red in six seconds). A 4 mm strip of iron at yellow heat radiates about 15 degrees a second, which is
+/// this scale: a thin blade stays workable for a quarter of a minute, a thick bar for the better part of a minute.
+pub const COOLING: f64 = 0.36;
+/// The thinnest a piece cools as: a tip of a millimetre cools like a bar of this make (conduction from the body keeps it).
+pub const COOL_FLOOR: f64 = 0.2;
+/// How much a bar turns when it is hit slanting (radians a slice for a blow of full strain at 45 degrees), how much a blow works the face it falls on (curl, radians a slice) and how much a heavy hot blow
+/// presses the curl flat, and how much the bar hanging over the edge of the anvil droops under a blow.
+pub const SKEW: f64 = 0.02;
+pub const CURL: f64 = 0.0005;
+pub const FLATTEN: f64 = 0.10;
+pub const DROOP: f64 = 0.012;
 /// Folds up to this many make the metal better; each one after it burns away carbon and 5% of the bar.
 pub const SWEET_FOLDS: u32 = 6;
 
@@ -82,6 +93,35 @@ pub struct EyeSize {
     pub depth: f64,
 }
 
+/// What is under the bar where a blow falls: the face of the anvil all along it, or only a stretch of it (the rest hangs over the edge or the horn and has nothing under it).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Under {
+    #[default]
+    Anvil,
+    /// The anvil carries the bar between these two distances from its base end (cm); the rest hangs in the air.
+    Stretch(f64, f64),
+}
+
+/// A blow with the bar lying flat: where it lands, how hard it is, what face of the hammer, and how the hammer stands against the bar.
+#[derive(Clone, Copy, Debug)]
+pub struct Blow {
+    /// Along the bar (cm from its base end) and across it (cm from its axis).
+    pub s: f64,
+    pub y: f64,
+    /// 0 to 1.
+    pub force: f64,
+    pub face: usize,
+    /// The angle between the line of the hammer's face and straight across the bar (radians, 0 square): an oblique blow pushes the metal sideways and turns the bar.
+    pub angle: f64,
+    pub under: Under,
+}
+
+impl Blow {
+    pub fn new(s: f64, y: f64, force: f64, face: usize) -> Blow {
+        Blow { s, y, force, face, angle: 0.0, under: Under::Anvil }
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Bar {
     /// Length of each slice, cm.
@@ -152,6 +192,10 @@ pub struct Bar {
     /// Seconds the graver has been cutting the spot it is at.
     #[serde(default)]
     pub engraving: f64,
+    /// How the bar curls on its length, radians a slice, positive when it bulges towards the face that is up: a blow works the face it falls on, and the bar curls away from the hammer.
+    /// Heavy hot blows press it flat on the anvil; turning the bar over lets the other face be worked and calms it down.
+    #[serde(default = "zeros")]
+    pub bow: Vec<f64>,
 }
 
 fn no_rune() -> f64 {
@@ -195,6 +239,7 @@ impl Bar {
             blue: 0.0,
             rune_at: -1.0,
             engraving: 0.0,
+            bow: zeros(),
         }
     }
 
@@ -213,6 +258,53 @@ impl Bar {
         bar.layers = 2;
         bar.weld = zeros();
         bar
+    }
+
+    /// How high each ring of the bar (`N + 1` of them, at the boundaries between slices) stands over the anvil because of the curl: the bar lies on its high places and the rest is in the air.
+    /// A bar that bulges up (positive `bow`) stands on its ends, one that bulges down on its middle. cm.
+    pub fn camber(&self) -> Vec<f64> {
+        let mut slope = 0.0;
+        let mut y = vec![0.0; N + 1];
+        let mut x = vec![0.0; N + 1];
+        for i in 0..N {
+            slope -= self.bow[i];
+            y[i + 1] = y[i] + slope * self.ds[i];
+            x[i + 1] = x[i] + self.ds[i];
+        }
+        // the two ends are the supports: take the straight line between them off
+        let (y0, y1, len) = (y[0], y[N], x[N].max(1e-9));
+        for b in 0..=N {
+            y[b] -= y0 + (y1 - y0) * x[b] / len;
+        }
+        let low = y.iter().cloned().fold(f64::MAX, f64::min);
+        for v in y.iter_mut() {
+            *v -= low.min(0.0);
+        }
+        y
+    }
+
+    /// How far the middle of the curl stands from the line between the ends of the bar, cm (the biggest rise of `camber` over the lower end).
+    pub fn warp_up(&self) -> f64 {
+        let c = self.camber();
+        let hi = c.iter().cloned().fold(0.0, f64::max);
+        let lo = c.iter().cloned().fold(f64::MAX, f64::min);
+        hi - lo
+    }
+
+    /// The bar turned over about its length: what was the other face is up. Its plan is the mirror of what it was, the curl bulges the other way, and the dents of the eye swap sides.
+    pub fn flip_over(&mut self) {
+        for i in 0..N {
+            let width = self.width_at(i);
+            self.y0[i] = -(self.y0[i] + width);
+            self.dy[i * M..(i + 1) * M].reverse();
+            self.v[i * M..(i + 1) * M].reverse();
+            self.ang[i] = -self.ang[i];
+            self.bow[i] = -self.bow[i];
+        }
+        if let Some(eye) = self.eye.as_mut() {
+            std::mem::swap(&mut eye.a, &mut eye.b);
+            eye.crooked = -eye.crooked;
+        }
     }
 
     /// Distance from the end of the bar to the middle of slice `u` (fractional).
@@ -303,9 +395,25 @@ impl Bar {
         }
     }
 
-    /// A blow with the bar lying flat: `s` along it, `y` across, `force` 0 to 1. Gives how much the metal gave.
+    /// A blow with the bar lying flat on the anvil: `s` along it, `y` across, `force` 0 to 1, the hammer square on it. Gives how much the metal gave.
     pub fn hit(&mut self, s: f64, y: f64, force: f64, face: usize) -> f64 {
-        let f = FACES[face.min(FACES.len() - 1)];
+        self.hit_blow(Blow::new(s, y, force, face))
+    }
+
+    /// A blow with the bar lying flat, with all of it: where, how hard, with what face of the hammer, at what angle, and what is under the bar there. Gives how much the metal gave.
+    ///
+    /// * the face of the hammer decides how the metal runs (the cross peen lengthens, the straight peen widens, the flat does both), and turned against the bar by `angle` the lengthening and
+    ///   the widening trade places and the metal is pushed sideways, so the bar turns;
+    /// * the free end flows a little more readily than the middle, so the last slices are not left a blob of the stock;
+    /// * where the anvil is not under the bar the blow does not draw it, it bends it down over the edge; at the very edge of the anvil it draws the supported side faster;
+    /// * a blow works the face it falls on: the bar curls away from the hammer (`bow`), and a heavy hot blow presses it flat again.
+    pub fn hit_blow(&mut self, blow: Blow) -> f64 {
+        let Blow { s, y, force, angle, under, .. } = blow;
+        let base = FACES[blow.face.min(FACES.len() - 1)];
+        let (c2, s2) = (angle.cos().powi(2), angle.sin().powi(2));
+        let f = Face { name: base.name, sx: base.sx * c2 + base.sy * s2, sy: base.sy * c2 + base.sx * s2, a: base.a * c2 + (1.0 - base.a) * s2 };
+        let skew = (2.0 * angle).sin();
+        let length = self.length();
         let (mut x, mut gave, mut near, mut dp) = (0.0, 0.0, 0usize, 9.0);
         self.hits += 1;
         self.roughen();
@@ -320,9 +428,17 @@ impl Bar {
             if dx.abs() > f.sx * 3.2 {
                 continue;
             }
+            let (held, lip) = match under {
+                Under::Anvil => (true, 1.0),
+                Under::Stretch(lo, hi) => (cx >= lo && cx <= hi, if cx >= lo && cx <= hi && ((cx - lo) < 1.2 || (hi - cx) < 1.2) { 1.3 } else { 1.0 }),
+            };
+            // the free end flows more readily: a blow within reach of it works its last slices a little harder
+            let ends = 1.0 + 0.5 * lim(1.0 - cx.min(length - cx) / (f.sx * 1.3), 0.0, 1.0);
             let l = self.width_at(i);
             let mid = self.y0[i] + l / 2.0;
-            let m = Self::soft(self.t[i]) * force * 0.42 * (-dx * dx / (2.0 * f.sx * f.sx)).exp();
+            let reach = (-dx * dx / (2.0 * f.sx * f.sx)).exp();
+            let soft = Self::soft(self.t[i]);
+            let m = soft * force * 0.42 * reach * if held { lip * ends } else { 0.12 };
             let (mut yy, mut sum, mut mom, mut iner, mut left) = (self.y0[i], 0.0, 0.0, 0.0, 0.0);
             for j in 0..M {
                 let k = i * M + j;
@@ -342,8 +458,19 @@ impl Bar {
             }
             self.y0[i] -= left;
             self.ang[i] -= 0.55 * mom / (iner + 0.05) * self.ds[i];
+            // a blow oblique to the bar pushes the metal sideways along the line of the hammer: the bar turns
+            self.ang[i] += SKEW * skew * sum;
             self.ds[i] *= (sum * f.a).exp();
             gave += sum;
+            let work = soft.min(1.0) * reach;
+            if held {
+                let curl = CURL * work * (1.15 - force).max(0.15);
+                let press = (FLATTEN * work * force).clamp(0.0, 0.5);
+                self.bow[i] = self.bow[i] * (1.0 - press) + curl;
+            } else {
+                // nothing under it: it bends down over the edge of the anvil
+                self.bow[i] += DROOP * work * force;
+            }
         }
         // a crack at welding heat closes under the hammer: this is how a worn piece is mended
         let mut x = 0.0;
@@ -566,6 +693,7 @@ impl Bar {
         self.v = v;
         self.y0 = y0;
         self.ang = ang;
+        self.bow = zeros();
         self.t = t;
         self.strain = strain;
         self.crack = crack;
@@ -784,9 +912,9 @@ impl Bar {
             x += self.ds[i];
             let thick = self.thick_at(i);
             let width = self.width_at(i);
-            let g = (thick * width / (thick + width) * 1.6).max(0.12);
+            let g = (thick * width / (thick + width) * 1.6).max(COOL_FLOOR);
             let k = (self.t[i] + 273.0) / 1000.0;
-            let mut d = -(7.5 * (k.powi(4) - 0.0074) + 0.012 * (self.t[i] - 20.0)) / g;
+            let mut d = -COOLING * (7.5 * (k.powi(4) - 0.0074) + 0.012 * (self.t[i] - 20.0)) / g;
             if let Some((heat, from, to)) = fire {
                 let inside = smooth(from - 2.5, from + 1.5, cx) * (1.0 - smooth(to - 1.5, to + 2.5, cx));
                 d = d * (1.0 - inside) + inside * (heat - self.t[i]) * 0.2 / g.sqrt();
@@ -927,7 +1055,9 @@ impl Bar {
                     took += q;
                 }
             }
-            self.t[i] = (self.t[i] + dt * force * 20.0).min(700.0);
+            if self.t[i] < 700.0 {
+                self.t[i] = (self.t[i] + dt * force * 20.0).min(700.0);
+            }
             if self.hard[i] > 0.0 {
                 self.tempered_at[i] = self.tempered_at[i].max(self.t[i]);
             }
@@ -964,7 +1094,9 @@ impl Bar {
                     took += q;
                 }
             }
-            self.t[i] = (self.t[i] + dt * force * w * 34.0).min(700.0);
+            if self.t[i] < 700.0 {
+                self.t[i] = (self.t[i] + dt * force * w * 34.0).min(700.0);
+            }
             // the stone takes the wear off the edge where it works
             self.worn[i] = (self.worn[i] - dt * force * w * 0.5).max(0.0);
             if self.hard[i] > 0.0 {
@@ -972,6 +1104,24 @@ impl Bar {
             }
         }
         took
+    }
+
+    /// The bevel of one edge of a slice (1 the +y edge, -1 the other): how wide it is, cm, where the strips are thinner than the body of the bar, and how thick the very edge is.
+    pub fn bevel(&self, i: usize, side: f64) -> (f64, f64) {
+        let body = (0..M).map(|j| self.h(i, j)).fold(0.0, f64::max);
+        let (mut width, mut edge) = (0.0, body);
+        for n in 0..M {
+            let j = if side > 0.0 { M - 1 - n } else { n };
+            if self.h(i, j) < body * 0.8 {
+                width += self.dy[i * M + j];
+                if n == 0 {
+                    edge = self.h(i, j);
+                }
+            } else {
+                break;
+            }
+        }
+        (width, edge)
     }
 
     /// How firm the slice is: hard, and not tempered too far.
@@ -998,6 +1148,21 @@ impl Bar {
     /// The hottest slice.
     pub fn hottest(&self) -> f64 {
         self.t.iter().cloned().fold(20.0, f64::max)
+    }
+
+    /// How many seconds slice `i` stays above `to` degrees in the air, cooling alone (no neighbours, no fire), up to 99. The same law as `pass`, so what the card says is what happens.
+    pub fn cool_time(&self, i: usize, to: f64) -> f64 {
+        let i = i.min(N - 1);
+        let g = (self.thick_at(i) * self.width_at(i) / (self.thick_at(i) + self.width_at(i)).max(1e-6) * 1.6).max(COOL_FLOOR);
+        let mut t = self.t[i];
+        let mut secs = 0.0;
+        while t > to && secs < 99.0 {
+            let k = (t + 273.0) / 1000.0;
+            let d = -COOLING * (7.5 * (k.powi(4) - 0.0074) + 0.012 * (t - 20.0)) / g;
+            t += d * 0.25;
+            secs += 0.25;
+        }
+        secs
     }
 
     pub fn coldest(&self) -> f64 {
