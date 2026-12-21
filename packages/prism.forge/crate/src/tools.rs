@@ -352,6 +352,26 @@ pub fn tongs(gap: f32) -> Parts {
     p
 }
 
+/// The tongs for a bar that is turned `roll` radians about its length: the jaws turn with the bar and the handles go back to where the hand holds them, so the glove and the arm stay clear of a bar on its edge.
+pub fn tongs_rolled(gap: f32, roll: f32) -> Parts {
+    let mut p = tongs(gap);
+    if roll.abs() < 1.0e-3 {
+        return p;
+    }
+    let turn = |v: [f32; 3], angle: f32| -> [f32; 3] {
+        let (s, c) = angle.sin_cos();
+        [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c]
+    };
+    for i in 0..p.at.len() {
+        // nothing up at the jaws, all of it from the pivot back
+        let k = ((-2.0 - p.at[i][0]) / 22.0).clamp(0.0, 1.0);
+        let k = k * k * (3.0 - 2.0 * k);
+        p.at[i] = turn(p.at[i], -roll * k);
+        p.normal[i] = turn(p.normal[i], -roll * k);
+    }
+    p
+}
+
 /// The hammer's head with its haft, in the frame of the blow: the face that strikes is at the origin, the head goes up along y, the haft goes back along +z (towards the hand).
 /// `face`: 0 flat, 1 cross-peen (the edge across the bar), 2 straight peen (the edge along the bar).
 pub fn hammer(face: usize) -> Parts {

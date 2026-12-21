@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The piece turns about its length to any angle (`Input.roll_held`: held, free; `Input.flip` half a turn) and tips (`Input.tilt_held`, `Input.level`): `Hand::roll_angle`, `Hand::lay`, `Hand::view_pitch` (the camera rises a little with the bar on its edge), `Poses.laid`, `Poses.tongs_roll`; the bar rests on the places that really touch the anvil and a blow where it does not touch bends it (`Bar::hit_laid`); the card says TURNED / TIPPED. `tools::tongs_rolled` and `workpiece::mesh_laid` draw the tongs with the handles where the hand is and the bar as it lies. The test smith is unchanged.
 - Roll the piece onto its edge and back (`Input.roll`, `Hand::roll`, `Hand::rolled`, `Hand::rolling`): animated, with its own hit-testing, shown on the card (FLAT / ON EDGE); the hot iron glows stronger and fades in smoothly.
 
 ## 0.4.0

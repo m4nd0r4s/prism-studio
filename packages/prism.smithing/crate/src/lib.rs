@@ -14,11 +14,13 @@ pub mod bar;
 pub mod draw;
 pub mod fit;
 pub mod judge;
+pub mod lay;
 pub mod repair;
 pub mod skill;
 pub mod wood;
 
 pub use bar::{Bar, FACES, M, N};
+pub use lay::{Gave, Laid, Lay};
 pub use draw::{Ghost, View, heat_colour, oxide_colour};
 pub use judge::{Notes, Reading, grade, measure, temper_note, temper_word};
 

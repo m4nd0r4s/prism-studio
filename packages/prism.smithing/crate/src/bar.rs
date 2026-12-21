@@ -385,7 +385,7 @@ impl Bar {
         force * (1.0 - self.t[near] / 760.0) * if self.hard[near] > 0.3 { 0.9 } else { 0.24 } * (1.0 - 0.5 * self.tolerance)
     }
 
-    fn cold_blow(&mut self, near: usize, force: f64) {
+    pub(crate) fn cold_blow(&mut self, near: usize, force: f64) {
         if self.t[near] < self.cold_below(690.0) {
             self.cold_hits += 1;
             let r = self.cold_harm(near, force);
@@ -408,6 +408,12 @@ impl Bar {
     /// * where the anvil is not under the bar the blow does not draw it, it bends it down over the edge; at the very edge of the anvil it draws the supported side faster;
     /// * a blow works the face it falls on: the bar curls away from the hammer (`bow`), and a heavy hot blow presses it flat again.
     pub fn hit_blow(&mut self, blow: Blow) -> f64 {
+        self.hit_blow_inner(blow, None)
+    }
+
+    /// `hit_blow`, or with the places that lie on the anvil given (`held`, a slice each: the work of `lay.rs` finds them from how the piece is laid) the section work alone: what the piece does
+    /// bending, curling and pressing flat is then worked out by the caller.
+    pub(crate) fn hit_blow_inner(&mut self, blow: Blow, held_mask: Option<&[bool]>) -> f64 {
         let Blow { s, y, force, angle, under, .. } = blow;
         let base = FACES[blow.face.min(FACES.len() - 1)];
         let (c2, s2) = (angle.cos().powi(2), angle.sin().powi(2));
@@ -428,9 +434,10 @@ impl Bar {
             if dx.abs() > f.sx * 3.2 {
                 continue;
             }
-            let (held, lip) = match under {
-                Under::Anvil => (true, 1.0),
-                Under::Stretch(lo, hi) => (cx >= lo && cx <= hi, if cx >= lo && cx <= hi && ((cx - lo) < 1.2 || (hi - cx) < 1.2) { 1.3 } else { 1.0 }),
+            let (held, lip) = match (held_mask, under) {
+                (Some(mask), _) => (mask[i], 1.0),
+                (None, Under::Anvil) => (true, 1.0),
+                (None, Under::Stretch(lo, hi)) => (cx >= lo && cx <= hi, if cx >= lo && cx <= hi && ((cx - lo) < 1.2 || (hi - cx) < 1.2) { 1.3 } else { 1.0 }),
             };
             // the free end flows more readily: a blow within reach of it works its last slices a little harder
             let ends = 1.0 + 0.5 * lim(1.0 - cx.min(length - cx) / (f.sx * 1.3), 0.0, 1.0);
@@ -463,6 +470,9 @@ impl Bar {
             self.ds[i] *= (sum * f.a).exp();
             gave += sum;
             let work = soft.min(1.0) * reach;
+            if held_mask.is_some() {
+                continue;
+            }
             if held {
                 let curl = CURL * work * (1.15 - force).max(0.15);
                 let press = (FLATTEN * work * force).clamp(0.0, 0.5);
@@ -509,6 +519,11 @@ impl Bar {
     /// edge that takes the blow comes down the most. An arch of the plan (it stands up in the air when rolled) is pressed flat under the hammer; a stretch with nothing under it droops in the plan.
     /// A section much taller than it is thick (`edge_firm`) gives only a little: it has nothing to stand on.
     pub fn hit_blow_on_edge(&mut self, blow: Blow) -> f64 {
+        self.hit_blow_on_edge_inner(blow, None)
+    }
+
+    /// `hit_blow_on_edge`, or with the places that lie on the anvil given: then only the section work is done here (see `hit_blow_inner`).
+    pub(crate) fn hit_blow_on_edge_inner(&mut self, blow: Blow, held_mask: Option<&[bool]>) -> f64 {
         let Blow { s, force, angle, under, .. } = blow;
         let base = FACES[blow.face.min(FACES.len() - 1)];
         let (c2, s2) = (angle.cos().powi(2), angle.sin().powi(2));
@@ -530,9 +545,10 @@ impl Bar {
             if dx.abs() > sx * 3.2 {
                 continue;
             }
-            let (held, lip) = match under {
-                Under::Anvil => (true, 1.0),
-                Under::Stretch(lo, hi) => (cx >= lo && cx <= hi, if cx >= lo && cx <= hi && ((cx - lo) < 1.2 || (hi - cx) < 1.2) { 1.3 } else { 1.0 }),
+            let (held, lip) = match (held_mask, under) {
+                (Some(mask), _) => (mask[i], 1.0),
+                (None, Under::Anvil) => (true, 1.0),
+                (None, Under::Stretch(lo, hi)) => (cx >= lo && cx <= hi, if cx >= lo && cx <= hi && ((cx - lo) < 1.2 || (hi - cx) < 1.2) { 1.3 } else { 1.0 }),
             };
             let ends = 1.0 + 0.5 * lim(1.0 - cx.min(length - cx) / (sx * 1.3), 0.0, 1.0);
             let l = self.width_at(i);
@@ -554,6 +570,9 @@ impl Bar {
             self.ang[i] += SKEW * skew * sum;
             gave += sum;
             let work = soft.min(1.0) * reach;
+            if held_mask.is_some() {
+                continue;
+            }
             if held {
                 if self.ang[i] < 0.0 {
                     self.ang[i] *= 1.0 - (work * force * 0.5).clamp(0.0, 0.6);
@@ -1072,7 +1091,7 @@ impl Bar {
     }
 
     /// The finish is struck off by the hammer: the polish, the blue and the engraved spot.
-    fn roughen(&mut self) {
+    pub(crate) fn roughen(&mut self) {
         self.polish = 0.0;
         self.blue = 0.0;
         self.rune_at = -1.0;

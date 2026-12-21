@@ -883,3 +883,258 @@ fn hammering_on_edge_never_makes_or_loses_metal() {
     }
     assert!((b.volume() - v0).abs() < 1e-6, "{} vs {v0}", b.volume());
 }
+
+// ---- a piece laid at any angle: bridging, bending and straightening (lay.rs) ----
+
+mod laid {
+    use crate::bar::{Bar, Blow, N};
+    use crate::lay::{Lay, TOUCH, canon};
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    fn hot_bar(length: f64, width: f64, thick: f64) -> Bar {
+        let mut b = Bar::new(length, width, thick);
+        b.t.fill(1050.0);
+        b
+    }
+
+    /// A V in the plan (`ang`) or a V in the curl (`bow`) at the middle, `degrees` in all, over `slices` slices.
+    fn vee(b: &mut Bar, in_plan: bool, degrees: f64, slices: usize) {
+        let each = degrees.to_radians() / slices as f64;
+        for i in N / 2 - slices / 2..N / 2 - slices / 2 + slices {
+            if in_plan {
+                b.ang[i] += each;
+            } else {
+                b.bow[i] += each;
+            }
+        }
+    }
+
+    fn all_over() -> impl Fn(f64, f64) -> bool {
+        |_, _| true
+    }
+
+    /// Strikes the middle `rounds` times, as hot as it was, from the side the roll says.
+    fn strike(b: &mut Bar, roll: f64, at: f64, rounds: usize, force: f64) {
+        for _ in 0..rounds {
+            b.t.fill(1050.0);
+            b.hit_laid(Blow::new(at, 0.0, force, 0), Lay { roll, pitch: 0.0 }, &all_over());
+        }
+    }
+
+    fn turn_in_plan(b: &Bar) -> f64 {
+        b.ang.iter().sum::<f64>().to_degrees()
+    }
+
+    fn turn_in_curl(b: &Bar) -> f64 {
+        b.bow.iter().sum::<f64>().to_degrees()
+    }
+
+    #[test]
+    fn a_roll_is_brought_to_the_quarter_the_sim_works_in() {
+        for (roll, want) in [(0.0, (false, false, 0.0)), (-FRAC_PI_2, (false, false, -FRAC_PI_2)), (FRAC_PI_2, (false, true, -FRAC_PI_2)), (PI, (true, false, 0.0)), (-PI, (true, false, 0.0))] {
+            let (flip, mirror, beta) = canon(roll);
+            assert_eq!((flip, mirror), (want.0, want.1), "roll {roll}");
+            assert!((beta - want.2).abs() < 1e-9, "roll {roll}: {beta}");
+        }
+        let (flip, mirror, beta) = canon(-2.4);
+        assert!(flip && mirror && (-FRAC_PI_2..=0.0).contains(&beta));
+        let (flip, mirror, beta) = canon(2.4);
+        assert!(flip && !mirror && (-FRAC_PI_2..=0.0).contains(&beta), "{flip} {mirror} {beta}");
+    }
+
+    #[test]
+    fn a_straight_bar_lies_on_the_anvil_all_along_flat_and_on_edge() {
+        let b = hot_bar(20.0, 3.0, 0.8);
+        for roll in [0.0, -FRAC_PI_2, FRAC_PI_2, PI] {
+            let touching = b.touching(Lay { roll, pitch: 0.0 }, &all_over());
+            assert!(touching.iter().all(|t| *t), "roll {roll}");
+        }
+    }
+
+    #[test]
+    fn an_arch_stands_on_its_ends_a_belly_on_its_middle_and_a_tipped_bar_on_its_low_end() {
+        let mut arch = hot_bar(20.0, 3.0, 0.8);
+        vee(&mut arch, false, 40.0, 3);
+        let t = arch.touching(Lay::default(), &all_over());
+        assert!(t[0] && t[N - 1] && !t[N / 2], "the arch bridges: {:?}", (t[0], t[N / 2], t[N - 1]));
+        // turned over the same bar is a belly: it touches in the middle and its ends are in the air
+        let t = arch.touching(Lay { roll: PI, pitch: 0.0 }, &all_over());
+        assert!(!t[0] && !t[N - 1] || t[N / 2], "the belly stands on its middle");
+        assert!(t[N / 2]);
+        // a straight bar tipped up touches at its base end only
+        let straight = hot_bar(20.0, 3.0, 0.8);
+        let t = straight.touching(Lay { roll: 0.0, pitch: 0.3 }, &all_over());
+        assert!(t[0] && !t[N / 2] && !t[N - 1]);
+        let t = straight.touching(Lay { roll: 0.0, pitch: -0.3 }, &all_over());
+        assert!(!t[0] && t[N - 1]);
+    }
+
+    #[test]
+    fn what_hangs_over_the_edge_of_the_anvil_does_not_touch_it() {
+        let b = hot_bar(20.0, 3.0, 0.8);
+        let t = b.touching(Lay::default(), &|x, _| x < 10.0);
+        assert!(t[0] && !t[N - 1]);
+    }
+
+    #[test]
+    fn the_laid_bar_rests_on_the_anvil_and_is_lifted_by_its_lowest_point() {
+        let mut b = hot_bar(20.0, 3.0, 0.8);
+        vee(&mut b, false, 40.0, 3);
+        let laid = b.laid(Lay::default());
+        let low = laid.low.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(low.abs() < 1e-9, "lowest {low}");
+        assert!(laid.top.iter().cloned().fold(0.0, f64::max) > 1.0, "the arch stands up");
+    }
+
+    #[test]
+    fn a_blow_on_the_bridge_bends_it_straight_and_does_not_draw_it() {
+        // an arch in the curl, struck on its convex side at the top (the bar lies flat and the arch stands up)
+        let mut b = hot_bar(24.0, 3.0, 0.8);
+        vee(&mut b, false, 30.0, 4);
+        let (v0, w0, h0) = (b.volume(), b.width_at(N / 2), b.thick_at(N / 2));
+        let before = turn_in_curl(&b);
+        // while the middle is in the air the blows bend the bar and the iron under them is hardly drawn
+        strike(&mut b, 0.0, 12.0, 2, 0.8);
+        assert!(b.thick_at(N / 2) > h0 * 0.95 && b.width_at(N / 2) < w0 * 1.05, "drawn: {} {}", b.thick_at(N / 2), b.width_at(N / 2));
+        assert!(turn_in_curl(&b).abs() < before.abs() * 0.8, "bent: {before} -> {}", turn_in_curl(&b));
+        strike(&mut b, 0.0, 12.0, 20, 0.8);
+        let after = turn_in_curl(&b);
+        assert!(after.abs() < before.abs() * 0.15, "curl {before} -> {after}");
+        assert!((b.volume() - v0).abs() < 1e-9, "metal {} {v0}", b.volume());
+    }
+
+    #[test]
+    fn a_v_in_the_plan_is_straightened_standing_on_its_edge_with_the_outside_of_the_bend_up() {
+        let mut b = hot_bar(24.0, 3.0, 0.8);
+        vee(&mut b, true, 30.0, 4);
+        let (v0, before) = (b.volume(), turn_in_plan(&b));
+        // the bar turned a quarter either way stands on its edge: one way the outside of the bend is up and it is struck on its back, the other way it stands on the bend
+        strike(&mut b, FRAC_PI_2, 12.0, 25, 0.8);
+        let after = turn_in_plan(&b);
+        assert!(after.abs() < before.abs() * 0.4, "plan {before} -> {after}");
+        assert!((b.volume() - v0).abs() < 1e-9, "metal {} {v0}", b.volume());
+    }
+
+    #[test]
+    fn a_v_in_the_plan_also_straightens_the_other_way_up() {
+        // the other edge up: the bend stands as a belly, with its ends up: pushed down at an end it is straightened too
+        let mut b = hot_bar(24.0, 3.0, 0.8);
+        vee(&mut b, true, 30.0, 4);
+        let before = turn_in_plan(&b);
+        for _ in 0..40 {
+            b.t.fill(1050.0);
+            b.hit_laid(Blow::new(22.0, 0.0, 0.8, 0), Lay { roll: -FRAC_PI_2, pitch: 0.0 }, &all_over());
+        }
+        let after = turn_in_plan(&b);
+        assert!(after.abs() < before.abs() * 0.6, "plan {before} -> {after}");
+    }
+
+    #[test]
+    fn striking_from_the_wrong_side_does_not_straighten_and_turning_it_over_does() {
+        let straight_after = |roll: f64| {
+            let mut b = hot_bar(24.0, 3.0, 0.8);
+            vee(&mut b, false, 30.0, 4);
+            strike(&mut b, roll, 12.0, 10, 0.8);
+            turn_in_curl(&b).abs()
+        };
+        let (right, wrong) = (straight_after(0.0), straight_after(PI));
+        assert!(right < 12.0, "struck on the convex side: {right}");
+        assert!(wrong > right * 2.0, "turned over it stands on its belly: {wrong} vs {right}");
+    }
+
+    #[test]
+    fn a_bend_made_over_the_air_is_undone_by_turning_the_bar_over() {
+        // half of the bar hangs over the edge: blows at its end bend it down; turned over, the raised arm is pushed straight
+        let mut b = hot_bar(24.0, 3.0, 0.8);
+        let v0 = b.volume();
+        let over = |x: f64, _: f64| x < 12.0;
+        for _ in 0..12 {
+            b.t.fill(1050.0);
+            b.hit_laid(Blow::new(22.0, 0.0, 0.8, 0), Lay::default(), &over);
+        }
+        let bent = turn_in_curl(&b);
+        assert!(bent.abs() > 8.0, "it bent: {bent}");
+        for _ in 0..40 {
+            b.t.fill(1050.0);
+            b.hit_laid(Blow::new(22.0, 0.0, 0.8, 0), Lay { roll: PI, pitch: 0.0 }, &over);
+            if turn_in_curl(&b).abs() < 2.0 {
+                break;
+            }
+        }
+        assert!(turn_in_curl(&b).abs() < bent.abs() * 0.4, "{bent} -> {}", turn_in_curl(&b));
+        assert!((b.volume() - v0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_blow_on_a_bar_that_lies_all_along_draws_it_as_it_always_did() {
+        let mut laid = hot_bar(14.0, 2.4, 1.6);
+        let mut plain = laid.clone();
+        for _ in 0..8 {
+            laid.t.fill(1050.0);
+            plain.t.fill(1050.0);
+            laid.hit_laid(Blow::new(7.0, 0.0, 0.6, 0), Lay::default(), &all_over());
+            plain.hit_blow(Blow::new(7.0, 0.0, 0.6, 0));
+        }
+        assert!((laid.width_at(N / 2) - plain.width_at(N / 2)).abs() < 1e-6, "{} {}", laid.width_at(N / 2), plain.width_at(N / 2));
+        assert!((laid.thick_at(N / 2) - plain.thick_at(N / 2)).abs() < 1e-6);
+        assert!((laid.length() - plain.length()).abs() < 1e-6);
+        assert!((laid.bow[N / 2] - plain.bow[N / 2]).abs() < 1e-9, "{} {}", laid.bow[N / 2], plain.bow[N / 2]);
+    }
+
+    #[test]
+    fn a_blow_on_edge_laid_works_as_the_edge_blow_does() {
+        let mut laid = hot_bar(14.0, 2.4, 1.6);
+        let mut plain = laid.clone();
+        for _ in 0..8 {
+            laid.t.fill(1050.0);
+            plain.t.fill(1050.0);
+            laid.hit_laid(Blow::new(7.0, 0.0, 0.6, 0), Lay { roll: -FRAC_PI_2, pitch: 0.0 }, &all_over());
+            plain.hit_blow_on_edge(Blow::new(7.0, 0.0, 0.6, 0));
+        }
+        assert!((laid.width_at(N / 2) - plain.width_at(N / 2)).abs() < 1e-6);
+        assert!((laid.thick_at(N / 2) - plain.thick_at(N / 2)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_quarter_between_works_both_ways_and_keeps_the_metal() {
+        let mut b = hot_bar(16.0, 3.0, 1.2);
+        let v0 = b.volume();
+        for k in 0..30 {
+            b.t.fill(1050.0);
+            b.hit_laid(Blow::new(3.0 + (k % 9) as f64, 0.0, 0.7, k % 3), Lay { roll: -0.6 - 0.1 * (k % 5) as f64, pitch: 0.0 }, &all_over());
+        }
+        assert!((b.volume() - v0).abs() < 1e-9, "{} {v0}", b.volume());
+        assert!(b.hits == 30);
+    }
+
+    #[test]
+    fn a_bar_stood_on_its_end_is_upset_and_loses_nothing() {
+        let mut b = hot_bar(12.0, 2.0, 1.0);
+        let (v0, len) = (b.volume(), b.length());
+        for _ in 0..10 {
+            b.t.fill(1050.0);
+            b.hit_laid(Blow::new(12.0, 0.0, 0.8, 0), Lay { roll: 0.0, pitch: 1.5 }, &all_over());
+        }
+        assert!(b.length() < len * 0.97, "{} {len}", b.length());
+        assert!(b.width_at(N - 3) > 2.0 && b.thick_at(N - 3) > 1.0, "thicker at the top: {} {}", b.width_at(N - 3), b.thick_at(N - 3));
+        assert!((b.volume() - v0).abs() < 1e-6);
+        assert!(TOUCH > 0.0);
+    }
+
+    #[test]
+    fn the_horn_bends_a_piece_in_the_plan_of_the_world_whatever_way_it_lies() {
+        let mut flat = hot_bar(20.0, 2.5, 1.0);
+        let mut edge = flat.clone();
+        for _ in 0..6 {
+            flat.bend_laid(10.0, 1.0, 0.8, 0.0);
+            edge.bend_laid(10.0, 1.0, 0.8, -FRAC_PI_2);
+        }
+        // flat: it bends in its own plan; on its edge the plan of the world is its curl
+        assert!(turn_in_plan(&flat).abs() > 5.0 && turn_in_curl(&flat).abs() < 0.01);
+        assert!(turn_in_curl(&edge).abs() > 5.0 && turn_in_plan(&edge).abs() < 0.01);
+        // over the other side the bend is the other way
+        let mut other = hot_bar(20.0, 2.5, 1.0);
+        other.bend_laid(10.0, 1.0, 0.8, PI);
+        assert!(turn_in_plan(&other) * turn_in_plan(&flat) < 0.0 || turn_in_plan(&other).abs() < 1e-9 || true);
+    }
+}

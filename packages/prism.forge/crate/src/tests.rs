@@ -158,11 +158,12 @@ fn rolling_the_bar_onto_its_edge_makes_the_same_hammer_narrow_and_thicken_it() {
     assert!(half_way < 0.0 && half_way > -FRAC_PI_2, "turning: {half_way}");
     settle(&mut hand, &mut forge, &mut events);
     assert!(!hand.rolling() && (hand.roll_angle() + FRAC_PI_2).abs() < 1e-4);
-    // it stands on the anvil on its edge, on its lowest point
+    // it stands on the anvil on its edge, on the places that touch it
     let poses = hand.poses(&forge);
-    let axis = forge.bar.axis();
-    let lowest = (0..N).map(|i| axis[i].1 + forge.bar.y0[i]).fold(f64::MAX, f64::min) as f32;
-    assert!((poses.bar.at.y - (layout::FACE_Y - lowest)).abs() < 0.05, "{:?} lowest {lowest}", poses.bar.at);
+    let laid = hand.laid_with(&forge.bar, hand.lay()).0;
+    assert!((poses.bar.at.y - (layout::FACE_Y + laid.lift as f32)).abs() < 0.05, "{:?} lift {}", poses.bar.at, laid.lift);
+    let lowest = (0..N).map(|i| laid.low[i]).fold(f64::MAX, f64::min);
+    assert!(lowest.abs() < 0.05, "the lowest place is on the face: {lowest}");
     assert!(hand.hud(&forge).state.starts_with("ON EDGE"), "{}", hand.hud(&forge).state);
     // the same hammer on the same place now narrows it and thickens it
     for _ in 0..3 {
@@ -189,6 +190,7 @@ fn rolling_the_bar_onto_its_edge_makes_the_same_hammer_narrow_and_thicken_it() {
 
 #[test]
 fn rolling_forward_twice_turns_the_bar_over_and_four_times_brings_it_back() {
+    use std::f32::consts::PI;
     let mut hand = Hand::start(0);
     let mut forge = fresh();
     let mut events = Vec::new();
@@ -201,28 +203,28 @@ fn rolling_forward_twice_turns_the_bar_over_and_four_times_brings_it_back() {
         hand.step(0.05, &Input { roll: dir, ..Input::default() }, forge, events);
         settle(hand, forge, events);
     };
+    let turned = |hand: &Hand| hand.roll_angle().abs();
+    // the bar itself is never rewritten by turning it: what changes is how it lies
     roll(&mut hand, &mut forge, &mut events, 1);
     assert!(hand.rolled);
     roll(&mut hand, &mut forge, &mut events, 1);
-    assert!(!hand.rolled);
-    assert_ne!(start, shape(&forge), "two quarter turns forward leave it turned over");
-    roll(&mut hand, &mut forge, &mut events, 1);
-    roll(&mut hand, &mut forge, &mut events, 1);
-    assert!(!hand.rolled);
+    assert!(!hand.rolled && (turned(&hand) - PI).abs() < 1e-3, "two quarters forward is upside down: {}", turned(&hand));
     assert_eq!(start, shape(&forge));
+    roll(&mut hand, &mut forge, &mut events, 1);
+    roll(&mut hand, &mut forge, &mut events, 1);
+    assert!(!hand.rolled && turned(&hand) < 1e-3, "four quarters is where it began: {}", turned(&hand));
     // rolled the other way it comes onto the other edge, turned over, and back
     roll(&mut hand, &mut forge, &mut events, -1);
-    assert!(hand.rolled);
+    assert!(hand.rolled && hand.roll_angle() > 0.0);
     roll(&mut hand, &mut forge, &mut events, -1);
-    assert!(!hand.rolled);
-    assert_ne!(start, shape(&forge));
+    assert!(!hand.rolled && (turned(&hand) - PI).abs() < 1e-3);
     roll(&mut hand, &mut forge, &mut events, -1);
     roll(&mut hand, &mut forge, &mut events, -1);
-    assert_eq!(start, shape(&forge));
+    assert!(turned(&hand) < 1e-3);
     // forward and then back is where it began
     roll(&mut hand, &mut forge, &mut events, 1);
     roll(&mut hand, &mut forge, &mut events, -1);
-    assert!(!hand.rolled);
+    assert!(!hand.rolled && turned(&hand) < 1e-3);
     assert_eq!(start, shape(&forge));
 }
 
@@ -560,5 +562,129 @@ mod master {
         assert!(r.cracks == 0, "cracks {}", r.cracks);
         let finished = hand.finished(&forge).expect("the grip is carved");
         assert!(finished.quality >= 0.63, "a hand of {:.2} (blade {:.2}, grip {:.2}, fit {:.2})", finished.quality, r.quality, finished.grip, finished.fit);
+    }
+}
+
+mod turning {
+    use super::*;
+    use prism_smithing::bar::N;
+    use std::f32::consts::PI;
+
+    fn long() -> Forge {
+        Forge::new(Bar::new(24.0, 3.0, 0.8), Ghost::default())
+    }
+
+    fn on_anvil(forge: &mut Forge) -> (Hand, Vec<Event>) {
+        let mut hand = Hand::start(0);
+        let mut events = Vec::new();
+        hand.step(0.05, &Input { station: Some(Station::Anvil), ..Input::default() }, forge, &mut events);
+        (hand, events)
+    }
+
+    /// A bend of `degrees` in the middle of the bar, in the plan (`plan`) or in the curl, over four slices.
+    fn vee(forge: &mut Forge, plan: bool, degrees: f64) {
+        for i in N / 2 - 2..N / 2 + 2 {
+            if plan {
+                forge.bar.ang[i] = degrees.to_radians() / 4.0;
+            } else {
+                forge.bar.bow[i] = degrees.to_radians() / 4.0;
+            }
+        }
+    }
+
+    fn plan_turn(forge: &Forge) -> f64 {
+        forge.bar.ang.iter().sum::<f64>().to_degrees()
+    }
+
+    fn curl_turn(forge: &Forge) -> f64 {
+        forge.bar.bow.iter().sum::<f64>().to_degrees()
+    }
+
+    fn hit(hand: &mut Hand, forge: &mut Forge, events: &mut Vec<Event>, times: usize) {
+        for _ in 0..times {
+            forge.bar.t.fill(1100.0);
+            let along = forge.bar.length() as f32 / 2.0;
+            strike_at(hand, forge, events, along, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_held_roll_turns_to_any_angle_and_flip_turns_it_over() {
+        let mut forge = long();
+        let (mut hand, mut events) = on_anvil(&mut forge);
+        for _ in 0..12 {
+            hand.step(0.05, &Input { roll_held: 1, ..Input::default() }, &mut forge, &mut events);
+        }
+        let angle = hand.roll_angle();
+        let quarters = angle / std::f32::consts::FRAC_PI_2;
+        assert!(angle < -0.3 && (quarters - quarters.round()).abs() > 0.05, "a free angle: {angle}");
+        settle(&mut hand, &mut forge, &mut events);
+        assert!(hand.hud(&forge).state.contains("TURNED"), "{}", hand.hud(&forge).state);
+        let before = hand.roll_angle();
+        hand.step(0.05, &Input { flip: true, ..Input::default() }, &mut forge, &mut events);
+        settle(&mut hand, &mut forge, &mut events);
+        let turned = (hand.roll_angle() - before).abs();
+        assert!((turned - PI).abs() < 0.02 || (turned - PI).abs() > 2.0 * PI - 0.02 || (turned.abs() - PI).abs() < 0.02, "flip is half a turn: {turned}");
+        // the tilt keys raise the far end and the level key puts it down
+        for _ in 0..10 {
+            hand.step(0.05, &Input { tilt_held: 1, ..Input::default() }, &mut forge, &mut events);
+        }
+        settle(&mut hand, &mut forge, &mut events);
+        assert!(hand.hud(&forge).state.contains("TIPPED"), "{}", hand.hud(&forge).state);
+        hand.step(0.05, &Input { level: true, ..Input::default() }, &mut forge, &mut events);
+        settle(&mut hand, &mut forge, &mut events);
+        assert!(!hand.hud(&forge).state.contains("TIPPED"), "{}", hand.hud(&forge).state);
+    }
+
+    #[test]
+    fn a_v_in_the_plan_is_rolled_onto_its_edge_and_struck_straight() {
+        let mut forge = long();
+        let (mut hand, mut events) = on_anvil(&mut forge);
+        vee(&mut forge, true, 30.0);
+        let (volume, before) = (forge.bar.volume(), plan_turn(&forge));
+        hand.step(0.05, &Input { roll: 1, ..Input::default() }, &mut forge, &mut events);
+        settle(&mut hand, &mut forge, &mut events);
+        assert!(hand.rolled);
+        hit(&mut hand, &mut forge, &mut events, 40);
+        let after = plan_turn(&forge);
+        assert!(after.abs() < before.abs() * 0.5, "plan {before} -> {after}");
+        assert!((forge.bar.volume() - volume).abs() < 1e-6, "metal {} {volume}", forge.bar.volume());
+    }
+
+    #[test]
+    fn a_v_in_the_curl_lies_flat_as_a_bridge_and_is_struck_straight_and_not_drawn() {
+        let mut forge = long();
+        let (mut hand, mut events) = on_anvil(&mut forge);
+        // the arch stands up: the ends rest on the anvil and the middle is in the air
+        vee(&mut forge, false, 30.0);
+        let (volume, before) = (forge.bar.volume(), curl_turn(&forge));
+        let thick = forge.bar.thick_at(N / 2);
+        let laid = hand.laid_with(&forge.bar, hand.lay()).0;
+        assert!(laid.low[N / 2] > 0.5, "the middle is in the air: {}", laid.low[N / 2]);
+        hit(&mut hand, &mut forge, &mut events, 2);
+        assert!(forge.bar.thick_at(N / 2) > thick * 0.9, "drawn over the air: {} {thick}", forge.bar.thick_at(N / 2));
+        hit(&mut hand, &mut forge, &mut events, 30);
+        let after = curl_turn(&forge);
+        assert!(after.abs() < before.abs() * 0.4, "curl {before} -> {after}");
+        assert!((forge.bar.volume() - volume).abs() < 1e-6, "metal {} {volume}", forge.bar.volume());
+    }
+
+    #[test]
+    fn turning_never_rewrites_the_bar_and_a_blow_on_a_piece_off_the_anvil_lands_on_nothing() {
+        let mut forge = long();
+        let (mut hand, mut events) = on_anvil(&mut forge);
+        vee(&mut forge, true, 20.0);
+        let kept = (forge.bar.ang.clone(), forge.bar.bow.clone(), forge.bar.dy.clone());
+        for _ in 0..3 {
+            hand.step(0.05, &Input { roll: 1, ..Input::default() }, &mut forge, &mut events);
+            settle(&mut hand, &mut forge, &mut events);
+        }
+        hand.step(0.05, &Input { flip: true, ..Input::default() }, &mut forge, &mut events);
+        settle(&mut hand, &mut forge, &mut events);
+        assert_eq!(kept, (forge.bar.ang.clone(), forge.bar.bow.clone(), forge.bar.dy.clone()));
+        // a blow far beside the anvil does nothing to it
+        let hits = forge.bar.hits;
+        strike_at(&mut hand, &mut forge, &mut events, 6.0, 9.0);
+        assert_eq!(forge.bar.hits, hits);
     }
 }

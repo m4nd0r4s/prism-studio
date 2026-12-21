@@ -86,6 +86,15 @@ fn smoothstep(a: f64, b: f64, v: f64) -> f64 {
 
 /// The mesh of the bar. `mark`: a place along the bar (cm from the base end) to show as a pale band across it (the line the water will reach).
 pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
+    build(bar, mark, false)
+}
+
+/// The mesh of a bar the hand lays on the anvil: as `mesh`, but the curl lifts it as it is (nothing taken off so that its ends are level): the hand puts the bar down by the places that touch the anvil.
+pub fn mesh_laid(bar: &Bar, mark: Option<f64>) -> Parts {
+    build(bar, mark, true)
+}
+
+fn build(bar: &Bar, mark: Option<f64>, laid: bool) -> Parts {
     // the rings: the axis at each boundary between slices and the way it points there
     let mut axis = Vec::with_capacity(N + 1);
     let (mut x, mut y, mut a) = (0.0f64, 0.0f64, 0.0f64);
@@ -298,8 +307,8 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
         }
     }
     // a bar that is curled on its length stands on its high places: every vertex is lifted by the curl where it is along the bar
-    let camber = bar.camber();
-    if camber.iter().any(|c| *c > 1e-4) {
+    let camber = if laid { bar.lift_raw() } else { bar.camber() };
+    if camber.iter().any(|c| c.abs() > 1e-4) {
         let xs: Vec<f32> = axis.iter().map(|a| a.0 as f32).collect();
         for v in p.at.iter_mut() {
             let b = xs.partition_point(|x| *x < v[0]).clamp(1, N);
