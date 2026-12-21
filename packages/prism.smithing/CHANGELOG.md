@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- `Bar::hit_blow_on_edge` and `Bar::edge_firm`: a bar rolled onto its edge is narrowed and thickened by the same hammer that spreads and thins it lying flat; the iron's heat colours are deeper (dull red, cherry, orange, yellow).
+
 ## 0.2.0
 - Pieces with a real eye (`Shape::Axe`, `Hammer`; the eye caps in `Bar::punch` are wider so a sturdy haft fits), a spear head (`Shape::Spear`) and a chisel (`Shape::Chisel`).
 - `wood`: a haft carved by hand from a block (`Wood`, `Tool`, `stroke`, three species); cuts are made by distance travelled, so the result does not depend on the frame rate.

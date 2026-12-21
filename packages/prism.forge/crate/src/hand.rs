@@ -3,11 +3,13 @@
 //! `Hand::poses` says where the bar, the tongs, the hammer and the punch are, and `Hand::hud` the few words the screen shows.
 use bevy::math::{Mat3, Quat, Vec2, Vec3};
 use prism_smithing::Forge;
-use prism_smithing::bar::{Blow, FACES, N, Under};
+use prism_smithing::bar::{Bar, Blow, FACES, N, Under};
 use prism_smithing::fit::{self, Outcome, Test};
 use prism_smithing::judge::{self, Reading};
 use prism_smithing::skill::Skill;
 use prism_smithing::wood::{K, Tool, Wood, stroke};
+
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use crate::Station;
 use crate::layout::*;
@@ -115,6 +117,8 @@ pub struct Input {
     pub turn: i32,
     /// At the anvil: turn the bar over to the other side (the punch goes in from the other face).
     pub flip: bool,
+    /// At the anvil: roll the bar a quarter turn about its length (+1 towards the edge that is up, -1 the other way): flat to on its edge and back.
+    pub roll: i32,
     pub change_way: bool,
     pub enter: bool,
     pub leave: bool,
@@ -350,6 +354,43 @@ pub const FLIP_SECS: f32 = 0.35;
 /// Where the bar's base end waits on the anvil: a little in from the left edge of the face.
 pub const ANVIL_BASE: f32 = FACE_X.0 + 3.0;
 
+/// How the picture of the bar goes from one way up to the next: the angle it was drawn at, the one it comes to (about its length) and the seconds since it began.
+#[derive(Clone, Copy, Debug)]
+struct Turning {
+    from: f32,
+    to: f32,
+    clock: f32,
+}
+
+/// How high the bar has to stand over the anvil to lie on its lowest point when it is turned `beta` about its length (cm): the corners of every section of it, as the plan puts them.
+fn roll_lift(bar: &Bar, beta: f32) -> f32 {
+    let axis = bar.axis();
+    let (c, s) = (f64::from(beta.cos()), f64::from(beta.sin()));
+    let mut low = f64::MAX;
+    for i in 0..N {
+        let (z0, h) = (axis[i].1 + bar.y0[i], bar.thick_at(i));
+        for z in [z0, z0 + bar.width_at(i)] {
+            for y in [0.0, h] {
+                low = low.min(y * c - z * s);
+            }
+        }
+    }
+    (-low).max(0.0) as f32
+}
+
+/// How high the top of the bar stands over the face of the anvil at this slice when it is rolled onto its edge (cm).
+fn edge_top_at(bar: &Bar, i: usize) -> f32 {
+    roll_lift(bar, -FRAC_PI_2) + (bar.axis()[i].1 + bar.y0[i] + bar.width_at(i)) as f32
+}
+
+/// How high the top of the bar stands over the face of the anvil when it is rolled onto its edge (cm).
+fn edge_top(bar: &Bar) -> f32 {
+    let axis = bar.axis();
+    let high = (0..N).map(|i| axis[i].1 + bar.y0[i] + bar.width_at(i)).fold(f64::MIN, f64::max) as f32;
+    roll_lift(bar, -FRAC_PI_2) + high
+
+}
+
 /// The steps of the mounting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Step {
@@ -435,8 +476,10 @@ pub struct Hand {
     yaw: f32,
     /// Where on the bar the pointer held it (cm from the base end) when it was grabbed, and the pointer's offset from its base end then.
     grab: Option<Vec2>,
-    /// The bar is being turned over: seconds since it began.
-    flip_clock: Option<f32>,
+    /// The bar stands on its edge (rolled a quarter turn about its length): the hammer works the width as the height, and the thickness spreads. Flat is the other way.
+    pub rolled: bool,
+    /// The bar is being rolled or turned over: where its drawing started and ends (radians about its length) and the seconds since it began.
+    turning: Option<Turning>,
     /// What the stone says about the work under it (the bevel, the edge, the warmth), for the HUD while grinding.
     pub grind_note: String,
     grind_say: f32,
@@ -499,7 +542,8 @@ impl Default for Hand {
             fire_z: (BED_Z.0 + BED_Z.1) / 2.0,
             yaw: 0.0,
             grab: None,
-            flip_clock: None,
+            rolled: false,
+            turning: None,
             grind_note: String::new(),
             grind_say: 0.0,
         }
@@ -624,6 +668,9 @@ impl Hand {
     fn work_height(&self, forge: &Forge) -> f32 {
         let bar = &forge.bar;
         let curl = bar.camber().iter().cloned().fold(0.0, f64::max) as f32;
+        if self.rolled && self.way == Way::Flat {
+            return FACE_Y + edge_top(bar);
+        }
         match self.way {
             Way::Edge | Way::Punch => FACE_Y + (0..N).map(|i| bar.width_at(i)).fold(0.0, f64::max) as f32,
             Way::Horn => HORN_TOP + 1.0,
@@ -644,6 +691,28 @@ impl Hand {
         (self.anvil_x + (x * c - z * s) as f32, self.anvil_z + (x * s + z * c) as f32)
     }
 
+    /// The bar is on its edge on the anvil: rolled onto it, or set that way for the edge tool or the punch.
+    fn standing(&self) -> bool {
+        self.rolled || matches!(self.way, Way::Edge | Way::Punch)
+    }
+
+    /// The angle the bar is drawn turned about its length now (radians): 0 flat, a quarter turn on its edge, and on the way between them while it rolls.
+    pub fn roll_angle(&self) -> f32 {
+        match self.turning {
+            Some(t) => {
+                let k = (t.clock / FLIP_SECS).clamp(0.0, 1.0);
+                t.from + (t.to - t.from) * k * k * (3.0 - 2.0 * k)
+            }
+            None if self.rolled => -FRAC_PI_2,
+            None => 0.0,
+        }
+    }
+
+    /// The bar is turning over or rolling now: the hammer waits for it to lie still.
+    pub fn rolling(&self) -> bool {
+        self.turning.is_some()
+    }
+
     /// The pointer's place on the bar at the anvil: along it and across it (cm), and how far off the bar it is (0 on it).
     fn locate(&self, forge: &Forge, point: Vec3) -> Spot {
         let bar = &forge.bar;
@@ -656,7 +725,7 @@ impl Hand {
         let (lx, lz) = self.to_local(point);
         let slice = (bar.index(lx.clamp(0.0, length)) as usize).min(N - 1);
         let beyond = (-lx).max(lx - length).max(0.0);
-        if matches!(self.way, Way::Edge | Way::Punch) {
+        if self.standing() {
             // on its edge the bar's footprint on the anvil is as wide as it is thick, on the side the pose puts it
             let h = bar.thick_at(slice);
             let centre = if self.other_side { h / 2.0 } else { -h / 2.0 };
@@ -696,7 +765,8 @@ impl Hand {
         for i in 0..N {
             let cx = x + bar.ds[i] / 2.0;
             x += bar.ds[i];
-            let (px, pz) = self.to_stage(axis[i].0, axis[i].1);
+            // on its edge the bar's footprint is its thickness, beside the line it was drawn on; its plan curve stands up in the air
+            let (px, pz) = if self.rolled { self.to_stage(axis[i].0, -bar.thick_at(i) / 2.0) } else { self.to_stage(axis[i].0, axis[i].1) };
             if Self::region_at(px, pz) == Region::Face {
                 lo = lo.min(cx);
                 hi = hi.max(cx);
@@ -759,12 +829,48 @@ impl Hand {
         self.bar_x = smooth_to(self.bar_x, self.anvil_x, 20.0, dt);
         self.bar_z = smooth_to(self.bar_z, self.anvil_z, 20.0, dt);
         self.yaw = smooth_to(self.yaw, self.yaw_goal, 16.0, dt);
-        if let Some(c) = self.flip_clock.as_mut() {
-            *c += dt;
-            if *c > FLIP_SECS {
-                self.flip_clock = None;
+        if let Some(t) = self.turning.as_mut() {
+            t.clock += dt;
+            if t.clock > FLIP_SECS {
+                self.turning = None;
             }
         }
+    }
+
+    /// Roll the bar a quarter turn about its length: from lying flat onto the edge that is up (the high side of its plan), from its edge on to the other face (turned over) or back to the face it was on.
+    /// With the edge tool or the punch in the hand, the roll picks the other edge instead.
+    fn roll(&mut self, dir: i32, forge: &mut Forge) {
+        if self.way != Way::Flat {
+            self.other_side = !self.other_side;
+            return;
+        }
+        let forward = dir > 0;
+        let (from, to) = match (self.rolled, forward) {
+            (false, true) => {
+                self.rolled = true;
+                (0.0, -FRAC_PI_2)
+            }
+            (true, true) => {
+                forge.bar.flip_over();
+                self.rolled = false;
+                (FRAC_PI_2, 0.0)
+            }
+            (false, false) => {
+                forge.bar.flip_over();
+                self.rolled = true;
+                (-PI, -FRAC_PI_2)
+            }
+            (true, false) => {
+                self.rolled = false;
+                (-FRAC_PI_2, 0.0)
+            }
+        };
+        self.turning = Some(Turning { from, to, clock: 0.0 });
+        self.say(if self.rolled {
+            "On its edge: the same hammer now narrows the bar and thickens it where it falls (the width comes down, the thickness grows). Roll it flat to spread and thin it."
+        } else {
+            "Lying flat: the hammer spreads the bar wider and draws it thinner where it falls. Roll it onto its edge to narrow and thicken it."
+        });
     }
 
     /// One step of the work.
@@ -790,6 +896,9 @@ impl Hand {
                     self.yaw = 0.0;
                     self.bar_z = 0.0;
                 }
+                // the bar always comes to the anvil lying flat, and goes on lying flat anywhere else
+                self.rolled = false;
+                self.turning = None;
                 self.bar_x = match station {
                     Station::Fire => input.point.x,
                     Station::Anvil => self.anvil_x,
@@ -810,6 +919,8 @@ impl Hand {
                 Station::Anvil => {
                     self.way = self.way.next();
                     self.other_side = false;
+                    self.rolled = false;
+                    self.turning = None;
                     // the test smith's way of working: the bar lies square on the anvil where it began
                     self.anvil_x = ANVIL_BASE;
                     self.anvil_z = 0.0;
@@ -827,6 +938,8 @@ impl Hand {
         if input.next_tool && self.station == Station::Anvil {
             self.way = self.way.next_free();
             self.other_side = false;
+            self.rolled = false;
+            self.turning = None;
             self.say(match self.way {
                 Way::Edge => "The bar stands on its edge: the hammer narrows it and thickens it. Strike on its thin side.",
                 Way::Punch => "The punch: sink a dent from each side with the bar flat, then it opens into an eye.",
@@ -837,11 +950,15 @@ impl Hand {
             if self.way == Way::Flat {
                 // turned over: the other face is up, the plan is the mirror of what it was, and a curl that bulged up now bulges down
                 forge.bar.flip_over();
-                self.flip_clock = Some(0.0);
-                self.say("Turned over: the other face is up. A bar curls away from the hammer, so turn it to calm it.");
+                let (from, to) = if self.rolled { (FRAC_PI_2, -FRAC_PI_2) } else { (PI, 0.0) };
+                self.turning = Some(Turning { from, to, clock: 0.0 });
+                self.say(if self.rolled { "Turned over: the other edge is up." } else { "Turned over: the other face is up. A bar curls away from the hammer, so turn it to calm it." });
             } else {
                 self.other_side = !self.other_side;
             }
+        }
+        if input.roll != 0 && self.station == Station::Anvil && !self.charging && self.swing.is_none() {
+            self.roll(input.roll, forge);
         }
         if input.flip && self.station == Station::Stone {
             self.stone_mode = self.stone_mode.next();
@@ -969,7 +1086,7 @@ impl Hand {
             self.turn = HOVER_TURN * k;
             return;
         }
-        if input.down && input.pressed && !input.grab && self.grab.is_none() {
+        if input.down && input.pressed && !input.grab && self.grab.is_none() && self.turning.is_none() {
             self.charging = true;
             self.charge = 0.25;
             events.push(Event::Charged);
@@ -993,7 +1110,7 @@ impl Hand {
         let spot = self.locate(forge, aim);
         let at = self.hit_point(forge, aim);
         let region = if self.way == Way::Horn { Region::Horn } else { Self::region_at(aim.x, aim.z) };
-        let tol = if matches!(self.way, Way::Edge | Way::Punch) { 1.8 } else { 2.0 };
+        let tol = if self.standing() { 1.8 } else { 2.0 };
         if spot.off > tol || spot.along < -1.5 || spot.along > length + 1.5 {
             self.say(if region == Region::Air { "The hammer falls in the air beside the bar." } else { "The hammer hits the anvil beside the bar." });
             events.push(Event::Missed { at });
@@ -1019,7 +1136,17 @@ impl Hand {
                     Under::Anvil => true,
                     Under::Stretch(lo, hi) => along >= lo && along <= hi,
                 };
-                forge.bar.hit_blow(Blow { s: along, y: spot.across, force, face: self.face, angle: f64::from(self.yaw_goal), under })
+                let blow = Blow { s: along, y: spot.across, force, face: self.face, angle: f64::from(self.yaw_goal), under };
+                if self.rolled {
+                    // on its edge the same hammer squeezes the width and thickens the bar
+                    let slice = forge.bar.index(along.clamp(0.0, f64::from(length))) as usize;
+                    if forge.bar.edge_firm(slice.min(N - 1)) < 0.3 {
+                        self.say("Too thin for its height to stand on its edge: it hardly gives, it only wants to bend. Roll it flat.");
+                    }
+                    forge.bar.hit_blow_on_edge(blow)
+                } else {
+                    forge.bar.hit_blow(blow)
+                }
             }
             (Way::Edge, Region::Face) => forge.bar.hit_edge(along, side, force),
             (Way::Punch, Region::Face) => forge.bar.punch(along, side, force),
@@ -1051,7 +1178,7 @@ impl Hand {
         if forge.bar.layers > 1 && welded > 0.002 {
             events.push(Event::Welded { at, share: welded as f32 });
             self.say(format!("The layers weld under the blow: {:.0}% of the join is sound.", forge.bar.welded() * 100.0));
-        } else if forge.bar.layers > 1 && forge.bar.welded() < 0.97 && !cracked && matches!(self.way, Way::Flat) {
+        } else if forge.bar.layers > 1 && forge.bar.welded() < 0.97 && !cracked && matches!(self.way, Way::Flat) && !self.rolled {
             let t = forge.bar.t[slice.min(N - 1)];
             if prism_smithing::bar::Bar::welding_heat(t) > 0.3 && forge.bar.flux[slice.min(N - 1)] >= 0.3 && !forge.bar.ready(slice.min(N - 1)) {
                 self.say("The slag has nowhere to go: start in the middle of the bar and work out to the ends, with light blows.");
@@ -1069,6 +1196,11 @@ impl Hand {
     fn hit_point(&self, forge: &Forge, aim: Vec3) -> Vec3 {
         match self.way {
             Way::Horn => Vec3::new(HORN_X, HORN_TOP + 0.5, aim.z),
+            // on its edge the hammer comes down on the top of the bar where it is, not on the highest part of it
+            _ if self.rolled && self.way == Way::Flat => {
+                let slice = (forge.bar.index(self.locate(forge, aim).along.clamp(0.0, f64::from(forge.bar.length()))) as usize).min(N - 1);
+                Vec3::new(aim.x, FACE_Y + edge_top_at(&forge.bar, slice), aim.z)
+            }
             _ => Vec3::new(aim.x, self.work_height(forge), aim.z),
         }
     }
@@ -1347,7 +1479,6 @@ impl Hand {
 
     /// Where things are.
     pub fn poses(&self, forge: &Forge) -> Poses {
-        use std::f32::consts::{FRAC_PI_2, PI};
         let bar = &forge.bar;
         let length = bar.length() as f32;
         let widest = (0..N).map(|i| bar.width_at(i)).fold(0.0, f64::max) as f32;
@@ -1364,17 +1495,12 @@ impl Hand {
                         Pose { at: Vec3::new(self.bar_x, FACE_Y + widest / 2.0, self.bar_z), turn }
                     }
                     Way::Horn => Pose { at: Vec3::new(self.bar_x, HORN_TOP, 0.0), turn: Quat::IDENTITY },
-                    _ => match self.flip_clock {
-                        // turned over: the bar lifts and rolls about its length (the plan is already the mirror, so it comes round to rest)
-                        Some(c) => {
-                            let k = (c / FLIP_SECS).clamp(0.0, 1.0);
-                            let roll = Quat::from_rotation_x(PI * (1.0 - k));
-                            let half = thickest / 2.0;
-                            let lift = 5.0 * (k * PI).sin();
-                            Pose { at: Vec3::new(self.bar_x, FACE_Y + lift, self.bar_z) + yaw * (Vec3::new(0.0, half, 0.0) - roll * Vec3::new(0.0, half, 0.0)), turn: yaw * roll }
-                        }
-                        None => Pose { at: Vec3::new(self.bar_x, FACE_Y, self.bar_z), turn: yaw },
-                    },
+                    _ => {
+                        // rolled or turned over: the bar lifts and rolls about its length (the plan is already the mirror or the edge, so it comes round to rest), and it always lies on its lowest point
+                        let beta = self.roll_angle();
+                        let arc = self.turning.map_or(0.0, |t| 1.6 * (t.to - t.from).abs() * ((t.clock / FLIP_SECS).clamp(0.0, 1.0) * PI).sin());
+                        Pose { at: Vec3::new(self.bar_x, FACE_Y + roll_lift(bar, beta) + arc, self.bar_z), turn: yaw * Quat::from_rotation_x(beta) }
+                    }
                 }
             }
             Station::Tub => {
@@ -1421,7 +1547,7 @@ impl Hand {
             let swing = Quat::from_rotation_x(self.turn);
             let turn = yaw * swing;
             hammer = Some((Pose { at: tip + yaw * (GRIP + swing * (-GRIP)), turn }, face));
-            if forge.ghost.length > 0.0 && matches!(self.way, Way::Flat | Way::Punch) {
+            if forge.ghost.length > 0.0 && matches!(self.way, Way::Flat | Way::Punch) && !self.rolled {
                 chalk = Some(Pose::at(Vec3::new(ANVIL_BASE, FACE_Y + 0.12, 0.0)));
             }
         }
@@ -1465,12 +1591,13 @@ impl Hand {
                 let spot = self.locate(forge, aim);
                 let lift = if self.charging { ((self.charge - 0.25) / 0.75) as f32 } else { 0.0 };
                 let region = if self.way == Way::Horn { Region::Horn } else { Self::region_at(aim.x, aim.z) };
-                let tol = if matches!(self.way, Way::Edge | Way::Punch) { 1.8 } else { 2.0 };
+                let tol = if self.standing() { 1.8 } else { 2.0 };
                 let on_bar = spot.off <= tol && spot.along >= -1.5 && spot.along <= f64::from(length) + 1.5;
                 let (kind, radius) = match (self.way, region) {
                     (Way::Punch, _) => (RingKind::Punch, 1.5 + 1.4 * lift),
                     (Way::Edge, Region::Horn) | (Way::Flat, Region::Horn) | (Way::Horn, _) => (RingKind::Horn, 2.6 + 2.4 * lift),
                     (Way::Edge, _) => (RingKind::Edge, 2.0 + 2.2 * lift),
+                    (Way::Flat, _) if self.rolled => (RingKind::Edge, 2.0 + 2.2 * lift),
                     _ => (RingKind::Flat, 2.3 + 2.6 * lift),
                 };
                 Some(Ring { at: self.hit_point(forge, aim) + Vec3::new(0.0, 0.3, 0.0), radius, kind, charge: lift, on_bar, held: self.charging, scatter: self.scatter(self.charge) })
@@ -1536,6 +1663,9 @@ impl Hand {
         let work = self.work_words(forge);
         if !work.is_empty() {
             hud.state = format!("{work}  \u{b7}  {}", hud.state);
+        }
+        if self.station == Station::Anvil && self.mending.is_none() {
+            hud.state = format!("{}  \u{b7}  {}", self.pose_words(), hud.state);
         }
         if matches!(self.station, Station::Fire | Station::Anvil) && self.mending.is_none() && forge.bar.length() > 8.0 {
             let bar = &forge.bar;
@@ -1663,14 +1793,26 @@ impl Hand {
     }
 
     fn tool_words(&self) -> String {
-        format!("{} face, {}", FACES[self.face].name, self.way.name())
+        let how = if self.rolled && self.way == Way::Flat { "bar on its edge" } else { self.way.name() };
+        format!("{} face, {}", FACES[self.face].name, how)
+    }
+
+    /// How the bar lies at the anvil, for the card: what the same blow does to it.
+    fn pose_words(&self) -> &'static str {
+        match self.way {
+            Way::Flat if self.rolled => "ON EDGE: blows narrow and thicken",
+            Way::Flat => "FLAT: blows spread and thin",
+            Way::Edge => "ON EDGE (edge tool)",
+            Way::Punch => "FLAT (punch)",
+            Way::Horn => "ON THE HORN",
+        }
     }
 
     /// One line of what to do here.
     fn hint(&self) -> String {
         match self.station {
             Station::Fire => "Move the bar over the coals  \u{b7}  hold the button or <forge_bellows>: bellows  \u{b7}  <forge_flux> flux (hot iron)  \u{b7}  hold <forge_high> to temper (the bar held high, low heat)  \u{b7}  yellow forges, white burns".to_string(),
-            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike where the ring is  \u{b7}  <forge_spin_back> <forge_spin_on> or the wheel turn the piece, the arrows slide it, hold <forge_grab> to drag it  \u{b7}  <forge_flip> flip  \u{b7}  <forge_way> tool  \u{b7}  <forge_turn_back> <forge_turn_on> face  \u{b7}  <forge_fold> fold  \u{b7}  <forge_tap> tap", capitalise(&self.tool_words())),
+            Station::Anvil => format!("{}  \u{b7}  hold to swing, let go to strike where the ring is  \u{b7}  <forge_spin_back> <forge_spin_on> or the wheel turn the piece, the arrows slide it, hold <forge_grab> to drag it  \u{b7}  <forge_flip> flip  \u{b7}  <forge_roll> roll onto its edge and back (<forge_roll_back> the other way)  \u{b7}  <forge_way> tool  \u{b7}  <forge_turn_back> <forge_turn_on> face  \u{b7}  <forge_fold> fold  \u{b7}  <forge_tap> tap", capitalise(&self.tool_words())),
             Station::Tub => format!("Move to set the depth  \u{b7}  click to dip  \u{b7}  <forge_way> the other end  \u{b7}  <forge_oil> water or oil (now {})  \u{b7}  only red-hot steel hardens", if self.oil { "oil" } else { "water" }),
             Station::Stone => format!("Hold over the bar: {}  \u{b7}  <forge_flip> edge, polish, graver  \u{b7}  <forge_way> turns the bar  \u{b7}  near the end it grinds the tip", self.stone_mode.name()),
             Station::Haft if self.wood.is_none() => "No billet yet  \u{b7}  draw the piece into a blade (or a head with an eye) at the anvil, then come back here and the smith lays a billet of wood on the bench".to_string(),

@@ -51,20 +51,30 @@ pub fn finish_paint(t: f64, hard: f64, crack: f64, shade: f32, finish: Finish) -
             c = [lift(c[0]), lift(c[1]), lift(c[2]), 255];
         }
     }
-    let glows = t >= 560.0 && crack < 0.5;
+    // iron comes up from dark to its glow over a hundred degrees (no step at the first red), and the hotter it is the more it shines by itself: the glow is a little more than the colour it was painted
+    let glows = if crack < 0.5 { smoothstep(540.0, 650.0, t) as f32 } else { 0.0 };
     let k = |v: u8, s: f32| (f32::from(v) * s).clamp(0.0, 255.0) as u8;
     // the colours of tempering (straw, purple, blue) keep their brightness; the rest of the cold iron goes dark
     let tempered = (((t - 180.0) / 120.0).clamp(0.0, 1.0) * (1.0 - ((t - 340.0) / 100.0).clamp(0.0, 1.0))) as f32;
-    let s = shade * (1.0 - 0.8 * crack as f32) * if glows { 1.0 } else { DARK_IRON + 0.5 * tempered.max(bright) };
+    let dark = DARK_IRON + 0.5 * tempered.max(bright);
+    let s = shade * (1.0 - 0.8 * crack as f32) * (dark + (1.0 - dark) * glows);
     let rgb3 = [k(c[0], s), k(c[1], s), k(c[2], s)];
-    rgb(rgb3, Kind::Iron)
+    let mut out = rgb(rgb3, Kind::Iron);
+    let gain = 1.0 + GLOW_GAIN * smoothstep(620.0, 1150.0, t) as f32 * glows;
+    for v in &mut out[..3] {
+        *v *= gain;
+    }
+    out
 }
+
+/// How much more than its painted colour a white-hot piece shines by itself (a share: the hottest iron is this much brighter than the ramp of colours says).
+const GLOW_GAIN: f32 = 0.45;
 
 /// The uv of an end cap: like a wall, 1 plus how far up (the corners of `quad` run foot, foot, top, top).
 const CAP_UV: [Vec2; 4] = [Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 0.0)];
 
 /// A glowing bar is a little cooler towards the tongs (they draw heat off): its colour runs from cherry at the hand to the full heat at the free end, degrees.
-const GRADIENT: f64 = 170.0;
+const GRADIENT: f64 = 230.0;
 
 /// A band across the bar of a pale colour, where the water will reach.
 const MARK: [u8; 3] = [232, 224, 192];
@@ -176,7 +186,9 @@ pub fn mesh(bar: &Bar, mark: Option<f64>) -> Parts {
     for b in 0..=N {
         for k in 0..=M {
             let t = top_at(b, k);
-            p.vertex(Vec3::new(t.x, 0.0, t.z), -Vec3::Y, Vec2::ZERO, colour(b, k, 0.5));
+            // the bottom is seen when the bar stands on its edge: it is iron like the top, a little darker, with the same dark outline round it
+            let shade = if k == 0 || k == M { 0.55 } else { 0.8 };
+            p.vertex(Vec3::new(t.x, 0.0, t.z), -Vec3::Y, Vec2::new(0.0, k.min(M - k) as f32), colour(b, k, shade));
         }
     }
     for b in 0..N as u32 {

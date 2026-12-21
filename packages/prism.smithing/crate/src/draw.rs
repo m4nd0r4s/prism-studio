@@ -62,21 +62,25 @@ pub fn oxide_colour(t: f64) -> [u8; 3] {
 
 /// The colour of steel at a temperature in degrees: grey, then dull red, cherry, orange, yellow, white.
 pub fn heat_colour(t: f64) -> [u8; 4] {
-    const RAMP: [(f64, [f64; 3]); 12] = [
+    const RAMP: [(f64, [f64; 3]); 14] = [
         (20.0, [112.0, 116.0, 124.0]),
         (180.0, [150.0, 150.0, 150.0]),
         (240.0, [210.0, 184.0, 92.0]),
         (290.0, [150.0, 90.0, 150.0]),
         (340.0, [70.0, 100.0, 184.0]),
         (450.0, [104.0, 100.0, 112.0]),
-        (600.0, [96.0, 40.0, 36.0]),
-        (750.0, [176.0, 38.0, 26.0]),
-        (900.0, [232.0, 96.0, 28.0]),
-        (1050.0, [255.0, 170.0, 52.0]),
-        (1200.0, [255.0, 224.0, 110.0]),
-        (1350.0, [255.0, 248.0, 214.0]),
+        // the glow: the colours come on at lower heats than they did and each is brighter, so that the hot part of a bar is plainly lit: a dull red that already warms the iron, a hard cherry red,
+        // an orange, a warm yellow, and white (the picture is made in a few colours: these are meant to fall on its reds, its orange-rust, its gold and its pale yellow)
+        (560.0, [112.0, 36.0, 34.0]),
+        (650.0, [172.0, 42.0, 52.0]),
+        (760.0, [250.0, 62.0, 44.0]),
+        (880.0, [236.0, 104.0, 40.0]),
+        (940.0, [238.0, 122.0, 44.0]),
+        (1010.0, [242.0, 152.0, 50.0]),
+        (1130.0, [255.0, 214.0, 96.0]),
+        (1300.0, [255.0, 248.0, 206.0]),
     ];
-    let t = t.clamp(RAMP[0].0, RAMP[11].0);
+    let t = t.clamp(RAMP[0].0, RAMP[13].0);
     for pair in RAMP.windows(2) {
         let ((t0, a), (t1, b)) = (pair[0], pair[1]);
         if t <= t1 {

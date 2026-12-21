@@ -497,6 +497,87 @@ impl Bar {
         gave
     }
 
+    /// How well a slice stands on its edge (0 to 1): a tall thin section (a knife blade) has no thickness to stand on and bends away from a blow on its edge instead of taking it; one as thick as it is tall stands firm.
+    pub fn edge_firm(&self, i: usize) -> f64 {
+        smooth(0.06, 0.3, self.thick_at(i) / self.width_at(i).max(1e-6))
+    }
+
+    /// A blow with the bar rolled a quarter turn about its length, standing on its edge (the one at the high side of the plan, `y0 + width`): with all of it, as `hit_blow`.
+    ///
+    /// The bar is the same bar, so the same hammer does the same work with width and thickness swapped: the metal is squeezed down the width (which is now the height), lengthens by the share the face of
+    /// the hammer sends along the bar (`Face::a`) and the rest thickens it. Flat on the face, the same blows spread the width and thin the thickness. The foot stays on the anvil (`y0` does not move) and the
+    /// edge that takes the blow comes down the most. An arch of the plan (it stands up in the air when rolled) is pressed flat under the hammer; a stretch with nothing under it droops in the plan.
+    /// A section much taller than it is thick (`edge_firm`) gives only a little: it has nothing to stand on.
+    pub fn hit_blow_on_edge(&mut self, blow: Blow) -> f64 {
+        let Blow { s, force, angle, under, .. } = blow;
+        let base = FACES[blow.face.min(FACES.len() - 1)];
+        let (c2, s2) = (angle.cos().powi(2), angle.sin().powi(2));
+        let (sx, a) = (base.sx * c2 + base.sy * s2, base.a * c2 + (1.0 - base.a) * s2);
+        let skew = (2.0 * angle).sin();
+        let pressure = (1.5 / sx).sqrt();
+        let length = self.length();
+        let (mut x, mut gave, mut near, mut dp) = (0.0, 0.0, 0usize, 9.0);
+        self.hits += 1;
+        self.roughen();
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            let dx = cx - s;
+            if dx.abs() < dp {
+                dp = dx.abs();
+                near = i;
+            }
+            if dx.abs() > sx * 3.2 {
+                continue;
+            }
+            let (held, lip) = match under {
+                Under::Anvil => (true, 1.0),
+                Under::Stretch(lo, hi) => (cx >= lo && cx <= hi, if cx >= lo && cx <= hi && ((cx - lo) < 1.2 || (hi - cx) < 1.2) { 1.3 } else { 1.0 }),
+            };
+            let ends = 1.0 + 0.5 * lim(1.0 - cx.min(length - cx) / (sx * 1.3), 0.0, 1.0);
+            let l = self.width_at(i);
+            let reach = (-dx * dx / (2.0 * sx * sx)).exp();
+            let soft = Self::soft(self.t[i]);
+            let firm = 0.06 + 0.94 * self.edge_firm(i);
+            // a narrow face (the cross peen) is a line of the same hammer: it presses harder and moves more where it falls
+            let m = soft * force * 0.42 * reach * firm * l / (l + 0.22) * pressure * if held { lip * ends } else { 0.12 };
+            let mut sum = 0.0;
+            for j in 0..M {
+                let k = i * M + j;
+                // the strips are stacked along the width: the top one (the highest `j`) takes the blow, the foot is held by the anvil
+                let u = (j as f64 + 0.5) / M as f64;
+                let q = m * (0.55 + 0.9 * u);
+                sum += q * self.dy[k] / l;
+                self.dy[k] *= (-q).exp();
+            }
+            self.ds[i] *= (sum * a).exp();
+            self.ang[i] += SKEW * skew * sum;
+            gave += sum;
+            let work = soft.min(1.0) * reach;
+            if held {
+                if self.ang[i] < 0.0 {
+                    self.ang[i] *= 1.0 - (work * force * 0.5).clamp(0.0, 0.6);
+                }
+            } else {
+                // the part hanging past the far edge of the anvil turns down, the part hanging before the near edge turns down the other way (it climbs towards the anvil)
+                let hangs_before = matches!(under, Under::Stretch(lo, _) if cx < lo);
+                self.ang[i] += DROOP * work * force * if hangs_before { 1.0 } else { -1.0 };
+            }
+        }
+        let mut x = 0.0;
+        for i in 0..N {
+            let cx = x + self.ds[i] / 2.0;
+            x += self.ds[i];
+            if (cx - s).abs() < sx * 2.6 && self.t[i] > 1000.0 && self.t[i] < 1290.0 && (self.crack[i] > 0.0 || self.strain[i] > 0.0) {
+                let closes = force * Self::soft(self.t[i]) * 0.55;
+                self.crack[i] = (self.crack[i] - closes).max(0.0);
+                self.strain[i] *= 1.0 - 0.5 * closes.min(1.0);
+            }
+        }
+        self.cold_blow(near, force);
+        gave
+    }
+
     /// How ready the iron of a slice is to weld: a narrow band of heat (yellow to white), too cool is no weld and above it the metal burns.
     pub fn welding_heat(t: f64) -> f64 {
         smooth(1130.0, 1185.0, t) * (1.0 - smooth(1262.0, 1296.0, t))

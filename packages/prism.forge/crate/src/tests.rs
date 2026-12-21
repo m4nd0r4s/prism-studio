@@ -1,5 +1,5 @@
 use bevy::math::Vec3;
-use prism_smithing::bar::Bar;
+use prism_smithing::bar::{Bar, N};
 use prism_smithing::draw::Ghost;
 use prism_smithing::Forge;
 
@@ -113,6 +113,117 @@ fn the_poses_follow_the_station_and_the_way() {
     hand.step(0.05, &Input { station: Some(Station::Anvil), change_way: true, ..Input::default() }, &mut f, &mut events);
     assert_eq!(hand.way, Way::Edge);
     assert!(hand.poses(&f).chalk.is_none());
+}
+
+fn strike_at(hand: &mut Hand, forge: &mut Forge, events: &mut Vec<Event>, along: f32, z: f32) {
+    let point = Vec3::new(hand.bar_x() + along, layout::FACE_Y + 1.2, z);
+    hand.step(0.05, &Input { point, down: true, pressed: true, ..Input::default() }, forge, events);
+    for _ in 0..12 {
+        hand.step(0.05, &Input { point, down: true, ..Input::default() }, forge, events);
+    }
+    hand.step(0.05, &Input { point, released: true, ..Input::default() }, forge, events);
+    for _ in 0..12 {
+        hand.step(0.05, &Input { point, ..Input::default() }, forge, events);
+    }
+}
+
+fn settle(hand: &mut Hand, forge: &mut Forge, events: &mut Vec<Event>) {
+    for _ in 0..20 {
+        hand.step(0.05, &Input::default(), forge, events);
+    }
+}
+
+#[test]
+fn rolling_the_bar_onto_its_edge_makes_the_same_hammer_narrow_and_thicken_it() {
+    use std::f32::consts::FRAC_PI_2;
+    let mut hand = Hand::start(0);
+    let mut forge = fresh();
+    heat(&mut hand, &mut forge);
+    let mut events = Vec::new();
+    hand.step(0.05, &Input { station: Some(Station::Anvil), ..Input::default() }, &mut forge, &mut events);
+    assert!(!hand.rolled && hand.roll_angle() == 0.0);
+    let mid = |f: &Forge| (f.bar.width_at(N / 2), f.bar.thick_at(N / 2));
+    let (w0, h0) = mid(&forge);
+    // flat: it spreads and thins
+    for _ in 0..3 {
+        forge.bar.t.fill(1100.0);
+        strike_at(&mut hand, &mut forge, &mut events, 6.0, 0.0);
+    }
+    let (w1, h1) = mid(&forge);
+    assert!(w1 > w0 && h1 < h0, "flat: {w0}x{h0} -> {w1}x{h1}");
+    // roll it: the picture turns through the quarter turn, and no swing starts while it does
+    hand.step(0.05, &Input { roll: 1, ..Input::default() }, &mut forge, &mut events);
+    assert!(hand.rolled && hand.rolling());
+    let half_way = hand.roll_angle();
+    assert!(half_way < 0.0 && half_way > -FRAC_PI_2, "turning: {half_way}");
+    settle(&mut hand, &mut forge, &mut events);
+    assert!(!hand.rolling() && (hand.roll_angle() + FRAC_PI_2).abs() < 1e-4);
+    // it stands on the anvil on its edge, on its lowest point
+    let poses = hand.poses(&forge);
+    let axis = forge.bar.axis();
+    let lowest = (0..N).map(|i| axis[i].1 + forge.bar.y0[i]).fold(f64::MAX, f64::min) as f32;
+    assert!((poses.bar.at.y - (layout::FACE_Y - lowest)).abs() < 0.05, "{:?} lowest {lowest}", poses.bar.at);
+    assert!(hand.hud(&forge).state.starts_with("ON EDGE"), "{}", hand.hud(&forge).state);
+    // the same hammer on the same place now narrows it and thickens it
+    for _ in 0..3 {
+        forge.bar.t.fill(1100.0);
+        strike_at(&mut hand, &mut forge, &mut events, 6.0, 0.0);
+    }
+    let (w2, h2) = mid(&forge);
+    assert!(w2 < w1 && h2 > h1, "on edge: {w1}x{h1} -> {w2}x{h2}");
+    // a blow beside the bar misses, as it does when the bar lies flat
+    let before = forge.bar.hits;
+    strike_at(&mut hand, &mut forge, &mut events, 6.0, 9.0);
+    assert_eq!(forge.bar.hits, before, "a blow beside the bar landed on it");
+    // and rolled back it is flat and spreads again
+    hand.step(0.05, &Input { roll: -1, ..Input::default() }, &mut forge, &mut events);
+    settle(&mut hand, &mut forge, &mut events);
+    assert!(!hand.rolled && hand.roll_angle() == 0.0 && hand.hud(&forge).state.starts_with("FLAT"));
+    for _ in 0..3 {
+        forge.bar.t.fill(1100.0);
+        strike_at(&mut hand, &mut forge, &mut events, 6.0, 0.0);
+    }
+    let (w3, h3) = mid(&forge);
+    assert!(w3 > w2 && h3 < h2, "flat again: {w2}x{h2} -> {w3}x{h3}");
+}
+
+#[test]
+fn rolling_forward_twice_turns_the_bar_over_and_four_times_brings_it_back() {
+    let mut hand = Hand::start(0);
+    let mut forge = fresh();
+    let mut events = Vec::new();
+    hand.step(0.05, &Input { station: Some(Station::Anvil), ..Input::default() }, &mut forge, &mut events);
+    forge.bar.y0[10] -= 0.4;
+    forge.bar.dy[10 * prism_smithing::bar::M] += 0.4;
+    let shape = |f: &Forge| -> Vec<i64> { [&f.bar.ds, &f.bar.dy, &f.bar.v, &f.bar.y0].iter().flat_map(|l| l.iter().map(|x| (x * 1.0e4).round() as i64)).collect() };
+    let start = shape(&forge);
+    let roll = |hand: &mut Hand, forge: &mut Forge, events: &mut Vec<Event>, dir: i32| {
+        hand.step(0.05, &Input { roll: dir, ..Input::default() }, forge, events);
+        settle(hand, forge, events);
+    };
+    roll(&mut hand, &mut forge, &mut events, 1);
+    assert!(hand.rolled);
+    roll(&mut hand, &mut forge, &mut events, 1);
+    assert!(!hand.rolled);
+    assert_ne!(start, shape(&forge), "two quarter turns forward leave it turned over");
+    roll(&mut hand, &mut forge, &mut events, 1);
+    roll(&mut hand, &mut forge, &mut events, 1);
+    assert!(!hand.rolled);
+    assert_eq!(start, shape(&forge));
+    // rolled the other way it comes onto the other edge, turned over, and back
+    roll(&mut hand, &mut forge, &mut events, -1);
+    assert!(hand.rolled);
+    roll(&mut hand, &mut forge, &mut events, -1);
+    assert!(!hand.rolled);
+    assert_ne!(start, shape(&forge));
+    roll(&mut hand, &mut forge, &mut events, -1);
+    roll(&mut hand, &mut forge, &mut events, -1);
+    assert_eq!(start, shape(&forge));
+    // forward and then back is where it began
+    roll(&mut hand, &mut forge, &mut events, 1);
+    roll(&mut hand, &mut forge, &mut events, -1);
+    assert!(!hand.rolled);
+    assert_eq!(start, shape(&forge));
 }
 
 #[test]
@@ -400,7 +511,7 @@ mod pieces {
 mod master {
     use super::*;
     use crate::auto::{Auto, Plan};
-    use prism_smithing::bar::Bar;
+    use prism_smithing::bar::{Bar, N};
     use prism_smithing::judge::measure;
 
     /// The chalk the game draws for the sword pattern (75 cm blade, 4.5 wide, 0.5 thick, point 0.6) with a 6 cm tang.

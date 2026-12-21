@@ -755,3 +755,131 @@ fn a_thin_bar_keeps_its_working_heat_for_seconds_not_instants() {
         assert!((predicted - secs).abs() < 0.2 * secs + 1.0, "the card says {predicted} s, the bar took {secs} s");
     }
 }
+
+fn flat_blows(b: &mut Bar, at: f64, rounds: usize, force: f64) {
+    use crate::bar::{Blow, Under};
+    for _ in 0..rounds {
+        b.t.fill(1050.0);
+        b.hit_blow(Blow { s: at, y: 0.0, force, face: 0, angle: 0.0, under: Under::Anvil });
+    }
+}
+
+fn edge_blows(b: &mut Bar, at: f64, rounds: usize, force: f64) {
+    use crate::bar::{Blow, Under};
+    for _ in 0..rounds {
+        b.t.fill(1050.0);
+        b.hit_blow_on_edge(Blow { s: at, y: 0.0, force, face: 0, angle: 0.0, under: Under::Anvil });
+    }
+}
+
+#[test]
+fn the_same_hammer_spreads_a_bar_lying_flat_and_thins_it_on_edge() {
+    let (w0, h0) = (2.4, 1.6);
+    let mut flat = Bar::new(14.0, w0, h0);
+    let mut edge = flat.clone();
+    flat_blows(&mut flat, 7.0, 10, 0.6);
+    edge_blows(&mut edge, 7.0, 10, 0.6);
+    let mid = N / 2;
+    // lying flat: the width spreads and the thickness goes down
+    assert!(flat.width_at(mid) > w0 * 1.15, "flat width {}", flat.width_at(mid));
+    assert!(flat.thick_at(mid) < h0 * 0.8, "flat thick {}", flat.thick_at(mid));
+    // on edge: the width (now the height) comes down and the thickness goes up, the other way round
+    assert!(edge.width_at(mid) < w0 * 0.85, "edge width {}", edge.width_at(mid));
+    assert!(edge.thick_at(mid) > h0 * 1.15, "edge thick {}", edge.thick_at(mid));
+    // both lengthen and neither makes metal
+    assert!(flat.length() > 14.0 && edge.length() > 14.0);
+    assert!((flat.volume() - edge.volume()).abs() < 1e-6);
+}
+
+#[test]
+fn a_blow_on_edge_works_only_the_stretch_it_falls_on() {
+    let mut b = Bar::new(20.0, 2.4, 1.6);
+    let (far_w, far_h) = (b.width_at(N - 4), b.thick_at(N - 4));
+    edge_blows(&mut b, 4.0, 8, 0.7);
+    assert!(b.width_at(N / 8) < 2.4 * 0.9, "struck: {}", b.width_at(N / 8));
+    assert!((b.width_at(N - 4) - far_w).abs() < 0.02 && (b.thick_at(N - 4) - far_h).abs() < 0.02, "far end changed");
+    // the part that was struck is narrower and thicker than the part that was not
+    assert!(b.thick_at(N / 8) > b.thick_at(N / 2) * 1.1);
+}
+
+#[test]
+fn rolling_the_bar_over_and_back_is_reversible_and_the_work_undoes() {
+    // four quarter turns come back to the same bar
+    let mut b = knife_bar();
+    flat_blows(&mut b, 4.0, 3, 0.5);
+    let before = b.clone();
+    b.flip_over();
+    b.flip_over();
+    assert_eq!(before.to_text(), b.to_text());
+    // widened flat, it is brought back by blows on its edge, and the iron it gave up goes into the thickness
+    let mut w = Bar::new(14.0, 2.4, 1.6);
+    flat_blows(&mut w, 7.0, 5, 0.5);
+    let (wide, thin) = (w.width_at(N / 2), w.thick_at(N / 2));
+    assert!(wide > 2.4 * 1.05, "spread {wide}");
+    edge_blows(&mut w, 7.0, 8, 0.6);
+    assert!(w.width_at(N / 2) < wide * 0.9, "{wide} -> {}", w.width_at(N / 2));
+    assert!(w.thick_at(N / 2) > thin * 1.1, "{thin} -> {}", w.thick_at(N / 2));
+    // and drawn flat again it spreads the same way as before
+    let (w1, h1) = (w.width_at(N / 2), w.thick_at(N / 2));
+    flat_blows(&mut w, 7.0, 6, 0.6);
+    assert!(w.width_at(N / 2) > w1 && w.thick_at(N / 2) < h1);
+}
+
+#[test]
+fn the_cross_peen_on_edge_lengthens_more_than_the_flat_face() {
+    use crate::bar::{Blow, Under};
+    let run = |face: usize| {
+        let mut b = Bar::new(14.0, 2.4, 1.6);
+        for k in 0..12 {
+            b.t.fill(1050.0);
+            b.hit_blow_on_edge(Blow { s: 1.0 + f64::from(k), y: 0.0, force: 0.6, face, angle: 0.0, under: Under::Anvil });
+        }
+        (b.length(), b.thick_at(N / 2))
+    };
+    let (flat_len, flat_thick) = run(0);
+    let (cross_len, cross_thick) = run(1);
+    assert!(cross_len > flat_len, "{cross_len} {flat_len}");
+    assert!(cross_thick < flat_thick, "{cross_thick} {flat_thick}");
+}
+
+#[test]
+fn a_tall_thin_blade_has_nothing_to_stand_on_and_gives_little_on_edge() {
+    let mut blade = Bar::new(14.0, 3.2, 0.3);
+    let mut block = Bar::new(14.0, 2.4, 1.6);
+    assert!(blade.edge_firm(N / 2) < 0.1 && block.edge_firm(N / 2) > 0.9);
+    let (bw, kw) = (blade.width_at(N / 2), block.width_at(N / 2));
+    edge_blows(&mut blade, 7.0, 6, 0.6);
+    edge_blows(&mut block, 7.0, 6, 0.6);
+    let (blade_gave, block_gave) = (1.0 - blade.width_at(N / 2) / bw, 1.0 - block.width_at(N / 2) / kw);
+    assert!(blade_gave < block_gave * 0.5, "blade {blade_gave} block {block_gave}");
+}
+
+#[test]
+fn a_blow_on_edge_over_the_air_droops_the_bar_in_its_plan_and_does_not_draw_it() {
+    use crate::bar::{Blow, Under};
+    let mut b = Bar::new(20.0, 2.4, 1.6);
+    b.t.fill(1050.0);
+    let w = b.width_at(N - 6);
+    for _ in 0..6 {
+        b.hit_blow_on_edge(Blow { s: 18.0, y: 0.0, force: 0.7, face: 0, angle: 0.0, under: Under::Stretch(0.0, 10.0) });
+    }
+    let mut held = Bar::new(20.0, 2.4, 1.6);
+    for _ in 0..6 {
+        held.t.fill(1050.0);
+        held.hit_blow_on_edge(Blow { s: 18.0, y: 0.0, force: 0.7, face: 0, angle: 0.0, under: Under::Anvil });
+    }
+    let (drawn_held, drawn_hanging) = (w - held.width_at(N - 6), w - b.width_at(N - 6));
+    assert!(drawn_hanging < drawn_held * 0.3, "held drew {drawn_held}, hanging {drawn_hanging}");
+    assert!(b.axis()[N - 1].2 < -0.02, "the hanging end drops: {}", b.axis()[N - 1].2);
+}
+
+#[test]
+fn hammering_on_edge_never_makes_or_loses_metal() {
+    let mut b = hot(20.0, 2.8, 1.4, 1100.0);
+    let v0 = b.volume();
+    for k in 0..40 {
+        edge_blows(&mut b, 2.0 + (k % 17) as f64, 1, 0.9);
+        flat_blows(&mut b, 3.0 + (k % 13) as f64, 1, 0.7);
+    }
+    assert!((b.volume() - v0).abs() < 1e-6, "{} vs {v0}", b.volume());
+}
