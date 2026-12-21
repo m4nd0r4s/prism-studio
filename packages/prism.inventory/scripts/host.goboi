@@ -14,6 +14,20 @@ fn weight() -> float
 fn speed() -> float
 /// How fast the hero walks when the back feels the load `felt` times (a strong back is below 1).
 fn speed_felt(felt: float) -> float
+/// How tired the load makes the body, 0 (up to 12 kg) to 1 (34 kg and more), for a back that feels the load `felt` times.
+fn load_share(felt: float) -> float
+/// Does something smell within `reach` metres of this point, strongly enough to carry that far? (The hero's own pack, the open hide, a thing on the ground.)
+fn scent_near(x: float, z: float, reach: float) -> bool
+/// Where the nearest such smell comes from (x, z), and how strong it is (see `scent_near`; the point itself when there is none).
+fn scent_x(x: float, z: float, reach: float) -> float
+fn scent_z(x: float, z: float, reach: float) -> float
+fn scent_strength(x: float, z: float, reach: float) -> float
+/// A creature at this point goes through the laid hide when the hero is not by it: the name of what it ate (empty when it did not reach it or nothing there smells).
+fn rummage(x: float, z: float, reach: float) -> string
+/// Puts a blade into the closest free sheath it fits: empty when it went, else why not.
+fn sheathe(uid: int) -> string
+/// Is the piece in a sheath?
+fn sheathed(uid: int) -> bool
 /// Seconds to take this item into the hands from the nearest place that has it (-1: it cannot be reached).
 fn access(item: string) -> float
 /// Wears one of this item by a use: true if there was one.

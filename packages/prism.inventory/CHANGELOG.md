@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.0
+- Sheaths: item data gains `holds` (the longest blade a sheath takes, in metres). `Place::Sheathed(uid)`: a blade (a weapon with `cuts` or `bare`, mostly blade: not an axe or a hammer) lies inside a carried sheath, safe in the pack and the hide, goes where the sheath goes (saved as `I<index of the sheath in the list>`), takes the sheath's reach plus `DRAW` (0.4 s) to draw, and is spared the wet (exposure 0.3). Blades added or put away go into the closest free sheath first. Action `Sheathe`; `sheathe(idx)`, `sheath_of`, `holding`, `free_sheath_for`, `length_of`, `sheathable`; Gobo `sheathe(uid)`, `sheathed(uid)`. A sheath (`holds > 0`) cannot go in the Hands strap: it hangs, the blade in it goes to the hands.
+- Smell: a piece flagged `smell` (and any raw part of a body that is going off) smells, more as it spoils; the pack keeps most of it in (0.35; base smell 0.5 + 0.9 x wear, times the square root of the count), the belt and the hands leak it, the open hide and the ground all of it. `scents()`, `scent_near`, `rummage` (a creature that came for it eats what smells off a laid hide nobody stands by); Gobo `scent_near/scent_x/scent_z/scent_strength`, `rummage`.
+- Fatigue: `load_share(felt)` (0 up to 12 kg, 1 at 34 kg) for the body to tire by what is carried.
+
 ## 1.7.0
 - Depends on `prism.materials`. Two bars on every piece that breaks: Integrity (points, breaks at zero) and Edge/Finish (`Piece.edge`, 0 to 1, saved as an optional 8th field). `Inventory::bars`, `wear_by(Cost)`, `wield_wear`, `wield_edge`, `edge_word`.
 - The factors of a made piece (`Meta.factors`, setter key `factor` as "work=1.12"; `formula()`, `set_formula()`) are saved with it and shown on the inspect card with the maker, the two bars, the verdict ("best: x; weakest: y") and the properties of its material.

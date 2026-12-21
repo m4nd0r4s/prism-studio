@@ -18,6 +18,14 @@ pub const DROP_REACH: f32 = 2.4;
 /// How far from the laid hide the hero can still reach into it, in metres.
 pub const REACH: f32 = 4.5;
 
+/// Seconds to draw a blade out of its sheath, on top of the time to reach the sheath.
+pub const DRAW: f32 = 0.4;
+/// The weight (kg) carried above which the load tires the body, and the weight at which it tires it fully (the same line `speed` follows).
+pub const LOAD_FROM: f32 = 12.0;
+pub const LOAD_TO: f32 = 34.0;
+/// How much of the smell of a thing reaches the air by where it is: sealed in a pack it hardly does, on a hide or on the ground it does all the way.
+pub const SMELL_FLOOR: f32 = 0.05;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Strap {
     Hands,
@@ -114,6 +122,8 @@ pub enum Place {
     Strap(Strap, i32),
     Worn(Worn),
     Ground(f32, f32),
+    /// Inside a sheath: the number of the sheath. The blade goes where the sheath goes.
+    Sheathed(u32),
 }
 
 /// What makes a piece one of a kind: who made it, when and where, how well, of what (and where that came from), its own name, how much it can take, what is left in it, the seal cut in it and what happened to it.
@@ -390,6 +400,8 @@ pub enum Action {
     /// Roll the laid hide up again.
     Roll,
     Inspect,
+    /// Put a blade into a free sheath.
+    Sheathe,
     /// Put the edge back on the whetstone.
     Sharpen,
     /// Bring the finish of metal back on the whetstone.
@@ -411,6 +423,7 @@ impl Action {
             Action::Unroll => "Unroll",
             Action::Roll => "Roll up",
             Action::Inspect => "Inspect",
+            Action::Sheathe => "Sheathe",
             Action::Sharpen => "Sharpen",
             Action::Polish => "Polish",
         }
@@ -574,6 +587,7 @@ impl Inventory {
             Place::Pack(..) | Place::Strap(..) | Place::Worn(..) => true,
             Place::Ground(..) => false,
             Place::Hide(..) => self.hide_index().is_some_and(|h| !matches!(self.pieces[h].place, Place::Ground(..))),
+            Place::Sheathed(u) => self.find(u).is_some_and(|s| s != idx && self.carried(s)),
         }
     }
 
@@ -581,6 +595,7 @@ impl Inventory {
     pub fn reachable(&self, idx: usize) -> bool {
         match self.pieces[idx].place {
             Place::Hide(..) => self.carried(idx) || self.hide_near(),
+            Place::Sheathed(u) => self.find(u).is_some_and(|s| s != idx && self.reachable(s)),
             _ => self.carried(idx),
         }
     }
@@ -613,6 +628,89 @@ impl Inventory {
         }
     }
 
+    /// How tired the weight makes the body: 0 up to 12 kg, 1 at 34 kg (the line `speed` follows), for a back that feels the load `felt` times.
+    pub fn load_share(&self, felt: f32) -> f32 {
+        ((self.carried_kg() * felt - LOAD_FROM) / (LOAD_TO - LOAD_FROM)).clamp(0.0, 1.0)
+    }
+
+    /// How much a piece smells, before the place it lies in: what is flagged `smell` (food, a cooked dish, a heart) and any raw part of a body that is going off. It grows as it spoils.
+    pub fn smell_of(&self, idx: usize) -> f32 {
+        let p = &self.pieces[idx];
+        if p.broken && p.wear >= 1.0 {
+            return 0.0;
+        }
+        let def = self.def(&p.name);
+        let flagged = def.flags.iter().any(|f| f == "smell");
+        let raw = self.table.get(&self.matter_of(idx)).is_some_and(|m| m.category == "body") && p.wear > 0.25;
+        if !(flagged || raw) {
+            return 0.0;
+        }
+        (0.5 + 0.9 * p.wear.clamp(0.0, 1.0)) * (p.count as f32).sqrt()
+    }
+
+    /// How much of its smell gets out where it lies: little from the pack, most from the open hide and the ground.
+    fn leak(place: Place) -> f32 {
+        match place {
+            Place::Pack(..) => 0.35,
+            Place::Strap(Strap::Hands, _) => 1.0,
+            Place::Strap(..) => 0.8,
+            Place::Worn(_) | Place::Sheathed(_) => 0.0,
+            Place::Hide(..) | Place::Ground(..) => 1.0,
+        }
+    }
+
+    /// The things that smell: where each source is (the hero for all that is carried, the hide for what lies on it, a spot of the ground) and how strongly.
+    pub fn scents(&self) -> Vec<((f32, f32), f32)> {
+        let (mut hero, mut hide) = (0.0, 0.0);
+        let mut out = vec![];
+        for i in 0..self.pieces.len() {
+            let smell = self.smell_of(i) * Self::leak(self.pieces[i].place);
+            if smell <= SMELL_FLOOR {
+                continue;
+            }
+            match self.pieces[i].place {
+                Place::Ground(x, z) => out.push(((x, z), smell)),
+                Place::Hide(..) if !self.carried(i) => hide += smell,
+                _ if self.carried(i) => hero += smell,
+                _ => {}
+            }
+        }
+        if hero > SMELL_FLOOR {
+            out.push((self.hero, hero));
+        }
+        if let (Some(at), true) = (self.hide_at(), hide > SMELL_FLOOR) {
+            out.push((at, hide));
+        }
+        out
+    }
+
+    /// How far a smell of this strength carries, in metres.
+    pub fn smell_reach(strength: f32) -> f32 {
+        strength.min(3.0) * 40.0
+    }
+
+    /// The smell nearest to a point that reaches it (within `reach` metres at most): where it comes from and how strong.
+    pub fn scent_near(&self, at: (f32, f32), reach: f32) -> Option<((f32, f32), f32)> {
+        self.scents()
+            .into_iter()
+            .map(|(src, k)| (src, k, (src.0 - at.0).hypot(src.1 - at.1)))
+            .filter(|&(_, k, d)| d <= reach && d <= Self::smell_reach(k))
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(src, k, _)| (src, k))
+    }
+
+    /// Something that came for the smell goes through the laid hide when nobody stands by it: it eats what smells, a piece at a time. The name of what was lost.
+    pub fn rummage(&mut self, at: (f32, f32), reach: f32) -> Option<String> {
+        let hide = self.hide_at()?;
+        if self.hide_near() || (hide.0 - at.0).hypot(hide.1 - at.1) > reach {
+            return None;
+        }
+        let idx = (0..self.pieces.len()).filter(|&i| matches!(self.pieces[i].place, Place::Hide(..)) && self.smell_of(i) > 0.0).max_by(|&a, &b| self.smell_of(a).total_cmp(&self.smell_of(b)))?;
+        let name = self.pieces[idx].shown();
+        self.take_one(idx);
+        Some(name)
+    }
+
     /// Seconds to take this piece into the hands from where it is.
     pub fn access(&self, idx: usize) -> f32 {
         match self.pieces[idx].place {
@@ -621,6 +719,8 @@ impl Inventory {
             Place::Ground(..) => 0.6,
             Place::Hide(..) => 0.8,
             Place::Pack(..) => 2.2 + 0.1 * self.pieces.iter().filter(|p| matches!(p.place, Place::Pack(..))).count() as f32,
+            // the sheath is reached first, then the blade is drawn
+            Place::Sheathed(u) => self.find(u).filter(|&s| s != idx).map_or(2.2, |s| self.access(s)) + DRAW,
         }
     }
 
@@ -698,9 +798,29 @@ impl Inventory {
                 }
                 Ok(())
             }
+            Place::Sheathed(u) => {
+                let Some(sheath) = self.find(u).filter(|&s| s != idx) else { return Err("There is no sheath there".into()) };
+                let holds = self.def(&self.pieces[sheath].name).holds;
+                if holds <= 0.0 {
+                    return Err("That does not hold a blade".into());
+                }
+                if !self.sheathable(idx) {
+                    return Err("Only a blade goes in a sheath".into());
+                }
+                if self.length_of(idx) > holds {
+                    return Err("The blade is too long for that sheath".into());
+                }
+                if self.pieces.iter().enumerate().any(|(i, o)| i != idx && o.place == Place::Sheathed(u)) {
+                    return Err("The sheath is full".into());
+                }
+                Ok(())
+            }
             Place::Strap(s, at) => {
                 if def.kind == "hide" && self.laid {
                     return Err("Roll the hide up first".into());
+                }
+                if s == Strap::Hands && def.holds > 0.0 {
+                    return Err("A sheath hangs; it is the blade in it that goes into the hands".into());
                 }
                 let need = s.lug(&def);
                 if need == 0 {
@@ -722,6 +842,84 @@ impl Inventory {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// How long a piece is, in metres: what was measured on it, or its longest side on the grid.
+    pub fn length_of(&self, idx: usize) -> f32 {
+        let p = &self.pieces[idx];
+        let measured = p.meta.as_ref().map_or(0.0, |m| m.measure("length"));
+        if measured > 0.0 {
+            return measured;
+        }
+        let (w, h) = extent(&self.piece_cells(idx));
+        w.max(h) as f32 * 0.2
+    }
+
+    /// A weapon with an edge (`cuts`) that is mostly blade: an axe or a hammer is mostly haft and does not go in a sheath.
+    pub fn sheathable(&self, idx: usize) -> bool {
+        let def = self.def(&self.pieces[idx].name);
+        if !def.has("weapon") || !def.flags.iter().any(|f| f == "cuts") {
+            return false;
+        }
+        let Some(m) = &self.pieces[idx].meta else { return true };
+        let (length, head) = (m.measure("length"), m.measure("head"));
+        length <= 0.0 || head <= 0.0 || head / length >= 0.5
+    }
+
+    /// The sheath this piece is in.
+    pub fn sheath_of(&self, idx: usize) -> Option<usize> {
+        match self.pieces[idx].place {
+            Place::Sheathed(u) => self.find(u).filter(|&s| s != idx),
+            _ => None,
+        }
+    }
+
+    /// The blade that is in this sheath.
+    pub fn holding(&self, sheath: usize) -> Option<usize> {
+        let uid = self.pieces[sheath].uid;
+        if uid == 0 {
+            return None;
+        }
+        (0..self.pieces.len()).find(|&i| i != sheath && self.pieces[i].place == Place::Sheathed(uid))
+    }
+
+    /// The carried sheath with room for this blade that fits it closest (the shortest one it goes in).
+    pub fn free_sheath_for(&self, idx: usize) -> Option<usize> {
+        if !self.sheathable(idx) || matches!(self.pieces[idx].place, Place::Sheathed(_)) {
+            return None;
+        }
+        (0..self.pieces.len())
+            .filter(|&s| s != idx && self.def(&self.pieces[s].name).holds > 0.0 && self.carried(s) && !matches!(self.pieces[s].place, Place::Sheathed(_)))
+            .filter(|&s| self.can_place(idx, Place::Sheathed(self.pieces[s].uid), 0).is_ok())
+            .min_by(|&a, &b| self.def(&self.pieces[a].name).holds.total_cmp(&self.def(&self.pieces[b].name).holds))
+    }
+
+    /// Puts a blade into the closest free sheath it fits.
+    pub fn sheathe(&mut self, idx: usize) -> Result<Place, String> {
+        let Some(s) = self.free_sheath_for(idx) else {
+            return Err(if self.sheathable(idx) { "You carry no free sheath for it".into() } else { "Only a blade goes in a sheath".into() });
+        };
+        let place = Place::Sheathed(self.pieces[s].uid);
+        let rot = self.pieces[idx].rot;
+        self.put(idx, place, rot);
+        Ok(place)
+    }
+
+    /// What was in a sheath that is gone goes to the ground at the hero's feet.
+    fn release_orphans(&mut self) {
+        let mut moved = false;
+        for i in 0..self.pieces.len() {
+            if let Place::Sheathed(u) = self.pieces[i].place
+                && self.find(u).is_none_or(|s| s == i || self.def(&self.pieces[s].name).holds <= 0.0)
+            {
+                let (x, z) = self.next_drop();
+                self.pieces[i].place = Place::Ground(x, z);
+                moved = true;
+            }
+        }
+        if moved {
+            self.touch();
         }
     }
 
@@ -768,6 +966,9 @@ impl Inventory {
 
     /// Puts the piece (already in the list) in the pack, else on a strap: where it went, or nowhere.
     fn stow(&mut self, idx: usize) -> Option<Added> {
+        if self.sheathe(idx).is_ok() {
+            return Some(Added::Strap(Strap::Belt));
+        }
         for rot in 0..4 {
             for y in 0..PACK.1 {
                 for x in 0..PACK.0 {
@@ -895,11 +1096,14 @@ impl Inventory {
             let wieldable = def.has("weapon") || def.has("offhand");
             if worn || in_hands {
                 out.push(Action::Unequip);
-            } else if !p.broken && (wearable || wieldable) {
+            } else if !p.broken && (wearable || wieldable || (def.holds > 0.0 && self.holding(idx).is_some())) {
                 out.push(Action::Equip);
             }
             if !matches!(p.place, Place::Strap(Strap::Belt, _)) && Strap::Belt.lug(&def) > 0 && !worn {
                 out.push(Action::Belt);
+            }
+            if self.free_sheath_for(idx).is_some() {
+                out.push(Action::Sheathe);
             }
             if !worn && !in_hands || !wearable {
                 out.push(Action::Drop);
@@ -916,6 +1120,12 @@ impl Inventory {
     /// Puts it on (armour, clothing, a belt) or into the hands (a weapon). Something already on that place goes into the pack. Where it went, or why not.
     pub fn equip(&mut self, idx: usize) -> Result<Place, String> {
         let def = self.def(&self.pieces[idx].name);
+        // a sheath that holds a blade: the blade is what is drawn
+        if def.holds > 0.0
+            && let Some(blade) = self.holding(idx)
+        {
+            return self.equip(blade);
+        }
         if self.pieces[idx].broken {
             return Err("It is broken".into());
         }
@@ -975,6 +1185,9 @@ impl Inventory {
     /// Takes it off or puts it away: onto the belt if it hangs there (a weapon), else into the pack, else on a strap.
     pub fn unequip(&mut self, idx: usize) -> Result<Place, String> {
         let def = self.def(&self.pieces[idx].name);
+        if matches!(self.pieces[idx].place, Place::Strap(Strap::Hands, _)) && self.sheathe(idx).is_ok() {
+            return Ok(self.pieces[idx].place);
+        }
         if Strap::Belt.lug(&def) > 0 && self.to_belt(idx).is_ok() {
             return Ok(self.pieces[idx].place);
         }
@@ -1324,6 +1537,15 @@ impl Inventory {
             line.push_str(&format!(", {}", def.material));
         }
         out.push(line);
+        if let Some(s) = self.sheath_of(idx) {
+            out.push(format!("In its sheath ({}): {:.1} s to draw", self.pieces[s].shown(), self.access(idx)));
+        }
+        if def.holds > 0.0 {
+            out.push(match self.holding(idx) {
+                Some(b) => format!("Holds {} (takes blades up to {:.0} cm)", self.pieces[b].shown(), def.holds * 100.0),
+                None => format!("Empty: takes a blade up to {:.0} cm", def.holds * 100.0),
+            });
+        }
         if !meta.maker.is_empty() || !meta.when.is_empty() || !meta.place.is_empty() {
             let mut made = "Made".to_string();
             if !meta.maker.is_empty() {
@@ -1488,6 +1710,8 @@ impl Inventory {
             Place::Pack(..) => 0.4,
             Place::Strap(Strap::Hands, _) | Place::Worn(_) | Place::Hide(..) => 1.0,
             Place::Strap(..) => 0.7,
+            // a blade in its sheath is kept from the damp
+            Place::Sheathed(..) => 0.3,
         }
     }
 
@@ -1600,6 +1824,7 @@ impl Inventory {
         }
         for p in &self.pieces {
             let place = match p.place {
+                Place::Sheathed(u) => format!("I{}", self.find(u).unwrap_or(9999)),
                 Place::Pack(x, y) => format!("P{x},{y}"),
                 Place::Hide(x, y) => format!("H{x},{y}"),
                 Place::Strap(s, at) => format!("S{}:{at}", s.name()),
@@ -1633,21 +1858,36 @@ impl Inventory {
         {
             self.restore(&text);
         }
+        if self.ready {
+            self.release_orphans();
+        }
     }
 
     fn give_list_or_pieces(&mut self, text: &str) {
+        // where each saved piece landed in the list (a sheathed one names its sheath by its place in the saved list)
+        let mut saved: Vec<usize> = vec![];
         for token in text.split(';').filter(|t| !t.is_empty()) {
             if token == "@laid" {
                 self.laid = true;
             } else if let Some(mut piece) = parse_piece(token) {
                 piece.uid = self.mint();
                 self.pieces.push(piece);
+                saved.push(self.pieces.len() - 1);
             } else if let Some((name, n)) = token.rsplit_once('=')
                 && let Ok(n) = n.parse::<u32>()
             {
                 for _ in 0..n {
                     self.add(name);
                 }
+            }
+        }
+        for &i in &saved {
+            if let Place::Sheathed(k) = self.pieces[i].place {
+                let uid = saved.get(k as usize).map(|&s| self.pieces[s].uid).filter(|&u| u != self.pieces[i].uid);
+                self.pieces[i].place = match uid {
+                    Some(u) => Place::Sheathed(u),
+                    None => Place::Ground(self.hero.0, self.hero.1),
+                };
             }
         }
     }
@@ -1702,6 +1942,8 @@ fn parse_piece(token: &str) -> Option<Piece> {
             Place::Strap(Strap::parse(s)?, at.parse().ok()?)
         }
         'W' => Place::Worn(Worn::parse(&place[1..])?),
+        // the number of the sheath in the saved list for now, the number of the piece after the whole list is read
+        'I' => Place::Sheathed(place[1..].parse().ok()?),
         'G' => {
             let (x, z) = place[1..].split_once(',')?;
             Place::Ground(x.parse().ok()?, z.parse().ok()?)

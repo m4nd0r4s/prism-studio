@@ -62,6 +62,8 @@ pub struct ItemDef {
     pub pages: u8,
     /// How many points of steadiness the thing adds to what is done with it in the hand (a grimoire's bonus to the stability of its seals).
     pub steady: u8,
+    /// For a sheath: the longest blade it takes, in metres (0: it holds nothing). A blade in a sheath is safe in the pack and the hide, and takes the sheath's reach plus a draw.
+    pub holds: f32,
 }
 
 impl ItemDef {
@@ -106,6 +108,7 @@ impl Default for ItemDef {
             charges: 0,
             pages: 0,
             steady: 0,
+            holds: 0.0,
         }
     }
 }
@@ -189,6 +192,12 @@ fn collect(server: Res<AssetServer>, folder: Res<ItemsFolder>, defs: Res<Assets<
 
 pub struct InventoryApi;
 
+/// The piece a quick slot of the belt stands for: what hangs there, or the blade in it when it is a sheath that holds one (the key draws it).
+fn in_slot(b: &Inventory, slot: i64) -> Option<usize> {
+    let i = b.belt_piece(slot as i32)?;
+    Some(b.holding(i).unwrap_or(i))
+}
+
 fn with<T>(ctx: &mut HostCtx, f: impl FnOnce(&mut Inventory) -> T) -> T {
     f(&mut ctx.world().resource_mut::<Inventory>())
 }
@@ -228,6 +237,39 @@ impl InventoryApi {
     /// How fast the hero walks when the back feels the load `felt` times (a strong back is below 1).
     pub fn speed_felt(ctx: &mut HostCtx, felt: f64) -> f64 {
         with(ctx, |b| f64::from(b.speed_felt(felt as f32)))
+    }
+    /// How tired the load makes the body, 0 (up to 12 kg) to 1 (34 kg and more), for a back that feels the load `felt` times.
+    pub fn load_share(ctx: &mut HostCtx, felt: f64) -> f64 {
+        with(ctx, |b| f64::from(b.load_share(felt as f32)))
+    }
+    /// Does something smell within `reach` metres of this point, strongly enough to carry that far? (The hero's own pack, the open hide, a thing on the ground.)
+    pub fn scent_near(ctx: &mut HostCtx, x: f64, z: f64, reach: f64) -> bool {
+        with(ctx, |b| b.scent_near((x as f32, z as f32), reach as f32).is_some())
+    }
+    /// Where the nearest such smell comes from (x, z), and how strong it is (see `scent_near`; the point itself when there is none).
+    pub fn scent_x(ctx: &mut HostCtx, x: f64, z: f64, reach: f64) -> f64 {
+        with(ctx, |b| f64::from(b.scent_near((x as f32, z as f32), reach as f32).map_or(x as f32, |(s, _)| s.0)))
+    }
+    pub fn scent_z(ctx: &mut HostCtx, x: f64, z: f64, reach: f64) -> f64 {
+        with(ctx, |b| f64::from(b.scent_near((x as f32, z as f32), reach as f32).map_or(z as f32, |(s, _)| s.1)))
+    }
+    pub fn scent_strength(ctx: &mut HostCtx, x: f64, z: f64, reach: f64) -> f64 {
+        with(ctx, |b| f64::from(b.scent_near((x as f32, z as f32), reach as f32).map_or(0.0, |(_, k)| k)))
+    }
+    /// A creature at this point goes through the laid hide when the hero is not by it: the name of what it ate (empty when it did not reach it or nothing there smells).
+    pub fn rummage(ctx: &mut HostCtx, x: f64, z: f64, reach: f64) -> String {
+        with(ctx, |b| b.rummage((x as f32, z as f32), reach as f32).unwrap_or_default())
+    }
+    /// Puts a blade into the closest free sheath it fits: empty when it went, else why not.
+    pub fn sheathe(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| match b.find(uid as u32) {
+            Some(i) => b.sheathe(i).err().unwrap_or_default(),
+            None => "There is nothing to sheathe".into(),
+        })
+    }
+    /// Is the piece in a sheath?
+    pub fn sheathed(ctx: &mut HostCtx, uid: i64) -> bool {
+        with(ctx, |b| b.find(uid as u32).is_some_and(|i| b.sheath_of(i).is_some()))
     }
     /// Seconds to take this item into the hands from the nearest place that has it (-1: it cannot be reached).
     pub fn access(ctx: &mut HostCtx, item: String) -> f64 {
@@ -349,6 +391,7 @@ impl InventoryApi {
                     Place::Ground(..) => "ground",
                     Place::Strap(s, _) => s.name(),
                     Place::Worn(w) => w.name(),
+                    Place::Sheathed(..) => "sheath",
                 })
                 .unwrap_or_default()
                 .to_string()
@@ -403,18 +446,18 @@ impl InventoryApi {
         with(ctx, |b| i64::from(b.belt_slots()))
     }
     pub fn belt_item(ctx: &mut HostCtx, slot: i64) -> String {
-        with(ctx, |b| b.belt_piece(slot as i32).map(|i| b.pieces[i].name.clone()).unwrap_or_default())
+        with(ctx, |b| in_slot(b, slot).map(|i| b.pieces[i].name.clone()).unwrap_or_default())
     }
     /// What the HUD writes under a quick slot: how many ("x3") when there are several, else its name.
     pub fn belt_label(ctx: &mut HostCtx, slot: i64) -> String {
         with(ctx, |b| {
-            let Some(i) = b.belt_piece(slot as i32) else { return String::new() };
+            let Some(i) = in_slot(b, slot) else { return String::new() };
             let p = &b.pieces[i];
             if p.count > 1 { format!("x{}", p.count) } else { p.shown().chars().take(10).collect() }
         })
     }
     pub fn belt_uid(ctx: &mut HostCtx, slot: i64) -> i64 {
-        with(ctx, |b| b.belt_piece(slot as i32).map_or(0, |i| i64::from(b.pieces[i].uid)))
+        with(ctx, |b| in_slot(b, slot).map_or(0, |i| i64::from(b.pieces[i].uid)))
     }
     /// Hangs a piece on the belt, or draws a weapon into the hands, or puts something on: "" when it went, else why not.
     pub fn equip(ctx: &mut HostCtx, uid: i64) -> String {

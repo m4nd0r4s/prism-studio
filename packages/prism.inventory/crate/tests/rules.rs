@@ -11,7 +11,7 @@ fn bag() -> Inventory {
         def("name: \"Salt\", shape: \"X\", weight: 0.2, stack: 5, hip: 1, belt: 1"),
         def("name: \"Long thing\", shape: \"XXXX\", weight: 1.0"),
         def("name: \"Bulk\", shape: \"XX/XX\", weight: 2.0, flags: [\"hard\"]"),
-        def("name: \"Knife\", shape: \"XX\", weight: 0.3, flags: [\"cuts\", \"bare\"]"),
+        def("name: \"Knife\", kind: \"weapon\", shape: \"XX\", weight: 0.3, flags: [\"cuts\", \"bare\"]"),
         def("name: \"Whetstone\", kind: \"tool\", shape: \"X\", weight: 0.3, material: \"whetstone\""),
         def("name: \"Iron Sword\", kind: \"weapon\", shape: \"XXXX\", weight: 1.0, belt: 2, back: 2, hands: 1, material: \"iron\", durability: 80.0, flags: [\"cuts\", \"bare\"]"),
         def("name: \"Iron Mace\", kind: \"weapon\", shape: \"XXX\", weight: 2.0, belt: 2, back: 2, hands: 1, material: \"iron\", durability: 80.0, flags: [\"hard\", \"bare\"]"),
@@ -27,6 +27,10 @@ fn bag() -> Inventory {
         def("name: \"Jerkin\", kind: \"armour\", shape: \"XXX/XXX\", weight: 2.0, wear: \"chest\", defense: 0.2, durability: 10.0"),
         def("name: \"Belt\", kind: \"belt\", shape: \"XXX\", weight: 0.4, wear: \"waist\", belt_slots: 3, durability: 50.0"),
         def("name: \"Waterskin\", kind: \"food\", tags: [\"drink\"], shape: \"X/X\", weight: 0.6, belt: 1, charges: 3"),
+        def("name: \"Sword Sheath\", kind: \"container\", tags: [\"sheath\"], shape: \"XXXX\", weight: 0.3, belt: 2, back: 2, holds: 1.0, material: \"hide\""),
+        def("name: \"Knife Sheath\", kind: \"container\", tags: [\"sheath\"], shape: \"XX\", weight: 0.1, belt: 1, hip: 1, holds: 0.5, material: \"hide\""),
+        def("name: \"Boar Meat\", kind: \"food\", shape: \"XX\", weight: 1.0, stack: 3, flags: [\"smell\"]"),
+        def("name: \"Greatsword\", kind: \"weapon\", shape: \"XXXXXX\", weight: 3.0, back: 2, flags: [\"cuts\", \"bare\"]"),
     ] {
         b.defs.insert(d.name.clone(), d);
     }
@@ -662,4 +666,189 @@ fn paper_does_not_age_but_the_wet_ruins_it() {
     b.wet = 1.0;
     b.tick(3600.0);
     assert!(b.pieces[0].wear > 0.0, "an hour in the rain does");
+}
+
+// ---- sheaths
+
+fn put_on(b: &mut Inventory, name: &str, place: Place) -> usize {
+    b.add(name);
+    let i = b.pieces.iter().rposition(|p| p.name == name).unwrap();
+    b.pieces[i].place = place;
+    i
+}
+
+#[test]
+fn a_blade_in_a_sheath_goes_in_the_pack_and_the_hide_and_the_sheath_takes_it_along() {
+    let mut b = bag();
+    let sheath = put_on(&mut b, "Sword Sheath", Place::Pack(0, 0));
+    let sword = put_on(&mut b, "Sword", Place::Ground(0.0, 0.0));
+    // bare it would cut the pack; in the sheath it is safe
+    assert!(b.can_place(sword, Place::Pack(0, 1), 0).unwrap_err().contains("cut the pack"));
+    let uid = b.pieces[sheath].uid;
+    assert!(b.can_place(sword, Place::Sheathed(uid), 0).is_ok());
+    b.put(sword, Place::Sheathed(uid), 0);
+    assert!(b.carried(sword) && b.reachable(sword));
+    // the sheath is full
+    let second = put_on(&mut b, "Sword", Place::Ground(1.0, 0.0));
+    assert!(b.can_place(second, Place::Sheathed(uid), 0).unwrap_err().contains("full"));
+    // it lies where the sheath lies: the sheath on the ground, the blade not carried
+    b.drop_piece(sheath, Some((3.0, 3.0)));
+    assert!(!b.carried(sword));
+    assert_eq!(b.holding(sheath), Some(sword));
+}
+
+#[test]
+fn the_draw_takes_the_reach_of_the_sheath_and_a_little_more() {
+    let mut b = bag();
+    let sheath = put_on(&mut b, "Sword Sheath", Place::Strap(Strap::Belt, 0));
+    let sword = put_on(&mut b, "Sword", Place::Ground(0.0, 0.0));
+    b.sheathe(sword).unwrap();
+    assert_eq!(b.pieces[sword].place, Place::Sheathed(b.pieces[sheath].uid));
+    assert!((b.access(sword) - (Strap::Belt.access() + prism_inventory::rules::DRAW)).abs() < 1e-4);
+    // the key on the belt reaches the blade, not the leather: equip on the sheath draws it
+    b.equip(sheath).unwrap();
+    assert_eq!(b.pieces[sword].place, Place::Strap(Strap::Hands, 0));
+    assert!(b.holding(sheath).is_none());
+    // putting it away goes back into the sheath, not onto a bare strap
+    b.unequip(sword).unwrap();
+    assert_eq!(b.pieces[sword].place, Place::Sheathed(b.pieces[sheath].uid));
+}
+
+#[test]
+fn a_sheath_takes_only_a_blade_that_fits_it() {
+    let mut b = bag();
+    let knife_sheath = put_on(&mut b, "Knife Sheath", Place::Strap(Strap::Hip, 0));
+    let sword = put_on(&mut b, "Sword", Place::Ground(0.0, 0.0));
+    let mace = put_on(&mut b, "Iron Mace", Place::Ground(1.0, 0.0));
+    let great = put_on(&mut b, "Greatsword", Place::Ground(2.0, 0.0));
+    let uid = b.pieces[knife_sheath].uid;
+    assert!(b.can_place(sword, Place::Sheathed(uid), 0).unwrap_err().contains("too long"));
+    assert!(b.can_place(mace, Place::Sheathed(uid), 0).unwrap_err().contains("blade"));
+    assert!(b.can_place(great, Place::Sheathed(uid), 0).is_err());
+    assert!(b.free_sheath_for(sword).is_none());
+    // a thing with a haft (head much shorter than the whole) is no blade even if it cuts
+    let sword_sheath = put_on(&mut b, "Sword Sheath", Place::Strap(Strap::Back, 0));
+    let axe = put_on(&mut b, "Sword", Place::Ground(3.0, 0.0));
+    let mut meta = Meta::default();
+    meta.set("measure", "length=0.8");
+    meta.set("measure", "head=0.15");
+    b.pieces[axe].meta = Some(meta);
+    assert!(!b.sheathable(axe));
+    assert!(b.free_sheath_for(sword).is_some_and(|s| s == sword_sheath));
+}
+
+#[test]
+fn a_blade_that_is_added_goes_into_a_free_sheath_first() {
+    let mut b = bag();
+    b.add("Knife Sheath");
+    b.add("Knife");
+    let knife = b.pieces.iter().position(|p| p.name == "Knife").unwrap();
+    assert!(matches!(b.pieces[knife].place, Place::Sheathed(_)));
+}
+
+#[test]
+fn the_sheath_and_its_blade_are_saved_together_and_a_lost_sheath_frees_the_blade() {
+    let mut b = bag();
+    b.hero = (4.0, 4.0);
+    put_on(&mut b, "Bread", Place::Pack(0, 0));
+    let sheath = put_on(&mut b, "Sword Sheath", Place::Strap(Strap::Belt, 0));
+    let sword = put_on(&mut b, "Sword", Place::Ground(0.0, 0.0));
+    b.sheathe(sword).unwrap();
+    let text = b.dump();
+    let mut c = bag();
+    c.restore(&text);
+    let (s2, w2) = (c.pieces.iter().position(|p| p.name == "Sword Sheath").unwrap(), c.pieces.iter().position(|p| p.name == "Sword").unwrap());
+    assert_eq!(c.pieces[w2].place, Place::Sheathed(c.pieces[s2].uid));
+    assert_eq!(c.pieces[s2].place, Place::Strap(Strap::Belt, 0));
+    // the sheath goes (it is used up): the blade is on the ground at the feet, not lost
+    b.pieces.remove(sheath);
+    b.settle();
+    let sword = b.pieces.iter().position(|p| p.name == "Sword").unwrap();
+    assert!(matches!(b.pieces[sword].place, Place::Ground(..)));
+}
+
+#[test]
+fn a_sheathed_blade_keeps_out_of_the_wet_better() {
+    let mut open = bag();
+    let _ = put_on(&mut open, "Iron Sword", Place::Strap(Strap::Belt, 0));
+    let mut kept = bag();
+    put_on(&mut kept, "Sword Sheath", Place::Strap(Strap::Belt, 0));
+    let s = put_on(&mut kept, "Iron Sword", Place::Ground(0.0, 0.0));
+    kept.sheathe(s).unwrap();
+    open.wet = 1.0;
+    kept.wet = 1.0;
+    for _ in 0..30 {
+        open.tick(60.0);
+        kept.tick(60.0);
+    }
+    let edge = |b: &Inventory| b.pieces.iter().find(|p| p.name == "Iron Sword").unwrap().edge;
+    assert!(edge(&kept) > edge(&open), "{} {}", edge(&kept), edge(&open));
+}
+
+// ---- smell and weight
+
+#[test]
+fn what_smells_is_smelt_from_where_it_lies() {
+    let mut b = bag();
+    b.hero = (0.0, 0.0);
+    let meat = put_on(&mut b, "Boar Meat", Place::Pack(0, 0));
+    let in_pack = b.scents();
+    assert!(in_pack.is_empty() || in_pack[0].1 < 0.2, "{in_pack:?}");
+    b.pieces[meat].place = Place::Strap(Strap::Hands, 0);
+    let held = b.scents();
+    assert_eq!(held.len(), 1);
+    assert!(held[0].1 > in_pack.first().map_or(0.0, |s| s.1));
+    // a creature 15 m away smells it, one 200 m away does not
+    assert!(b.scent_near((15.0, 0.0), 40.0).is_some());
+    assert!(b.scent_near((200.0, 0.0), 400.0).is_none());
+    // going off makes it stronger
+    let before = held[0].1;
+    b.pieces[meat].wear = 0.8;
+    assert!(b.scents()[0].1 > before);
+    // nothing else in the bag smells
+    put_on(&mut b, "Salt", Place::Pack(2, 0));
+    assert_eq!(b.scents().len(), 1);
+}
+
+#[test]
+fn something_that_came_for_the_smell_eats_it_off_a_hide_nobody_stands_by() {
+    let mut b = bag();
+    b.hero = (0.0, 0.0);
+    b.add("Hide roll");
+    let hide = b.hide_index().unwrap();
+    b.pieces[hide].place = Place::Ground(30.0, 0.0);
+    b.laid = true;
+    let meat = put_on(&mut b, "Boar Meat", Place::Hide(0, 0));
+    let salt = put_on(&mut b, "Salt", Place::Hide(2, 0));
+    let _ = salt;
+    assert!(b.scents().iter().any(|(at, _)| (at.0 - 30.0).abs() < 0.1));
+    // not while the hero is by it
+    b.hero = (29.0, 0.0);
+    assert!(b.rummage((30.0, 0.5), 5.0).is_none());
+    // far from it, a creature at the hide takes the meat, then there is nothing that smells
+    b.hero = (0.0, 0.0);
+    assert!(b.rummage((60.0, 0.0), 5.0).is_none());
+    assert_eq!(b.rummage((30.5, 0.0), 5.0).as_deref(), Some("Boar Meat"));
+    let _ = meat;
+    assert!(b.rummage((30.5, 0.0), 5.0).is_none());
+    assert!(b.pieces.iter().any(|p| p.name == "Salt"));
+}
+
+#[test]
+fn the_load_tires_from_twelve_kilos_to_thirty_four() {
+    let mut b = bag();
+    assert_eq!(b.load_share(1.0), 0.0);
+    for _ in 0..3 {
+        b.add("Anvil");
+    }
+    // 90 kg: far past the most
+    assert_eq!(b.load_share(1.0), 1.0);
+    let mut c = bag();
+    c.add("Anvil");
+    c.add("Salt");
+    // 30.2 kg
+    let share = c.load_share(1.0);
+    assert!(share > 0.7 && share < 1.0, "{share}");
+    // a strong back feels less
+    assert!(c.load_share(0.8) < share);
 }
