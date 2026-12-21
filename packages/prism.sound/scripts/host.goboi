@@ -1,0 +1,52 @@
+// The interface of prism.sound (made by `cargo test` in crate/): the sound module.
+module sound
+/// Play a bank at a point of the world: it has a side and fades with distance.
+fn play(bank: string, at: Vec3)
+/// Play a bank on an entity: the sound follows it.
+fn play_on(bank: string, e: Entity)
+/// Play a bank with no place: the hero's own sound, heard in front at its volume.
+fn local(bank: string)
+/// Play a bank on the interface channel (no place).
+fn ui(bank: string)
+/// Play a bank at a point with numbers it reads (`{"force": 0.8, "heat": 0.5}`): the bank's curves say what they do.
+fn with(bank: string, at: Vec3, params: Map<string, float>)
+/// The same on an entity.
+fn with_on(bank: string, e: Entity, params: Map<string, float>)
+/// The same with no place.
+fn with_local(bank: string, params: Map<string, float>)
+/// A blow: the tool's class (`iron`, `wood`, `fist`), the target's (`flesh`, `hide`, `shell`...), how hard (0 to 1), where, and its mark (`plain`, `weak`, `crit`, `heavy`): the rules of the game pick the banks.
+fn impact(tool: string, target: string, force: float, at: Vec3, mark: string)
+/// A blow on something that moves: the sound follows the entity.
+fn impact_on(tool: string, target: string, force: float, e: Entity, mark: string)
+/// A blow with no place (the hero's own).
+fn impact_local(tool: string, target: string, force: float, mark: string)
+/// Start a looping bank at a point. Gives the loop id for `loop_set` and `stop`.
+fn loop_at(bank: string, at: Vec3) -> int
+/// Start a looping bank on an entity: it follows.
+fn loop_on(bank: string, e: Entity) -> int
+/// Start a looping bank with no place.
+fn loop_local(bank: string) -> int
+/// Give a loop the numbers its bank reads (`{"fire": 0.7}`).
+fn loop_set(id: int, params: Map<string, float>)
+/// Fade a loop out over `fade` seconds and end it.
+fn stop(id: int, fade: float)
+/// Give a creature its sound data (the `sound` section of a creature file): what a blow on it feels like and its voice. Call it where the creature gets its other sections.
+fn attach(e: Entity, path: string)
+/// The class of a creature's body as a target of blows (empty until its data has loaded, or when it has none).
+fn body_material(e: Entity) -> string
+/// The voice of a creature: its banks are `creature.<voice>.*` (empty: it has none).
+fn body_voice(e: Entity) -> string
+/// The ids of every bank, in order (the debug panel lists them).
+fn bank_ids() -> [string]
+/// Is there a bank with this id?
+fn has(bank: string) -> bool
+/// Move the mix to a named state over `fade` seconds (`normal`, `fight`, `notebook`, `craft`, `death`, `scene`, `pause`, or the game's own).
+fn snapshot(name: string, fade: float) -> bool
+/// The state the mix is in.
+fn snapshot_name() -> string
+/// Tell the sound a fact of where the hero is (a hand that holds it, the debug panel, wins): `zone`, `ring`, `space`, `surface`, `wet`, `danger`, `candle`, `raining`, `hour`. False when the name is not one.
+fn set_context(key: string, value: string) -> bool
+/// A fact of the context as text.
+fn context(key: string) -> string
+/// A step of a hands-free test (`play`, `impact`, `snapshot`, `context`, `expect`, `dump`, `level`, `capture`): what it says. See `PV_DO` of the game.
+fn debug(verb: string, arg: string) -> string

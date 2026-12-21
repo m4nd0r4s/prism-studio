@@ -1,0 +1,51 @@
+# prism.sound
+
+Sound as data. A game says *what happens* (`sound::local("fight.swing")`, `sound::impact_on("any", "hide", 0.5, creature, "crit")`) and the sound bank says *how it sounds*: which files, which one this time (a weighted draw that does not repeat the last), how loud and how high (a little random each time), what the numbers of the game do to it (a harder blow is louder, a hotter bar sizzles more), what plays with it (layers with a delay and a chance), how many may sound at once, and how far it carries. The engine under it is `bevy_gobo`'s `GoboAudio` (bevy_seedling): channels, 3D, echo, mix states, the 48-voice cap.
+
+A runtime package: a Rust crate (`prism_sound`) with the data types, the loader, the draw and the Gobo module `sound`, and `scripts/host.goboi` (the module's interface, made by `cargo test`).
+
+## Data
+
+Files of `assets/data/sound/**` (any folder), read from `*.<kind>.data.ron`:
+
+| file | type | what |
+|---|---|---|
+| `x.sound.data.ron` | `SoundBank` | one bank: `id`, `channel`, `variations` (`file`, `weight`, `gain_db`, `when` a parameter range), `avoid_last`, `chance`, `volume`, `volume_db` and `pitch_st` (random ranges), `spatial` (`min`, `max`, `rolloff`), `voices` (`max`, `min_interval`, `steal: Oldest/Drop`), `layers`, `params`, `looping` |
+| `x.impact.data.ron` | `ImpactRule` | what a blow sounds like: `tool`, `target`, `bank`, `marks` (`("crit", "fight.crit")` plays a second bank on top) |
+| `x.mix.data.ron` | `Mix` | the mix states (`normal`, `fight`...) as channel and group gains and cut-offs, and the ducking rules |
+| `x.space.data.ron` | `Space` | the echo of a kind of place (forge, hall, mine) |
+| `x.surface.data.ron` | `Surface` | the ground under the feet (read by the body sessions) |
+
+A **parameter** is a number the game hands in with the call (`force`, `heat`, `bellows`): a `ParamRule` maps it through a curve to the bank's volume, its pitch or the volume of one layer, and a variation can be chosen by it (`when: Some(("force", 0.4, 0.75))`). A layer with `needs: "cracked"` plays only when that parameter is above half.
+
+A creature file (`type: "Creature"`) gets a `sound: (material: "hide", voice: "boar")` section: what its body is made of for a blow, and the name of its voice banks (`creature.<voice>.hurt`, `.die`).
+
+## Use
+
+From Gobo:
+
+```gobo
+use sound
+
+sound::local("fight.swing")                            // the hero's own, heard in front
+sound::play("creature.boar.hurt", position)            // at a point: it has a side and fades with distance
+sound::play_on("hit.hide", creature)                   // it follows the entity
+sound::with_local("forge.hit_hot", { "force": 0.8 })   // with the numbers its curves read
+sound::impact("any", "hide", 0.5, position, "crit")    // a blow: the rule of the pair picks the banks
+let loop_id = sound::loop_local("forge.fire")          // a loop: sound::loop_set(loop_id, { "bellows": 0.6 }), sound::stop(loop_id, 0.3)
+sound::attach(creature, creaturekit::path(creature))   // reads its `sound:` section; then sound::body_material(creature), sound::body_voice(creature)
+sound::snapshot("fight", 0.4)                          // the mix state
+sound::set_context("danger", "0.8")                    // a fact of where the hero is, for the sound directors
+```
+
+From Rust: the `Sounds` system parameter (`sounds.play("forge.hit_hot", &Play::new().with("force", 0.8))`, `sounds.at`, `sounds.local`, `start_loop`, `set_loop`, `stop_loop`) or `prism_sound::play_in_world(world, id, &play)` from an exclusive function.
+
+The game fills `SoundContext` (zone, ring, space, surface, wet, danger, candle, raining, hour) and the sound directors read it; a hand that holds a fact (`SoundContext::force`, the debug panel) wins over what the game tells.
+
+## Rules a bank can not break
+
+`SoundBanks::problems(has_file)` and `prism check` (rules `sound/*` in the Studio core): a file that is not there, a bank without files or with a repeated id, a stereo file in a bank of the world, a peak above -1 dBFS, a file that `fontes.toml` does not list (where it came from, its licence; only CC0 comes in), a file no bank plays.
+
+## Testing without listening
+
+`sound::debug(verb, argument)` (a game maps it to its test steps; Pavio: `PV_DO="7 sound_play fight.swing; 8 sound_expect fight.swing:1"`): `play`, `impact`, `snapshot`, `context`, `expect` (ends the run with code 3 when the bank did not play), `dump`, `level`, `capture` (the final output to a WAV, offline backend), and for a panel `panel`, `mute`, `unmute`, `solo`, `meters`, `dots`. The engine's own log (`PV_SOUND_LOG=1`) writes one line per sound with the bank and the variation. See `crate/tests/banks.rs` for what is proved about the draw.

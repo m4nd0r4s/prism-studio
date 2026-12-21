@@ -45,6 +45,7 @@ pub mod build;
 mod build_total;
 pub mod catalog;
 pub mod check;
+pub mod check_sound;
 pub mod config;
 pub mod console;
 pub mod data;

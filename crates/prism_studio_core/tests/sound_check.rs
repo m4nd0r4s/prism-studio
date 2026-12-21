@@ -1,0 +1,134 @@
+//! The audio rules of `prism check`: sound banks and the files they play, on a real project folder.
+
+use std::fs;
+use std::path::Path;
+
+use prism_studio_core::check::{CheckReport, Severity};
+use prism_studio_core::check_sound::{check_sound, read_wav};
+use prism_studio_core::project::Project;
+
+/// A PCM 16-bit WAV: `channels`, `peak` (0 to 1) as the level of a square wave.
+fn wav(channels: u16, peak: f32) -> Vec<u8> {
+    let frames = 480usize;
+    let mut data = Vec::new();
+    for i in 0..frames {
+        let v = if i % 2 == 0 { peak } else { -peak };
+        for _ in 0..channels {
+            data.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+        }
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&48000u32.to_le_bytes());
+    out.extend_from_slice(&(48000 * 2 * channels as u32).to_le_bytes());
+    out.extend_from_slice(&(2 * channels).to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
+fn bank(id: &str, channel: &str, files: &[&str]) -> String {
+    let variations: Vec<String> = files.iter().map(|f| format!("(file: \"{f}\")")).collect();
+    format!("(\n    version: 1,\n    type: \"SoundBank\",\n    values: (\n        id: \"{id}\",\n        channel: {channel},\n        variations: [{}],\n    ),\n)\n", variations.join(", "))
+}
+
+fn project(dir: &Path) {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("assets/audio")).unwrap();
+    fs::create_dir_all(dir.join("assets/data/sound")).unwrap();
+    fs::write(dir.join("Prism.toml"), "format = 1\n[project]\nname = \"demo\"\nprism = \"0.9\"\nbevy = \"0.20\"\n").unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n").unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+}
+
+fn run(dir: &Path) -> CheckReport {
+    let project = Project::open(dir).unwrap();
+    let mut report = CheckReport::default();
+    check_sound(&project, &mut report);
+    report
+}
+
+fn codes(report: &CheckReport) -> Vec<String> {
+    let mut v: Vec<String> = report.problems.iter().map(|p| format!("{}:{}", p.code, p.file.clone().unwrap_or_default())).collect();
+    v.sort();
+    v
+}
+
+const SOURCES: &str = "version = 1\n[[recording]]\nid = \"1\"\nlicence = \"CC0-1.0\"\n[[file]]\npath = \"audio/ok.wav\"\norigin = \"synthesis\"\ntool = \"x\"\n";
+
+#[test]
+fn a_whole_set_of_banks_has_no_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    project(&root);
+    fs::write(root.join("assets/audio/ok.wav"), wav(1, 0.5)).unwrap();
+    fs::write(root.join("assets/audio/fontes.toml"), SOURCES).unwrap();
+    fs::write(root.join("assets/data/sound/hit.sound.data.ron"), bank("hit", "Impacts", &["audio/ok.wav"])).unwrap();
+    let report = run(&root);
+    assert!(report.problems.is_empty(), "{:?}", codes(&report));
+}
+
+#[test]
+fn every_rule_says_what_is_wrong_and_where() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    project(&root);
+    let a = root.join("assets");
+    fs::write(a.join("audio/ok.wav"), wav(1, 0.5)).unwrap();
+    fs::write(a.join("audio/stereo.wav"), wav(2, 0.5)).unwrap();
+    fs::write(a.join("audio/hot.wav"), wav(1, 0.99)).unwrap();
+    fs::write(a.join("audio/odd.wav"), b"not a wav at all").unwrap();
+    fs::write(a.join("audio/loose.wav"), wav(1, 0.5)).unwrap();
+    fs::write(
+        a.join("audio/fontes.toml"),
+        format!("{SOURCES}[[recording]]\nid = \"2\"\nlicence = \"CC-BY-NC-4.0\"\n[[file]]\npath = \"audio/gone.wav\"\norigin = \"synthesis\"\ntool = \"x\"\n"),
+    )
+    .unwrap();
+    let d = a.join("data/sound");
+    fs::write(d.join("missing.sound.data.ron"), bank("missing", "Impacts", &["audio/nowhere.wav"])).unwrap();
+    fs::write(d.join("stereo.sound.data.ron"), bank("stereo", "Steps", &["audio/stereo.wav"])).unwrap();
+    // a stereo file in a bank of the interface is fine
+    fs::write(d.join("ui.sound.data.ron"), bank("ui", "Interface", &["audio/stereo.wav"])).unwrap();
+    fs::write(d.join("hot.sound.data.ron"), bank("hot", "Hero", &["audio/hot.wav"])).unwrap();
+    fs::write(d.join("odd.sound.data.ron"), bank("odd", "Hero", &["audio/odd.wav"])).unwrap();
+    fs::write(d.join("twin_a.sound.data.ron"), bank("twin", "Hero", &["audio/ok.wav"])).unwrap();
+    fs::write(d.join("twin_b.sound.data.ron"), bank("twin", "Hero", &["audio/ok.wav"])).unwrap();
+    fs::write(d.join("empty.sound.data.ron"), bank("empty", "Hero", &[])).unwrap();
+    fs::write(d.join("broken.sound.data.ron"), "( values: (\n").unwrap();
+    let report = run(&root);
+    let got = codes(&report);
+    let has = |code: &str, file: &str| got.iter().any(|c| c == &format!("{code}:{file}"));
+    assert!(has("sound/file-missing", "data/sound/missing.sound.data.ron"), "{got:?}");
+    assert!(has("sound/stereo-in-3d", "audio/stereo.wav"), "{got:?}");
+    assert_eq!(got.iter().filter(|c| c.starts_with("sound/stereo-in-3d")).count(), 1, "the interface may be stereo, and a file is told once: {got:?}");
+    assert!(has("sound/too-hot", "audio/hot.wav"), "{got:?}");
+    assert!(has("sound/not-a-wav", "audio/odd.wav"), "{got:?}");
+    assert!(has("sound/bank-id", "data/sound/twin_b.sound.data.ron") || has("sound/bank-id", "data/sound/twin_a.sound.data.ron"), "{got:?}");
+    assert!(has("sound/no-variations", "data/sound/empty.sound.data.ron"), "{got:?}");
+    assert!(has("sound/unreadable", "data/sound/broken.sound.data.ron"), "{got:?}");
+    assert!(has("sound/not-in-sources", "audio/hot.wav"), "{got:?}");
+    assert!(has("sound/source-licence", "audio/fontes.toml"), "{got:?}");
+    assert!(has("sound/source-missing-file", "audio/fontes.toml"), "{got:?}");
+    assert!(has("sound/unused-file", "audio/loose.wav"), "{got:?}");
+    let severity = |code: &str| report.problems.iter().find(|p| p.code == code).map(|p| p.severity).unwrap();
+    assert_eq!(severity("sound/file-missing"), Severity::Error);
+    assert_eq!(severity("sound/too-hot"), Severity::Warning);
+    assert_eq!(severity("sound/unused-file"), Severity::Info);
+}
+
+#[test]
+fn a_wav_is_read_for_its_format_and_its_peak() {
+    let info = read_wav(&wav(2, 0.5)).unwrap();
+    assert_eq!((info.channels, info.rate), (2, 48000));
+    assert!((info.peak_db - (-6.02)).abs() < 0.1, "{}", info.peak_db);
+    assert!((info.seconds - 0.01).abs() < 1e-4);
+    assert!(read_wav(b"RIFFxxxxWAVE").is_none());
+    assert!(read_wav(b"hello").is_none());
+}

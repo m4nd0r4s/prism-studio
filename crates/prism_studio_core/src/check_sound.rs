@@ -1,0 +1,270 @@
+//! The audio rules of `prism check` (prism.sound, S2): the sound banks of a project (`*.sound.data.ron`) and the sound files they play.
+//!
+//! | code | severity | what |
+//! |---|---|---|
+//! | `sound/unreadable` | error | a bank file that does not read |
+//! | `sound/bank-id` | error | a bank without an id, or two banks with the same id |
+//! | `sound/no-variations` | error | a bank with no file to play |
+//! | `sound/file-missing` | error | a bank names a file that is not there |
+//! | `sound/not-a-wav` | error | a sound file that is not a PCM or float WAV the engine can decode |
+//! | `sound/stereo-in-3d` | warning | a stereo file in a bank of the world (a sound with a place wants a mono source) |
+//! | `sound/too-hot` | warning | a file whose peak is above -1 dBFS |
+//! | `sound/not-in-sources` | warning | a file of `audio/` that `fontes.toml` does not list (where it came from and its licence) |
+//! | `sound/source-licence` | error | a source of `fontes.toml` that is not CC0 or one of our own |
+//! | `sound/source-missing-file` | warning | `fontes.toml` lists a file that is not there |
+//! | `sound/unused-file` | info | a file of `audio/` that no bank plays |
+//!
+//! It reads the data with `ron` as plain values, so that the Studio's core does not need the game's crates.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use ron::Value;
+
+use crate::check::{CheckReport, Problem, Severity};
+use crate::project::Project;
+
+/// The channels that sound in the world: a source of these wants to be mono.
+const WORLD_CHANNELS: [&str; 6] = ["Impacts", "Steps", "Voices", "Craft", "Beds", "Spots"];
+/// The loudest a file may be.
+const PEAK_LIMIT_DB: f32 = -1.0;
+
+fn field<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
+    match value {
+        Value::Map(map) => map.iter().find(|(k, _)| matches!(k, Value::String(s) if s == name)).map(|(_, v)| v),
+        _ => None,
+    }
+}
+
+fn text(value: &Value) -> Option<&str> {
+    match value {
+        Value::String(s) => Some(s),
+        _ => None,
+    }
+}
+
+fn items(value: &Value) -> &[Value] {
+    match value {
+        Value::Seq(list) => list,
+        _ => &[],
+    }
+}
+
+/// The word after `channel:` in the text of a bank (`Impacts`): a plain `ron::Value` does not keep the name of a unit variant.
+fn channel_of(raw: &str) -> Option<String> {
+    let rest = raw.split("channel:").nth(1)?;
+    let word: String = rest.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+    (!word.is_empty()).then_some(word)
+}
+
+fn variations_files(list: Option<&Value>) -> Vec<String> {
+    list.map(|l| items(l).iter().filter_map(|v| field(v, "file").and_then(text).map(String::from)).collect()).unwrap_or_default()
+}
+
+/// What a WAV file says of itself and of its level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WavInfo {
+    pub channels: u16,
+    pub rate: u32,
+    pub seconds: f32,
+    pub peak_db: f32,
+}
+
+/// Reads a PCM (16, 24, 32 bit) or float (32 bit) WAV: its format and its peak. `None` when it is not one.
+pub fn read_wav(bytes: &[u8]) -> Option<WavInfo> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let (mut format, mut channels, mut rate, mut bits) = (0u16, 0u16, 0u32, 0u16);
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let id = &bytes[at..at + 4];
+        let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().ok()?) as usize;
+        let body = &bytes[at + 8..(at + 8 + size).min(bytes.len())];
+        match id {
+            b"fmt " if body.len() >= 16 => {
+                format = u16::from_le_bytes(body[0..2].try_into().ok()?);
+                channels = u16::from_le_bytes(body[2..4].try_into().ok()?);
+                rate = u32::from_le_bytes(body[4..8].try_into().ok()?);
+                bits = u16::from_le_bytes(body[14..16].try_into().ok()?);
+                if format == 0xFFFE && body.len() >= 26 {
+                    format = u16::from_le_bytes(body[24..26].try_into().ok()?);
+                }
+            }
+            b"data" => {
+                let mut peak = 0f32;
+                let step = (bits / 8) as usize;
+                if channels == 0 || rate == 0 || step == 0 {
+                    return None;
+                }
+                let sample = |c: &[u8]| -> Option<f32> {
+                    Some(match (format, bits) {
+                        (1, 16) => i16::from_le_bytes(c.try_into().ok()?) as f32 / 32768.0,
+                        (1, 24) => i32::from_le_bytes([0, c[0], c[1], c[2]]) as f32 / 2_147_483_648.0,
+                        (1, 32) => i32::from_le_bytes(c.try_into().ok()?) as f32 / 2_147_483_648.0,
+                        (3, 32) => f32::from_le_bytes(c.try_into().ok()?),
+                        _ => return None,
+                    })
+                };
+                for c in body.chunks_exact(step) {
+                    peak = peak.max(sample(c)?.abs());
+                }
+                let frames = body.len() / step / channels as usize;
+                let peak_db = if peak <= 0.0 { f32::NEG_INFINITY } else { 20.0 * peak.log10() };
+                return Some(WavInfo { channels, rate, seconds: frames as f32 / rate as f32, peak_db });
+            }
+            _ => {}
+        }
+        at += 8 + size + (size & 1);
+    }
+    None
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(read) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = read.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            walk(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+/// The audio rules over a project.
+pub fn check_sound(project: &Project, report: &mut CheckReport) {
+    let relative = |root: &Path, file: &Path| file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/");
+    for root in project.asset_roots() {
+        // a root that mounts only one folder of the project (`scripts`) or a package's own assets is not where the game's sounds live
+        if root.only.is_some() || root.package.is_some() {
+            continue;
+        }
+        let mut files = Vec::new();
+        walk(&root.path, &mut files);
+        let banks: Vec<&PathBuf> = files.iter().filter(|f| f.to_string_lossy().ends_with(".sound.data.ron")).collect();
+        let sources = root.path.join("audio/fontes.toml");
+        let audio: Vec<&PathBuf> = files.iter().filter(|f| f.starts_with(root.path.join("audio")) && f.extension().is_some_and(|e| e == "wav")).collect();
+        if banks.is_empty() && !sources.exists() {
+            continue;
+        }
+        let mut ids: BTreeMap<String, String> = BTreeMap::new();
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        // (file as the bank names it, whether a bank of the world plays it, the bank file)
+        let mut played: Vec<(String, bool, String)> = Vec::new();
+        for path in &banks {
+            let shown = relative(&root.path, path);
+            let raw = match std::fs::read_to_string(path) {
+                Ok(t) => t,
+                Err(e) => {
+                    report.problems.push(Problem::new(Severity::Error, "sound/unreadable", e.to_string()).at(&shown, None, None));
+                    continue;
+                }
+            };
+            let value: Value = match ron::from_str(&raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    let (line, column) = (e.span.start.line, e.span.start.col);
+                    report.problems.push(Problem::new(Severity::Error, "sound/unreadable", e.code.to_string()).at(&shown, Some(line), Some(column)));
+                    continue;
+                }
+            };
+            let Some(bank) = field(&value, "values") else { continue };
+            let id = field(bank, "id").and_then(text).unwrap_or("").to_string();
+            if id.is_empty() {
+                report.problems.push(Problem::new(Severity::Error, "sound/bank-id", "a sound bank needs an id").at(&shown, None, None));
+            } else if let Some(other) = ids.insert(id.clone(), shown.clone()) {
+                report.problems.push(Problem::new(Severity::Error, "sound/bank-id", format!("the bank `{id}` is also in {other}")).at(&shown, None, None));
+            }
+            let main = variations_files(field(bank, "variations"));
+            if main.is_empty() {
+                report.problems.push(Problem::new(Severity::Error, "sound/no-variations", format!("the bank `{id}` has no file to play")).at(&shown, None, None));
+            }
+            let in_world = channel_of(&raw).is_some_and(|c| WORLD_CHANNELS.contains(&c.as_str()))
+                || field(bank, "spatial").is_some_and(|s| matches!(s, Value::Option(Some(_))));
+            let mut every = main;
+            if let Some(layers) = field(bank, "layers") {
+                for layer in items(layers) {
+                    every.extend(variations_files(field(layer, "variations")));
+                }
+            }
+            for file in every {
+                used.insert(file.clone());
+                played.push((file, in_world, shown.clone()));
+            }
+        }
+        // the files: there, readable, mono where they are placed, not too hot
+        let mut checked: BTreeSet<String> = BTreeSet::new();
+        for (file, in_world, bank) in &played {
+            let full = root.path.join(file);
+            if !full.exists() {
+                report.problems.push(Problem::new(Severity::Error, "sound/file-missing", format!("it plays `{file}`, which is not in {}", root.name)).at(bank, None, None));
+                continue;
+            }
+            if !checked.insert(file.clone()) && !*in_world {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&full) else { continue };
+            match read_wav(&bytes) {
+                None => {
+                    report.problems.push(Problem::new(Severity::Error, "sound/not-a-wav", "it is not a PCM or float WAV the engine can read").at(file, None, None));
+                }
+                Some(info) => {
+                    if *in_world && info.channels > 1 {
+                        let message = format!("`{file}` is stereo and a bank of the world plays it (`{bank}`): a sound with a place wants a mono source");
+                        if !report.problems.iter().any(|p| p.code == "sound/stereo-in-3d" && p.file.as_deref() == Some(file.as_str())) {
+                            report.problems.push(Problem::new(Severity::Warning, "sound/stereo-in-3d", message).at(file, None, None));
+                        }
+                    }
+                    if info.peak_db > PEAK_LIMIT_DB && !report.problems.iter().any(|p| p.code == "sound/too-hot" && p.file.as_deref() == Some(file.as_str())) {
+                        report.problems.push(Problem::new(Severity::Warning, "sound/too-hot", format!("its peak is {:.1} dBFS, above {PEAK_LIMIT_DB} dBFS", info.peak_db)).at(file, None, None));
+                    }
+                }
+            }
+        }
+        // the sources list
+        let mut listed: BTreeSet<String> = BTreeSet::new();
+        if sources.exists() {
+            let shown = relative(&root.path, &sources);
+            match std::fs::read_to_string(&sources).map_err(|e| e.to_string()).and_then(|t| t.parse::<toml_edit::DocumentMut>().map_err(|e| e.to_string())) {
+                Err(e) => report.problems.push(Problem::new(Severity::Error, "sound/unreadable", e).at(&shown, None, None)),
+                Ok(doc) => {
+                    if let Some(files) = doc.get("file").and_then(|f| f.as_array_of_tables()) {
+                        for table in files {
+                            if let Some(path) = table.get("path").and_then(|p| p.as_str()) {
+                                listed.insert(path.to_string());
+                                if !root.path.join(path).exists() {
+                                    report.problems.push(Problem::new(Severity::Warning, "sound/source-missing-file", format!("it lists `{path}`, which is not there")).at(&shown, None, None));
+                                }
+                            }
+                        }
+                    }
+                    if let Some(recordings) = doc.get("recording").and_then(|f| f.as_array_of_tables()) {
+                        for table in recordings {
+                            let licence = table.get("licence").and_then(|l| l.as_str()).unwrap_or("");
+                            let id = table.get("id").and_then(|l| l.as_str()).unwrap_or("?");
+                            if licence != "CC0-1.0" {
+                                report.problems.push(Problem::new(Severity::Error, "sound/source-licence", format!("the recording {id} is `{licence}`: only CC0-1.0 comes in")).at(&shown, None, None));
+                            }
+                        }
+                    }
+                }
+            }
+            for path in &audio {
+                let rel = relative(&root.path, path);
+                if !listed.contains(&rel) {
+                    report.problems.push(Problem::new(Severity::Warning, "sound/not-in-sources", "it is not in fontes.toml: where it came from and its licence are not written down").at(&rel, None, None));
+                }
+            }
+        }
+        if !banks.is_empty() {
+            for path in &audio {
+                let rel = relative(&root.path, path);
+                if !used.contains(&rel) {
+                    report.problems.push(Problem::new(Severity::Info, "sound/unused-file", "no bank plays it").at(&rel, None, None));
+                }
+            }
+        }
+    }
+}

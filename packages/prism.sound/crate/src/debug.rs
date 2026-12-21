@@ -1,0 +1,248 @@
+//! The steps of a hands-free test: `sound::debug(verb, argument)` (the game maps its `PV_DO` steps `sound_play`, `sound_impact`... onto it).
+//!
+//! | verb | argument | what it does |
+//! |---|---|---|
+//! | `play` | `bank[:x,y,z]` | plays a bank (at the point when there is one) |
+//! | `impact` | `tool:target:force[:mark]` | a blow through the rules |
+//! | `snapshot` | `name` | moves the mix to a state |
+//! | `context` | `key:value` | sets a fact of the `SoundContext` and holds it against what the game says (`surface:stone`, `danger:0.8`); `key:auto` lets it go |
+//! | `expect` | `bank:n` | fails (the run ends with code 3) when the bank was played fewer than `n` times since the start |
+//! | `dump` | | the voices, the mix, the context, the loops and what each bank played |
+//! | `level` | `group` | the peak of a group (`world`, `hero`, `interface`, `music`) in dB |
+//! | `capture` | `seconds:file` | records the final output to a WAV (needs the offline backend) |
+//! | `mute` | `channel[:off]` | silences a channel by hand (the mix state is not touched); `off` gives it back |
+//! | `unmute` | | every channel is heard again |
+//! | `solo` | `channel` or `off` | hears one channel alone |
+//! | `meters` | `on` or `off` | the meter of every channel and the loudness analyser (the panel turns them on while it is open) |
+//! | `dots` | `on` or `off` | draws a dot at every voice that has a place, as big as it is audible (the game draws them from [`SoundDebug`]) |
+//! | `panel` | `levels` or `voices` | the live text of the panel: the mix, the context and the meters, or the voices |
+use crate::bank::Play;
+use crate::{SoundBanks, SoundContext};
+use bevy::prelude::*;
+use bevy_gobo::{Channel, GoboAudio, Group, OFFLINE_RATE, OfflineAudio, write_wav};
+use std::path::PathBuf;
+
+/// A recording of the offline output that is going on.
+#[derive(Resource, Default)]
+pub struct Capture {
+    until: f32,
+    path: Option<PathBuf>,
+    pub written: Vec<PathBuf>,
+}
+
+impl Capture {
+    pub fn tick(&mut self, now: f32, offline: Option<ResMut<OfflineAudio>>) {
+        let Some(path) = self.path.clone() else { return };
+        if now < self.until {
+            return;
+        }
+        let Some(mut offline) = offline else { return };
+        let samples = offline.take_capture();
+        match write_wav(&path, &samples, OFFLINE_RATE) {
+            Ok(()) => {
+                info!("sound: capture written to {} ({} frames)", path.display(), samples.len() / 2);
+                self.written.push(path);
+            }
+            Err(e) => error!("sound: capture to {} failed: {e}", path.display()),
+        }
+        self.path = None;
+    }
+}
+
+/// What the debug tools ask the game to show.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct SoundDebug {
+    /// Draw a dot at every voice that has a place.
+    pub dots: bool,
+}
+
+/// How audible a voice is, 0 to 1, from its distance and its bank's distance rule (the default when it has none): what the size of its dot says.
+pub fn audibility(distance: f32, rule: Option<&crate::SpatialRule>) -> f32 {
+    let (min, max) = rule.map_or((2.0, 30.0), |r| (r.min, r.max));
+    if distance <= min {
+        1.0
+    } else if distance >= max {
+        0.0
+    } else {
+        1.0 - (distance - min) / (max - min)
+    }
+}
+
+fn point(text: &str) -> Option<Vec3> {
+    let n: Vec<f32> = text.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+    (n.len() == 3).then(|| Vec3::new(n[0], n[1], n[2]))
+}
+
+/// Runs a step. Gives what it says (one line, or several for `dump`).
+pub fn run(world: &mut World, verb: &str, arg: &str) -> String {
+    let parts: Vec<&str> = arg.split(':').collect();
+    match verb.trim_start_matches("sound_") {
+        "play" => {
+            let mut play = Play::new();
+            if let Some(p) = parts.get(1).and_then(|p| point(p)) {
+                play = play.at(p);
+            }
+            let voice = crate::play_in_world(world, parts[0], &play);
+            format!("sound play {} -> voice {voice}", parts[0])
+        }
+        "impact" => {
+            if parts.len() < 3 {
+                return "sound impact needs tool:target:force[:mark]".into();
+            }
+            let force = parts[2].parse().unwrap_or(0.5);
+            let at = world.get_resource::<GoboAudio>().map_or(Vec3::ZERO, |a| a.listener_at() + Vec3::new(0.0, 0.0, -2.0));
+            let voice = crate::impact_in_world(world, parts[0], parts[1], force, bevy_gobo::Place::At(at), parts.get(3).copied().unwrap_or("plain"));
+            format!("sound impact {} on {} ({force}) -> voice {voice}", parts[0], parts[1])
+        }
+        "snapshot" => {
+            let ok = world.resource_mut::<GoboAudio>().set_state(parts[0], 0.4);
+            format!("sound snapshot {} {}", parts[0], if ok { "ok" } else { "unknown" })
+        }
+        "context" => {
+            if parts.len() < 2 {
+                return "sound context needs key:value".into();
+            }
+            match world.resource_mut::<SoundContext>().force(parts[0], parts[1]) {
+                Ok(()) => format!("sound context {} = {}{}", parts[0], parts[1], if parts[1] == "auto" { " (let go)" } else { " (held)" }),
+                Err(e) => format!("sound context: {e}"),
+            }
+        }
+        "expect" => {
+            let want: u32 = parts.get(1).and_then(|n| n.parse().ok()).unwrap_or(1);
+            let have = world.resource::<SoundBanks>().plays.get(parts[0]).copied().unwrap_or(0);
+            if have >= want {
+                format!("sound expect {} >= {want}: ok ({have})", parts[0])
+            } else {
+                let line = format!("sound expect {} >= {want}: FAIL (played {have})", parts[0]);
+                error!("{line}");
+                std::process::exit(3);
+            }
+        }
+        "dump" => dump(world),
+        "panel" => panel(world, parts[0]),
+        "mute" => {
+            let Some(channel) = Channel::from_name(parts[0]) else { return format!("sound mute: no channel `{}`", parts[0]) };
+            let on = parts.get(1) != Some(&"off");
+            world.resource_mut::<GoboAudio>().channel_muted[channel.index()] = on;
+            format!("sound mute {}: {}", channel.name(), if on { "muted" } else { "heard" })
+        }
+        "unmute" => {
+            let mut audio = world.resource_mut::<GoboAudio>();
+            audio.channel_muted = [false; Channel::COUNT];
+            audio.channel_solo = None;
+            "sound: every channel is heard".to_string()
+        }
+        "solo" => {
+            let channel = Channel::from_name(parts[0]);
+            if channel.is_none() && parts[0] != "off" {
+                return format!("sound solo: no channel `{}`", parts[0]);
+            }
+            world.resource_mut::<GoboAudio>().channel_solo = channel;
+            format!("sound solo: {}", channel.map_or("off", |c| c.name()))
+        }
+        "meters" => {
+            let on = parts[0] != "off";
+            let mut audio = world.resource_mut::<GoboAudio>();
+            audio.set_channel_meters(on);
+            audio.set_loudness(on);
+            format!("sound meters {}", if on { "on" } else { "off" })
+        }
+        "dots" => {
+            let on = parts[0] != "off";
+            world.resource_mut::<SoundDebug>().dots = on;
+            format!("sound dots {}", if on { "on" } else { "off" })
+        }
+        "level" if Channel::from_name(parts[0]).is_some() => {
+            let channel = Channel::from_name(parts[0]).unwrap_or(Channel::Sfx);
+            let [l, r] = world.resource::<GoboAudio>().meters.channel_peak_db[channel.index()];
+            format!("sound level {}: {:.1} / {:.1} dB", channel.name(), l, r)
+        }
+        "level" => {
+            let group = match parts[0] {
+                "world" => Group::World,
+                "hero" => Group::Hero,
+                "interface" => Group::Interface,
+                _ => Group::Music,
+            };
+            let a = world.resource::<GoboAudio>();
+            let [l, r] = a.meters.group_peak_db[group as usize];
+            format!("sound level {}: {:.1} / {:.1} dB", parts[0], l, r)
+        }
+        "capture" => {
+            let secs: f32 = parts.first().and_then(|s| s.parse().ok()).unwrap_or(2.0);
+            let Some(file) = parts.get(1) else { return "sound capture needs seconds:file".into() };
+            let now = world.get_resource::<Time<Real>>().map_or(0.0, |t| t.elapsed_secs());
+            let Some(mut offline) = world.get_resource_mut::<OfflineAudio>() else { return "sound capture needs GOBO_AUDIO=offline".into() };
+            offline.start_capture();
+            let mut cap = world.resource_mut::<Capture>();
+            cap.until = now + secs;
+            cap.path = Some(PathBuf::from(file));
+            format!("sound capture {secs}s -> {file}")
+        }
+        other => format!("sound: no step `{other}`"),
+    }
+}
+
+/// What the sound is doing now, for a person or a log.
+pub fn dump(world: &World) -> String {
+    let audio = world.resource::<GoboAudio>();
+    let banks = world.resource::<SoundBanks>();
+    let ctx = world.resource::<SoundContext>();
+    let mut out = String::new();
+    out.push_str(&format!("sound dump: {} voices ({} peak), mix `{}`, {} loops, {} banks, {} pending layers\n", audio.voices.len(), audio.stats.peak_voices, audio.state_name(), audio.loop_count(), banks.banks.len(), banks.pending()));
+    out.push_str(&format!("  context: {}\n", SoundContext::KEYS.iter().map(|k| format!("{k}={}", ctx.get(k))).collect::<Vec<_>>().join(" ")));
+    for v in &audio.voices {
+        out.push_str(&format!("  voice {} {} ch={} prio={} dist={}\n", v.id, v.bank.as_deref().unwrap_or(&v.path), v.channel.name(), v.priority, v.distance.map_or("-".into(), |d| format!("{d:.1}"))));
+    }
+    for (g, name) in [(Group::World, "world"), (Group::Hero, "hero"), (Group::Interface, "interface"), (Group::Music, "music")] {
+        let [l, r] = audio.meters.group_peak_db[g as usize];
+        out.push_str(&format!("  group {name}: {l:.1}/{r:.1} dB\n"));
+    }
+    let stats = &audio.stats;
+    out.push_str(&format!("  stats: stolen {} dropped {} limited {}\n", stats.stolen, stats.dropped, stats.limited));
+    let played: Vec<String> = banks.plays.iter().map(|(b, n)| format!("{b}x{n}")).collect();
+    out.push_str(&format!("  played: {}\n", played.join(" ")));
+    let _ = Channel::ALL;
+    out
+}
+
+/// The live text of the panel in two parts, so that it sits in two columns: `levels` (the mix, the context, the meters of the groups and channels) and `voices`.
+pub fn panel(world: &World, part: &str) -> String {
+    let audio = world.resource::<GoboAudio>();
+    let banks = world.resource::<SoundBanks>();
+    let ctx = world.resource::<SoundContext>();
+    let m = &audio.meters;
+    let mut out = String::new();
+    if part == "voices" {
+        out.push_str(&format!("voices {} (most {})  stolen {}  dropped {}  limited {}\n", audio.voices.len(), audio.stats.peak_voices, audio.stats.stolen, audio.stats.dropped, audio.stats.limited));
+        for v in audio.voices.iter().rev().take(12) {
+            let rule = v.bank.as_deref().and_then(|b| banks.bank(b.split('/').next().unwrap_or(b))).and_then(|b| b.spatial.as_ref());
+            let heard = v.distance.map_or(String::new(), |d| format!("  {d:.1} m  {:.0}%", audibility(d, rule) * 100.0));
+            out.push_str(&format!("{:>4} {:<28} {:<9} p{}{heard}\n", v.id, v.bank.as_deref().unwrap_or(&v.path), v.channel.name(), v.priority));
+        }
+        return out;
+    }
+    let db = |v: f32| if v < -89.0 { "  -inf".to_string() } else { format!("{v:6.1}") };
+    out.push_str(&format!("mix {}   {:.1} LUFS   true peak {:.1} dB\n", audio.state_name(), m.momentary_lufs.max(-99.9), m.true_peak_db.max(-99.9)));
+    out.push_str(&format!("{}\n", SoundContext::KEYS.iter().map(|k| format!("{k} {}{}", ctx.get(k), if ctx.is_forced(k) { "*" } else { "" })).collect::<Vec<_>>().join("  ")));
+    let groups: Vec<String> = [(Group::World, "world"), (Group::Hero, "hero"), (Group::Interface, "interface"), (Group::Music, "music")]
+        .iter()
+        .map(|(g, name)| format!("{name} {}", db(m.group_peak_db[*g as usize][0].max(m.group_peak_db[*g as usize][1]))))
+        .collect();
+    out.push_str(&format!("groups   {}\n", groups.join("   ")));
+    for c in Channel::ALL {
+        let peak = m.channel_peak_db[c.index()][0].max(m.channel_peak_db[c.index()][1]);
+        let n = audio.voices.iter().filter(|v| v.channel == c).count();
+        let flag = if audio.channel_muted[c.index()] {
+            "  MUTED"
+        } else if audio.channel_solo == Some(c) {
+            "  SOLO"
+        } else if audio.channel_solo.is_some() {
+            "  (not heard)"
+        } else {
+            ""
+        };
+        out.push_str(&format!("{:<10} {} dB  {n} voices{flag}\n", c.name(), db(peak)));
+    }
+    out
+}

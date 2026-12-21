@@ -1,0 +1,197 @@
+//! The Gobo module `sound`: what scripts call. A bank is named by its id (`hit.flesh`); where it is heard comes with the call: at a point,
+//! on an entity (it follows), or nowhere (the hero's own sounds and the interface).
+use crate::bank::Play;
+use crate::{SoundContext, SoundBanks, play_in_world};
+use bevy::prelude::*;
+use bevy_gobo::{GoboAudio, HostCtx, Place};
+use gobo::core::schema::Value;
+
+fn v3(v: &Value) -> Vec3 {
+    match v {
+        Value::Vec(c) if c.len() >= 3 => Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32),
+        _ => Vec3::ZERO,
+    }
+}
+
+fn text(v: &Value) -> String {
+    match v {
+        Value::Str(s) => s.clone(),
+        _ => String::new(),
+    }
+}
+
+fn entity(v: &Value) -> Option<Entity> {
+    match v {
+        Value::Int(bits) => Some(Entity::from_bits(*bits as u64)),
+        _ => None,
+    }
+}
+
+fn number(v: &Value) -> f32 {
+    match v {
+        Value::Float(f) => *f as f32,
+        Value::Int(i) => *i as f32,
+        _ => 0.0,
+    }
+}
+
+/// `{"force": 0.5}` as parameters.
+fn params(v: &Value, mut play: Play) -> Play {
+    if let Value::Map(pairs) = v {
+        for (k, val) in pairs {
+            if let Value::Str(name) = k {
+                play = play.with(name, number(val));
+            }
+        }
+    }
+    play
+}
+
+fn run(ctx: &mut HostCtx, bank: &str, play: Play) -> i64 {
+    play_in_world(ctx.world(), bank, &play) as i64
+}
+
+pub struct SoundApi;
+
+/// Sounds as data: banks, 3D, loops, the mix.
+#[gobo::module(name = "sound", ctx = HostCtx)]
+impl SoundApi {
+    /// Play a bank at a point of the world: it has a side and fades with distance.
+    #[gobo(values, sig = "(bank: string, at: Vec3)")]
+    pub fn play(ctx: &mut HostCtx, bank: Value, at: Value) {
+        run(ctx, &text(&bank), Play::new().at(v3(&at)));
+    }
+    /// Play a bank on an entity: the sound follows it.
+    #[gobo(values, sig = "(bank: string, e: Entity)")]
+    pub fn play_on(ctx: &mut HostCtx, bank: Value, e: Value) {
+        run(ctx, &text(&bank), Play::new().place(entity(&e).map_or(Place::None, Place::On)));
+    }
+    /// Play a bank with no place: the hero's own sound, heard in front at its volume.
+    pub fn local(ctx: &mut HostCtx, bank: String) {
+        run(ctx, &bank, Play::new());
+    }
+    /// Play a bank on the interface channel (no place).
+    pub fn ui(ctx: &mut HostCtx, bank: String) {
+        run(ctx, &bank, Play::new().channel(crate::SoundChannel::Interface));
+    }
+    /// Play a bank at a point with numbers it reads (`{"force": 0.8, "heat": 0.5}`): the bank's curves say what they do.
+    #[gobo(values, sig = "(bank: string, at: Vec3, params: Map<string, float>)")]
+    pub fn with(ctx: &mut HostCtx, bank: Value, at: Value, values: Value) {
+        run(ctx, &text(&bank), params(&values, Play::new().at(v3(&at))));
+    }
+    /// The same on an entity.
+    #[gobo(values, sig = "(bank: string, e: Entity, params: Map<string, float>)")]
+    pub fn with_on(ctx: &mut HostCtx, bank: Value, e: Value, values: Value) {
+        run(ctx, &text(&bank), params(&values, Play::new().place(entity(&e).map_or(Place::None, Place::On))));
+    }
+    /// The same with no place.
+    #[gobo(values, sig = "(bank: string, params: Map<string, float>)")]
+    pub fn with_local(ctx: &mut HostCtx, bank: Value, values: Value) {
+        run(ctx, &text(&bank), params(&values, Play::new()));
+    }
+    /// A blow: the tool's class (`iron`, `wood`, `fist`), the target's (`flesh`, `hide`, `shell`...), how hard (0 to 1), where, and its mark (`plain`, `weak`, `crit`, `heavy`): the rules of the game pick the banks.
+    #[gobo(values, sig = "(tool: string, target: string, force: float, at: Vec3, mark: string)")]
+    pub fn impact(ctx: &mut HostCtx, tool: Value, target: Value, force: Value, at: Value, mark: Value) {
+        impact_with(ctx, &text(&tool), &text(&target), number(&force), Place::At(v3(&at)), &text(&mark));
+    }
+    /// A blow on something that moves: the sound follows the entity.
+    #[gobo(values, sig = "(tool: string, target: string, force: float, e: Entity, mark: string)")]
+    pub fn impact_on(ctx: &mut HostCtx, tool: Value, target: Value, force: Value, e: Value, mark: Value) {
+        impact_with(ctx, &text(&tool), &text(&target), number(&force), entity(&e).map_or(Place::None, Place::On), &text(&mark));
+    }
+    /// A blow with no place (the hero's own).
+    pub fn impact_local(ctx: &mut HostCtx, tool: String, target: String, force: f64, mark: String) {
+        impact_with(ctx, &tool, &target, force as f32, Place::None, &mark);
+    }
+    /// Start a looping bank at a point. Gives the loop id for `loop_set` and `stop`.
+    #[gobo(values, sig = "(bank: string, at: Vec3) -> int")]
+    pub fn loop_at(ctx: &mut HostCtx, bank: Value, at: Value) -> i64 {
+        start(ctx, &text(&bank), Play::new().at(v3(&at)))
+    }
+    /// Start a looping bank on an entity: it follows.
+    #[gobo(values, sig = "(bank: string, e: Entity) -> int")]
+    pub fn loop_on(ctx: &mut HostCtx, bank: Value, e: Value) -> i64 {
+        start(ctx, &text(&bank), Play::new().place(entity(&e).map_or(Place::None, Place::On)))
+    }
+    /// Start a looping bank with no place.
+    pub fn loop_local(ctx: &mut HostCtx, bank: String) -> i64 {
+        start(ctx, &bank, Play::new())
+    }
+    /// Give a loop the numbers its bank reads (`{"fire": 0.7}`).
+    #[gobo(values, sig = "(id: int, params: Map<string, float>)")]
+    pub fn loop_set(ctx: &mut HostCtx, id: Value, values: Value) {
+        let Value::Int(id) = id else { return };
+        let play = params(&values, Play::new());
+        ctx.world().resource_scope::<SoundBanks, ()>(|world, mut banks| {
+            let mut audio = world.resource_mut::<GoboAudio>();
+            banks.set_loop(&mut audio, id as u64, &play);
+        });
+    }
+    /// Fade a loop out over `fade` seconds and end it.
+    pub fn stop(ctx: &mut HostCtx, id: i64, fade: f64) {
+        ctx.world().resource_scope::<SoundBanks, ()>(|world, mut banks| {
+            let mut audio = world.resource_mut::<GoboAudio>();
+            banks.stop_loop(&mut audio, id as u64, fade as f32);
+        });
+    }
+    /// Give a creature its sound data (the `sound` section of a creature file): what a blow on it feels like and its voice. Call it where the creature gets its other sections.
+    pub fn attach(ctx: &mut HostCtx, e: gobo::EntityId, path: String) {
+        let handle = ctx.world().resource::<AssetServer>().load::<crate::BodySound>(path);
+        if let Ok(mut owner) = ctx.world().get_entity_mut(Entity::from_bits(e.0)) {
+            owner.insert(crate::SoundBody(handle));
+        }
+    }
+    /// The class of a creature's body as a target of blows (empty until its data has loaded, or when it has none).
+    pub fn body_material(ctx: &mut HostCtx, e: gobo::EntityId) -> String {
+        body_of(ctx.world(), e).map(|b| b.material).unwrap_or_default()
+    }
+    /// The voice of a creature: its banks are `creature.<voice>.*` (empty: it has none).
+    pub fn body_voice(ctx: &mut HostCtx, e: gobo::EntityId) -> String {
+        body_of(ctx.world(), e).map(|b| b.voice).unwrap_or_default()
+    }
+    /// The ids of every bank, in order (the debug panel lists them).
+    pub fn bank_ids(ctx: &mut HostCtx) -> Vec<String> {
+        ctx.world().resource::<SoundBanks>().banks.keys().cloned().collect()
+    }
+    /// Is there a bank with this id?
+    pub fn has(ctx: &mut HostCtx, bank: String) -> bool {
+        ctx.world().resource::<SoundBanks>().bank(&bank).is_some()
+    }
+    /// Move the mix to a named state over `fade` seconds (`normal`, `fight`, `notebook`, `craft`, `death`, `scene`, `pause`, or the game's own).
+    pub fn snapshot(ctx: &mut HostCtx, name: String, fade: f64) -> bool {
+        ctx.world().resource_mut::<GoboAudio>().set_state(&name, fade as f32)
+    }
+    /// The state the mix is in.
+    pub fn snapshot_name(ctx: &mut HostCtx) -> String {
+        ctx.world().resource::<GoboAudio>().state_name().to_string()
+    }
+    /// Tell the sound a fact of where the hero is (a hand that holds it, the debug panel, wins): `zone`, `ring`, `space`, `surface`, `wet`, `danger`, `candle`, `raining`, `hour`. False when the name is not one.
+    pub fn set_context(ctx: &mut HostCtx, key: String, value: String) -> bool {
+        ctx.world().resource_mut::<SoundContext>().tell(&key, &value).is_ok()
+    }
+    /// A fact of the context as text.
+    pub fn context(ctx: &mut HostCtx, key: String) -> String {
+        ctx.world().resource::<SoundContext>().get(&key)
+    }
+    /// A step of a hands-free test (`play`, `impact`, `snapshot`, `context`, `expect`, `dump`, `level`, `capture`): what it says. See `PV_DO` of the game.
+    pub fn debug(ctx: &mut HostCtx, verb: String, arg: String) -> String {
+        crate::debug::run(ctx.world(), &verb, &arg)
+    }
+}
+
+fn body_of(world: &World, e: gobo::EntityId) -> Option<crate::BodySound> {
+    let body = world.get::<crate::SoundBody>(Entity::from_bits(e.0))?;
+    world.resource::<Assets<crate::BodySound>>().get(&body.0).cloned()
+}
+
+fn start(ctx: &mut HostCtx, bank: &str, play: Play) -> i64 {
+    ctx.world().resource_scope::<SoundBanks, i64>(|world, mut banks| {
+        let mut audio = world.resource_mut::<GoboAudio>();
+        banks.start_loop(&mut audio, bank, &play) as i64
+    })
+}
+
+/// A blow: the rule of the pair gives the bank of the body, and a bank for each mark that is on.
+pub fn impact_with(ctx: &mut HostCtx, tool: &str, target: &str, force: f32, place: Place, mark: &str) -> i64 {
+    crate::impact_in_world(ctx.world(), tool, target, force, place, mark) as i64
+}

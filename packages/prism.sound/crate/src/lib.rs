@@ -1,0 +1,286 @@
+//! `prism.sound`: every sound of a game as data, and the way to play it.
+//!
+//! * **Data** (`data`): a `SoundBank` is one sound event (files with weights, a level and a pitch drawn at each play, layers, voice rules, parameters);
+//!   `Mix`, `Space`, `Surface` and `ImpactRule` describe the mix, the kinds of place, the grounds and what a blow plays. They are files
+//!   `data/sound/*.<kind>.data.ron` of the game, edited in the Studio's Data view.
+//! * **The registry** (`SoundBanks`, `bank`): the draw (not the last ones again), the parameters, the layers (some after a delay), the loops.
+//!   The engine under it is `bevy_gobo`'s `GoboAudio`, which keeps the voices (a limit for each bank and for the whole game) and the log.
+//! * **`SoundContext`**: where the hero is (zone, ring, place, ground, wetness, danger, candle), set by the game and read by every director.
+//! * **The Gobo module `sound`** is what scripts use; `Sounds` is the same from a Rust system.
+//! * **Debug** (`debug`): `sound::debug` runs the steps a hands-free test uses (`play`, `impact`, `snapshot`, `expect`, `dump`, `capture`...).
+use bevy::asset::{AssetLoader, LoadContext, LoadedFolder, io::Reader};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use bevy_gobo::{GoboAudio, GoboRuntime, MixState, OfflineAudio, Place};
+use data::Mix;
+use std::path::Path;
+
+pub mod api;
+pub mod bank;
+pub mod body;
+pub mod context;
+pub mod data;
+pub mod debug;
+
+pub use bank::{Play, Shot, SoundBanks};
+pub use body::{BodySound, SoundBody};
+pub use context::SoundContext;
+pub use data::*;
+
+/// What a file of `data/sound` holds.
+#[derive(Asset, TypePath, Clone, Debug)]
+pub enum SoundData {
+    Bank(SoundBank),
+    Mix(Mix),
+    Space(Space),
+    Surface(Surface),
+    Impact(ImpactRule),
+}
+
+/// The extensions of the five kinds of sound data.
+pub const EXTENSIONS: [&str; 5] = ["sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "impact.data.ron"];
+
+/// Reads the text of a sound data file by its name.
+pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
+    match () {
+        _ if name.ends_with(".sound.data.ron") => data::read_bank(text).map(SoundData::Bank),
+        _ if name.ends_with(".mix.data.ron") => data::read_mix(text).map(SoundData::Mix),
+        _ if name.ends_with(".space.data.ron") => data::read_space(text).map(SoundData::Space),
+        _ if name.ends_with(".surface.data.ron") => data::read_surface(text).map(SoundData::Surface),
+        _ if name.ends_with(".impact.data.ron") => data::read_impact(text).map(SoundData::Impact),
+        _ => Err(format!("`{name}` is not a sound data file")),
+    }
+}
+
+#[derive(Default, TypePath)]
+struct SoundLoader;
+
+impl AssetLoader for SoundLoader {
+    type Asset = SoundData;
+    type Settings = ();
+    type Error = std::io::Error;
+    fn extensions(&self) -> &[&str] {
+        &EXTENSIONS
+    }
+    async fn load(&self, reader: &mut dyn Reader, _: &(), ctx: &mut LoadContext<'_>) -> Result<SoundData, std::io::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        let name = ctx.path().path().to_string_lossy().to_string();
+        read_file(&name, &String::from_utf8_lossy(&bytes)).map_err(|e| std::io::Error::other(format!("{name}: {e}")))
+    }
+}
+
+impl SoundBanks {
+    /// Add what a file holds.
+    pub fn add_data(&mut self, data: SoundData) {
+        match data {
+            SoundData::Bank(b) => self.add(b),
+            SoundData::Mix(m) => {
+                self.mix.states.extend(m.states);
+                self.mix.ducks.extend(m.ducks);
+            }
+            SoundData::Space(s) => {
+                self.spaces.insert(s.id.clone(), s);
+            }
+            SoundData::Surface(s) => {
+                self.surfaces.insert(s.id.clone(), s);
+            }
+            SoundData::Impact(r) => self.impacts.push(r),
+        }
+    }
+
+    /// Reads every sound data file of a folder, subfolders included (for tools and tests that run without the asset server).
+    pub fn read_dir(dir: &Path) -> Result<SoundBanks, String> {
+        let mut banks = SoundBanks::default();
+        let mut files = Vec::new();
+        walk(dir, &mut files)?;
+        files.sort();
+        for path in files {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if EXTENSIONS.iter().any(|e| name.ends_with(e)) {
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                banks.add_data(read_file(name, &text).map_err(|e| format!("{}: {e}", path.display()))?);
+            }
+        }
+        banks.impacts.sort_by(|a, b| (&a.tool, &a.target).cmp(&(&b.tool, &b.target)));
+        Ok(banks)
+    }
+}
+
+fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.is_dir() {
+            walk(&path, out)?;
+        } else {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// A mix state of the data as the engine's.
+pub fn mix_state(def: &MixStateDef) -> MixState {
+    let mut state = MixState::default();
+    for (c, db) in &def.channels {
+        state = state.with_channel(c.channel(), *db);
+    }
+    for (g, db) in &def.groups {
+        state = state.with_group(g.group(), *db);
+    }
+    for (g, hz) in &def.cutoffs {
+        state = state.with_cutoff(g.group(), *hz);
+    }
+    state.with_echo(def.echo_db)
+}
+
+/// Gives the engine the states of the data (they replace the engine's own of the same name).
+pub fn define_states(audio: &mut GoboAudio, mix: &Mix) {
+    for def in &mix.states {
+        audio.define_state(&def.name, mix_state(def));
+    }
+}
+
+/// Where the data is and whether it was read.
+#[derive(Resource)]
+pub struct SoundFolder {
+    pub path: String,
+    handle: Option<Handle<LoadedFolder>>,
+    pub ready: bool,
+}
+
+impl Default for SoundFolder {
+    fn default() -> Self {
+        SoundFolder { path: "data/sound".into(), handle: None, ready: false }
+    }
+}
+
+fn start(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>) {
+    let path = folder.path.clone();
+    folder.handle = Some(server.load_folder(path));
+}
+
+fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res<Assets<SoundData>>, mut banks: ResMut<SoundBanks>, mut audio: ResMut<GoboAudio>) {
+    if !folder.ready
+        && let Some(handle) = &folder.handle
+        && server.is_loaded_with_dependencies(handle)
+    {
+        let seed = banks.random();
+        let mut fresh = SoundBanks::default();
+        fresh.seed((seed * 1.0e9) as u64);
+        let mut list: Vec<&SoundData> = files.iter().map(|(_, d)| d).collect();
+        list.sort_by_key(|d| match d {
+            SoundData::Bank(b) => format!("b{}", b.id),
+            SoundData::Impact(r) => format!("i{}{}", r.tool, r.target),
+            SoundData::Mix(_) => "m".into(),
+            SoundData::Space(s) => format!("s{}", s.id),
+            SoundData::Surface(s) => format!("u{}", s.id),
+        });
+        for d in list {
+            fresh.add_data(d.clone());
+        }
+        define_states(&mut audio, &fresh.mix);
+        info!("prism.sound: {} banks, {} impact rules, {} mix states, {} spaces, {} surfaces", fresh.banks.len(), fresh.impacts.len(), fresh.mix.states.len(), fresh.spaces.len(), fresh.surfaces.len());
+        *banks = fresh;
+        folder.ready = true;
+    }
+}
+
+fn tick(time: Res<Time<Real>>, mut banks: ResMut<SoundBanks>, mut audio: ResMut<GoboAudio>, mut capture: ResMut<debug::Capture>, offline: Option<ResMut<OfflineAudio>>) {
+    banks.tick(&mut audio, time.delta_secs());
+    capture.tick(time.elapsed_secs(), offline);
+}
+
+/// Sounds from a Rust system: the registry and the engine together.
+#[derive(SystemParam)]
+pub struct Sounds<'w> {
+    pub audio: ResMut<'w, GoboAudio>,
+    pub banks: ResMut<'w, SoundBanks>,
+}
+
+impl Sounds<'_> {
+    /// Play a bank (the voice number of its main sound, 0 when nothing played).
+    pub fn play(&mut self, id: &str, play: &Play) -> u64 {
+        self.banks.play(&mut self.audio, id, play)
+    }
+    /// Play a bank at a point of the world.
+    pub fn at(&mut self, id: &str, point: Vec3) -> u64 {
+        self.banks.play(&mut self.audio, id, &Play::new().at(point))
+    }
+    /// Play a bank with no place (the hero's own, the interface).
+    pub fn local(&mut self, id: &str) -> u64 {
+        self.banks.play(&mut self.audio, id, &Play::new())
+    }
+    pub fn start_loop(&mut self, id: &str, play: &Play) -> u64 {
+        self.banks.start_loop(&mut self.audio, id, play)
+    }
+    pub fn set_loop(&mut self, loop_id: u64, play: &Play) {
+        self.banks.set_loop(&mut self.audio, loop_id, play);
+    }
+    pub fn stop_loop(&mut self, loop_id: u64, fade: f32) {
+        self.banks.stop_loop(&mut self.audio, loop_id, fade);
+    }
+    pub fn place(&mut self, id: &str, place: Place) -> u64 {
+        self.banks.play(&mut self.audio, id, &Play::new().place(place))
+    }
+}
+
+/// Play a bank from code that has the whole world (an exclusive host function).
+pub fn play_in_world(world: &mut World, id: &str, play: &Play) -> u64 {
+    world.resource_scope::<SoundBanks, u64>(|world, mut banks| {
+        let mut audio = world.resource_mut::<GoboAudio>();
+        banks.play(&mut audio, id, play)
+    })
+}
+
+/// The plugin the generated `prism_packages` crate adds (after `GoboPlugin`).
+#[derive(Default)]
+pub struct PrismPackagePlugin;
+
+impl Plugin for PrismPackagePlugin {
+    fn build(&self, app: &mut App) {
+        let Some(mut scripts) = app.world_mut().get_resource_mut::<GoboRuntime>() else {
+            error!("prism.sound: add `PrismPackagesPlugin` after `GoboPlugin`");
+            return;
+        };
+        scripts.add_module(api::SoundApi::module());
+        app.register_type::<SoundBank>()
+            .register_type::<Mix>()
+            .register_type::<Space>()
+            .register_type::<Surface>()
+            .register_type::<ImpactRule>()
+            .init_asset::<SoundData>()
+            .init_asset_loader::<SoundLoader>()
+            .init_asset::<BodySound>()
+            .init_asset_loader::<body::BodyLoader>()
+            .init_resource::<SoundBanks>()
+            .init_resource::<SoundContext>()
+            .init_resource::<SoundFolder>()
+            .init_resource::<debug::Capture>()
+            .init_resource::<debug::SoundDebug>()
+            .add_systems(Startup, start)
+            .add_systems(Update, (collect, tick).chain());
+    }
+}
+
+/// The text of `scripts/host.goboi`: the interface of `sound` for the language server.
+pub fn interface() -> String {
+    format!("// The interface of prism.sound (made by `cargo test` in crate/): the sound module.\n{}", api::SoundApi::module().goboi())
+}
+
+/// A blow from code that has the whole world: the rule of the tool and target gives the bank of the body and one for each mark.
+/// Gives the voice number of the body (0: no rule, or nothing played).
+pub fn impact_in_world(world: &mut World, tool: &str, target: &str, force: f32, place: Place, mark: &str) -> u64 {
+    let Some(rule) = world.resource::<SoundBanks>().impact_rule(tool, target).cloned() else {
+        warn!("sound: no impact rule for {tool} on {target}");
+        return 0;
+    };
+    let play = Play::new().place(place).with("force", force);
+    let voice = play_in_world(world, &rule.bank, &play);
+    for (m, bank) in &rule.marks {
+        if m == mark {
+            play_in_world(world, bank, &play);
+        }
+    }
+    voice
+}

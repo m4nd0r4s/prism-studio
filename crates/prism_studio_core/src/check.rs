@@ -202,6 +202,7 @@ pub fn check_project(project: &Project, registry: &KindRegistry) -> CheckReport 
     check_layout(project, &mut report);
     check_packages(project, &mut report);
     check_runtime_packages(project, &mut report);
+    crate::check_sound::check_sound(project, &mut report);
 
     let scan = match Scan::run(project, registry, None) {
         Ok(scan) => scan,

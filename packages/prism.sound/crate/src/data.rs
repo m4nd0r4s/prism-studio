@@ -1,0 +1,507 @@
+//! The data of sound: a bank, the mix, a space, a surface and an impact rule. Each is a file `data/sound/<name>.<kind>.data.ron`
+//! (`type: "SoundBank"`, `"Mix"`, `"Space"`, `"Surface"`, `"ImpactRule"`) that the Studio edits in its Data view: the types are
+//! reflected and registered, so it knows their fields and ranges.
+//!
+//! ```ron
+//! (
+//!     version: 1,
+//!     type: "SoundBank",
+//!     values: (
+//!         id: "hit.flesh",
+//!         channel: Impacts,
+//!         variations: [(file: "audio/hit_flesh_1.wav"), (file: "audio/hit_flesh_2.wav"), (file: "audio/hit_flesh_3.wav")],
+//!         avoid_last: 1,
+//!         volume: 0.4,
+//!         volume_db: (-1.5, 1.5),
+//!         pitch_st: (-1.0, 1.0),
+//!         spatial: Some((min: 2.0, max: 40.0)),
+//!         layers: [(name: "crack", variations: [(file: "audio/crack_1.wav")], chance: 0.3, delay: 0.02)],
+//!         params: [(name: "force", target: Volume, curve: [(0.0, -4.0), (1.0, 3.0)])],
+//!     ),
+//! )
+//! ```
+use bevy::prelude::*;
+use bevy_gobo::{Channel, Group};
+use serde::Deserialize;
+
+/// The channels of the engine a bank can play on (the table of `05 Sistemas/Som` § Motor).
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+pub enum SoundChannel {
+    /// Effects with no place, in front of the hero (the legacy `audio::play`).
+    Sfx,
+    /// Blows: a tool on a target.
+    #[default]
+    Impacts,
+    /// Feet, cloth, armour.
+    Steps,
+    /// Creature voices.
+    Voices,
+    /// The trades' work sounds and loops (forge fire, saw).
+    Craft,
+    /// Long ambience beds.
+    Beds,
+    /// Single sounds scattered round the listener.
+    Spots,
+    /// The hero's own sounds (the candle, the heartbeat, a technique).
+    Hero,
+    /// Music tracks and layers.
+    Music,
+    /// Short musical phrases over the music.
+    Stingers,
+    /// Interface sounds.
+    Interface,
+}
+
+impl SoundChannel {
+    pub fn channel(self) -> Channel {
+        match self {
+            SoundChannel::Sfx => Channel::Sfx,
+            SoundChannel::Impacts => Channel::Impacts,
+            SoundChannel::Steps => Channel::Steps,
+            SoundChannel::Voices => Channel::Voices,
+            SoundChannel::Craft => Channel::Craft,
+            SoundChannel::Beds => Channel::Beds,
+            SoundChannel::Spots => Channel::Spots,
+            SoundChannel::Hero => Channel::Hero,
+            SoundChannel::Music => Channel::Music,
+            SoundChannel::Stingers => Channel::Stingers,
+            SoundChannel::Interface => Channel::Interface,
+        }
+    }
+}
+
+/// The groups of channels (a volume and a low-pass filter each).
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+pub enum SoundGroup {
+    #[default]
+    World,
+    Hero,
+    Interface,
+    Music,
+}
+
+impl SoundGroup {
+    pub fn group(self) -> Group {
+        match self {
+            SoundGroup::World => Group::World,
+            SoundGroup::Hero => Group::Hero,
+            SoundGroup::Interface => Group::Interface,
+            SoundGroup::Music => Group::Music,
+        }
+    }
+}
+
+/// One of the files a bank can play, and how often (weights are relative).
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Variation {
+    /// A sound file of the project (`audio/hit_flesh_1.wav`).
+    pub file: String,
+    pub weight: f32,
+    /// Added to the level of the bank when this variation plays (dB).
+    pub gain_db: f32,
+    /// Only while a parameter is in a range: `(name, from, to)`, `to` not included (a hammer blow of force 0.3 plays the light variation).
+    pub when: Option<(String, f32, f32)>,
+}
+
+impl Default for Variation {
+    fn default() -> Self {
+        Variation { file: String::new(), weight: 1.0, gain_db: 0.0, when: None }
+    }
+}
+
+/// How a sound fades with distance: the full volume up to `min`, 6 dB less for each doubling (times `rolloff`), nothing beyond `max`.
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct SpatialRule {
+    /// Metres of full volume.
+    pub min: f32,
+    /// Metres of silence: the sound is not played from further away.
+    pub max: f32,
+    pub rolloff: f32,
+    /// Read by the spaces (S3): how much of the highs a far source loses, 0 to 1.
+    pub muffle: f32,
+    /// Read by the spaces (S3): the sound is held back by walls between its place and the listener's.
+    pub occlusion: bool,
+}
+
+impl Default for SpatialRule {
+    fn default() -> Self {
+        SpatialRule { min: 2.0, max: 40.0, rolloff: 1.0, muffle: 0.5, occlusion: true }
+    }
+}
+
+/// What the bank says of its own voices.
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct VoiceRule {
+    /// The most of this bank sounding at once (0: no limit).
+    pub max: u32,
+    /// The least seconds between two starts (0: none).
+    pub min_interval: f32,
+    /// More stays when the 48 voices are busy (`None`: the channel's own).
+    pub priority: Option<i32>,
+    /// When `max` is reached: `Oldest` lets the oldest voice of the bank go, `Drop` does not play the new one.
+    pub steal: Steal,
+}
+
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+pub enum Steal {
+    #[default]
+    Oldest,
+    Drop,
+}
+
+/// A sound played together with the main one: the body behind the blow, the tail after it. Each has its own delay, gain and chance.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Layer {
+    pub name: String,
+    pub variations: Vec<Variation>,
+    /// Seconds after the main sound.
+    pub delay: f32,
+    /// Added to the level of the main sound (dB).
+    pub gain_db: f32,
+    /// A ratio on the pitch of the main sound.
+    pub pitch: f32,
+    /// The chance, 0 to 1, that the layer plays at all.
+    pub chance: f32,
+    /// The layer plays only when this parameter is given and above 0.5 (`cracked`, `weak`); empty: always.
+    pub needs: String,
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        Layer { name: String::new(), variations: Vec::new(), delay: 0.0, gain_db: 0.0, pitch: 1.0, chance: 1.0, needs: String::new() }
+    }
+}
+
+/// What a parameter moves.
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+pub enum ParamTarget {
+    /// The level, the curve gives dB.
+    #[default]
+    Volume,
+    /// The pitch, the curve gives semitones.
+    Pitch,
+    /// The level of one layer (its index in `layers`), the curve gives dB; -80 is off.
+    Layer(u32),
+}
+
+/// A number the game gives with a sound (`force`, `heat`) and what it does: a curve of `(value, result)` points joined by lines and held at the ends.
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct ParamRule {
+    pub name: String,
+    pub target: ParamTarget,
+    pub curve: Vec<(f32, f32)>,
+}
+
+impl ParamRule {
+    /// The result of the curve at `x`.
+    pub fn at(&self, x: f32) -> f32 {
+        let (Some(first), Some(last)) = (self.curve.first(), self.curve.last()) else { return 0.0 };
+        if x <= first.0 {
+            return first.1;
+        }
+        if x >= last.0 {
+            return last.1;
+        }
+        for pair in self.curve.windows(2) {
+            let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+            if x <= x1 {
+                return if x1 > x0 { y0 + (y1 - y0) * (x - x0) / (x1 - x0) } else { y1 };
+            }
+        }
+        last.1
+    }
+}
+
+/// One sound event: the files it can play, how they are drawn, where it goes, how many may sound.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct SoundBank {
+    /// The name scripts use (`hit.flesh`, `forge.hit_hot`).
+    pub id: String,
+    pub channel: SoundChannel,
+    pub variations: Vec<Variation>,
+    /// Do not repeat the last this many variations (while there are others to pick).
+    pub avoid_last: u32,
+    /// The chance, 0 to 1, that the bank plays at all (a cry that comes half the time).
+    pub chance: f32,
+    /// The level of the sound, 1 is the file as it is.
+    pub volume: f32,
+    /// A level drawn at each play, in dB, between the two numbers.
+    pub volume_db: (f32, f32),
+    /// The speed of the file, 1 is as recorded (lower is deeper and longer).
+    pub pitch: f32,
+    /// A pitch drawn at each play, in semitones, between the two numbers.
+    pub pitch_st: (f32, f32),
+    /// The distance rule, for a bank that is heard in the world (`None`: the engine's own).
+    pub spatial: Option<SpatialRule>,
+    pub voices: VoiceRule,
+    /// The sounds that go with the main one.
+    pub layers: Vec<Layer>,
+    pub params: Vec<ParamRule>,
+    /// A loop: it plays until it is stopped and starts at a drawn place in the file.
+    pub looping: bool,
+    /// What it is, for the person who edits it.
+    pub note: String,
+}
+
+impl Default for SoundBank {
+    fn default() -> Self {
+        SoundBank {
+            id: String::new(),
+            channel: SoundChannel::Impacts,
+            variations: Vec::new(),
+            avoid_last: 1,
+            chance: 1.0,
+            volume: 1.0,
+            volume_db: (0.0, 0.0),
+            pitch: 1.0,
+            pitch_st: (0.0, 0.0),
+            spatial: None,
+            voices: VoiceRule::default(),
+            layers: Vec::new(),
+            params: Vec::new(),
+            looping: false,
+            note: String::new(),
+        }
+    }
+}
+
+impl SoundBank {
+    /// Every sound file the bank names, layers included.
+    pub fn files(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = self.variations.iter().map(|v| v.file.as_str()).collect();
+        for l in &self.layers {
+            out.extend(l.variations.iter().map(|v| v.file.as_str()));
+        }
+        out
+    }
+
+    /// What is wrong with the bank, in words (empty: it is sound).
+    pub fn problems(&self) -> Vec<String> {
+        let mut p = Vec::new();
+        let id = &self.id;
+        if id.is_empty() {
+            p.push("a bank needs an id".to_string());
+        }
+        let list = |vars: &[Variation], what: &str, p: &mut Vec<String>| {
+            if vars.iter().any(|v| v.file.is_empty()) {
+                p.push(format!("`{id}`: {what} has a variation with no file"));
+            }
+            if vars.iter().any(|v| !v.weight.is_finite() || v.weight < 0.0) || (!vars.is_empty() && vars.iter().map(|v| v.weight).sum::<f32>() <= 0.0) {
+                p.push(format!("`{id}`: {what} has weights that are negative or add up to nothing"));
+            }
+        };
+        if self.variations.is_empty() && self.layers.is_empty() {
+            p.push(format!("`{id}` plays nothing: no variations and no layers"));
+        }
+        list(&self.variations, "the bank", &mut p);
+        for l in &self.layers {
+            if l.variations.is_empty() {
+                p.push(format!("`{id}`: layer `{}` has no variations", l.name));
+            }
+            list(&l.variations, &format!("layer `{}`", l.name), &mut p);
+            if !(0.0..=1.0).contains(&l.chance) {
+                p.push(format!("`{id}`: layer `{}` has a chance outside 0 to 1", l.name));
+            }
+            if l.delay < 0.0 || !l.delay.is_finite() {
+                p.push(format!("`{id}`: layer `{}` has a negative delay", l.name));
+            }
+        }
+        if !(0.0..=1.0).contains(&self.chance) {
+            p.push(format!("`{id}`: the chance is outside 0 to 1"));
+        }
+        if !self.volume.is_finite() || self.volume < 0.0 {
+            p.push(format!("`{id}`: the volume is negative"));
+        }
+        if self.pitch <= 0.0 || !self.pitch.is_finite() {
+            p.push(format!("`{id}`: the pitch must be above 0"));
+        }
+        if self.volume_db.0 > self.volume_db.1 || self.pitch_st.0 > self.pitch_st.1 {
+            p.push(format!("`{id}`: a random range goes from high to low"));
+        }
+        if let Some(s) = self.spatial
+            && (s.min <= 0.0 || s.max <= s.min)
+        {
+            p.push(format!("`{id}`: the distances must be 0 < min < max"));
+        }
+        for rule in &self.params {
+            if rule.curve.is_empty() || rule.curve.windows(2).any(|w| w[0].0 > w[1].0) {
+                p.push(format!("`{id}`: parameter `{}` needs a curve whose values rise", rule.name));
+            }
+            if let ParamTarget::Layer(i) = rule.target
+                && i as usize >= self.layers.len()
+            {
+                p.push(format!("`{id}`: parameter `{}` points at layer {i}, which is not there", rule.name));
+            }
+        }
+        p
+    }
+}
+
+/// A mix state: gains for channels and groups (dB), cut-offs for groups (Hz) and the echo return, as the engine's `MixState`.
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct MixStateDef {
+    pub name: String,
+    pub channels: Vec<(SoundChannel, f32)>,
+    /// A shift of every channel of the group, after the channels' own.
+    pub groups: Vec<(SoundGroup, f32)>,
+    pub cutoffs: Vec<(SoundGroup, f32)>,
+    pub echo_db: f32,
+}
+
+/// A rule that lowers one channel while a sound plays (read by the mix session).
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct DuckRule {
+    /// The bank whose sound lowers the other.
+    pub on: String,
+    pub target: SoundChannel,
+    pub db: f32,
+    pub seconds: f32,
+}
+
+/// The mix of a game: its named states and what ducks what.
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Mix {
+    pub states: Vec<MixStateDef>,
+    pub ducks: Vec<DuckRule>,
+}
+
+/// The echo of a kind of place.
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Echo {
+    /// 0 a small room, 1 a cave.
+    pub room_size: f32,
+    /// 0 dark, 1 bright.
+    pub damping: f32,
+    pub width: f32,
+    pub level_db: f32,
+}
+
+impl Default for Echo {
+    fn default() -> Self {
+        Echo { room_size: 0.1, damping: 0.8, width: 1.0, level_db: -80.0 }
+    }
+}
+
+/// A kind of place: its echo, how what comes from outside is held back, how much of the outside ambience gets in.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Space {
+    pub id: String,
+    pub echo: Echo,
+    /// What comes from another space loses this much (dB).
+    pub outside_db: f32,
+    /// ... and its highs above this many Hz.
+    pub outside_cutoff_hz: f32,
+    /// How much of the ambience of outside comes in, 0 to 1.
+    pub ambience_in: f32,
+    pub note: String,
+}
+
+impl Default for Space {
+    fn default() -> Self {
+        Space { id: String::new(), echo: Echo::default(), outside_db: 0.0, outside_cutoff_hz: 20_000.0, ambience_in: 1.0, note: String::new() }
+    }
+}
+
+/// A kind of ground: the banks of a step, a run, a drag and a landing, the wet versions, and the matter it is.
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Surface {
+    pub id: String,
+    /// The material of `prism.materials` this ground is (stone, oak, clay, sand, compost).
+    pub matter: String,
+    pub step: String,
+    pub run: String,
+    pub drag: String,
+    pub land: String,
+    /// The bank used instead of `step` when the ground is wet.
+    pub wet_step: String,
+    pub note: String,
+}
+
+/// Which banks play for a tool on a target: the body of the blow, and the marks that add a layer (`weak`, `crit`, `heavy`, `wrong`).
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct ImpactRule {
+    /// The class of the tool (`iron`, `wood`, `fist`) or `any`.
+    pub tool: String,
+    /// The class of the target (`flesh`, `hide`, `shell`, `wood`...).
+    pub target: String,
+    /// The bank of the blow.
+    pub bank: String,
+    /// `(mark, bank)`: a bank that plays on top when the blow has that mark.
+    pub marks: Vec<(String, String)>,
+    pub note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename = "Data")]
+struct File<T> {
+    #[allow(dead_code)]
+    version: u32,
+    r#type: String,
+    values: T,
+}
+
+/// Reads the text of a `.data.ron` of the type `kind`.
+pub fn read<T: for<'de> Deserialize<'de>>(text: &str, kind: &str) -> Result<T, String> {
+    let file: File<T> = ron::from_str(text).map_err(|e| e.to_string())?;
+    if file.r#type != kind {
+        return Err(format!("its type is `{}`, not `{kind}`", file.r#type));
+    }
+    Ok(file.values)
+}
+
+pub fn read_bank(text: &str) -> Result<SoundBank, String> {
+    let bank: SoundBank = read(text, "SoundBank")?;
+    match bank.problems().first() {
+        Some(p) => Err(p.clone()),
+        None => Ok(bank),
+    }
+}
+
+pub fn read_mix(text: &str) -> Result<Mix, String> {
+    read(text, "Mix")
+}
+
+pub fn read_space(text: &str) -> Result<Space, String> {
+    let space: Space = read(text, "Space")?;
+    if space.id.is_empty() { Err("a space needs an id".into()) } else { Ok(space) }
+}
+
+pub fn read_surface(text: &str) -> Result<Surface, String> {
+    let surface: Surface = read(text, "Surface")?;
+    if surface.id.is_empty() { Err("a surface needs an id".into()) } else { Ok(surface) }
+}
+
+pub fn read_impact(text: &str) -> Result<ImpactRule, String> {
+    let rule: ImpactRule = read(text, "ImpactRule")?;
+    if rule.target.is_empty() || rule.bank.is_empty() { Err("an impact rule needs a target and a bank".into()) } else { Ok(rule) }
+}
