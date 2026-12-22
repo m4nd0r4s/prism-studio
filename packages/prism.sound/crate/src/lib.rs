@@ -22,6 +22,7 @@ pub mod body;
 pub mod context;
 pub mod data;
 pub mod debug;
+pub mod impact;
 pub mod space;
 pub mod steps;
 
@@ -34,6 +35,7 @@ pub use steps::{Footfall, Gait, Outfit, StepKind, StepLog, Stepper};
 pub use data::*;
 
 /// What a file of `data/sound` holds.
+pub use impact::{Blow, Layered, SoundClass, blow_in_world};
 #[derive(Asset, TypePath, Clone, Debug)]
 pub enum SoundData {
     Bank(SoundBank),
@@ -44,9 +46,10 @@ pub enum SoundData {
     Impact(ImpactRule),
     Ambience(Ambience),
 }
+    Class(SoundClass),
 
-/// The extensions of the seven kinds of sound data.
-pub const EXTENSIONS: [&str; 7] = ["sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "footwear.data.ron", "impact.data.ron", "ambience.data.ron"];
+/// The extensions of the eight kinds of sound data.
+pub const EXTENSIONS: [&str; 8] = ["class.data.ron", "sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "footwear.data.ron", "impact.data.ron", "ambience.data.ron"];
 
 /// Reads the text of a sound data file by its name.
 pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
@@ -59,6 +62,7 @@ pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
         _ if name.ends_with(".impact.data.ron") => data::read_impact(text).map(SoundData::Impact),
         _ if name.ends_with(".ambience.data.ron") => data::read_ambience(text).map(SoundData::Ambience),
         _ => Err(format!("`{name}` is not a sound data file")),
+        _ if name.ends_with(".class.data.ron") => impact::read_class(text).map(SoundData::Class),
     }
 }
 
@@ -101,6 +105,9 @@ impl SoundBanks {
             SoundData::Impact(r) => self.impacts.push(r),
             SoundData::Ambience(a) => {
                 self.ambiences.insert(a.id.clone(), a);
+            SoundData::Class(c) => {
+                self.classes.insert(c.id.clone(), c);
+            }
             }
         }
     }
@@ -197,6 +204,7 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
         for d in list {
             fresh.add_data(d.clone());
         }
+            SoundData::Class(c) => format!("c{}", c.id),
         define_states(&mut audio, &fresh.mix);
         info!(
             "prism.sound: {} banks, {} impact rules, {} mix states, {} spaces, {} surfaces, {} footwear, {} ambiences",
@@ -288,6 +296,7 @@ impl Plugin for PrismPackagePlugin {
             .init_resource::<debug::Capture>()
             .init_resource::<debug::SoundDebug>()
             .add_systems(Startup, start)
+            .register_type::<SoundClass>()
             .init_resource::<SpaceField>()
             .init_resource::<AmbienceDirector>()
             .init_resource::<StepLog>()
@@ -300,19 +309,8 @@ pub fn interface() -> String {
     format!("// The interface of prism.sound (made by `cargo test` in crate/): the sound module.\n{}", api::SoundApi::module().goboi())
 }
 
-/// A blow from code that has the whole world: the rule of the tool and target gives the bank of the body and one for each mark.
-/// Gives the voice number of the body (0: no rule, or nothing played).
+/// A blow from code that has the whole world: by the classes of the matters of the tool and the target (`impact`), or the rule of the pair when there is one.
+/// Gives the voice number of the first bank played (0: nothing).
 pub fn impact_in_world(world: &mut World, tool: &str, target: &str, force: f32, place: Place, mark: &str) -> u64 {
-    let Some(rule) = world.resource::<SoundBanks>().impact_rule(tool, target).cloned() else {
-        warn!("sound: no impact rule for {tool} on {target}");
-        return 0;
-    };
-    let play = Play::new().place(place).with("force", force);
-    let voice = play_in_world(world, &rule.bank, &play);
-    for (m, bank) in &rule.marks {
-        if m == mark {
-            play_in_world(world, bank, &play);
-        }
-    }
-    voice
+    blow_in_world(world, &Blow::new(tool, target, force).mark(mark), place)
 }

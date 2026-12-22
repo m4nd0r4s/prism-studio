@@ -20,6 +20,13 @@ fn impact(tool: string, target: string, force: float, at: Vec3, mark: string)
 fn impact_on(tool: string, target: string, force: float, e: Entity, mark: string)
 /// A blow with no place (the hero's own).
 fn impact_local(tool: string, target: string, force: float, mark: string)
+/// A blow with the numbers the classes read besides the eight properties (`{"edge": 1.0}` for a cutting edge, `{"soft": 0.8}` for hot metal, `{"drop": 1.0}` for a thing let fall);
+/// `mark` can also be `rub` (a tool dragged over the target) or empty.
+fn blow(tool: string, target: string, force: float, params: Map<string, float>, at: Vec3, mark: string)
+/// The same on something that moves: the sound follows the entity.
+fn blow_on(tool: string, target: string, force: float, params: Map<string, float>, e: Entity, mark: string)
+/// The same with no place (the hero's own, a bench in front of the hero).
+fn blow_local(tool: string, target: string, force: float, params: Map<string, float>, mark: string)
 /// Start a looping bank at a point. Gives the loop id for `loop_set` and `stop`.
 fn loop_at(bank: string, at: Vec3) -> int
 /// Start a looping bank on an entity: it follows.

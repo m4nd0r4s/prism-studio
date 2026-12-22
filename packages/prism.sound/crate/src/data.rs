@@ -233,7 +233,7 @@ impl ParamRule {
 #[reflect(Default)]
 #[serde(default)]
 pub struct SoundBank {
-    /// The name scripts use (`hit.flesh`, `forge.hit_hot`).
+    /// The name scripts use (`fight.swing`, `impact.body.metal`).
     pub id: String,
     pub channel: SoundChannel,
     pub variations: Vec<Variation>,

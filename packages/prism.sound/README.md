@@ -1,6 +1,6 @@
 # prism.sound
 
-Sound as data. A game says *what happens* (`sound::local("fight.swing")`, `sound::impact_on("any", "hide", 0.5, creature, "crit")`) and the sound bank says *how it sounds*: which files, which one this time (a weighted draw that does not repeat the last), how loud and how high (a little random each time), what the numbers of the game do to it (a harder blow is louder, a hotter bar sizzles more), what plays with it (layers with a delay and a chance), how many may sound at once, and how far it carries. The engine under it is `bevy_gobo`'s `GoboAudio` (bevy_seedling): channels, 3D, echo, mix states, the 48-voice cap.
+Sound as data. A game says *what happens* (`sound::local("fight.swing")`, `sound::blow_on("steel", "hide", 0.5, {}, creature, "crit")`) and the sound bank says *how it sounds*: which files, which one this time (a weighted draw that does not repeat the last), how loud and how high (a little random each time), what the numbers of the game do to it (a harder blow is louder, a hotter bar sizzles more), what plays with it (layers with a delay and a chance), how many may sound at once, and how far it carries. The engine under it is `bevy_gobo`'s `GoboAudio` (bevy_seedling): channels, 3D, echo, mix states, the 48-voice cap.
 
 A runtime package: a Rust crate (`prism_sound`) with the data types, the loader, the draw and the Gobo module `sound`, and `scripts/host.goboi` (the module's interface, made by `cargo test`).
 
@@ -12,6 +12,7 @@ Files of `assets/data/sound/**` (any folder), read from `*.<kind>.data.ron`:
 |---|---|---|
 | `x.sound.data.ron` | `SoundBank` | one bank: `id`, `channel`, `variations` (`file`, `weight`, `gain_db`, `when` a parameter range), `avoid_last`, `chance`, `volume`, `volume_db` and `pitch_st` (random ranges), `spatial` (`min`, `max`, `rolloff`), `voices` (`max`, `min_interval`, `steal: Oldest/Drop`), `layers`, `params`, `looping` |
 | `x.impact.data.ron` | `ImpactRule` | what a blow sounds like: `tool`, `target`, `bank`, `marks` (`("crit", "fight.crit")` plays a second bank on top) |
+| `x.class.data.ron` | `SoundClass` | how a family of matters sounds in a blow: `matters` (ids of `prism.materials`), `categories`, `typical`, the banks `strike` (as a tool), `body` (as a target), `ring`, `rub` (dragged), `marks` (`("crit", "fight.crit")`), `ring_from` |
 | `x.mix.data.ron` | `Mix` | the mix states (`normal`, `fight`...) as channel and group gains and cut-offs, and the ducking rules |
 | `x.space.data.ron` | `Space` | the echo of a kind of place (forge, hall, mine), and its `floor`: the `Surface` under the feet there |
 | `x.surface.data.ron` | `Surface` | the ground under the feet: `matter`, the banks of a `step`, `run`, `drag` and `land` (and `wet_*` for a wet ground), the painted-map `feature` it is (`water`, `mud`, `trail`) and how loud it is (`noise`) |
@@ -31,17 +32,21 @@ use sound
 sound::local("fight.swing")                            // the hero's own, heard in front
 sound::play("creature.boar.hurt", position)            // at a point: it has a side and fades with distance
 sound::play_on("hit.hide", creature)                   // it follows the entity
-sound::with_local("forge.hit_hot", { "force": 0.8 })   // with the numbers its curves read
-sound::impact("any", "hide", 0.5, position, "crit")    // a blow: the rule of the pair picks the banks
+sound::with_local("forge.quench", { "heat": 800.0 })   // with the numbers its curves read
+sound::blow("steel", "flesh", 0.6, { "edge": 1.0 }, position, "crit")   // a blow: a tool on a matter, the classes pick the banks (see Impacts by matter)
 let loop_id = sound::loop_local("forge.fire")          // a loop: sound::loop_set(loop_id, { "bellows": 0.6 }), sound::stop(loop_id, 0.3)
 sound::attach(creature, creaturekit::path(creature))   // reads its `sound:` section; then sound::body_material(creature), sound::body_voice(creature)
 sound::snapshot("fight", 0.4)                          // the mix state
 sound::set_context("danger", "0.8")                    // a fact of where the hero is, for the sound directors
 ```
 
-From Rust: the `Sounds` system parameter (`sounds.play("forge.hit_hot", &Play::new().with("force", 0.8))`, `sounds.at`, `sounds.local`, `start_loop`, `set_loop`, `stop_loop`) or `prism_sound::play_in_world(world, id, &play)` from an exclusive function.
+From Rust: the `Sounds` system parameter (`sounds.play("forge.quench", &Play::new().with("heat", 800.0))`, `sounds.at`, `sounds.local`, `start_loop`, `set_loop`, `stop_loop`) or `prism_sound::play_in_world(world, id, &play)` from an exclusive function.
 
 The game fills `SoundContext` (zone, ring, space, surface, wet, danger, candle, raining, hour) and the sound directors read it; a hand that holds a fact (`SoundContext::force`, the debug panel) wins over what the game tells.
+
+## Impacts by matter
+
+A blow is a **tool on a target** (`Blow::new("iron", "oak", 0.6)`, `sound::blow`, `sound::blow_on`, `sound::blow_local`, `Sounds::blow`, `blow_in_world`), each a matter of `prism.materials` (or the id of a class, which stands for its `typical` matter). Every matter is in one `SoundClass`; the class names the banks: what a tool of that class sounds like striking (`strike`), what a target of that class answers (`body`), the ring that stays (`ring`) and what a tool dragged over it sounds like (`rub`). `SoundBanks::plan_blow` is the whole decision and is a pure function: the rule of the pair if the data has one, else the `strike` of the tool, the `body` of the target, a `ring` from whichever side rings more (elasticity, hardness and purity, cold, not damped by a soft thing on the other side) and the bank of the blow's `mark` (`weak`, `crit`, `heavy`). The eight properties reach each bank as the numbers its curves read: `force`, `hard`, `dense`, `elastic`, `tough`, `rough` (corrosion), `pure`, `window`, `affinity` and `against` (the hardness of the other side). The caller adds its own, and they win: `edge` (0 blunt, 1 cut), `soft` (hot metal), `heat`, `cracked`, `drop` (a thing let fall), `ring`. A blow marked `rub` plays only the `rub` bank. `class_problems` and the rules `sound/class-bank` and `sound/class-matter` of `prism check` say what is missing.
 
 ## Footsteps
 
@@ -56,7 +61,7 @@ Add a `Stepper` to a body and the package plays its feet: from the `prism.motion
 
 ## Rules a bank can not break
 
-`SoundBanks::problems(has_file)` and `prism check` (rules `sound/*` in the Studio core): a file that is not there, a bank without files or with a repeated id, a stereo file in a bank of the world, a peak above -1 dBFS, a file that `fontes.toml` does not list (where it came from, its licence; only CC0 comes in), a file no bank plays.
+`SoundBanks::problems(has_file)` and `prism check` (rules `sound/*` in the Studio core): a sound class with a bank that is not there or a matter in two classes, a file that is not there, a bank without files or with a repeated id, a stereo file in a bank of the world, a peak above -1 dBFS, a file that `fontes.toml` does not list (where it came from, its licence; only CC0 comes in), a file no bank plays.
 
 ## Testing without listening
 

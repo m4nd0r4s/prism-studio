@@ -3,7 +3,7 @@
 //! | verb | argument | what it does |
 //! |---|---|---|
 //! | `play` | `bank[:x,y,z]` | plays a bank (at the point when there is one) |
-//! | `impact` | `tool:target:force[:mark]` | a blow through the rules |
+//! | `impact` | `tool:target:force[:mark][:name=value...]` | a blow between two matters (`steel:flesh:0.8:crit`, `iron:iron:0.9:heat=0.8:soft=1`): what plays and with which numbers |
 //! | `snapshot` | `name` | moves the mix to a state |
 //! | `context` | `key:value` | sets a fact of the `SoundContext` and holds it against what the game says (`surface:stone`, `danger:0.8`); `key:auto` lets it go |
 //! | `expect` | `bank:n` | fails (the run ends with code 3) when the bank was played fewer than `n` times since the start |
@@ -91,12 +91,22 @@ pub fn run(world: &mut World, verb: &str, arg: &str) -> String {
         }
         "impact" => {
             if parts.len() < 3 {
-                return "sound impact needs tool:target:force[:mark]".into();
+                return "sound impact needs tool:target:force[:mark][:name=value...]".into();
             }
             let force = parts[2].parse().unwrap_or(0.5);
             let at = world.get_resource::<GoboAudio>().map_or(Vec3::ZERO, |a| a.listener_at() + Vec3::new(0.0, 0.0, -2.0));
-            let voice = crate::impact_in_world(world, parts[0], parts[1], force, bevy_gobo::Place::At(at), parts.get(3).copied().unwrap_or("plain"));
-            format!("sound impact {} on {} ({force}) -> voice {voice}", parts[0], parts[1])
+            let mut blow = crate::Blow::new(parts[0], parts[1], force);
+            for extra in parts.iter().skip(3) {
+                match extra.split_once('=') {
+                    Some((name, value)) => blow = blow.with(name, value.parse().unwrap_or(0.0)),
+                    None => blow = blow.mark(extra),
+                }
+            }
+            let table = world.get_resource::<prism_materials::Table>().cloned().unwrap_or_default();
+            let plan = world.resource::<SoundBanks>().plan_blow(&table, &blow);
+            let voice = crate::blow_in_world(world, &blow, bevy_gobo::Place::At(at));
+            let said: Vec<String> = plan.iter().map(|l| format!("{} {}", l.role, l.bank)).collect();
+            format!("sound impact {} on {} ({force}) -> voice {voice}: {}", parts[0], parts[1], said.join(", "))
         }
         "snapshot" => {
             let ok = world.resource_mut::<GoboAudio>().set_state(parts[0], 0.4);

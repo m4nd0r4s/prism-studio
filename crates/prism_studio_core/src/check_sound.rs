@@ -18,6 +18,8 @@
 //! | `sound/space-twice` | error | a zone or a building that two spaces both claim |
 //! | `sound/surface-bank` | error | a ground (`Surface`) with no step bank, or one that names a bank that is not there |
 //! | `sound/space-floor` | error | a space whose `floor` is not a ground |
+//! | `sound/class-bank` | error | a sound class (impacts by matter) whose strike, body, ring, rub or mark bank is not there, or that has no voice at all |
+//! | `sound/class-matter` | error | a matter listed in two sound classes |
 //! | `sound/footwear-bank` | error | footwear whose `clink` names a bank that is not there |
 //!
 //! It reads the data with `ron` as plain values, so that the Studio's core does not need the game's crates.
@@ -135,6 +137,44 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             walk(&path, out);
         } else {
             out.push(path);
+        }
+    }
+}
+
+/// The sound classes: the banks they name are there, they have a voice, and no matter is in two of them.
+fn check_classes(root: &Path, files: &[PathBuf], ids: &BTreeMap<String, String>, report: &mut CheckReport) {
+    let mut owner: BTreeMap<String, String> = BTreeMap::new();
+    for f in files.iter().filter(|f| f.to_string_lossy().ends_with(".class.data.ron")) {
+        let shown = f.strip_prefix(root).unwrap_or(f).to_string_lossy().replace('\\', "/");
+        let Ok(raw) = std::fs::read_to_string(f) else { continue };
+        let value: Value = match ron::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                report.problems.push(Problem::new(Severity::Error, "sound/unreadable", e.code.to_string()).at(&shown, Some(e.span.start.line), Some(e.span.start.col)));
+                continue;
+            }
+        };
+        let Some(class) = field(&value, "values") else { continue };
+        let id = field(class, "id").and_then(text).unwrap_or("").to_string();
+        let bank = |name: &str| field(class, name).and_then(text).unwrap_or("").to_string();
+        if bank("strike").is_empty() && bank("body").is_empty() {
+            report.problems.push(Problem::new(Severity::Error, "sound/class-bank", format!("the class `{id}` has neither a strike nor a body bank")).at(&shown, None, None));
+        }
+        let mut named: Vec<(String, String)> = ["strike", "body", "ring", "rub"].iter().map(|n| ((*n).to_string(), bank(n))).collect();
+        for pair in field(class, "marks").map(items).unwrap_or(&[]) {
+            if let [Value::String(mark), Value::String(b)] = items(pair) {
+                named.push((format!("mark `{mark}`"), b.clone()));
+            }
+        }
+        for (what, b) in named.into_iter().filter(|(_, b)| !b.is_empty()) {
+            if !ids.contains_key(&b) {
+                report.problems.push(Problem::new(Severity::Error, "sound/class-bank", format!("the class `{id}`: its {what} bank `{b}` is not there")).at(&shown, None, None));
+            }
+        }
+        for matter in field(class, "matters").map(items).unwrap_or(&[]).iter().filter_map(text) {
+            if let Some(other) = owner.insert(matter.to_string(), id.clone()).filter(|o| *o != id) {
+                report.problems.push(Problem::new(Severity::Error, "sound/class-matter", format!("the matter `{matter}` is in the classes `{other}` and `{id}`")).at(&shown, None, None));
+            }
         }
     }
 }
@@ -294,6 +334,7 @@ pub fn check_sound(project: &Project, report: &mut CheckReport) {
             }
         }
         check_ambience(&root.path, &files, &loops, report);
+        check_classes(&root.path, &files, &ids, report);
         // the files: there, readable, mono where they are placed, not too hot
         let mut checked: BTreeSet<String> = BTreeSet::new();
         for (file, in_world, bank) in &played {

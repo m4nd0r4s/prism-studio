@@ -94,6 +94,8 @@ struct LoopInfo {
 pub struct SoundBanks {
     pub banks: BTreeMap<String, SoundBank>,
     pub impacts: Vec<ImpactRule>,
+    /// The sound classes of the matters (`impact`).
+    pub classes: BTreeMap<String, crate::impact::SoundClass>,
     pub mix: Mix,
     pub spaces: BTreeMap<String, Space>,
     pub surfaces: BTreeMap<String, Surface>,
@@ -130,6 +132,7 @@ impl Default for SoundBanks {
             plays: BTreeMap::new(),
             missing: Vec::new(),
         }
+            classes: BTreeMap::new(),
     }
 }
 

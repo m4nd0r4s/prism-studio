@@ -185,3 +185,33 @@ fn an_ambience_that_names_the_wrong_bank_or_place_and_a_building_in_two_spaces_a
     assert!(has("sound/footwear-bank", "data/sound/iron.footwear.data.ron"), "{got:?}");
     assert!(report.problems.iter().filter(|p| p.code.starts_with("sound/")).all(|p| p.severity == Severity::Error || p.code == "sound/unused-file" || p.code == "sound/not-in-sources"), "{got:?}");
 }
+
+fn class(id: &str, matters: &str, strike: &str, body: &str, marks: &str) -> String {
+    format!("(\n    version: 1,\n    type: \"SoundClass\",\n    values: (id: \"{id}\", matters: [{matters}], strike: \"{strike}\", body: \"{body}\", marks: [{marks}]),\n)\n")
+}
+
+#[test]
+fn a_sound_class_that_names_a_missing_bank_or_shares_a_matter_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    project(&root);
+    let a = root.join("assets");
+    fs::write(a.join("audio/ok.wav"), wav(1, 0.5)).unwrap();
+    fs::write(a.join("audio/fontes.toml"), SOURCES).unwrap();
+    for id in ["s.metal", "b.metal", "b.wood"] {
+        fs::write(a.join(format!("data/sound/{id}.sound.data.ron")), bank(id, "Impacts", &["audio/ok.wav"])).unwrap();
+    }
+    fs::create_dir_all(a.join("data/sound/class")).unwrap();
+    // whole: both banks there, a mark bank there
+    fs::write(a.join("data/sound/class/metal.class.data.ron"), class("metal", "\"iron\"", "s.metal", "b.metal", "(\"crit\", \"b.wood\")")).unwrap();
+    fs::write(a.join("data/sound/class/wood.class.data.ron"), class("wood", "\"oak\"", "", "b.wood", "")).unwrap();
+    let report = run(&root);
+    assert!(report.problems.is_empty(), "{:?}", codes(&report));
+    // broken: a mark bank that is not there, and `iron` in two classes
+    fs::write(a.join("data/sound/class/metal.class.data.ron"), class("metal", "\"iron\"", "s.metal", "b.metal", "(\"crit\", \"b.missing\")")).unwrap();
+    fs::write(a.join("data/sound/class/wood.class.data.ron"), class("wood", "\"oak\", \"iron\"", "", "b.wood", "")).unwrap();
+    let report = run(&root);
+    let codes = codes(&report);
+    assert!(codes.iter().any(|c| c.starts_with("sound/class-bank:") && c.ends_with("metal.class.data.ron")), "{codes:?}");
+    assert!(codes.iter().any(|c| c.starts_with("sound/class-matter:")), "{codes:?}");
+}

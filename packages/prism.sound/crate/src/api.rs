@@ -103,6 +103,22 @@ impl SoundApi {
     pub fn impact_local(ctx: &mut HostCtx, tool: String, target: String, force: f64, mark: String) {
         impact_with(ctx, &tool, &target, force as f32, Place::None, &mark);
     }
+    /// A blow with the numbers the classes read besides the eight properties (`{"edge": 1.0}` for a cutting edge, `{"soft": 0.8}` for hot metal, `{"drop": 1.0}` for a thing let fall);
+    /// `mark` can also be `rub` (a tool dragged over the target) or empty.
+    #[gobo(values, sig = "(tool: string, target: string, force: float, params: Map<string, float>, at: Vec3, mark: string)")]
+    pub fn blow(ctx: &mut HostCtx, tool: Value, target: Value, force: Value, values: Value, at: Value, mark: Value) {
+        blow_with(ctx, &text(&tool), &text(&target), number(&force), &values, Place::At(v3(&at)), &text(&mark));
+    }
+    /// The same on something that moves: the sound follows the entity.
+    #[gobo(values, sig = "(tool: string, target: string, force: float, params: Map<string, float>, e: Entity, mark: string)")]
+    pub fn blow_on(ctx: &mut HostCtx, tool: Value, target: Value, force: Value, values: Value, e: Value, mark: Value) {
+        blow_with(ctx, &text(&tool), &text(&target), number(&force), &values, entity(&e).map_or(Place::None, Place::On), &text(&mark));
+    }
+    /// The same with no place (the hero's own, a bench in front of the hero).
+    #[gobo(values, sig = "(tool: string, target: string, force: float, params: Map<string, float>, mark: string)")]
+    pub fn blow_local(ctx: &mut HostCtx, tool: Value, target: Value, force: Value, values: Value, mark: Value) {
+        blow_with(ctx, &text(&tool), &text(&target), number(&force), &values, Place::None, &text(&mark));
+    }
     /// Start a looping bank at a point. Gives the loop id for `loop_set` and `stop`.
     #[gobo(values, sig = "(bank: string, at: Vec3) -> int")]
     pub fn loop_at(ctx: &mut HostCtx, bank: Value, at: Value) -> i64 {
@@ -214,3 +230,15 @@ fn start(ctx: &mut HostCtx, bank: &str, play: Play) -> i64 {
 pub fn impact_with(ctx: &mut HostCtx, tool: &str, target: &str, force: f32, place: Place, mark: &str) -> i64 {
     crate::impact_in_world(ctx.world(), tool, target, force, place, mark) as i64
 }
+fn blow_with(ctx: &mut HostCtx, tool: &str, target: &str, force: f32, extra: &Value, place: Place, mark: &str) {
+    let mut blow = crate::Blow::new(tool, target, force).mark(if mark == "plain" { "" } else { mark });
+    if let Value::Map(pairs) = extra {
+        for (k, val) in pairs {
+            if let Value::Str(name) = k {
+                blow = blow.with(name, number(val));
+            }
+        }
+    }
+    crate::blow_in_world(ctx.world(), &blow, place);
+}
+
