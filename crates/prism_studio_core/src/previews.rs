@@ -24,7 +24,7 @@ use crate::library::Library;
 use crate::thumbs::{self, Thumb};
 
 /// Bump it when previews are made differently: every cached one is then stale.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// The width of a UI document's thumbnail, px (the height follows the 16:9 of the canvas).
 pub const UI_W: u32 = 192;
 
@@ -129,7 +129,8 @@ pub fn plan(lib: &Library, path: &str) -> Option<Plan> {
         k if *k == kinds::INPUT_MAP => How::Input,
         k if *k == kinds::SHADER_GRAPH => How::Graph,
         k if *k == kinds::AUDIO => {
-            if path.to_ascii_lowercase().ends_with(".wav") {
+            let lower = path.to_ascii_lowercase();
+            if lower.ends_with(".wav") || lower.ends_with(".ogg") {
                 How::Wave
             } else {
                 let ext = path.rsplit('.').next().unwrap_or("this format");
@@ -378,89 +379,10 @@ pub fn card_from_json(text: &str) -> Option<Card> {
 
 // ---- waveforms -----------------------------------------------------------------------------------
 
-/// Peaks per column of a WAV file's samples (0..1), and its length in seconds. PCM 8/16/24/32 and
-/// float 32, any number of channels; anything else says so.
+/// Peaks per column of a sound file's samples (0..1), and its length in seconds (the decoder is `sound::analysis`).
 pub fn wav_peaks(src: &Path, columns: usize) -> Result<(Vec<f32>, f32), String> {
-    let meta = std::fs::metadata(src).map_err(|e| format!("cannot read the file: {e}"))?;
-    if meta.len() > 64 * 1024 * 1024 {
-        return Err(format!(
-            "too large for a waveform ({} MB)",
-            meta.len() / (1024 * 1024)
-        ));
-    }
-    let b = std::fs::read(src).map_err(|e| format!("cannot read the file: {e}"))?;
-    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
-        return Err("not a RIFF WAVE file".into());
-    }
-    let (mut fmt, mut data) = (None, None);
-    let mut at = 12;
-    while at + 8 <= b.len() {
-        let id = &b[at..at + 4];
-        let len = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
-        let body = at + 8..(at + 8 + len).min(b.len());
-        match id {
-            b"fmt " if body.len() >= 16 => {
-                let f = &b[body.clone()];
-                let tag = u16::from_le_bytes([f[0], f[1]]);
-                let ch = u16::from_le_bytes([f[2], f[3]]) as usize;
-                let rate = u32::from_le_bytes([f[4], f[5], f[6], f[7]]);
-                let bits = u16::from_le_bytes([f[14], f[15]]) as usize;
-                // 0xFFFE is "extensible": the sub-format's first two bytes are the real tag
-                let tag = if tag == 0xFFFE && f.len() >= 26 {
-                    u16::from_le_bytes([f[24], f[25]])
-                } else {
-                    tag
-                };
-                fmt = Some((tag, ch.max(1), rate.max(1), bits));
-            }
-            b"data" => data = Some(body.clone()),
-            _ => {}
-        }
-        at = at + 8 + len + (len & 1);
-    }
-    let (Some((tag, ch, rate, bits)), Some(data)) = (fmt, data) else {
-        return Err("the file has no samples".into());
-    };
-    let bytes = &b[data];
-    let width = bits / 8;
-    if width == 0 || !(tag == 1 || tag == 3) || (tag == 3 && width != 4) {
-        return Err(format!("format {tag} with {bits} bits has no waveform yet"));
-    }
-    let frames = bytes.len() / (width * ch);
-    if frames == 0 {
-        return Err("the file has no samples".into());
-    }
-    let sample = |i: usize| -> f32 {
-        let o = i * width;
-        match (tag, width) {
-            (1, 1) => (bytes[o] as f32 - 128.0) / 128.0,
-            (1, 2) => i16::from_le_bytes([bytes[o], bytes[o + 1]]) as f32 / 32768.0,
-            (1, 3) => {
-                let v = i32::from_le_bytes([0, bytes[o], bytes[o + 1], bytes[o + 2]]) >> 8;
-                v as f32 / 8_388_608.0
-            }
-            (1, 4) => {
-                i32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as f32
-                    / 2_147_483_648.0
-            }
-            _ => f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]),
-        }
-    };
-    let cols = columns.max(1);
-    let mut peaks = vec![0.0f32; cols];
-    for (c, p) in peaks.iter_mut().enumerate() {
-        let from = c * frames / cols;
-        let to = (((c + 1) * frames) / cols).max(from + 1).min(frames);
-        let step = ((to - from) / 64).max(1);
-        let mut f = from;
-        while f < to {
-            for k in 0..ch {
-                *p = p.max(sample(f * ch + k).abs());
-            }
-            f += step;
-        }
-    }
-    Ok((peaks, frames as f32 / rate as f32))
+    let d = crate::sound::analysis::decode(src)?;
+    Ok((crate::sound::analysis::peaks(&d.mono(), columns), d.seconds()))
 }
 
 /// The picture of a waveform: bars mirrored about the middle on a transparent ground.

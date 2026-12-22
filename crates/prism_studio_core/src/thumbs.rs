@@ -79,7 +79,7 @@ pub enum Make {
     Input,
     /// The card of a shader graph.
     Graph,
-    /// The waveform of a `.wav`.
+    /// The waveform over the spectrogram of a `.wav` or `.ogg`.
     Wave,
     /// Only what the cache has (a picture the Studio rendered before); [`MISS`] otherwise.
     Cached,
@@ -244,8 +244,7 @@ fn make(
             if let Some(t) = cached(cache_dir, key) {
                 return Ok((Some(Preview::Image(t)), true));
             }
-            let (peaks, _secs) = crate::previews::wav_peaks(src, SIZE as usize)?;
-            let t = crate::previews::waveform_image(&peaks, SIZE, SIZE / 2);
+            let t = crate::sound::analysis::picture(&crate::sound::analysis::decode(src)?, SIZE, SIZE / 2);
             store(cache_dir, key, &t);
             Ok((Some(Preview::Image(t)), false))
         }

@@ -16,6 +16,7 @@ use data::Mix;
 use std::path::Path;
 
 pub mod ambience;
+pub mod audition;
 pub mod api;
 pub mod bank;
 pub mod body;
@@ -23,13 +24,16 @@ pub mod context;
 pub mod data;
 pub mod debug;
 pub mod impact;
+pub mod live;
 pub mod music;
+pub mod render;
 pub mod space;
 pub mod steps;
 pub mod voice;
 pub mod subtitles;
 
-pub use bank::{Play, Shot, SoundBanks};
+pub use bank::{Play, Shot, SoundBanks, TapEvent};
+pub use live::SoundLive;
 pub use body::{BodySound, SoundBody};
 pub use ambience::{AmbienceDirector, SoundEmitter};
 pub use music::MusicDirector;
@@ -307,6 +311,50 @@ pub fn play_in_world(world: &mut World, id: &str, play: &Play) -> u64 {
 #[derive(Default)]
 pub struct PrismPackagePlugin;
 
+/// Registers the types of the sound data (the Studio's Data view and its checks read their fields from the registry).
+pub fn register_types(app: &mut App) {
+    app.register_type::<SoundBank>()
+        .register_type::<Mix>()
+        .register_type::<Space>()
+        .register_type::<Surface>()
+        .register_type::<Footwear>()
+        .register_type::<ImpactRule>()
+        .register_type::<SoundClass>()
+        .register_type::<Ambience>()
+        .register_type::<Music>()
+        .register_type::<Score>()
+        .register_type::<SoundLive>();
+}
+
+/// The sound for a tool, not a game: the Studio's sound editor adds this. The engine (`GOBO_AUDIO` names the backend), the registry the editor
+/// fills from the project's data, the context and the debug steps, no directors (no hero walks there), the types for the Data view.
+#[derive(Default)]
+pub struct EditorPlugin;
+
+impl Plugin for EditorPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(bevy_gobo::GoboAudioPlugin);
+        register_types(app);
+        app.init_resource::<SoundBanks>()
+            .init_resource::<SoundContext>()
+            .init_resource::<debug::Capture>()
+            .init_resource::<debug::SoundDebug>()
+            .init_resource::<SpaceField>()
+            .init_resource::<AmbienceDirector>()
+            .init_resource::<MusicDirector>()
+            .init_resource::<StepLog>()
+            .init_resource::<voice::VoiceLog>()
+            .init_resource::<Subtitles>()
+            .init_resource::<SoundLive>()
+            .add_systems(Update, (editor_tick, live::publish).chain());
+    }
+}
+
+fn editor_tick(time: Res<Time<Real>>, mut banks: ResMut<SoundBanks>, mut audio: ResMut<GoboAudio>, mut capture: ResMut<debug::Capture>, offline: Option<ResMut<OfflineAudio>>) {
+    banks.tick(&mut audio, time.delta_secs());
+    capture.tick(time.elapsed_secs(), offline);
+}
+
 impl Plugin for PrismPackagePlugin {
     fn build(&self, app: &mut App) {
         let Some(mut scripts) = app.world_mut().get_resource_mut::<GoboRuntime>() else {
@@ -314,17 +362,8 @@ impl Plugin for PrismPackagePlugin {
             return;
         };
         scripts.add_module(api::SoundApi::module());
-        app.register_type::<SoundBank>()
-            .register_type::<Mix>()
-            .register_type::<Space>()
-            .register_type::<Surface>()
-            .register_type::<Footwear>()
-            .register_type::<ImpactRule>()
-            .register_type::<SoundClass>()
-            .register_type::<Ambience>()
-            .register_type::<Music>()
-            .register_type::<Score>()
-            .init_asset::<SoundData>()
+        register_types(app);
+        app.init_asset::<SoundData>()
             .init_asset_loader::<SoundLoader>()
             .init_asset::<BodySound>()
             .init_asset_loader::<body::BodyLoader>()
@@ -340,6 +379,8 @@ impl Plugin for PrismPackagePlugin {
             .init_resource::<StepLog>()
             .init_resource::<voice::VoiceLog>()
             .init_resource::<Subtitles>()
+            .init_resource::<SoundLive>()
+            .add_systems(Update, live::publish.after(tick))
             .add_systems(Update, (collect, ambience::direct, music::direct, steps::adopt, steps::tune, steps::pace, steps::footfalls, steps::beasts, steps::decay, voice::adopt, voice::rank, voice::director, subtitles::collect, tick).chain());
     }
 }

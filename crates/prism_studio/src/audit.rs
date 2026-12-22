@@ -80,6 +80,7 @@ pub fn classify(c: &StudioCommand) -> Undo {
         C::Dock(c) => dock_table(c),
         C::Console(c) => console_table(c),
         C::Profiler(c) => profiler_table(c),
+        C::Sound(c) => sound_table(c),
         C::Debug(c) => debug_table(c),
         C::Live(c) => live_table(c),
         C::Market(c) => market_table(c),
@@ -108,6 +109,7 @@ use crate::play_ui::ConsoleCmd;
 use crate::play_ui::LiveCmd;
 use crate::profiler_ui::ProfilerCmd;
 use crate::scene_model::SceneCmd;
+use crate::sound_editor::SoundCmd;
 use crate::ui_editor::model::UiCmd;
 use crate::viewport::model::ViewportCmd;
 
@@ -164,6 +166,7 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::Dock(..) => Undo::Delegates,
     StudioCommand::Console(..) => Undo::Delegates,
     StudioCommand::Profiler(..) => Undo::Delegates,
+    StudioCommand::Sound(..) => Undo::Delegates,
     StudioCommand::Debug(..) => Undo::Delegates,
     StudioCommand::Live(..) => Undo::Delegates,
     StudioCommand::History(..) => Undo::Delegates,
@@ -426,6 +429,32 @@ table!(profiler_table, PROFILER, crate::profiler_ui::ProfilerCmd, {
     ProfilerCmd::Clear => Undo::Not(RUN),
 });
 
+/// A take of the sound recorder is a file under `.prism/`, which the project does not track.
+pub const RECORDING: &str = "plays a sound or writes a recording under .prism/recordings, which no document holds";
+
+table!(sound_table, SOUND, crate::sound_editor::SoundCmd, {
+    SoundCmd::Tab(..) => Undo::Not(VIEW),
+    SoundCmd::Section(..) => Undo::Not(VIEW),
+    SoundCmd::Select(..) => Undo::Not(VIEW),
+    SoundCmd::Edit(..) => Undo::Not(LIFE),
+    SoundCmd::Refresh => Undo::Not(VIEW),
+    SoundCmd::Target(..) => Undo::Not(VIEW),
+    SoundCmd::File(..) => Undo::Not(RECORDING),
+    SoundCmd::Play => Undo::Not(RECORDING),
+    SoundCmd::Stop => Undo::Not(RECORDING),
+    SoundCmd::Walls(..) => Undo::Not(VIEW),
+    SoundCmd::Hrtf(..) => Undo::Not(VIEW),
+    SoundCmd::Space(..) => Undo::Not(VIEW),
+    SoundCmd::State(..) => Undo::Not(VIEW),
+    SoundCmd::Pad(..) => Undo::Not(VIEW),
+    SoundCmd::Knob(..) => Undo::Not(VIEW),
+    SoundCmd::Source(..) => Undo::Not(VIEW),
+    SoundCmd::Verb(..) => Undo::Not(RECORDING),
+    SoundCmd::Record => Undo::Not(RECORDING),
+    SoundCmd::StopRecord => Undo::Not(RECORDING),
+    SoundCmd::PlayRecording => Undo::Not(RECORDING),
+});
+
 table!(debug_table, DEBUG, crate::debug_ui::DebugCmd, {
     DebugCmd::Attach => Undo::Not(RUN),
     DebugCmd::Detach => Undo::Not(RUN),
@@ -523,6 +552,7 @@ pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("GameCmd", GAME),
     ("BuildCmd", BUILD),
     ("ProfilerCmd", PROFILER),
+    ("SoundCmd", SOUND),
     ("DebugCmd", DEBUG),
     ("HistoryCmd", HISTORY),
     ("RecoverCmd", RECOVER),

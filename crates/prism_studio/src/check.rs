@@ -112,6 +112,7 @@ mod s12;
 mod s13;
 mod sh2;
 mod sh3;
+mod sound;
 mod templates_check;
 mod ui;
 mod viewport;
@@ -1846,6 +1847,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // (UX2a), on a copy of the fixture project.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("fields") {
         fields::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=sound: the sound editor (S9), on the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("sound") {
+        sound::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

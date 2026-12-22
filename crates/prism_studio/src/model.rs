@@ -212,6 +212,8 @@ pub struct Studio {
     pub play_view: crate::play_ui::PlayView,
     /// The Profiler tab (I8).
     pub profiler: crate::profiler_ui::ProfilerView,
+    /// The Sound panel (S9).
+    pub sound: crate::sound_editor::SoundView,
     /// The debugger, the REPL and the test runner (S12).
     pub debug: crate::debug_ui::DebugUi,
     /// The Build output's filter, selection and folds (SH2).
@@ -281,6 +283,7 @@ impl Studio {
             viewport: Default::default(),
             play_view: Default::default(),
             profiler: Default::default(),
+            sound: Default::default(),
             build_ui: Default::default(),
             export_ui: Default::default(),
             debug: Default::default(),

@@ -34,6 +34,8 @@ pub const EXPORT: Panel = Panel::new("studio.export");
 pub const CONSOLE: Panel = Panel::new("studio.console");
 /// The profiler (I8).
 pub const PROFILER: Panel = Panel::new("studio.profiler");
+/// The sound editor: library, audition, mixer, recorder (S9).
+pub const SOUND: Panel = Panel::new("studio.sound");
 /// The debugger (S12).
 pub const DEBUGGER: Panel = Panel::new("studio.debugger");
 /// The REPL (S12).
@@ -67,7 +69,7 @@ pub const VOID: Panel = Panel::new("studio.void");
 pub const ALL: [Panel; 1] = [VOID];
 
 /// The Studio's panels the dock tree draws: not pages of the shell.
-pub const DOCK_PANELS: [Panel; 14] = [
+pub const DOCK_PANELS: [Panel; 15] = [
     EXPORT,
     HIERARCHY,
     ASSETS,
@@ -75,6 +77,7 @@ pub const DOCK_PANELS: [Panel; 14] = [
     BUILD,
     PROBLEMS,
     PROFILER,
+    SOUND,
     DEBUGGER,
     REPL,
     TESTS,
@@ -237,6 +240,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         PROBLEMS => crate::problems_ui::build_page(world, body),
         CONSOLE => crate::play_ui::build_console_page(world, body),
         PROFILER => crate::profiler_ui::build_page(world, body),
+        SOUND => crate::sound_editor::build_page(world, body),
         DEBUGGER => crate::debug_ui::build_debugger(world, body),
         REPL => crate::debug_ui::build_repl(world, body),
         TESTS => crate::debug_ui::build_tests(world, body),

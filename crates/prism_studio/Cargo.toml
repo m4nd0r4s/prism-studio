@@ -27,6 +27,9 @@ prism_scene = { path = "../prism_scene" }
 prism_nodes = { path = "../../../prism/crates/prism_nodes" }
 prism_slp = { path = "../prism_slp" }
 prism_profiler = { path = "../prism_profiler" }
+# The sound editor: the sound data types, the bank draw and the engine, the same as the game's.
+prism_sound = { path = "../../packages/prism.sound/crate" }
+bevy_gobo = { path = "../../../gobo/bevy/bevy_gobo" }
 rfd.workspace = true
 image.workspace = true
 ron.workspace = true

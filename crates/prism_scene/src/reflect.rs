@@ -102,7 +102,14 @@ pub fn find_type<'a>(
             .copied()
             .filter(|r| r.data::<ReflectComponent>().is_some())
             .collect();
-        if comps.is_empty() { all } else { comps }
+        let pool = if comps.is_empty() { all } else { comps };
+        // a short name two crates share (`Mix`: a game's data and an audio library's node): the engines' own types give way
+        let engine = |r: &&TypeRegistration| {
+            let krate = r.type_info().type_path().split("::").next().unwrap_or("");
+            ["bevy", "firewheel", "glam", "core", "alloc", "std", "wgpu", "taffy", "cpal"].iter().any(|p| krate.starts_with(p))
+        };
+        let theirs: Vec<&TypeRegistration> = pool.iter().copied().filter(|r| !engine(r)).collect();
+        if pool.len() > 1 && theirs.len() == 1 { theirs } else { pool }
     };
     match hits.as_slice() {
         [one] => Ok(one),

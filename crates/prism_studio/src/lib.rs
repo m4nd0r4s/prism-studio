@@ -60,6 +60,7 @@ pub mod play_ui;
 pub mod previews;
 pub mod problems_ui;
 pub mod profiler_ui;
+pub mod sound_editor;
 pub mod project_assets;
 pub mod refs;
 pub mod scene_model;
@@ -157,6 +158,7 @@ impl Plugin for StudioPlugin {
             .add_message::<StudioCommand>()
             .add_plugins(theme::plugin)
             .add_plugins(fields::plugin)
+            .add_plugins(prism_sound::EditorPlugin)
             .add_plugins(ui_plugin)
             .add_observer(workspace::on_number)
             .add_observer(workspace::on_toggle)
@@ -200,6 +202,7 @@ impl Plugin for StudioPlugin {
                     .chain(),
             );
         app.add_systems(Update, welcome::follow.after(sync_regions));
+        app.add_systems(Update, sound_editor::sync.after(sync_regions));
         // The script editor follows the analysis and the regions (S11).
         app.add_systems(
             Update,
@@ -260,6 +263,7 @@ fn ui_plugin(app: &mut App) {
     add_dialog::plugin(app);
     play_ui::plugin(app);
     profiler_ui::plugin(app);
+    sound_editor::plugin(app);
     topbar::plugin(app);
     build_ui::plugin(app);
     export_ui::plugin(app);

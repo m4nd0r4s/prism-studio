@@ -281,6 +281,8 @@ enum Msg {
     EditFailed(String),
     /// The game's action values, or `None` when it has no input map.
     InputLive(Option<(Vec<LiveAction>, u64)>),
+    /// `prism_sound::live::SoundLive` as BRP answers it (the mix console).
+    SoundLive(Option<serde_json::Value>),
     /// The game answered `prism.play.control`: is it paused now.
     Paused(bool),
     /// The game answered `prism.profile.poll`.
@@ -464,6 +466,10 @@ struct Want {
     control: Arc<Mutex<Vec<&'static str>>>,
     /// The input editor is on screen: read the game's action values (`bevy_gobo::InputLive`).
     input: Arc<AtomicBool>,
+    /// The sound console is on screen: read the game's `prism_sound::live::SoundLive` and keep its meters on.
+    sound: Arc<AtomicBool>,
+    /// Console commands waiting for the link thread (`SoundLive.command`: `"<n> <verb> <argument>"`).
+    sound_commands: Arc<Mutex<Vec<String>>>,
     /// The profiler's configuration and what to ask of the game (I8).
     profile: Arc<Mutex<ProfileWant>>,
 }
@@ -536,6 +542,9 @@ pub struct Play {
     /// The game's action values (U3), and how many times the game reloaded its map.
     input_live: Option<(Vec<LiveAction>, u64)>,
     input_revision: u64,
+    /// The game's sound console board (S9), as BRP gave it.
+    sound_live: Option<serde_json::Value>,
+    sound_revision: u64,
     /// The change set: live edits since Play (volatile until S10).
     changes: Vec<LiveEdit>,
     want: Want,
@@ -584,6 +593,8 @@ impl Play {
             entity: None,
             input_live: None,
             input_revision: 0,
+            sound_live: None,
+            sound_revision: 0,
             changes: Vec::new(),
             want: Want {
                 live: Arc::new(AtomicBool::new(false)),
@@ -595,6 +606,8 @@ impl Play {
                 edits: Arc::default(),
                 control: Arc::default(),
                 input: Arc::new(AtomicBool::new(false)),
+                sound: Arc::new(AtomicBool::new(false)),
+                sound_commands: Arc::new(Mutex::new(Vec::new())),
                 profile: Arc::default(),
             },
             timings: Timings::default(),
@@ -765,6 +778,26 @@ impl Play {
     /// Bumped by every answer (a stream the editor watches).
     pub fn input_revision(&self) -> u64 {
         self.input_revision
+    }
+
+    /// The sound console is on screen (or not): the game keeps its meters and the loudness analyser on only while this is set.
+    pub fn set_sound_wanted(&self, on: bool) {
+        self.want.sound.store(on, Ordering::Relaxed);
+    }
+
+    /// Sends a console command (`"<n> <verb> <argument>"`) to the game's `SoundLive`.
+    pub fn send_sound_command(&self, command: String) {
+        self.want.sound_commands.lock().unwrap_or_else(|e| e.into_inner()).push(command);
+    }
+
+    /// The game's sound board as BRP gave it (`SoundLive`), while the console asks for it.
+    pub fn sound_live(&self) -> Option<&serde_json::Value> {
+        self.sound_live.as_ref()
+    }
+
+    /// Bumped by every answer.
+    pub fn sound_revision(&self) -> u64 {
+        self.sound_revision
     }
 
     /// The input editor is on screen: ask the link for the action values.
@@ -1168,6 +1201,7 @@ impl Play {
         self.snapshot = None;
         self.entity = None;
         self.input_live = None;
+        self.sound_live = None;
         self.changes.clear();
         self.pending.clear();
         self.recent.clear();
@@ -1527,6 +1561,10 @@ impl Play {
                 self.input_live = v;
                 self.input_revision += 1;
             }
+            Msg::SoundLive(v) => {
+                self.sound_live = v;
+                self.sound_revision += 1;
+            }
             Msg::EditFailed(why) => {
                 self.note(Level::Error, format!("A live edit failed: {why}"), None);
                 ch.console = true;
@@ -1664,6 +1702,7 @@ impl Play {
         self.snapshot = None;
         self.entity = None;
         self.input_live = None;
+        self.sound_live = None;
         self.pending.clear();
         let by_user = self.stop_requested;
         let clean = code == Some(0);
@@ -1847,6 +1886,8 @@ fn link_thread(
     let (mut snap_at, mut ent_at) = (long_ago, long_ago);
     let mut was_live = false;
     let mut input_at = long_ago;
+    let mut sound_at = long_ago;
+    let mut sound_was = false;
     let mut prof_at = long_ago;
     let mut prof_cursor = 0u64;
     let mut cursor: Option<u64> = None;
@@ -1961,6 +2002,37 @@ fn link_thread(
                     let d = prism_slp::profile::Detail::from_json(&v);
                     prof_cursor = d.frame;
                     send(Msg::Profile(Box::new(d)), false);
+                }
+            }
+        }
+        // the sound console (S9): the board ten times a second while it is on screen; the game keeps its meters on only while asked to
+        let sound = want.sound.load(Ordering::Relaxed);
+        if sound != sound_was {
+            sound_was = sound;
+            let _ = client.call(
+                "world.mutate_resources",
+                json!({"resource": "prism_sound::live::SoundLive", "path": ".wanted", "value": sound}),
+                Duration::from_secs(2),
+            );
+            if !sound {
+                send(Msg::SoundLive(None), false);
+            }
+        }
+        if sound {
+            let commands: Vec<String> = std::mem::take(&mut *want.sound_commands.lock().unwrap_or_else(|e| e.into_inner()));
+            for command in commands {
+                let _ = client.call(
+                    "world.mutate_resources",
+                    json!({"resource": "prism_sound::live::SoundLive", "path": ".command", "value": command}),
+                    Duration::from_secs(2),
+                );
+            }
+            if sound_at.elapsed() >= Duration::from_millis(100) {
+                sound_at = Instant::now();
+                match client.call("world.get_resources", json!({"resource": "prism_sound::live::SoundLive"}), Duration::from_secs(2)) {
+                    Ok(v) => send(Msg::SoundLive(Some(v.get("value").cloned().unwrap_or(v))), false),
+                    Err(ClientError::Rpc { .. }) => send(Msg::SoundLive(None), false),
+                    Err(_) => {}
                 }
             }
         }

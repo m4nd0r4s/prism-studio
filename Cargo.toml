@@ -44,6 +44,12 @@ gobo-dap = { path = "../gobo/crates/gobo-dap" }
 # S2: native Open and New dialogs of the hub.
 rfd = { version = "0.15", default-features = false }
 
+# The sound editor (S9 of the sound sessions) links `prism_sound`, which names `bevy_gobo` and `gobo` by version:
+# the same patch a game has (docs/runtime-packages.md), so the editor and the game run one engine.
+[patch.crates-io]
+bevy_gobo = { path = "../gobo/bevy/bevy_gobo" }
+gobo = { path = "../gobo/crates/gobo" }
+
 [profile.dev]
 debug = 0
 

@@ -81,6 +81,17 @@ pub struct Shot {
     pub delay: f32,
 }
 
+/// Something the registry did, kept while a tap is on (the editor's recorder): the sounds as the draw made them, so that a recording plays back what was heard.
+#[derive(Clone, Debug)]
+pub enum TapEvent {
+    /// A bank played: its sounds and the clock of the registry.
+    Shots { at: f32, bank: String, shots: Vec<Shot> },
+    /// A loop started under this id.
+    LoopStart { at: f32, id: u64, sound: Sound },
+    /// A loop was stopped.
+    LoopStop { at: f32, id: u64, fade: f32 },
+}
+
 #[derive(Clone, Debug)]
 struct LoopInfo {
     bank: String,
@@ -90,7 +101,7 @@ struct LoopInfo {
 }
 
 /// Everything the game declared as sound data, and the state of the draw.
-#[derive(Resource, Debug)]
+#[derive(Resource, Debug, Clone)]
 pub struct SoundBanks {
     pub banks: BTreeMap<String, SoundBank>,
     pub impacts: Vec<ImpactRule>,
@@ -116,6 +127,8 @@ pub struct SoundBanks {
     missing: Vec<String>,
     /// The captions of the sounds played since the subtitles last looked.
     pub captions: Vec<CaptionEvent>,
+    /// While `Some`, what plays is also written here (the recorder of the Studio's sound editor).
+    pub tap: Option<Vec<TapEvent>>,
 }
 
 /// A sound with a caption that was played: where, and what it says.
@@ -151,6 +164,7 @@ impl Default for SoundBanks {
             plays: BTreeMap::new(),
             missing: Vec::new(),
             captions: Vec::new(),
+            tap: None,
         }
     }
 }
@@ -337,6 +351,9 @@ impl SoundBanks {
         let shots = self.plan(id, play);
         if !shots.is_empty() {
             self.announce(audio, id, play);
+            if let Some(tap) = &mut self.tap {
+                tap.push(TapEvent::Shots { at: self.clock, bank: id.to_string(), shots: shots.clone() });
+            }
         }
         for shot in shots {
             if shot.delay > 0.0 {
@@ -372,7 +389,13 @@ impl SoundBanks {
     pub fn start_loop(&mut self, audio: &mut GoboAudio, id: &str, play: &Play) -> u64 {
         let Some(shot) = self.plan(id, play).into_iter().next() else { return 0 };
         let info = LoopInfo { bank: id.to_string(), base_volume: shot.sound.volume, base_pitch: shot.sound.pitch, base_occlusion: shot.sound.occlusion };
+        if let Some(tap) = &mut self.tap {
+            tap.push(TapEvent::LoopStart { at: self.clock, id: 0, sound: shot.sound.clone() });
+        }
         let loop_id = audio.loop_sound(shot.sound);
+        if let Some(TapEvent::LoopStart { id, .. }) = self.tap.as_mut().and_then(|t| t.last_mut()) {
+            *id = loop_id;
+        }
         self.loops.insert(loop_id, info);
         loop_id
     }
@@ -403,6 +426,9 @@ impl SoundBanks {
     /// Fade a loop out and forget it.
     pub fn stop_loop(&mut self, audio: &mut GoboAudio, loop_id: u64, fade: f32) {
         self.loops.remove(&loop_id);
+        if let Some(tap) = &mut self.tap {
+            tap.push(TapEvent::LoopStop { at: self.clock, id: loop_id, fade });
+        }
         audio.stop_loop(loop_id, fade);
     }
 
@@ -419,6 +445,11 @@ impl SoundBanks {
         for (_, sound) in due {
             audio.play_sound(sound);
         }
+    }
+
+    /// The registry's own clock, seconds (what `tick` has added up).
+    pub fn clock(&self) -> f32 {
+        self.clock
     }
 
     pub fn pending(&self) -> usize {
