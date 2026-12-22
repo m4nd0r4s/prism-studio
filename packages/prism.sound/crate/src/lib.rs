@@ -15,16 +15,20 @@ use bevy_gobo::{GoboAudio, GoboRuntime, MixState, OfflineAudio, Place};
 use data::Mix;
 use std::path::Path;
 
+pub mod ambience;
 pub mod api;
 pub mod bank;
 pub mod body;
 pub mod context;
 pub mod data;
 pub mod debug;
+pub mod space;
 
 pub use bank::{Play, Shot, SoundBanks};
 pub use body::{BodySound, SoundBody};
+pub use ambience::{AmbienceDirector, SoundEmitter};
 pub use context::SoundContext;
+pub use space::{SoundVolume, SpaceField};
 pub use data::*;
 
 /// What a file of `data/sound` holds.
@@ -35,10 +39,11 @@ pub enum SoundData {
     Space(Space),
     Surface(Surface),
     Impact(ImpactRule),
+    Ambience(Ambience),
 }
 
-/// The extensions of the five kinds of sound data.
-pub const EXTENSIONS: [&str; 5] = ["sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "impact.data.ron"];
+/// The extensions of the six kinds of sound data.
+pub const EXTENSIONS: [&str; 6] = ["sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "impact.data.ron", "ambience.data.ron"];
 
 /// Reads the text of a sound data file by its name.
 pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
@@ -48,6 +53,7 @@ pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
         _ if name.ends_with(".space.data.ron") => data::read_space(text).map(SoundData::Space),
         _ if name.ends_with(".surface.data.ron") => data::read_surface(text).map(SoundData::Surface),
         _ if name.ends_with(".impact.data.ron") => data::read_impact(text).map(SoundData::Impact),
+        _ if name.ends_with(".ambience.data.ron") => data::read_ambience(text).map(SoundData::Ambience),
         _ => Err(format!("`{name}` is not a sound data file")),
     }
 }
@@ -86,6 +92,9 @@ impl SoundBanks {
                 self.surfaces.insert(s.id.clone(), s);
             }
             SoundData::Impact(r) => self.impacts.push(r),
+            SoundData::Ambience(a) => {
+                self.ambiences.insert(a.id.clone(), a);
+            }
         }
     }
 
@@ -175,12 +184,21 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
             SoundData::Mix(_) => "m".into(),
             SoundData::Space(s) => format!("s{}", s.id),
             SoundData::Surface(s) => format!("u{}", s.id),
+            SoundData::Ambience(a) => format!("a{}", a.id),
         });
         for d in list {
             fresh.add_data(d.clone());
         }
         define_states(&mut audio, &fresh.mix);
-        info!("prism.sound: {} banks, {} impact rules, {} mix states, {} spaces, {} surfaces", fresh.banks.len(), fresh.impacts.len(), fresh.mix.states.len(), fresh.spaces.len(), fresh.surfaces.len());
+        info!(
+            "prism.sound: {} banks, {} impact rules, {} mix states, {} spaces, {} surfaces, {} ambiences",
+            fresh.banks.len(),
+            fresh.impacts.len(),
+            fresh.mix.states.len(),
+            fresh.spaces.len(),
+            fresh.surfaces.len(),
+            fresh.ambiences.len()
+        );
         *banks = fresh;
         folder.ready = true;
     }
@@ -249,6 +267,7 @@ impl Plugin for PrismPackagePlugin {
             .register_type::<Space>()
             .register_type::<Surface>()
             .register_type::<ImpactRule>()
+            .register_type::<Ambience>()
             .init_asset::<SoundData>()
             .init_asset_loader::<SoundLoader>()
             .init_asset::<BodySound>()
@@ -259,7 +278,9 @@ impl Plugin for PrismPackagePlugin {
             .init_resource::<debug::Capture>()
             .init_resource::<debug::SoundDebug>()
             .add_systems(Startup, start)
-            .add_systems(Update, (collect, tick).chain());
+            .init_resource::<SpaceField>()
+            .init_resource::<AmbienceDirector>()
+            .add_systems(Update, (collect, ambience::direct, tick).chain());
     }
 }
 

@@ -13,6 +13,9 @@
 //! | `sound/source-licence` | error | a source of `fontes.toml` that is not CC0 or one of our own |
 //! | `sound/source-missing-file` | warning | `fontes.toml` lists a file that is not there |
 //! | `sound/unused-file` | info | a file of `audio/` that no bank plays |
+//! | `sound/ambience-bank` | error | an ambience whose bed or spot names a bank that is not there, a bed that is not a loop, or a spot that is one |
+//! | `sound/ambience-place` | error | an ambience that asks for a place (`places`) no `Space` has |
+//! | `sound/space-twice` | error | a zone or a building that two spaces both claim |
 //!
 //! It reads the data with `ron` as plain values, so that the Studio's core does not need the game's crates.
 
@@ -134,6 +137,60 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The audio rules over a project.
+/// The ambiences and the spaces: the banks they name are there and are of the right kind, the places they ask for exist, and no zone or building is in two spaces.
+fn check_ambience(root: &Path, files: &[PathBuf], loops: &BTreeMap<String, bool>, report: &mut CheckReport) {
+    let shown = |f: &Path| f.strip_prefix(root).unwrap_or(f).to_string_lossy().replace('\\', "/");
+    let read = |f: &Path, report: &mut CheckReport| -> Option<Value> {
+        let raw = std::fs::read_to_string(f).ok()?;
+        match ron::from_str::<Value>(&raw) {
+            Ok(v) => field(&v, "values").cloned(),
+            Err(e) => {
+                report.problems.push(Problem::new(Severity::Error, "sound/unreadable", e.code.to_string()).at(&shown(f), Some(e.span.start.line), Some(e.span.start.col)));
+                None
+            }
+        }
+    };
+    let ends = |f: &&PathBuf, tail: &str| f.to_string_lossy().ends_with(tail);
+    let mut spaces: BTreeSet<String> = BTreeSet::new();
+    let mut claimed: BTreeMap<(&'static str, String), String> = BTreeMap::new();
+    for f in files.iter().filter(|f| ends(f, ".space.data.ron")) {
+        let Some(space) = read(f, report) else { continue };
+        let id = field(&space, "id").and_then(text).unwrap_or("").to_string();
+        spaces.insert(id.clone());
+        for (kind, name) in [("zones", "zone"), ("buildings", "building")] {
+            for item in field(&space, kind).map(items).unwrap_or(&[]) {
+                let Some(what) = text(item) else { continue };
+                if let Some(other) = claimed.insert((name, what.to_string()), id.clone()) {
+                    report.problems.push(Problem::new(Severity::Error, "sound/space-twice", format!("the {name} `{what}` is in two spaces: `{other}` and `{id}`")).at(&shown(f), None, None));
+                }
+            }
+        }
+    }
+    for f in files.iter().filter(|f| ends(f, ".ambience.data.ron")) {
+        let Some(a) = read(f, report) else { continue };
+        let id = field(&a, "id").and_then(text).unwrap_or("").to_string();
+        let file = shown(f);
+        let mut push = |code: &str, message: String| report.problems.push(Problem::new(Severity::Error, code, message).at(&file, None, None));
+        for place in field(&a, "when").and_then(|w| field(w, "places")).map(items).unwrap_or(&[]) {
+            if let Some(p) = text(place)
+                && !spaces.contains(p)
+            {
+                push("sound/ambience-place", format!("`{id}` asks for the place `{p}`, and no space has that id"));
+            }
+        }
+        for (list, want_loop, what) in [("beds", true, "bed"), ("spots", false, "spot")] {
+            for item in field(&a, list).map(items).unwrap_or(&[]) {
+                let Some(bank) = field(item, "bank").and_then(text) else { continue };
+                match loops.get(bank) {
+                    None => push("sound/ambience-bank", format!("`{id}`: its {what} names the bank `{bank}`, which is not there")),
+                    Some(l) if *l != want_loop => push("sound/ambience-bank", format!("`{id}`: its {what} `{bank}` {}", if want_loop { "is not a loop (`looping: true`)" } else { "is a loop (a spot is a single sound)" })),
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+}
+
 pub fn check_sound(project: &Project, report: &mut CheckReport) {
     let relative = |root: &Path, file: &Path| file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/");
     for root in project.asset_roots() {
@@ -150,6 +207,8 @@ pub fn check_sound(project: &Project, report: &mut CheckReport) {
             continue;
         }
         let mut ids: BTreeMap<String, String> = BTreeMap::new();
+        // bank id -> whether it loops (a bed has to, a spot must not)
+        let mut loops: BTreeMap<String, bool> = BTreeMap::new();
         let mut used: BTreeSet<String> = BTreeSet::new();
         // (file as the bank names it, whether a bank of the world plays it, the bank file)
         let mut played: Vec<(String, bool, String)> = Vec::new();
@@ -177,6 +236,7 @@ pub fn check_sound(project: &Project, report: &mut CheckReport) {
             } else if let Some(other) = ids.insert(id.clone(), shown.clone()) {
                 report.problems.push(Problem::new(Severity::Error, "sound/bank-id", format!("the bank `{id}` is also in {other}")).at(&shown, None, None));
             }
+            loops.insert(id.clone(), field(bank, "looping").is_some_and(|l| matches!(l, Value::Bool(true))));
             let main = variations_files(field(bank, "variations"));
             if main.is_empty() {
                 report.problems.push(Problem::new(Severity::Error, "sound/no-variations", format!("the bank `{id}` has no file to play")).at(&shown, None, None));
@@ -194,6 +254,7 @@ pub fn check_sound(project: &Project, report: &mut CheckReport) {
                 played.push((file, in_world, shown.clone()));
             }
         }
+        check_ambience(&root.path, &files, &loops, report);
         // the files: there, readable, mono where they are placed, not too hot
         let mut checked: BTreeSet<String> = BTreeSet::new();
         for (file, in_world, bank) in &played {

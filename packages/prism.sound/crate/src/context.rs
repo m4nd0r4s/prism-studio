@@ -19,6 +19,12 @@ pub struct SoundContext {
     /// What is left of the candle (the hero's life), 1 full to 0 out.
     pub candle: f32,
     pub raining: bool,
+    /// How hard it rains now, 0 to 1: the ambience director lets it come up over a few seconds when `raining` starts and go down when it stops.
+    pub rain: f32,
+    /// How deep in the mine the hero is, 0 to 1 (0 outside it).
+    pub depth: f32,
+    /// Where the ears are: the `space` when the hero is in an enclosed place, else the open space of the zone. Made by the ambience director.
+    pub place: String,
     /// The hour of the world, 0 to 24.
     pub hour: f32,
     /// Facts that a hand holds (the debug panel, a test step): what the game tells of them is ignored until they are let go (`auto`).
@@ -27,7 +33,7 @@ pub struct SoundContext {
 
 impl Default for SoundContext {
     fn default() -> Self {
-        SoundContext { zone: String::new(), ring: -1, space: String::new(), surface: String::new(), wet: 0.0, danger: 0.0, candle: 1.0, raining: false, hour: 8.0, forced: Vec::new() }
+        SoundContext { zone: String::new(), ring: -1, space: String::new(), surface: String::new(), wet: 0.0, danger: 0.0, candle: 1.0, raining: false, rain: 0.0, depth: 0.0, place: String::new(), hour: 8.0, forced: Vec::new() }
     }
 }
 
@@ -49,6 +55,9 @@ impl SoundContext {
             "danger" => self.danger = number(value)?.clamp(0.0, 1.0),
             "candle" => self.candle = number(value)?.clamp(0.0, 1.0),
             "raining" => self.raining = matches!(value.trim(), "1" | "true" | "yes" | "on"),
+            "rain" => self.rain = number(value)?.clamp(0.0, 1.0),
+            "depth" => self.depth = number(value)?.clamp(0.0, 1.0),
+            "place" => self.place = value.to_string(),
             "hour" => self.hour = number(value)?.rem_euclid(24.0),
             _ => return Err(format!("the context has no `{key}`")),
         }
@@ -92,10 +101,29 @@ impl SoundContext {
             "danger" => format!("{:.2}", self.danger),
             "candle" => format!("{:.2}", self.candle),
             "raining" => self.raining.to_string(),
+            "rain" => format!("{:.2}", self.rain),
+            "depth" => format!("{:.2}", self.depth),
+            "place" => self.place.clone(),
             "hour" => format!("{:.1}", self.hour),
             _ => String::new(),
         }
     }
 
-    pub const KEYS: [&'static str; 9] = ["zone", "ring", "space", "surface", "wet", "danger", "candle", "raining", "hour"];
+    /// A number fact by name (for the parameters an ambience drives: `rain`, `danger`, `wet`, `depth`, `candle`...).
+    pub fn number(&self, key: &str) -> f32 {
+        match key {
+            "ring" => self.ring as f32,
+            "wet" => self.wet,
+            "danger" => self.danger,
+            "candle" => self.candle,
+            "raining" => f32::from(u8::from(self.raining)),
+            "rain" => self.rain,
+            "depth" => self.depth,
+            "hour" => self.hour,
+            "inside" => f32::from(u8::from(self.inside())),
+            _ => 0.0,
+        }
+    }
+
+    pub const KEYS: [&'static str; 12] = ["zone", "ring", "space", "place", "surface", "wet", "danger", "candle", "raining", "rain", "depth", "hour"];
 }

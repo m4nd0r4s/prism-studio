@@ -2,8 +2,9 @@
 //! (weighted, not the last ones again), the random level and pitch, the parameters, the layers (some after a delay), the rules of the voices, the loops.
 use crate::data::*;
 use crate::data::Mix;
+use crate::context::SoundContext;
 use bevy::prelude::*;
-use bevy_gobo::{GoboAudio, Place, Sound, Spatial, VoiceLimit};
+use bevy_gobo::{GoboAudio, OPEN_HZ, Occlusion, Place, Sound, Spatial, VoiceLimit};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// How a bank is asked to play: where, how much louder or deeper than its own, and the numbers it reads.
@@ -17,11 +18,15 @@ pub struct Play {
     pub params: Vec<(String, f32)>,
     /// Another channel than the bank's (the interface, for a sound a script plays with `sound::ui`).
     pub channel: Option<SoundChannel>,
+    /// What holds the sound back (a loss and a cut-off), put on it by hand (the ambience of outside heard from a house). `None`: as it is (a loop keeps what it had).
+    pub occlusion: Option<Occlusion>,
+    /// Whether the walls of the game hold this sound back by themselves (`None`: as the bank says). The ambience director turns it off for its spots, which it holds back itself.
+    pub walls: Option<bool>,
 }
 
 impl Default for Play {
     fn default() -> Self {
-        Play { place: Place::None, volume: 1.0, pitch: 1.0, params: Vec::new(), channel: None }
+        Play { place: Place::None, volume: 1.0, pitch: 1.0, params: Vec::new(), channel: None, occlusion: None, walls: None }
     }
 }
 
@@ -53,6 +58,14 @@ impl Play {
         self.channel = Some(c);
         self
     }
+    pub fn occlusion(mut self, o: Occlusion) -> Play {
+        self.occlusion = Some(o);
+        self
+    }
+    pub fn walls(mut self, on: bool) -> Play {
+        self.walls = Some(on);
+        self
+    }
     /// Give the bank a number it reads (`force`, `heat`).
     pub fn with(mut self, name: &str, value: f32) -> Play {
         self.params.retain(|(n, _)| n != name);
@@ -73,6 +86,7 @@ struct LoopInfo {
     bank: String,
     base_volume: f32,
     base_pitch: f32,
+    base_occlusion: Occlusion,
 }
 
 /// Everything the game declared as sound data, and the state of the draw.
@@ -83,6 +97,7 @@ pub struct SoundBanks {
     pub mix: Mix,
     pub spaces: BTreeMap<String, Space>,
     pub surfaces: BTreeMap<String, Surface>,
+    pub ambiences: BTreeMap<String, Ambience>,
     recent: HashMap<String, VecDeque<usize>>,
     /// Layers waiting for their delay: (when on the clock, sound).
     pending: Vec<(f32, Sound)>,
@@ -104,6 +119,7 @@ impl Default for SoundBanks {
             mix: Mix::default(),
             spaces: BTreeMap::new(),
             surfaces: BTreeMap::new(),
+            ambiences: BTreeMap::new(),
             recent: HashMap::new(),
             pending: Vec::new(),
             clock: 0.0,
@@ -212,6 +228,7 @@ impl SoundBanks {
         *self.plays.entry(id.to_string()).or_default() += 1;
         let param = |name: &str| play.params.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
         let (mut db, mut st) = (self.between(bank.volume_db), self.between(bank.pitch_st));
+        let mut cutoff = OPEN_HZ;
         let mut layer_db = vec![0.0f32; bank.layers.len()];
         for rule in &bank.params {
             let Some(x) = param(&rule.name) else { continue };
@@ -224,6 +241,7 @@ impl SoundBanks {
                         *slot += y;
                     }
                 }
+                ParamTarget::Filter => cutoff = cutoff.min(y.max(20.0)),
             }
         }
         let volume = bank.volume * play.volume * amp(db);
@@ -235,7 +253,11 @@ impl SoundBanks {
             let mut s = Sound::new(file).volume(v).pitch(p).on(channel);
             s.place = play.place;
             if let Some(sp) = bank.spatial {
-                s = s.spatial(Spatial { min: sp.min, max: sp.max, rolloff: sp.rolloff });
+                s = s.spatial(Spatial { min: sp.min, max: sp.max, rolloff: sp.rolloff, muffle: sp.muffle }).occludable(play.walls.unwrap_or(sp.occlusion));
+            }
+            s = s.cutoff(cutoff);
+            if let Some(o) = play.occlusion {
+                s = s.occlusion(o);
             }
             if let Some(prio) = bank.voices.priority {
                 s = s.priority(prio);
@@ -288,7 +310,7 @@ impl SoundBanks {
     /// Start a looping bank (its volume and pitch are the bank's times `play`'s). Gives the loop id (0: nothing).
     pub fn start_loop(&mut self, audio: &mut GoboAudio, id: &str, play: &Play) -> u64 {
         let Some(shot) = self.plan(id, play).into_iter().next() else { return 0 };
-        let info = LoopInfo { bank: id.to_string(), base_volume: shot.sound.volume, base_pitch: shot.sound.pitch };
+        let info = LoopInfo { bank: id.to_string(), base_volume: shot.sound.volume, base_pitch: shot.sound.pitch, base_occlusion: shot.sound.occlusion };
         let loop_id = audio.loop_sound(shot.sound);
         self.loops.insert(loop_id, info);
         loop_id
@@ -298,16 +320,18 @@ impl SoundBanks {
     pub fn set_loop(&mut self, audio: &mut GoboAudio, loop_id: u64, play: &Play) {
         let Some(info) = self.loops.get(&loop_id).cloned() else { return };
         let Some(bank) = self.banks.get(&info.bank) else { return };
-        let (mut db, mut st) = (0.0, 0.0);
+        let (mut db, mut st, mut cutoff) = (0.0, 0.0, OPEN_HZ);
         for rule in &bank.params {
             let Some((_, x)) = play.params.iter().find(|(n, _)| *n == rule.name) else { continue };
             match rule.target {
                 ParamTarget::Volume => db += rule.at(*x),
                 ParamTarget::Pitch => st += rule.at(*x),
                 ParamTarget::Layer(_) => {}
+                ParamTarget::Filter => cutoff = cutoff.min(rule.at(*x).max(20.0)),
             }
         }
         audio.set_loop(loop_id, info.base_volume * play.volume * amp(db), info.base_pitch * play.pitch * ratio(st));
+        audio.set_loop_shape(loop_id, play.occlusion.unwrap_or(info.base_occlusion), cutoff);
     }
 
     /// Move a loop that has a place.
@@ -368,6 +392,50 @@ impl SoundBanks {
         for d in &self.mix.ducks {
             if !self.banks.contains_key(&d.on) {
                 out.push(format!("duck on `{}`: there is no such bank", d.on));
+            }
+        }
+        for a in self.ambiences.values() {
+            out.extend(a.problems());
+            for place in &a.when.places {
+                if !self.spaces.contains_key(place) {
+                    out.push(format!("ambience `{}`: the place `{place}` is no space", a.id));
+                }
+            }
+            for bed in &a.beds {
+                match self.banks.get(&bed.bank) {
+                    None => out.push(format!("ambience `{}`: there is no bank `{}` for its bed", a.id, bed.bank)),
+                    Some(b) if !b.looping => out.push(format!("ambience `{}`: the bed `{}` is not a loop (`looping: true`)", a.id, bed.bank)),
+                    Some(b) => {
+                        for (param, fact) in &bed.drive {
+                            if !b.params.iter().any(|p| p.name == *param) {
+                                out.push(format!("ambience `{}`: the bed `{}` has no parameter `{param}` to drive", a.id, bed.bank));
+                            }
+                            if !SoundContext::KEYS.contains(&fact.as_str()) {
+                                out.push(format!("ambience `{}`: `{fact}` is no fact of the context", a.id));
+                            }
+                        }
+                    }
+                }
+            }
+            for spot in &a.spots {
+                match self.banks.get(&spot.bank) {
+                    None => out.push(format!("ambience `{}`: there is no bank `{}` for its spot", a.id, spot.bank)),
+                    Some(b) if b.looping => out.push(format!("ambience `{}`: the spot `{}` is a loop (a spot is a single sound)", a.id, spot.bank)),
+                    Some(_) => {}
+                }
+            }
+        }
+        let mut claimed: BTreeMap<(&str, &str), &str> = BTreeMap::new();
+        for s in self.spaces.values() {
+            for z in &s.zones {
+                if let Some(other) = claimed.insert(("zone", z), &s.id) {
+                    out.push(format!("the zone `{z}` is in two spaces: `{other}` and `{}`", s.id));
+                }
+            }
+            for b in &s.buildings {
+                if let Some(other) = claimed.insert(("building", b), &s.id) {
+                    out.push(format!("the building `{b}` is in two spaces: `{other}` and `{}`", s.id));
+                }
             }
         }
         out

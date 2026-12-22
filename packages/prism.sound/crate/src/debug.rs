@@ -15,6 +15,7 @@
 //! | `solo` | `channel` or `off` | hears one channel alone |
 //! | `meters` | `on` or `off` | the meter of every channel and the loudness analyser (the panel turns them on while it is open) |
 //! | `dots` | `on` or `off` | draws a dot at every voice that has a place, as big as it is audible (the game draws them from [`SoundDebug`]) |
+//! | `ambience` | | what the ambience director has going: the place and its echo, the beds with their levels, the emitters, the spots played |
 //! | `panel` | `levels` or `voices` | the live text of the panel: the mix, the context and the meters, or the voices |
 use crate::bank::Play;
 use crate::{SoundBanks, SoundContext};
@@ -119,6 +120,7 @@ pub fn run(world: &mut World, verb: &str, arg: &str) -> String {
             }
         }
         "dump" => dump(world),
+        "ambience" => ambience(world),
         "panel" => panel(world, parts[0]),
         "mute" => {
             let Some(channel) = Channel::from_name(parts[0]) else { return format!("sound mute: no channel `{}`", parts[0]) };
@@ -183,6 +185,21 @@ pub fn run(world: &mut World, verb: &str, arg: &str) -> String {
     }
 }
 
+/// What the ambience director has going: the place, the beds and emitters with their levels, and how many spots played of each bank.
+pub fn ambience(world: &World) -> String {
+    let (Some(dir), Some(ctx), Some(field)) = (world.get_resource::<crate::AmbienceDirector>(), world.get_resource::<SoundContext>(), world.get_resource::<crate::SpaceField>()) else {
+        return "ambience: the plugin is not there".into();
+    };
+    let mut out = format!("ambience: place `{}` (walls hold back the outside: `{}`), {} volumes, {} emitters, rain {:.2}, hour {:.1}", ctx.place, field.listener(), field.volumes(), dir.emitters_on(), ctx.rain, ctx.hour);
+    for line in dir.report() {
+        out.push_str(&format!("\n  {line}"));
+    }
+    if !dir.spot_plays.is_empty() {
+        out.push_str(&format!("\n  spots: {}", dir.spot_plays.iter().map(|(b, n)| format!("{b}x{n}")).collect::<Vec<_>>().join(" ")));
+    }
+    out
+}
+
 /// What the sound is doing now, for a person or a log.
 pub fn dump(world: &World) -> String {
     let audio = world.resource::<GoboAudio>();
@@ -191,6 +208,7 @@ pub fn dump(world: &World) -> String {
     let mut out = String::new();
     out.push_str(&format!("sound dump: {} voices ({} peak), mix `{}`, {} loops, {} banks, {} pending layers\n", audio.voices.len(), audio.stats.peak_voices, audio.state_name(), audio.loop_count(), banks.banks.len(), banks.pending()));
     out.push_str(&format!("  context: {}\n", SoundContext::KEYS.iter().map(|k| format!("{k}={}", ctx.get(k))).collect::<Vec<_>>().join(" ")));
+    out.push_str(&ambience(world).lines().map(|l| format!("  {l}\n")).collect::<String>());
     for v in &audio.voices {
         out.push_str(&format!("  voice {} {} ch={} prio={} dist={}\n", v.id, v.bank.as_deref().unwrap_or(&v.path), v.channel.name(), v.priority, v.distance.map_or("-".into(), |d| format!("{d:.1}"))));
     }
@@ -225,6 +243,10 @@ pub fn panel(world: &World, part: &str) -> String {
     let db = |v: f32| if v < -89.0 { "  -inf".to_string() } else { format!("{v:6.1}") };
     out.push_str(&format!("mix {}   {:.1} LUFS   true peak {:.1} dB\n", audio.state_name(), m.momentary_lufs.max(-99.9), m.true_peak_db.max(-99.9)));
     out.push_str(&format!("{}\n", SoundContext::KEYS.iter().map(|k| format!("{k} {}{}", ctx.get(k), if ctx.is_forced(k) { "*" } else { "" })).collect::<Vec<_>>().join("  ")));
+    if let Some(dir) = world.get_resource::<crate::AmbienceDirector>() {
+        let beds = dir.beds_on();
+        out.push_str(&format!("place {}   beds {}   emitters {}\n", if ctx.place.is_empty() { "-" } else { &ctx.place }, if beds.is_empty() { "-".to_string() } else { beds.join(" ") }, dir.emitters_on()));
+    }
     let groups: Vec<String> = [(Group::World, "world"), (Group::Hero, "hero"), (Group::Interface, "interface"), (Group::Music, "music")]
         .iter()
         .map(|(g, name)| format!("{name} {}", db(m.group_peak_db[*g as usize][0].max(m.group_peak_db[*g as usize][1]))))

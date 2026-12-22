@@ -194,6 +194,8 @@ pub enum ParamTarget {
     Pitch,
     /// The level of one layer (its index in `layers`), the curve gives dB; -80 is off.
     Layer(u32),
+    /// A low-pass filter on the voice, the curve gives the cut-off in Hz (rain that falls harder is brighter).
+    Filter,
 }
 
 /// A number the game gives with a sound (`force`, `heat`) and what it does: a curve of `(value, result)` points joined by lines and held at the ends.
@@ -407,24 +409,156 @@ impl Default for Echo {
 }
 
 /// A kind of place: its echo, how what comes from outside is held back, how much of the outside ambience gets in.
+/// The place of the hero is the space of the building or the tunnel it stands in, or else the open space of the zone it walks in.
 #[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
 #[reflect(Default)]
 #[serde(default)]
 pub struct Space {
     pub id: String,
     pub echo: Echo,
+    /// Walls and a roof: what is outside loses `outside_db` and the highs above `outside_cutoff_hz`, and what is in here is held back from outside the same way.
+    pub enclosed: bool,
     /// What comes from another space loses this much (dB).
     pub outside_db: f32,
     /// ... and its highs above this many Hz.
     pub outside_cutoff_hz: f32,
     /// How much of the ambience of outside comes in, 0 to 1.
     pub ambience_in: f32,
+    /// The map zones (`clearings`, `swamp`, `city`...) whose open air is this space.
+    pub zones: Vec<String>,
+    /// The kinds of building (`smithy`, `tavern`; `home` for the plain houses) whose inside is this space.
+    pub buildings: Vec<String>,
     pub note: String,
 }
 
 impl Default for Space {
     fn default() -> Self {
-        Space { id: String::new(), echo: Echo::default(), outside_db: 0.0, outside_cutoff_hz: 20_000.0, ambience_in: 1.0, note: String::new() }
+        Space {
+            id: String::new(),
+            echo: Echo::default(),
+            enclosed: false,
+            outside_db: 0.0,
+            outside_cutoff_hz: 20_000.0,
+            ambience_in: 1.0,
+            zones: Vec::new(),
+            buildings: Vec::new(),
+            note: String::new(),
+        }
+    }
+}
+
+/// When an ambience is on: every condition that is given has to hold.
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Condition {
+    /// Any of these map zones (empty: any).
+    pub zones: Vec<String>,
+    /// Any of these difficulty rings, 0 for the first (empty: any, even outside the rings).
+    pub rings: Vec<i32>,
+    /// Any of these spaces the hero stands in (empty: any; it is an ambience of the outside, which a closed space holds back).
+    pub places: Vec<String>,
+    /// It rains (`Some(true)`), it does not (`Some(false)`).
+    pub raining: Option<bool>,
+    /// The hours of the world, from and to (to the next day when `from` is above `to`).
+    pub hours: Option<(f32, f32)>,
+    /// Only while the danger is at most this (the quiet that comes before a fight).
+    pub danger_below: Option<f32>,
+}
+
+/// A long loop of an ambience.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Bed {
+    /// A looping bank.
+    pub bank: String,
+    pub gain_db: f32,
+    /// Added to the level by difficulty ring (index 0 is the first ring); the last holds for the rings beyond.
+    pub ring_db: Vec<f32>,
+    /// `(parameter of the bank, fact of the context)`: the bank reads `rain`, `danger`, `wet`, `depth`... as its own parameters.
+    pub drive: Vec<(String, String)>,
+    /// What it loses at full danger (dB, 0 or less): the world gives room to the fight.
+    pub danger_db: f32,
+}
+
+impl Default for Bed {
+    fn default() -> Self {
+        Bed { bank: String::new(), gain_db: 0.0, ring_db: Vec::new(), drive: Vec::new(), danger_db: 0.0 }
+    }
+}
+
+/// A sound that happens now and then round the listener (a bird, a creaking tree, a drop).
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Spot {
+    pub bank: String,
+    /// Seconds between two, drawn between the two numbers.
+    pub every: (f32, f32),
+    /// How far from the listener, in metres.
+    pub distance: (f32, f32),
+    /// How high above the ground, in metres.
+    pub height: (f32, f32),
+    pub chance: f32,
+    pub gain_db: f32,
+    /// How many of them happen in each ring, as a share of the zone's own (index 0 is the first ring; 0 is none): the silence that warns.
+    pub ring_scale: Vec<f32>,
+    /// It does not happen while the danger is above this (birds that fall silent when something comes): 1 or more is never.
+    pub silent_above: f32,
+}
+
+impl Default for Spot {
+    fn default() -> Self {
+        Spot { bank: String::new(), every: (8.0, 20.0), distance: (6.0, 25.0), height: (0.0, 0.0), chance: 1.0, gain_db: 0.0, ring_scale: Vec::new(), silent_above: 1.0 }
+    }
+}
+
+/// What a zone, a weather or an hour sounds like: long beds and single sounds scattered round the listener. All the ambiences whose condition holds sound together.
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Ambience {
+    pub id: String,
+    pub when: Condition,
+    pub beds: Vec<Bed>,
+    pub spots: Vec<Spot>,
+    /// Seconds to fade a bed in, and out when the condition stops holding.
+    pub fade_in: f32,
+    pub fade_out: f32,
+    pub note: String,
+}
+
+impl Ambience {
+    pub fn problems(&self) -> Vec<String> {
+        let mut p = Vec::new();
+        let id = &self.id;
+        if id.is_empty() {
+            p.push("an ambience needs an id".to_string());
+        }
+        if self.beds.is_empty() && self.spots.is_empty() {
+            p.push(format!("`{id}` sounds of nothing: no beds and no spots"));
+        }
+        for b in &self.beds {
+            if b.bank.is_empty() {
+                p.push(format!("`{id}`: a bed has no bank"));
+            }
+        }
+        for s in &self.spots {
+            if s.bank.is_empty() {
+                p.push(format!("`{id}`: a spot has no bank"));
+            }
+            if s.every.0 <= 0.0 || s.every.0 > s.every.1 {
+                p.push(format!("`{id}`: the time between spots of `{}` must be 0 < from <= to", s.bank));
+            }
+            if s.distance.0 < 0.0 || s.distance.0 > s.distance.1 {
+                p.push(format!("`{id}`: the distance of `{}` goes from far to near", s.bank));
+            }
+            if !(0.0..=1.0).contains(&s.chance) {
+                p.push(format!("`{id}`: the chance of `{}` is outside 0 to 1", s.bank));
+            }
+        }
+        p
     }
 }
 
@@ -494,6 +628,14 @@ pub fn read_mix(text: &str) -> Result<Mix, String> {
 pub fn read_space(text: &str) -> Result<Space, String> {
     let space: Space = read(text, "Space")?;
     if space.id.is_empty() { Err("a space needs an id".into()) } else { Ok(space) }
+}
+
+pub fn read_ambience(text: &str) -> Result<Ambience, String> {
+    let a: Ambience = read(text, "Ambience")?;
+    match a.problems().first() {
+        Some(p) => Err(p.clone()),
+        None => Ok(a),
+    }
 }
 
 pub fn read_surface(text: &str) -> Result<Surface, String> {

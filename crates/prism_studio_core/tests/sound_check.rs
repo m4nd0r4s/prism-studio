@@ -132,3 +132,44 @@ fn a_wav_is_read_for_its_format_and_its_peak() {
     assert!(read_wav(b"RIFFxxxxWAVE").is_none());
     assert!(read_wav(b"hello").is_none());
 }
+
+fn looping_bank(id: &str, file: &str) -> String {
+    format!("(version: 1, type: \"SoundBank\", values: (id: \"{id}\", channel: Beds, variations: [(file: \"{file}\")], looping: true))\n")
+}
+
+fn ambience(id: &str, when: &str, beds: &[&str], spots: &[&str]) -> String {
+    let beds: Vec<String> = beds.iter().map(|b| format!("(bank: \"{b}\")")).collect();
+    let spots: Vec<String> = spots.iter().map(|b| format!("(bank: \"{b}\")")).collect();
+    format!("(version: 1, type: \"Ambience\", values: (id: \"{id}\", when: ({when}), beds: [{}], spots: [{}]))\n", beds.join(", "), spots.join(", "))
+}
+
+#[test]
+fn an_ambience_that_names_the_wrong_bank_or_place_and_a_building_in_two_spaces_are_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    project(&root);
+    let a = root.join("assets");
+    fs::write(a.join("audio/ok.wav"), wav(1, 0.5)).unwrap();
+    fs::write(a.join("audio/fontes.toml"), SOURCES).unwrap();
+    let d = a.join("data/sound");
+    fs::write(d.join("bed.sound.data.ron"), looping_bank("bed", "audio/ok.wav")).unwrap();
+    fs::write(d.join("hit.sound.data.ron"), bank("hit", "Spots", &["audio/ok.wav"])).unwrap();
+    fs::write(d.join("forge.space.data.ron"), "(version: 1, type: \"Space\", values: (id: \"forge\", enclosed: true, buildings: [\"smithy\"], zones: [\"deep\"]))\n").unwrap();
+    // the same building and zone in another space
+    fs::write(d.join("house.space.data.ron"), "(version: 1, type: \"Space\", values: (id: \"house\", enclosed: true, buildings: [\"smithy\", \"home\"], zones: [\"deep\"]))\n").unwrap();
+    fs::write(d.join("good.ambience.data.ron"), ambience("good", "places: [\"forge\"]", &["bed"], &["hit"])).unwrap();
+    fs::write(d.join("ghost.ambience.data.ron"), ambience("ghost", "", &["nowhere"], &["gone"])).unwrap();
+    fs::write(d.join("flat.ambience.data.ron"), ambience("flat", "", &["hit"], &["bed"])).unwrap();
+    fs::write(d.join("lost.ambience.data.ron"), ambience("lost", "places: [\"cellar\"]", &["bed"], &[])).unwrap();
+    let report = run(&root);
+    let got = codes(&report);
+    let has = |code: &str, file: &str| got.iter().any(|c| c == &format!("{code}:{file}"));
+    assert!(has("sound/ambience-bank", "data/sound/ghost.ambience.data.ron"), "{got:?}");
+    assert!(has("sound/ambience-bank", "data/sound/flat.ambience.data.ron"), "{got:?}");
+    assert_eq!(report.problems.iter().filter(|p| p.code == "sound/ambience-bank" && p.file.as_deref() == Some("data/sound/ghost.ambience.data.ron")).count(), 2, "its bed and its spot: {got:?}");
+    assert_eq!(report.problems.iter().filter(|p| p.code == "sound/ambience-bank" && p.file.as_deref() == Some("data/sound/flat.ambience.data.ron")).count(), 2, "a bed that is no loop and a spot that is one: {got:?}");
+    assert!(has("sound/ambience-place", "data/sound/lost.ambience.data.ron"), "{got:?}");
+    assert!(!got.iter().any(|c| c.ends_with("good.ambience.data.ron")), "the good one passes: {got:?}");
+    assert_eq!(report.problems.iter().filter(|p| p.code == "sound/space-twice").count(), 2, "the smithy and the zone `deep`: {got:?}");
+    assert!(report.problems.iter().filter(|p| p.code.starts_with("sound/")).all(|p| p.severity == Severity::Error || p.code == "sound/unused-file" || p.code == "sound/not-in-sources"), "{got:?}");
+}

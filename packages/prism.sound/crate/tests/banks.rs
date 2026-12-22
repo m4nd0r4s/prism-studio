@@ -220,7 +220,7 @@ fn the_context_is_set_by_name_and_says_when_the_name_or_the_value_is_wrong() {
     assert!(c.set("mood", "x").unwrap_err().contains("no `mood`"));
     assert_eq!(c.get("space"), "forge");
     for k in SoundContext::KEYS {
-        assert!(!c.get(k).is_empty() || k == "zone" || k == "surface", "{k}");
+        assert!(!c.get(k).is_empty() || k == "zone" || k == "surface" || k == "place", "{k}");
     }
 }
 
