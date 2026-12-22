@@ -279,3 +279,101 @@ fn fish_is_done_before_red_meat() {
     };
     println!("fish {:.0} meat {:.0}", done(Kind::Fish), done(Kind::Meat));
 }
+
+/// A pot at a full boil with `kind` in it: three pieces, the fire kept up.
+fn boiling(kind: Kind, lid: bool) -> Stove {
+    let mut s = Stove::new();
+    s.water = 900.0;
+    s.stock.salt = 6.0;
+    for _ in 0..260 {
+        s.wood = 2.2;
+        s.step(1.0, 0.0);
+    }
+    s.put_lid(lid);
+    s.froth = 0.0;
+    let mut p = shape(kind);
+    for _ in 0..2 {
+        if let Some((l, r)) = cut(&p, [-99.0, 0.0], [99.0, 0.0]) {
+            s.pot.push(Piece::new(kind, r));
+            p = l;
+        }
+    }
+    s.pot.push(Piece::new(kind, p));
+    s
+}
+
+#[test]
+fn stew_meat_goes_from_just_right_to_falling_apart_in_a_quarter_of_an_hour() {
+    let mut s = boiling(Kind::Meat, false);
+    let mut seen = Vec::new();
+    for minute in 1..=18 {
+        for _ in 0..60 {
+            s.wood = 2.2;
+            s.step(1.0, 0.0);
+        }
+        seen.push((minute, taste(&s.pot[0]).done));
+    }
+    let at = |m: usize| seen[m - 1].1;
+    assert_eq!(at(12), Done::JustRight, "{seen:?}");
+    assert_eq!(at(16), Done::FallingApart, "{seen:?}");
+    let overdone = seen.iter().filter(|(_, d)| *d == Done::Overdone).count();
+    assert!(overdone <= 2, "a stew must not sit in overdone for minutes: {seen:?}");
+}
+
+#[test]
+fn a_lid_brings_the_boil_over_that_an_open_pot_does_not_have() {
+    let run = |lid: bool| {
+        let mut s = boiling(Kind::Potato, lid);
+        let water = s.water;
+        for _ in 0..420 {
+            s.wood = 2.2;
+            s.step(1.0, 0.0);
+        }
+        (s.boiled_over, s.water, water)
+    };
+    let (over_lid, water_lid, before) = run(true);
+    let (over_open, _, _) = run(false);
+    assert!(over_lid >= 1, "the lid on a hard boil spills");
+    assert!(water_lid < before - 60.0, "what ran over is gone from the pot");
+    assert_eq!(over_open, 0, "the open pot does not spill in the same time");
+}
+
+#[test]
+fn the_ladle_skims_the_foam_and_the_lid_lifted_lets_it_fall() {
+    let mut s = boiling(Kind::Potato, true);
+    for _ in 0..90 {
+        s.wood = 2.2;
+        s.step(1.0, 0.0);
+    }
+    assert!(s.froth > 0.2 && s.boiled_over == 0, "{} {}", s.froth, s.boiled_over);
+    let high = s.froth;
+    s.put_lid(false);
+    assert!(s.froth < high * 0.5);
+    s.froth = 0.8;
+    assert!(s.skim() > 0.79);
+    assert_eq!(s.froth, 0.0);
+}
+
+#[test]
+fn a_ladle_takes_broth_with_its_taste_and_gives_it_back() {
+    let mut s = boiling(Kind::Meat, false);
+    let (water, salt) = (s.water, s.strength().salt);
+    let (ml, part) = s.ladle_out(150.0).expect("a pot of 900 ml gives a ladle");
+    assert!((s.water - (water - 150.0)).abs() < 1e-6);
+    assert!((s.strength().salt - salt).abs() < 0.05, "the broth left in the pot tastes as it did");
+    assert!(s.ladle_back(ml, part));
+    assert!((s.water - water).abs() < 1e-6);
+    let mut dry = Stove::new();
+    dry.water = 100.0;
+    assert!(dry.ladle_out(150.0).is_none());
+}
+
+#[test]
+fn the_sieve_takes_every_piece_and_leaves_the_broth() {
+    let mut s = boiling(Kind::Potato, false);
+    let water = s.water;
+    let out = s.strain();
+    assert!(out.len() >= 2, "{}", out.len());
+    assert!(s.pot.is_empty());
+    assert!((s.water - water).abs() < 1e-6);
+}

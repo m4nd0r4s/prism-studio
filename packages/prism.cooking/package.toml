@@ -1,6 +1,6 @@
 [package]
 id = "prism.cooking"
-version = "0.2.0"
+version = "0.3.0"
 name = "Cooking"
 description = "Food made of slices that take heat, lose water and brown, a stove with firewood, a hot plate, a pot of stock, and the taste that judges what comes out. Nothing is rolled: the same fire and the same hands give the same dish. A game draws the kitchen and moves the pieces."
 authors = ["Prism"]

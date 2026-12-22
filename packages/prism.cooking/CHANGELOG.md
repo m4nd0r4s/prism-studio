@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+- A lid for the pot: it keeps the heat and the water in, and lets the foam of a hard boil rise (`Stove::put_lid`, `foam`, `froth`). A pot that froths over boils over: it loses a part of its water and stock, half puts out the fire (`boiled_over`, `spilled`).
+- The ladle and the sieve: `skim` takes the foam off, `ladle_out` lifts a ladle of broth with its taste and `ladle_back` returns it, `strain` lifts every piece out of the pot and leaves the broth.
+- Stew meat goes from just right (about 11-13 minutes at the boil) to overdone (about 14) and falling apart (15) much sooner than before.
+
 ## 0.2.0
 - Eighteen kinds of food (dark meat, a moth leg, fish, fungus meat, garlic, turnip, cabbage, pumpkin, fava beans, an egg, wild fruit, dough and a bone) with their own shapes, and flesh judged by the heat of its middle (fish done sooner, dark meat later).
 - A piece carries the quality of its ingredient, how far dough has risen (`rise`) and how much smoke it has taken.

@@ -62,6 +62,13 @@ pub struct Stove {
     /// How much of the pot's size the vessel has (ml), and how well it keeps its heat (1 is the plain iron pot, below 1 loses heat faster).
     pub pot_cap: f64,
     pub pot_keep: f64,
+    /// The lid is on the pot: the heat stays in, the water stays in, and the foam of a hard boil has nowhere to go.
+    pub lid: bool,
+    /// The foam of a hard boil, 0 to 1: at 1 the pot boils over.
+    pub froth: f64,
+    /// How many times the pot boiled over, and the millilitres the last one threw out (the game sets it back to 0 once it has told it).
+    pub boiled_over: u32,
+    pub spilled: f64,
     /// What burnt food has left on the pan, 0 clean to 1 black: it spoils what is fried next and slows the heat. `scrub` takes it off.
     pub foul: f64,
     /// The coals under the grill and the spit.
@@ -103,6 +110,10 @@ impl Default for Stove {
             burnt: false,
             pot_cap: 1200.0,
             pot_keep: 1.0,
+            lid: false,
+            froth: 0.0,
+            boiled_over: 0,
+            spilled: 0.0,
             foul: 0.0,
             hearth: Fire::default(),
             grill: Vec::new(),
@@ -208,12 +219,15 @@ impl Stove {
             self.oil = (self.oil - dt * 0.004).max(0.0);
         }
         if self.water > 0.0 {
-            let e = self.fire * 1250.0 * dt / (self.water + 60.0) * 0.62 - (self.pot_temp - AMB) * 0.0011 * dt / self.pot_keep.max(0.2);
+            // the lid keeps the heat in (it warms faster and cools slower) and the water from leaving
+            let (gain, keep, leave) = if self.lid { (1.2, 1.7, 0.25) } else { (1.0, 1.0, 1.0) };
+            let e = self.fire * 1250.0 * dt / (self.water + 60.0) * 0.62 * gain - (self.pot_temp - AMB) * 0.0011 * dt / (self.pot_keep.max(0.2) * keep);
             self.pot_temp += e;
             if self.pot_temp > 100.0 {
-                self.water = (self.water - (self.pot_temp - 100.0) * self.water * 0.00022 - dt * 0.03).max(0.0);
+                self.water = (self.water - ((self.pot_temp - 100.0) * self.water * 0.00022 + dt * 0.03) * leave).max(0.0);
                 self.pot_temp = 100.0;
             }
+            self.foam(dt);
             for i in 0..self.pot.len() {
                 let face = Face { temp: self.pot_temp, grip: 0.0045, damp: 0.0 };
                 let h = warm(&mut self.pot[i], dt, face, face, true);
@@ -236,6 +250,77 @@ impl Stove {
         let charred = self.pan.iter().filter(|o| o.crust[0].max(o.crust[1]) > 2.6).count() as f64;
         self.foul = (self.foul + charred * dt * 0.004).min(1.0);
         self.step_more(dt, blow);
+    }
+
+    /// The foam of a hard boil rises with the fire and the starch of what is in the pot, five times faster under a lid, and settles when the pot is not boiling. At 1 the pot boils over.
+    fn foam(&mut self, dt: f64) {
+        if self.pot_temp >= 99.5 && self.fire > 0.3 {
+            let starch = self.pot.iter().filter(|o| matches!(o.kind, crate::food::Kind::Potato | crate::food::Kind::Turnip | crate::food::Kind::Fava | crate::food::Kind::Pumpkin)).count() as f64;
+            let rate = (self.fire - 0.3) * (0.003 + starch.min(5.0) * 0.0007) * if self.lid { 2.4 } else { 0.5 };
+            self.froth = (self.froth + rate * dt).min(1.0);
+        } else {
+            self.froth = (self.froth - dt * 0.012).max(0.0);
+        }
+        if self.froth >= 1.0 {
+            let out = (self.water * 0.16).clamp(70.0, 260.0).min(self.water);
+            let kept = 1.0 - out / self.water.max(1.0);
+            self.water -= out;
+            self.stock = Flavour { salt: self.stock.salt * kept, sweet: self.stock.sweet * kept, savour: self.stock.savour * kept, bitter: self.stock.bitter * kept, sour: self.stock.sour * kept };
+            self.spilled += out;
+            self.boiled_over += 1;
+            self.froth = 0.2;
+            self.pot_temp = (self.pot_temp - 4.0).max(AMB);
+            // what runs over smothers the fire
+            self.wood = (self.wood - 0.45).max(0.0);
+        }
+    }
+
+    /// The lid goes on or comes off. Lifting it lets the foam fall.
+    pub fn put_lid(&mut self, on: bool) {
+        if self.lid && !on {
+            self.froth *= 0.45;
+        }
+        self.lid = on;
+    }
+
+    /// Skims the foam off the top of the pot with the ladle: how much there was.
+    pub fn skim(&mut self) -> f64 {
+        let was = self.froth;
+        self.froth = 0.0;
+        self.stock.bitter *= 0.9;
+        was
+    }
+
+    /// Ladles `ml` of the broth out of the pot, with its share of the taste. None when the pot has not that much.
+    pub fn ladle_out(&mut self, ml: f64) -> Option<(f64, Flavour)> {
+        if self.water < ml + 40.0 {
+            return None;
+        }
+        let f = ml / self.water;
+        let part = Flavour { salt: self.stock.salt * f, sweet: self.stock.sweet * f, savour: self.stock.savour * f, bitter: self.stock.bitter * f, sour: self.stock.sour * f };
+        let s = &mut self.stock;
+        (s.salt, s.sweet, s.savour, s.bitter, s.sour) = (s.salt - part.salt, s.sweet - part.sweet, s.savour - part.savour, s.bitter - part.bitter, s.sour - part.sour);
+        self.water -= ml;
+        Some((ml, part))
+    }
+
+    /// Pours a ladle back (a little cooler than the pot). False when the pot would overflow.
+    pub fn ladle_back(&mut self, ml: f64, part: Flavour) -> bool {
+        if self.water + ml > self.pot_cap {
+            return false;
+        }
+        let q = self.water;
+        self.pot_temp = (self.pot_temp * q + (self.pot_temp - 25.0).max(AMB) * ml) / (q + ml);
+        self.water += ml;
+        let s = &mut self.stock;
+        (s.salt, s.sweet, s.savour, s.bitter, s.sour) = (s.salt + part.salt, s.sweet + part.sweet, s.savour + part.savour, s.bitter + part.bitter, s.sour + part.sour);
+        true
+    }
+
+    /// The sieve lifts every piece out of the pot at once: the water and the taste stay (the pieces come out drained). The foam goes with them.
+    pub fn strain(&mut self) -> Vec<Piece> {
+        self.froth *= 0.3;
+        std::mem::take(&mut self.pot)
     }
 
     /// Scrubs the pan (`amount` 0 to 1 of the foulness).

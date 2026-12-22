@@ -270,6 +270,9 @@ impl Piece {
     }
 }
 
+/// How fast meat in water softens, per degree above 76 and per second.
+const STEW_SOFT: f64 = 3.4e-4;
+
 /// What touches a face of a piece: its temperature, how well it passes the heat and how damp the air is there.
 #[derive(Clone, Copy, Debug)]
 pub struct Face {
@@ -326,7 +329,8 @@ pub fn warm(o: &mut Piece, dt: f64, bottom: Face, top: Face, wet: bool) -> Heat 
                 o.water[i] = (o.water[i] - (o.temp[i] - 66.0) * d * 4.5e-6 * if wet { 0.5 } else { 1.0 }).max(0.3);
             }
             if o.temp[i] > 78.0 {
-                o.soft[i] += d * (o.temp[i] - 76.0) * if meat { 7e-5 } else { 1.7e-4 } / ing.soft * 1.15;
+                // meat in a pot gives up its toughness faster than meat in the air: in water a stew goes from raw through just right to falling apart in the quarter of an hour a cook gives it
+                o.soft[i] += d * (o.temp[i] - 76.0) * if meat && wet { STEW_SOFT } else if meat { 7e-5 } else { 1.7e-4 } / ing.soft * 1.15;
             }
         }
         if !wet {
