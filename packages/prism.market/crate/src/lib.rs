@@ -260,6 +260,9 @@ fn k_fact(name: &str) -> String {
 fn k_mark(trade: &str) -> String {
     format!("mkt.mark.{trade}")
 }
+fn k_age(town: &str) -> String {
+    format!("mkt.age.{town}")
+}
 fn k_seen(who: &str, good: &str) -> String {
     format!("mkt.seen.{who}.{good}")
 }
@@ -516,14 +519,27 @@ impl Market {
         if MARKS.iter().any(|(w, _)| *w == word) { word } else { "new".to_string() }
     }
 
+    /// How many days old the news of a town is (a peddler brings what a town paid when he left it): its table of the week is read that many days back and no fact
+    /// of the game counts. 0 for a town one stands in.
+    pub fn set_news_age(s: &mut dyn Store, town: &str, days: i64) {
+        s.set_text(&k_age(town), &days.max(0).to_string());
+    }
+    pub fn news_age(s: &dyn Store, town: &str) -> i64 {
+        s.text(&k_age(town)).parse().unwrap_or(0)
+    }
+
     // ---- the factors
 
     /// The need of a town for a good today, with the reasons (each fact that is on, the table of the day), kept inside what a town may ask.
     fn need(&self, s: &dyn Store, town: &str, good: &str, reasons: &mut Vec<Reason>) -> f32 {
         let Some(t) = self.town_of(town) else { return 1.0 };
-        let day = Self::today(s);
+        let age = Self::news_age(s, town);
+        let day = Self::today(s) - age;
         let mut total = 1.0;
         let mut found: Vec<Reason> = vec![];
+        if age > 0 && t.need.iter().any(|n| n.good == good) {
+            found.push(Reason { factor: 1.0, text: format!("what {} paid {age} days ago: it may have moved since", t.name) });
+        }
         for n in t.need.iter().filter(|n| n.good == good) {
             if !n.days.is_empty() {
                 let f = n.days[(day.rem_euclid(n.days.len() as i64)) as usize];
@@ -532,7 +548,7 @@ impl Market {
                     found.push(Reason { factor: f, text: if n.day_why.is_empty() { "the day of the week".into() } else { n.day_why.clone() } });
                 }
             }
-            for rule in &n.facts {
+            for rule in n.facts.iter().filter(|_| age == 0) {
                 if Self::fact_value(s, &rule.fact) >= rule.min.max(f32::MIN_POSITIVE) {
                     total *= rule.factor;
                     found.push(Reason { factor: rule.factor, text: rule.why.clone() });
@@ -921,6 +937,13 @@ impl MarketApi {
     }
     pub fn mark(ctx: &mut HostCtx, trade: String) -> String {
         read(ctx, |_, s| Market::mark(s, &trade))
+    }
+    /// How old the news of a town is, in days (0 when one stands in it): the peddler's prices are the ones he saw when he left.
+    pub fn news_age(ctx: &mut HostCtx, town: String) -> i64 {
+        read(ctx, |_, s| Market::news_age(s, &town))
+    }
+    pub fn set_news_age(ctx: &mut HostCtx, town: String, days: i64) {
+        book(ctx, |_, s| Market::set_news_age(s, &town, days));
     }
 
     // ---- selling

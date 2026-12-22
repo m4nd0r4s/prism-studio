@@ -354,3 +354,33 @@ fn agreed_days_are_counted_and_nothing_else() {
     assert!(near(Market::agreed(&mut s, 1.5), 1.5));
     assert!(near(Market::agreed_total(&s), 6.5));
 }
+
+#[test]
+fn old_news_of_a_town_reads_its_week_back_and_ignores_the_facts() {
+    let towns = r#"{"towns": [
+ {"id": "casca", "name": "Casca", "place": {}, "need": []},
+ {"id": "vessa", "name": "Vessa", "place": {}, "need": [
+   {"good": "stew", "days": [1.0, 1.0, 1.0, 1.5, 1.0, 1.0, 1.0], "day_why": "market day in Vessa",
+    "facts": [{"fact": "rain", "factor": 2.0, "why": "rain in Vessa"}]}
+ ]}
+]}"#;
+    let shops = r#"{"buyers": [{"id": "peddler", "name": "The peddler", "town": "vessa", "purse": 50.0, "wants": [{"good": "stew"}]}], "counters": []}"#;
+    let mut m = Market::default();
+    m.load(GOODS, towns, shops).unwrap();
+    let mut s = MapStore::default();
+    m.advance(&mut s, 3);
+    // standing in Vessa on its market day: x1.5, and the rain counts (a town never asks more than x1.6)
+    let fresh = m.quote_sell(&s, "peddler", "stew", 1.0, -1.0);
+    assert!(near(fresh.price, 1.5), "{}", fresh.price);
+    Market::fact_set(&mut s, "rain", 1.0, 1);
+    assert!(near(m.quote_sell(&s, "peddler", "stew", 1.0, -1.0).price, 1.6));
+    // the same town as news two days old: it is day 1 there, and the rain of today is not Vessa's
+    Market::set_news_age(&mut s, "vessa", 2);
+    let old = m.quote_sell(&s, "peddler", "stew", 1.0, -1.0);
+    assert!(near(old.price, 1.0), "{}", old.price);
+    assert!(old.why().contains("2 days ago"), "{}", old.why());
+    assert_eq!(Market::news_age(&s, "vessa"), 2);
+    // news 0 days old is the town itself
+    Market::set_news_age(&mut s, "vessa", 0);
+    assert!(near(m.quote_sell(&s, "peddler", "stew", 1.0, -1.0).price, 1.6));
+}

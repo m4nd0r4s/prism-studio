@@ -37,6 +37,9 @@ fn fact_value(name: string) -> float
 /// The name of the player in a trade: "doubted", "new", "known" or "sought".
 fn set_mark(trade: string, word: string)
 fn mark(trade: string) -> string
+/// How old the news of a town is, in days (0 when one stands in it): the peddler's prices are the ones he saw when he left.
+fn news_age(town: string) -> int
+fn set_news_age(town: string, days: int)
 /// What the buyer would pay (before the tax) for a unit worth `clean` days with this quality (0 to 1; -1 when the craft has none). 0 when he will not. Nothing changes.
 fn quote(buyer: string, good: string, clean: float, quality: float) -> float
 /// Sells one unit: the days the seller keeps (after the tax), 0 when the buyer will not (`why_not` says why). The game puts the days in the life.
