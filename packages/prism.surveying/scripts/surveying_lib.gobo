@@ -1,0 +1,20 @@
+// The plane table's helpers for a game (the surveying module does the arithmetic). Positions are metres on the ground, x east and z south; north is towards -z.
+use math
+use math::Vec3
+use surveying
+
+/// The bearing from one place to another, degrees clockwise from north.
+fn bearing_to(from: Vec3, to: Vec3) -> float { return surveying::bearing(to.x - from.x, to.z - from.z) }
+
+/// Where two stations' lines meet, as a place on the ground (y 0), or the first station when they do not meet.
+fn cross(a: Vec3, bearing_a: float, b: Vec3, bearing_b: float) -> Vec3 {
+    let at = surveying::fix(a.x, a.z, bearing_a, b.x, b.z, bearing_b).split(",")
+    if at.len() < 2 { return a }
+    return Vec3::new(at[0].parse_float().unwrap_or(a.x), 0.0, at[1].parse_float().unwrap_or(a.z))
+}
+
+/// Does a pair of lines meet at all?
+fn meets(a: Vec3, bearing_a: float, b: Vec3, bearing_b: float) -> bool { return surveying::fix(a.x, a.z, bearing_a, b.x, b.z, bearing_b) != "" }
+
+/// How far out a fix is, in metres.
+fn out_by(fix: Vec3, truth: Vec3) -> float { return surveying::error(fix.x, fix.z, truth.x, truth.z) }

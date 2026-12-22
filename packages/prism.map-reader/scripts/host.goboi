@@ -1,0 +1,16 @@
+// The interface of prism.map-reader (made by `cargo test` in crate/): the mapreader module.
+module mapreader
+/// The ids of the places of a sheet (`temple,mill@12`), as a list.
+fn places(sheet: string) -> [string]
+/// How far out a place of the sheet is, in metres (0 when exact), or -1 when the sheet does not list it.
+fn error_of(sheet: string, id: string) -> float
+/// The ids of the places a reader can make out when they can read sheets fixed to within `limit` metres.
+fn readable(sheet: string, limit: float) -> [string]
+/// The ids of the readable places the reader does not know yet (`known` are ids joined with commas).
+fn news(sheet: string, limit: float, known: string) -> [string]
+/// A sheet with a place added (or its fix bettered): `error` in metres, 0 when exact.
+fn add(sheet: string, id: string, error: float) -> string
+/// Two sheets as one, with the better fix of each place.
+fn merge(a: string, b: string) -> string
+/// A sheet told in a line.
+fn summary(sheet: string) -> string

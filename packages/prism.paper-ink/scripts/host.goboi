@@ -1,0 +1,20 @@
+// The interface of prism.paper-ink (made by `cargo test` in crate/): the paperink module.
+module paperink
+/// An attribute and a proficiency make a skill: 35% of the one, 65% of the other, both from 0 to 1.
+fn effect(attribute: float, proficiency: float) -> float
+/// The skill after an effort (0 to 1: a line, a page); slower the better the skill is.
+fn train(skill: float, effort: float) -> float
+/// The art after the hand went from `before` to `after`: a quarter of the gain, never the other way round.
+fn spill(art: float, before: float, after: float) -> float
+/// The share (0 to 1) of a text that stays legible once it left the hand that wrote it: the hand (0 to 1), how many copies since (0 for the writer's own page), the days it was kept.
+fn legible_share(hand: float, generation: int, age_days: float) -> float
+/// Which of `total` parts are lost when only `share` stays legible: the indices joined with commas (the same seed loses the same ones).
+fn lost_parts(total: int, share: float, seed: int) -> string
+/// Is the part `index` of the text lost?
+fn is_lost(index: int, share: float, seed: int) -> bool
+/// A text with the words that are lost blotted out with tildes.
+fn blot(text: string, share: float, seed: int) -> string
+/// What a page is worth against a plain one (1.0): the hand and the art, each from 0 to 1.
+fn value_factor(hand: float, art: float) -> float
+/// A word for a hand or an art: scrawled, plain, neat, fine, masterly.
+fn grade(skill: float) -> string

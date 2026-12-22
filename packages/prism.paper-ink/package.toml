@@ -1,0 +1,17 @@
+[package]
+id = "prism.paper-ink"
+version = "0.1.0"
+name = "Paper and ink"
+description = "What a hand puts on paper and what the paper keeps: two skills (the hand and the art) that train with use, with a little of the writing going into the drawing; how much of a text stays legible when it leaves the hand, grows older or is copied; and what a well-written page is worth."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["writing", "skills", "text", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

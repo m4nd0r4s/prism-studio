@@ -1,0 +1,37 @@
+// What a hand puts on paper and what the paper keeps (the paperink module, with the two skills kept in the save). The hand and the art are numbers from 0 to 1 kept under
+// `notebook.handwriting` and `notebook.art`, the keys the notebook reads to write and draw. Writing trains the hand and gives the art a little; drawing trains the art alone.
+use paperink
+use save
+use sheet
+
+fn hand() -> float { return save::get_float("notebook.handwriting", 0.2) }
+fn art() -> float { return save::get_float("notebook.art", 0.2) }
+
+/// Makes the notebook write and draw with what the skills are now.
+fn apply() {
+    sheet::set_handwriting(hand())
+    sheet::set_art(art())
+}
+
+/// A page was written (effort 0 to 1: a line, a page): the hand grows and the art a little with it.
+fn wrote(effort: float) {
+    let before = hand()
+    let after = paperink::train(before, effort)
+    save::set_float("notebook.handwriting", after)
+    save::set_float("notebook.art", paperink::spill(art(), before, after))
+    apply()
+}
+
+/// A drawing was made: only the art grows.
+fn drew(effort: float) {
+    save::set_float("notebook.art", paperink::train(art(), effort))
+    apply()
+}
+
+/// The text of a page as somebody else reads it, when it came from a hand of `hand` through `copies` copies and was kept `days`.
+fn read_by_other(text: string, hand: float, copies: int, days: float, seed: int) -> string {
+    return paperink::blot(text, paperink::legible_share(hand, copies, days), seed)
+}
+
+/// A line that tells a writer how their hand reads.
+fn hand_line() -> string { return "Your hand is {paperink::grade(hand())}, your art {paperink::grade(art())}." }

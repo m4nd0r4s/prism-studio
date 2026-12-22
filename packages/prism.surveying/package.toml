@@ -1,0 +1,17 @@
+[package]
+id = "prism.surveying"
+version = "0.1.0"
+name = "Surveying"
+description = "The arithmetic of a plane table: bearings from north, where the lines of two stations cross, how far a hand that counts paces is out, how far a needle lies near iron, and what the error of a fix is in metres."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["maps", "geometry", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

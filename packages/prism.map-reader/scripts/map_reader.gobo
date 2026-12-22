@@ -1,0 +1,28 @@
+// Reading a drawn map in a game (the mapreader module does the sheets). A map item carries its sheet in the field `places` (`temple,mill@12`) and the reader's eye decides how rough a sheet
+// they can make out. The places a reader learns of are heard of on the minimap, faded until they are seen.
+use inventory
+use mapreader
+use minimap
+use save
+use toast
+
+/// How rough a sheet a reader can still make out, in metres: 20 for anyone, more with a practised eye (`eye` from 0 to 1).
+fn limit(eye: float) -> float { return 20.0 + eye * 60.0 }
+
+/// The map in the bag is read: the places in it that were legible are heard of. Returns how many were news.
+fn read(uid: int, eye: float) -> int {
+    let sheet = inventory::field(uid, "places")
+    var heard = 0
+    var blurred = 0
+    for entry in mapreader::places(sheet) {
+        if mapreader::error_of(sheet, entry) > limit(eye) { blurred += 1; continue }
+        if minimap::place_hear(entry) { heard += 1 }
+    }
+    save::set_int("map_reader.read", save::get_int("map_reader.read", 0) + 1)
+    if heard > 0 { toast::say("You learn of {heard} place{if heard == 1 { "" } else { "s" }} from the map: they show on yours, faded, until you see them.") }
+    if heard == 0 and blurred == 0 { toast::say("Every place on this map is on yours already.") }
+    if blurred > 0 { toast::say("{blurred} place{if blurred == 1 { " is" } else { "s are" }} too far out to trust: a better survey would settle {if blurred == 1 { "it" } else { "them" }}.") }
+    return heard
+}
+
+fn line(uid: int) -> string { return mapreader::summary(inventory::field(uid, "places")) }

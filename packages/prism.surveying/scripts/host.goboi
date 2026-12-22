@@ -1,0 +1,16 @@
+// The interface of prism.surveying (made by `cargo test` in crate/): the surveying module.
+module surveying
+/// Degrees clockwise from north (towards -z) of the way (dx, dz), 0 to 360.
+fn bearing(dx: float, dz: float) -> float
+/// Where the lines of two stations meet, `x,z` in metres, or empty when they do not (parallel, or behind a station): the station (x, z) and the bearing of each.
+fn fix(x1: float, z1: float, a1: float, x2: float, z2: float, a2: float) -> string
+/// The distance a hand that counts paces believes it walked: the true distance, the slope (rise over run), how practised the hand is (0 to 1) and a seed.
+fn paced(distance: float, slope: float, steady: float, seed: int) -> float
+/// How many degrees a needle lies at this many metres from iron (the sign is the seed's).
+fn needle_lie(metres: float, seed: int) -> float
+/// How crooked a board sits on its legs, in degrees.
+fn board_skew(seed: int) -> float
+/// The distance in metres between a fix and the truth.
+fn error(fx: float, fz: float, tx: float, tz: float) -> float
+/// A word for how far out a fix is: exact, close, rough, doubtful, wrong.
+fn precision_word(metres: float) -> string
