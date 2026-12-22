@@ -563,6 +563,13 @@ impl Market {
         clamped
     }
 
+    /// What a town asks for a good today and why: a game that makes orders from the need reads it here (1 when nothing moves it).
+    pub fn need_for(&self, s: &dyn Store, town: &str, good: &str) -> (f32, Vec<Reason>) {
+        let mut reasons = vec![];
+        let f = self.need(s, town, good, &mut reasons);
+        (f, reasons)
+    }
+
     /// What a good is worth in this town against another.
     fn place(&self, town: &str, good: &str, reasons: &mut Vec<Reason>) -> f32 {
         let Some(t) = self.town_of(town) else { return 1.0 };
