@@ -109,6 +109,9 @@ impl SoundBanks {
                 self.mix.sends.extend(m.sends);
                 self.mix.trims.extend(m.trims);
                 self.mix.views.extend(m.views);
+                if m.near_db != 0.0 {
+                    self.mix.near_db = m.near_db;
+                }
                 self.mix.bus_defaults.extend(m.bus_defaults);
                 self.mix.defaults_version = self.mix.defaults_version.max(m.defaults_version);
                 if m.targets != MixTargets::default() {

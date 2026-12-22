@@ -509,6 +509,9 @@ pub struct Mix {
     pub trims: Vec<(SoundChannel, f32)>,
     /// From where each channel with a place is judged (the default is the ears). The steps are heard from the camera.
     pub views: Vec<(SoundChannel, SoundView)>,
+    /// What a sound that asks for the ears (`Play::view(SoundView::Ears)`: a bench places its blows for the ears) loses on a channel the mix hears from the camera (dB, negative): the trim of that channel was set
+    /// for the far point, and a bench blow is not that far.
+    pub near_db: f32,
     /// The volume of each bus a new player starts with (the sliders show these), and the version of the choice: a player saved at the old default (full) under an older
     /// version takes the new default, one who moved a slider keeps theirs.
     pub bus_defaults: Vec<(SoundBus, f32)>,

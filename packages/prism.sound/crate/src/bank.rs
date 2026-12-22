@@ -22,11 +22,13 @@ pub struct Play {
     pub occlusion: Option<Occlusion>,
     /// Whether the walls of the game hold this sound back by themselves (`None`: as the bank says). The ambience director turns it off for its spots, which it holds back itself.
     pub walls: Option<bool>,
+    /// From where this sound is judged when it is not as its channel says in the mix (`Mix.views`): a bench places its blows for the ears and asks for `SoundView::Ears`.
+    pub view: Option<SoundView>,
 }
 
 impl Default for Play {
     fn default() -> Self {
-        Play { place: Place::None, volume: 1.0, pitch: 1.0, params: Vec::new(), channel: None, occlusion: None, walls: None }
+        Play { place: Place::None, volume: 1.0, pitch: 1.0, params: Vec::new(), channel: None, occlusion: None, walls: None, view: None }
     }
 }
 
@@ -64,6 +66,10 @@ impl Play {
     }
     pub fn walls(mut self, on: bool) -> Play {
         self.walls = Some(on);
+        self
+    }
+    pub fn view(mut self, view: SoundView) -> Play {
+        self.view = Some(view);
         self
     }
     /// Give the bank a number it reads (`force`, `heat`).
@@ -298,7 +304,10 @@ impl SoundBanks {
                 ParamTarget::Filter => cutoff = cutoff.min(y.max(20.0)),
             }
         }
-        let volume = bank.volume * play.volume * amp(db);
+        // a sound that asks for the ears on a channel the mix hears from the camera: the channel's trim was set for the far point, so it comes down by `near_db`
+        let kind = play.channel.unwrap_or(bank.channel);
+        let near = if play.view == Some(SoundView::Ears) && self.mix.views.iter().any(|(c, v)| *c == kind && matches!(v, SoundView::Camera(_))) { amp(self.mix.near_db) } else { 1.0 };
+        let volume = bank.volume * play.volume * amp(db) * near;
         let pitch = bank.pitch * play.pitch * ratio(st);
         let channel = play.channel.unwrap_or(bank.channel).channel();
         let limit = (bank.voices.max > 0 || bank.voices.min_interval > 0.0)
@@ -306,6 +315,9 @@ impl SoundBanks {
         let build = |file: &str, v: f32, p: f32, name: &str, detail: &str, limit: Option<VoiceLimit>| {
             let mut s = Sound::new(file).volume(v).pitch(p).on(channel);
             s.place = play.place;
+            if let Some(v) = play.view {
+                s = s.heard_from(v.vantage());
+            }
             if let Some(sp) = bank.spatial {
                 s = s.spatial(Spatial { min: sp.min, max: sp.max, rolloff: sp.rolloff, muffle: sp.muffle }).occludable(play.walls.unwrap_or(sp.occlusion));
             }

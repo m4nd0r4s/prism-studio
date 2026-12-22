@@ -156,3 +156,23 @@ fn a_channel_can_be_heard_from_the_camera_side_and_the_data_gives_it_to_the_engi
     banks.add_data(prism_sound::SoundData::Mix(mix(r#"views: [(Voices, Camera(2.0))]"#)));
     assert_eq!(banks.mix.views.len(), 2);
 }
+
+#[test]
+fn a_blow_that_asks_for_the_ears_on_a_channel_heard_from_the_camera_loses_what_the_mix_says_and_a_view_travels_to_the_sound() {
+    use prism_sound::data::SoundView;
+    let mut banks = SoundBanks::seeded(1);
+    banks.add(bank(r#"id: "t.blow", channel: Impacts, variations: [(file: "audio/a.wav")], spatial: Some((min: 2.0, max: 30.0))"#));
+    banks.add(bank(r#"id: "t.step", channel: Steps, variations: [(file: "audio/a.wav")], spatial: Some((min: 2.0, max: 30.0))"#));
+    banks.add_data(prism_sound::SoundData::Mix(mix(r#"views: [(Impacts, Camera(3.5))], near_db: -4.0"#)));
+    assert_eq!(banks.mix.near_db, -4.0);
+    let volume = |banks: &mut SoundBanks, id: &str, play: &Play| banks.plan(id, play).first().expect("it plays").sound.volume;
+    let plain = volume(&mut banks, "t.blow", &Play::new());
+    let near = volume(&mut banks, "t.blow", &Play::new().view(SoundView::Ears));
+    assert!((near / plain - 10f32.powf(-4.0 / 20.0)).abs() < 1e-3, "a bench blow is lowered by near_db: {near} against {plain}");
+    // the request reaches the engine's sound
+    assert_eq!(banks.plan("t.blow", &Play::new().view(SoundView::Ears)).first().unwrap().sound.vantage, Some(bevy_gobo::Vantage::Ears));
+    assert_eq!(banks.plan("t.blow", &Play::new()).first().unwrap().sound.vantage, None);
+    // a channel the mix does not hear from the camera loses nothing for asking
+    let steps = volume(&mut banks, "t.step", &Play::new());
+    assert!((volume(&mut banks, "t.step", &Play::new().view(SoundView::Ears)) - steps).abs() < 1e-6);
+}

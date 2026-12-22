@@ -75,6 +75,8 @@ pub struct Blow {
     /// `weak`, `crit`, `heavy`, or empty.
     pub mark: String,
     pub extra: Vec<(String, f32)>,
+    /// From where the blow is judged when it is not as the mix says for its channel (a bench places its blows for the ears already: `SoundView::Ears`).
+    pub view: Option<crate::SoundView>,
 }
 
 impl Blow {
@@ -83,6 +85,10 @@ impl Blow {
     }
     pub fn mark(mut self, mark: &str) -> Blow {
         self.mark = mark.into();
+        self
+    }
+    pub fn heard_from(mut self, view: crate::SoundView) -> Blow {
+        self.view = Some(view);
         self
     }
     pub fn with(mut self, name: &str, value: f32) -> Blow {
@@ -295,6 +301,9 @@ pub fn blow_in_world(world: &mut World, blow: &Blow, place: Place) -> u64 {
     let mut first = 0;
     for layer in plan {
         let mut play = Play::new().place(place);
+        if let Some(view) = blow.view {
+            play = play.view(view);
+        }
         for (n, v) in &layer.params {
             play = play.with(n, *v);
         }
@@ -313,6 +322,9 @@ impl crate::Sounds<'_> {
         let mut first = 0;
         for layer in plan {
             let mut play = Play::new().place(place);
+            if let Some(view) = blow.view {
+                play = play.view(view);
+            }
             for (n, v) in &layer.params {
                 play = play.with(n, *v);
             }
