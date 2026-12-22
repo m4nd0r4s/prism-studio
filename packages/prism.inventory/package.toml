@@ -1,6 +1,6 @@
 [package]
 id = "prism.inventory"
-version = "1.8.0"
+version = "1.9.0"
 name = "Inventory"
 description = "Items as data assets and a bag of shaped items: a grid pack, a rolled hide that opens on the ground, strap slots with access times, weight, wear and a text save. The game draws it in the world."
 authors = ["Prism"]

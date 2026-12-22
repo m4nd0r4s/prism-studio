@@ -91,6 +91,8 @@ pub fn caps_of_spec(spec: &str) -> Vec<String> {
         }],
         "wheel" => vec!["Wheel".to_string()],
         "pad" => vec![pad_name(rest)],
+        // a button held with another: one cap, `LB+D-pad left`
+        "padchord" => vec![rest.split('+').map(pad_name).collect::<Vec<_>>().join("+")],
         "stick" => vec![format!("{rest} stick")],
         "padaxis" => vec![rest.to_string()],
         "chord" => vec![rest.split('+').map(key_name).collect::<Vec<_>>().join("+")],
@@ -122,7 +124,7 @@ pub fn caps_of_spec(spec: &str) -> Vec<String> {
 }
 
 fn is_pad(spec: &str) -> bool {
-    spec.starts_with("pad:") || spec.starts_with("padaxis:") || spec.starts_with("stick:")
+    spec.starts_with("pad:") || spec.starts_with("padchord:") || spec.starts_with("padaxis:") || spec.starts_with("stick:")
 }
 
 impl Row {

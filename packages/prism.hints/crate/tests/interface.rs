@@ -44,6 +44,7 @@ fn the_names_of_the_keys_come_from_the_input_map_spelling() {
         ["WASD"]
     );
     assert_eq!(caps_of_spec("chord:ShiftLeft+KeyW"), ["Shift+W"]);
+    assert_eq!(caps_of_spec("padchord:LeftTrigger+DPadLeft"), ["LB+D-pad left"]);
 }
 
 #[test]

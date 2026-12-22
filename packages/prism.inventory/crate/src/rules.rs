@@ -127,7 +127,7 @@ pub enum Place {
 }
 
 /// What makes a piece one of a kind: who made it, when and where, how well, of what (and where that came from), its own name, how much it can take, what is left in it, the seal cut in it and what happened to it.
-/// A piece with this never stacks with another.
+/// A piece with this never stacks with another, unless all it has is a stamp (see `is_stamp`) and the other has the same.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Meta {
     pub maker: String,
@@ -159,7 +159,22 @@ pub struct Meta {
     pub factors: Vec<(String, f32)>,
 }
 
+/// Two pieces that are alike enough to share a pile: neither has anything of its own, or both carry the same stamp and nothing more.
+fn same_stamp(a: &Option<Meta>, b: &Option<Meta>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.is_stamp() && x == y,
+        _ => false,
+    }
+}
+
 impl Meta {
+    /// Is this only a stamp: who gave it, when, where and how well, and nothing that tells one piece from another of the same stamp? Pieces with the same stamp stack
+    /// (three loaves from the same baker on the same day are one pile that still says who made them).
+    pub fn is_stamp(&self) -> bool {
+        !self.maker.is_empty() && *self == Meta { maker: self.maker.clone(), when: self.when.clone(), place: self.place.clone(), grade: self.grade.clone(), ..Meta::default() }
+    }
+
     /// Sets a field by name: maker, when, place, grade, title, seal, durability, charges, material ("hide@moss boar you hunted"), part ("blade=iron"), measure ("length=0.9") and note (one more line of history).
     pub fn set(&mut self, key: &str, value: &str) -> bool {
         match key {
@@ -934,7 +949,7 @@ impl Inventory {
     /// Whether `from` can be folded into `to`: the same name and room for one more.
     pub fn can_stack(&self, from: usize, to: usize) -> bool {
         let (a, b) = (&self.pieces[from], &self.pieces[to]);
-        from != to && a.name == b.name && a.meta.is_none() && b.meta.is_none() && !a.broken && !b.broken && b.count < self.def(&b.name).stack
+        from != to && a.name == b.name && same_stamp(&a.meta, &b.meta) && !a.broken && !b.broken && b.count < self.def(&b.name).stack
     }
 
     /// Folds one piece into another of the same name.
@@ -1013,9 +1028,9 @@ impl Inventory {
             None if def.charges > 0 => Some(Meta { charges: def.charges, ..Meta::default() }),
             None => None,
         };
-        if meta.is_none() {
+        if meta.as_ref().is_none_or(Meta::is_stamp) {
             for i in 0..self.pieces.len() {
-                if self.pieces[i].name == name && self.pieces[i].meta.is_none() && !self.pieces[i].broken && self.pieces[i].count < def.stack && self.carried(i) {
+                if self.pieces[i].name == name && same_stamp(&self.pieces[i].meta, &meta) && !self.pieces[i].broken && self.pieces[i].count < def.stack && self.carried(i) {
                     self.pieces[i].count += 1;
                     return (Added::Stacked, self.pieces[i].uid);
                 }
@@ -1207,10 +1222,15 @@ impl Inventory {
 
     /// Hangs it from the first free slot of the belt where it fits.
     pub fn to_belt(&mut self, idx: usize) -> Result<Place, String> {
+        self.to_strap(idx, Strap::Belt)
+    }
+
+    /// Hangs it from the first free place of a strap where it fits (the belt, the hip, the back, the hands).
+    pub fn to_strap(&mut self, idx: usize, strap: Strap) -> Result<Place, String> {
         let rot = self.pieces[idx].rot;
-        let mut why = "The belt has no room for it".to_string();
-        for at in 0..self.capacity(Strap::Belt) {
-            let place = Place::Strap(Strap::Belt, at);
+        let mut why = format!("The {} has no room for it", strap.name());
+        for at in 0..self.capacity(strap) {
+            let place = Place::Strap(strap, at);
             match self.can_place(idx, place, rot) {
                 Ok(()) => {
                     self.put(idx, place, rot);

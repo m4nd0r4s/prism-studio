@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0
+- Stamped piles: pieces that differ only in their stamp (maker, place, grade, day, with no measures or factors) share a pile when the stamp is the same, so a gift of three loaves is one pile that says who made it. A piece with measures or factors still never stacks. `Meta::is_stamp()`.
+- `add_stamped(item, maker, place, grade, day)` host fn: a unique instance with maker and grade (quest rewards, shop stock). Gobo `inventory::add_stamped`.
+- `to_strap(idx, strap)` generalises `to_belt`; `to_back(uid)` host fn.
+
 ## 1.8.0
 - Sheaths: item data gains `holds` (the longest blade a sheath takes, in metres). `Place::Sheathed(uid)`: a blade (a weapon with `cuts` or `bare`, mostly blade: not an axe or a hammer) lies inside a carried sheath, safe in the pack and the hide, goes where the sheath goes (saved as `I<index of the sheath in the list>`), takes the sheath's reach plus `DRAW` (0.4 s) to draw, and is spared the wet (exposure 0.3). Blades added or put away go into the closest free sheath first. Action `Sheathe`; `sheathe(idx)`, `sheath_of`, `holding`, `free_sheath_for`, `length_of`, `sheathable`; Gobo `sheathe(uid)`, `sheathed(uid)`. A sheath (`holds > 0`) cannot go in the Hands strap: it hangs, the blade in it goes to the hands.
 - Smell: a piece flagged `smell` (and any raw part of a body that is going off) smells, more as it spoils; the pack keeps most of it in (0.35; base smell 0.5 + 0.9 x wear, times the square root of the count), the belt and the hands leak it, the open hide and the ground all of it. `scents()`, `scent_near`, `rummage` (a creature that came for it eats what smells off a laid hide nobody stands by); Gobo `scent_near/scent_x/scent_z/scent_strength`, `rummage`.

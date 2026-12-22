@@ -250,6 +250,36 @@ fn a_made_piece_is_one_of_a_kind_and_never_stacks() {
 }
 
 #[test]
+fn pieces_with_only_the_same_stamp_share_a_pile() {
+    let mut b = bag();
+    let stamp = |maker: &str, grade: &str| Meta { maker: maker.into(), when: "Day 3".into(), place: "Bakery".into(), grade: grade.into(), ..Meta::default() };
+    let (_, a) = b.add_unique("Bread", stamp("the baker", "Plain"));
+    let (added, again) = b.add_unique("Bread", stamp("the baker", "Plain"));
+    assert_eq!(added, Added::Stacked);
+    assert_eq!(a, again);
+    assert_eq!(b.pieces.len(), 1);
+    assert_eq!(b.pieces[0].count, 2);
+    assert_eq!(b.pieces[0].meta.as_ref().map(|m| m.maker.as_str()), Some("the baker"));
+    // another grade, another maker or a plain loaf is a pile of its own
+    b.add_unique("Bread", stamp("the baker", "Fine"));
+    b.add_unique("Bread", stamp("Aldo", "Plain"));
+    b.add("Bread");
+    assert_eq!(b.pieces.len(), 4);
+    assert!(!b.can_stack(0, 3) && !b.can_stack(3, 0));
+    // a stamp with a history of its own does not stack
+    let mut worn = stamp("the baker", "Plain");
+    worn.history.push("Dropped in the mud".into());
+    b.add_unique("Bread", worn);
+    assert_eq!(b.pieces.len(), 5);
+    // the stamp and the count survive a save
+    let text = b.dump();
+    let mut c = bag();
+    c.restore(&text);
+    assert_eq!(c.pieces[0].count, 2);
+    assert!(c.pieces[0].meta.as_ref().is_some_and(Meta::is_stamp));
+}
+
+#[test]
 fn the_meta_survives_a_save_even_with_hard_characters() {
     let mut b = bag();
     let mut m = made("Aldo; the | smith ^ = %");

@@ -314,6 +314,14 @@ impl InventoryApi {
         }
         with(ctx, |b| i64::from(b.add_unique(&item, Meta::default()).1))
     }
+    /// One more of this item stamped with who gave it, where, how well and on which day of the game (`Day 12`) (a loaf from the baker, the pay of a job): pieces with the same stamp stack. Its number, 0 when the data is not loaded.
+    pub fn add_stamped(ctx: &mut HostCtx, item: String, maker: String, place: String, grade: String, day: i64) -> i64 {
+        if item.is_empty() || item.contains([';', '=', '|']) {
+            return 0;
+        }
+        let meta = Meta { maker, when: format!("Day {day}"), place, grade, ..Meta::default() };
+        with(ctx, |b| i64::from(b.add_unique(&item, meta).1))
+    }
     /// Lays a piece on the ground at a point of the world (a drop, a reward left on the floor): its number. Fill it in with `set_field`.
     pub fn lay(ctx: &mut HostCtx, item: String, x: f64, z: f64) -> i64 {
         if item.is_empty() || item.contains([';', '=', '|']) {
@@ -477,6 +485,13 @@ impl InventoryApi {
     pub fn to_belt(ctx: &mut HostCtx, uid: i64) -> String {
         with(ctx, |b| match b.find(uid as u32) {
             Some(i) => b.to_belt(i).err().unwrap_or_default(),
+            None => "Nothing there".into(),
+        })
+    }
+    /// Hangs a piece from the first free place of the back (two slots for a long weapon): "" when it went, else why not.
+    pub fn to_back(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| match b.find(uid as u32) {
+            Some(i) => b.to_strap(i, Strap::Back).err().unwrap_or_default(),
             None => "Nothing there".into(),
         })
     }

@@ -45,6 +45,8 @@ fn uid_on(place: string) -> int
 fn material_of(uid: int) -> string
 /// One more of this item as a piece of its own (never stacked: a made item, a named one): its number, 0 when the data is not loaded. Fill it in with `set_field`.
 fn add_unique(item: string) -> int
+/// One more of this item stamped with who gave it, where, how well and on which day of the game (`Day 12`) (a loaf from the baker, the pay of a job): pieces with the same stamp stack. Its number, 0 when the data is not loaded.
+fn add_stamped(item: string, maker: string, place: string, grade: string, day: int) -> int
 /// Lays a piece on the ground at a point of the world (a drop, a reward left on the floor): its number. Fill it in with `set_field`.
 fn lay(item: string, x: float, z: float) -> int
 /// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), part ("blade=iron"), measure ("length=0.9"), note (one more line of history).
@@ -99,6 +101,8 @@ fn equip(uid: int) -> string
 fn unequip(uid: int) -> string
 /// Hangs a piece from the first free quick slot of the belt: "" when it went, else why not.
 fn to_belt(uid: int) -> string
+/// Hangs a piece from the first free place of the back (two slots for a long weapon): "" when it went, else why not.
+fn to_back(uid: int) -> string
 /// A blow landed with the weapon in the hands: it wears by `points`. The name of the weapon if it broke just now, else empty.
 fn wield_hit(points: float) -> string
 /// Whether the weapon in the hands is broken.
