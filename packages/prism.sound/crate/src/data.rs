@@ -428,6 +428,8 @@ pub struct Space {
     pub zones: Vec<String>,
     /// The kinds of building (`smithy`, `tavern`; `home` for the plain houses) whose inside is this space.
     pub buildings: Vec<String>,
+    /// The ground under the feet in this place (a `Surface` id): what the steps sound like there, unless the painted map says otherwise (water, mud, a trail).
+    pub floor: String,
     pub note: String,
 }
 
@@ -442,6 +444,7 @@ impl Default for Space {
             ambience_in: 1.0,
             zones: Vec::new(),
             buildings: Vec::new(),
+            floor: String::new(),
             note: String::new(),
         }
     }
@@ -562,21 +565,94 @@ impl Ambience {
     }
 }
 
-/// A kind of ground: the banks of a step, a run, a drag and a landing, the wet versions, and the matter it is.
-#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+/// A kind of ground: the banks of a step, a run, a landing and a drag (a slide, a roll), the wet versions, and the matter it is. The step director reads it.
+///
+/// A bank of a ground reads the numbers `pace` (how fast, 0 to 1), `weight` (how heavy the body and what it carries, 0 to 1), `hard` (the sole, 0 soft to 1 hard)
+/// and `muffled` (0 to 1): the curves are in the bank, so that each ground decides how its steps change with them.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
 #[reflect(Default)]
 #[serde(default)]
 pub struct Surface {
     pub id: String,
     /// The material of `prism.materials` this ground is (stone, oak, clay, sand, compost).
     pub matter: String,
+    /// The bank of a step at walking pace.
     pub step: String,
+    /// The bank of a step at a run (empty: `step`).
     pub run: String,
+    /// The bank of a slide or a roll over it.
     pub drag: String,
+    /// The bank of a landing (a jump, a roll that ends, a fall).
     pub land: String,
-    /// The bank used instead of `step` when the ground is wet.
+    /// The banks used instead of the others when the ground is wet (empty: the dry ones).
     pub wet_step: String,
+    pub wet_run: String,
+    pub wet_land: String,
+    /// The feature of the painted map that makes the ground this one (`water`, `mud`, `trail`), whatever the place says. Empty: only a place's `floor` names it.
+    pub feature: String,
+    /// How far a step on it carries, 0 almost nothing (moss) to 1 as much as can be (gravel, a plank floor): the number the game reads as noise.
+    pub noise: f32,
     pub note: String,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Surface {
+            id: String::new(),
+            matter: String::new(),
+            step: String::new(),
+            run: String::new(),
+            drag: String::new(),
+            land: String::new(),
+            wet_step: String::new(),
+            wet_run: String::new(),
+            wet_land: String::new(),
+            feature: String::new(),
+            noise: 1.0,
+            note: String::new(),
+        }
+    }
+}
+
+impl Surface {
+    /// The banks of this ground a bank list has to hold.
+    pub fn banks(&self) -> impl Iterator<Item = &str> {
+        [&self.step, &self.run, &self.drag, &self.land, &self.wet_step, &self.wet_run, &self.wet_land].into_iter().map(String::as_str).filter(|b| !b.is_empty())
+    }
+}
+
+/// What is on the feet. The `sole` the game tells the step director is the id (or the `matter`) of one of these; it changes every step of the hero or the person.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Footwear {
+    pub id: String,
+    /// The material of the item that is this footwear (`leather`, `oak`, `iron`, `felt`, `reed`); empty: the id.
+    pub matter: String,
+    /// 0 a soft sole, 1 a hard one: the ground's banks read it as `hard` (a hard sole is brighter and a little higher).
+    pub hard: f32,
+    /// How much louder (or softer) every step is, in dB.
+    pub gain_db: f32,
+    /// How much of the highs the sole takes away, 0 to 1 (felt, rush, bare skin): the banks read it as `muffled`.
+    pub muffle: f32,
+    /// How quiet the step is, 0 as any other to 1 almost nothing: it lowers the level and the noise number.
+    pub quiet: f32,
+    /// A bank played on top of every step (iron nails on stone). Empty: none.
+    pub clink: String,
+    pub note: String,
+}
+
+impl Default for Footwear {
+    fn default() -> Self {
+        Footwear { id: String::new(), matter: String::new(), hard: 0.5, gain_db: 0.0, muffle: 0.0, quiet: 0.0, clink: String::new(), note: String::new() }
+    }
+}
+
+impl Footwear {
+    /// The item material this footwear answers to.
+    pub fn matter(&self) -> &str {
+        if self.matter.is_empty() { &self.id } else { &self.matter }
+    }
 }
 
 /// Which banks play for a tool on a target: the body of the blow, and the marks that add a layer (`weak`, `crit`, `heavy`, `wrong`).
@@ -641,6 +717,17 @@ pub fn read_ambience(text: &str) -> Result<Ambience, String> {
 pub fn read_surface(text: &str) -> Result<Surface, String> {
     let surface: Surface = read(text, "Surface")?;
     if surface.id.is_empty() { Err("a surface needs an id".into()) } else { Ok(surface) }
+}
+
+pub fn read_footwear(text: &str) -> Result<Footwear, String> {
+    let f: Footwear = read(text, "Footwear")?;
+    if f.id.is_empty() {
+        Err("a footwear needs an id".into())
+    } else if !(0.0..=1.0).contains(&f.quiet) || !(0.0..=1.0).contains(&f.muffle) || !(0.0..=1.0).contains(&f.hard) {
+        Err(format!("`{}`: hard, muffle and quiet go from 0 to 1", f.id))
+    } else {
+        Ok(f)
+    }
 }
 
 pub fn read_impact(text: &str) -> Result<ImpactRule, String> {

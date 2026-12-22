@@ -16,6 +16,9 @@
 //! | `meters` | `on` or `off` | the meter of every channel and the loudness analyser (the panel turns them on while it is open) |
 //! | `dots` | `on` or `off` | draws a dot at every voice that has a place, as big as it is audible (the game draws them from [`SoundDebug`]) |
 //! | `ambience` | | what the ambience director has going: the place and its echo, the beds with their levels, the emitters, the spots played |
+//! | `step` | `gait[:n[:speed]]` | the hero's feet come down `n` times (`step`, `run`, `land`, `drag`; speed in m/s) over the ground the context says, with the outfit it has |
+//! | `outfit` | `key:value` | holds a part of the hero's outfit or ground against the game (`sole:leather`, `plate:1`, `bag:0.8`, `weight`, `ground`, `wet`); `key:auto` lets it go |
+//! | `steps` | | the hero's ground, outfit and noise number, how many footfalls were played, and the last ones |
 //! | `panel` | `levels` or `voices` | the live text of the panel: the mix, the context and the meters, or the voices |
 use crate::bank::Play;
 use crate::{SoundBanks, SoundContext};
@@ -119,6 +122,33 @@ pub fn run(world: &mut World, verb: &str, arg: &str) -> String {
                 std::process::exit(3);
             }
         }
+        "step" => {
+            let gait = match parts[0] {
+                "run" => crate::steps::Gait::Run,
+                "land" => crate::steps::Gait::Land,
+                "drag" => crate::steps::Gait::Drag,
+                _ => crate::steps::Gait::Step,
+            };
+            let n: usize = parts.get(1).and_then(|n| n.parse().ok()).unwrap_or(1);
+            let speed: f32 = parts.get(2).and_then(|n| n.parse().ok()).unwrap_or(if gait == crate::steps::Gait::Run { 6.2 } else { 3.2 });
+            let Some(hero) = crate::steps::hero_of(world) else { return "sound step: there is no hero stepper".into() };
+            for _ in 0..n {
+                crate::steps::step_in_world(world, hero, gait, speed);
+            }
+            format!("sound step {} x{n} at {speed} m/s", gait.name())
+        }
+        "outfit" => {
+            if parts.len() < 2 {
+                return "sound outfit needs key:value".into();
+            }
+            let Some(hero) = crate::steps::hero_of(world) else { return "sound outfit: there is no hero stepper".into() };
+            match world.get_mut::<crate::Stepper>(hero).map(|mut s| s.tell(parts[0], parts[1])) {
+                Some(Ok(())) => format!("sound outfit {} = {}{}", parts[0], parts[1], if parts[1] == "auto" { " (let go)" } else { " (held)" }),
+                Some(Err(e)) => format!("sound outfit: {e}"),
+                None => "sound outfit: no stepper".into(),
+            }
+        }
+        "steps" => crate::steps::report(world),
         "dump" => dump(world),
         "ambience" => ambience(world),
         "panel" => panel(world, parts[0]),
@@ -247,6 +277,7 @@ pub fn panel(world: &World, part: &str) -> String {
         let beds = dir.beds_on();
         out.push_str(&format!("place {}   beds {}   emitters {}\n", if ctx.place.is_empty() { "-" } else { &ctx.place }, if beds.is_empty() { "-".to_string() } else { beds.join(" ") }, dir.emitters_on()));
     }
+    out.push_str(&format!("{}\n", crate::steps::hero_line(world)));
     let groups: Vec<String> = [(Group::World, "world"), (Group::Hero, "hero"), (Group::Interface, "interface"), (Group::Music, "music")]
         .iter()
         .map(|(g, name)| format!("{name} {}", db(m.group_peak_db[*g as usize][0].max(m.group_peak_db[*g as usize][1]))))

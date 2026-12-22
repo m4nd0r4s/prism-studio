@@ -16,6 +16,9 @@
 //! | `sound/ambience-bank` | error | an ambience whose bed or spot names a bank that is not there, a bed that is not a loop, or a spot that is one |
 //! | `sound/ambience-place` | error | an ambience that asks for a place (`places`) no `Space` has |
 //! | `sound/space-twice` | error | a zone or a building that two spaces both claim |
+//! | `sound/surface-bank` | error | a ground (`Surface`) with no step bank, or one that names a bank that is not there |
+//! | `sound/space-floor` | error | a space whose `floor` is not a ground |
+//! | `sound/footwear-bank` | error | footwear whose `clink` names a bank that is not there |
 //!
 //! It reads the data with `ron` as plain values, so that the Studio's core does not need the game's crates.
 
@@ -152,11 +155,15 @@ fn check_ambience(root: &Path, files: &[PathBuf], loops: &BTreeMap<String, bool>
     };
     let ends = |f: &&PathBuf, tail: &str| f.to_string_lossy().ends_with(tail);
     let mut spaces: BTreeSet<String> = BTreeSet::new();
+    let mut floors: Vec<(String, String, String)> = Vec::new();
     let mut claimed: BTreeMap<(&'static str, String), String> = BTreeMap::new();
     for f in files.iter().filter(|f| ends(f, ".space.data.ron")) {
         let Some(space) = read(f, report) else { continue };
         let id = field(&space, "id").and_then(text).unwrap_or("").to_string();
         spaces.insert(id.clone());
+        if let Some(floor) = field(&space, "floor").and_then(text).filter(|f| !f.is_empty()) {
+            floors.push((id.clone(), floor.to_string(), shown(f)));
+        }
         for (kind, name) in [("zones", "zone"), ("buildings", "building")] {
             for item in field(&space, kind).map(items).unwrap_or(&[]) {
                 let Some(what) = text(item) else { continue };
@@ -164,6 +171,38 @@ fn check_ambience(root: &Path, files: &[PathBuf], loops: &BTreeMap<String, bool>
                     report.problems.push(Problem::new(Severity::Error, "sound/space-twice", format!("the {name} `{what}` is in two spaces: `{other}` and `{id}`")).at(&shown(f), None, None));
                 }
             }
+        }
+    }
+    // the grounds: every bank a ground names is there, and the floor of a space is one of them
+    let mut grounds: BTreeSet<String> = BTreeSet::new();
+    for f in files.iter().filter(|f| ends(f, ".surface.data.ron")) {
+        let Some(surface) = read(f, report) else { continue };
+        let id = field(&surface, "id").and_then(text).unwrap_or("").to_string();
+        grounds.insert(id.clone());
+        let file = shown(f);
+        if field(&surface, "step").and_then(text).is_none_or(str::is_empty) {
+            report.problems.push(Problem::new(Severity::Error, "sound/surface-bank", format!("the ground `{id}` has no `step` bank")).at(&file, None, None));
+        }
+        for name in ["step", "run", "drag", "land", "wet_step", "wet_run", "wet_land"] {
+            if let Some(bank) = field(&surface, name).and_then(text).filter(|b| !b.is_empty())
+                && !loops.contains_key(bank)
+            {
+                report.problems.push(Problem::new(Severity::Error, "sound/surface-bank", format!("the ground `{id}`: its `{name}` is the bank `{bank}`, which is not there")).at(&file, None, None));
+            }
+        }
+    }
+    for (space, floor, file) in &floors {
+        if !grounds.contains(floor) {
+            report.problems.push(Problem::new(Severity::Error, "sound/space-floor", format!("the floor of `{space}` is `{floor}`, and no ground has that id")).at(file, None, None));
+        }
+    }
+    for f in files.iter().filter(|f| ends(f, ".footwear.data.ron")) {
+        let Some(shoe) = read(f, report) else { continue };
+        if let Some(bank) = field(&shoe, "clink").and_then(text).filter(|b| !b.is_empty())
+            && !loops.contains_key(bank)
+        {
+            let id = field(&shoe, "id").and_then(text).unwrap_or("");
+            report.problems.push(Problem::new(Severity::Error, "sound/footwear-bank", format!("the footwear `{id}`: its `clink` is the bank `{bank}`, which is not there")).at(&shown(f), None, None));
         }
     }
     for f in files.iter().filter(|f| ends(f, ".ambience.data.ron")) {

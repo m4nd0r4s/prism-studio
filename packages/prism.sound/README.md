@@ -13,8 +13,9 @@ Files of `assets/data/sound/**` (any folder), read from `*.<kind>.data.ron`:
 | `x.sound.data.ron` | `SoundBank` | one bank: `id`, `channel`, `variations` (`file`, `weight`, `gain_db`, `when` a parameter range), `avoid_last`, `chance`, `volume`, `volume_db` and `pitch_st` (random ranges), `spatial` (`min`, `max`, `rolloff`), `voices` (`max`, `min_interval`, `steal: Oldest/Drop`), `layers`, `params`, `looping` |
 | `x.impact.data.ron` | `ImpactRule` | what a blow sounds like: `tool`, `target`, `bank`, `marks` (`("crit", "fight.crit")` plays a second bank on top) |
 | `x.mix.data.ron` | `Mix` | the mix states (`normal`, `fight`...) as channel and group gains and cut-offs, and the ducking rules |
-| `x.space.data.ron` | `Space` | the echo of a kind of place (forge, hall, mine) |
-| `x.surface.data.ron` | `Surface` | the ground under the feet (read by the body sessions) |
+| `x.space.data.ron` | `Space` | the echo of a kind of place (forge, hall, mine), and its `floor`: the `Surface` under the feet there |
+| `x.surface.data.ron` | `Surface` | the ground under the feet: `matter`, the banks of a `step`, `run`, `drag` and `land` (and `wet_*` for a wet ground), the painted-map `feature` it is (`water`, `mud`, `trail`) and how loud it is (`noise`) |
+| `x.footwear.data.ron` | `Footwear` | what is on the feet, by id or by the material of the item (`leather`, `oak`, `iron`, `felt`, `reed`, bare): `hard`, `gain_db`, `muffle`, `quiet`, an optional `clink` bank |
 
 A **parameter** is a number the game hands in with the call (`force`, `heat`, `bellows`): a `ParamRule` maps it through a curve to the bank's volume, its pitch or the volume of one layer, and a variation can be chosen by it (`when: Some(("force", 0.4, 0.75))`). A layer with `needs: "cracked"` plays only when that parameter is above half.
 
@@ -42,10 +43,21 @@ From Rust: the `Sounds` system parameter (`sounds.play("forge.hit_hot", &Play::n
 
 The game fills `SoundContext` (zone, ring, space, surface, wet, danger, candle, raining, hour) and the sound directors read it; a hand that holds a fact (`SoundContext::force`, the debug panel) wins over what the game tells.
 
+## Footsteps
+
+Add a `Stepper` to a body and the package plays its feet: from the `prism.motion` marks of a person (`Motion.steps` is turned on for it, also for a gait that plays as an idle clip), by distance for a beast (`stride` in the creature's `sound: (step: (stride, weight, grade_weight))`), and from the start and end of a roll, a slide or a jump (drag, push, land). What each footfall plays is a pure function, `steps::footfall(banks, ctx, stepper, gait, speed, at)`:
+
+- the **ground**: the hero reads `SoundContext.surface` (the game puts there `SoundBanks::ground(place, features)`: a painted feature that has a surface first, else the `floor` of the place); any other body has its own `Stepper.ground`; an unknown ground is `default`;
+- the **bank** of the ground for the gait (`step`, `run`, `land`, `drag`; the `wet_*` one when the ground is wet) with the numbers `pace`, `weight`, `hard`, `muffled`, `wet` (and `force` on a landing), which the bank's curves read;
+- the **footwear** (`Stepper.outfit.sole`), the **layers of what is worn** (banks `gear.cloth`, `gear.plate`, `gear.mail`, `gear.bag`, `gear.belt`, each with a `level` from 0 to 1) and a **beast's** own bank `creature.<voice>.step` with the ground softly under it, heavier with `set_grade`;
+- the **noise** of the body (`Stepper.noise`, `sound::noise(entity)`): 0 silent, about 1 a boot on hard ground at a walk, up to 2 for armour at a run; it falls in half a second. Nothing reads it yet; a creature that hears the hero is the game's to build on it.
+
+`sound::land(entity, force)` is for a fall the game makes; `sound::set_grade(entity, share)` for a beast that grows.
+
 ## Rules a bank can not break
 
 `SoundBanks::problems(has_file)` and `prism check` (rules `sound/*` in the Studio core): a file that is not there, a bank without files or with a repeated id, a stereo file in a bank of the world, a peak above -1 dBFS, a file that `fontes.toml` does not list (where it came from, its licence; only CC0 comes in), a file no bank plays.
 
 ## Testing without listening
 
-`sound::debug(verb, argument)` (a game maps it to its test steps; Pavio: `PV_DO="7 sound_play fight.swing; 8 sound_expect fight.swing:1"`): `play`, `impact`, `snapshot`, `context`, `expect` (ends the run with code 3 when the bank did not play), `dump`, `level`, `capture` (the final output to a WAV, offline backend), and for a panel `panel`, `mute`, `unmute`, `solo`, `meters`, `dots`. The engine's own log (`PV_SOUND_LOG=1`) writes one line per sound with the bank and the variation. See `crate/tests/banks.rs` for what is proved about the draw.
+`sound::debug(verb, argument)` (a game maps it to its test steps; Pavio: `PV_DO="7 sound_play fight.swing; 8 sound_expect fight.swing:1"`): `play`, `impact`, `snapshot`, `context`, `step` (`gait[:count[:speed]]`: the hero's feet), `outfit` (`key:value`, `auto` lets go), `steps` (the ground, the outfit, the noise and the last footfalls), `expect` (ends the run with code 3 when the bank did not play), `dump`, `level`, `capture` (the final output to a WAV, offline backend), and for a panel `panel`, `mute`, `unmute`, `solo`, `meters`, `dots`. The engine's own log (`PV_SOUND_LOG=1`) writes one line per sound with the bank and the variation. See `crate/tests/banks.rs` for what is proved about the draw.

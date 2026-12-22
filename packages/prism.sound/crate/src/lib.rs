@@ -23,12 +23,14 @@ pub mod context;
 pub mod data;
 pub mod debug;
 pub mod space;
+pub mod steps;
 
 pub use bank::{Play, Shot, SoundBanks};
 pub use body::{BodySound, SoundBody};
 pub use ambience::{AmbienceDirector, SoundEmitter};
 pub use context::SoundContext;
 pub use space::{SoundVolume, SpaceField};
+pub use steps::{Footfall, Gait, Outfit, StepKind, StepLog, Stepper};
 pub use data::*;
 
 /// What a file of `data/sound` holds.
@@ -38,12 +40,13 @@ pub enum SoundData {
     Mix(Mix),
     Space(Space),
     Surface(Surface),
+    Footwear(Footwear),
     Impact(ImpactRule),
     Ambience(Ambience),
 }
 
-/// The extensions of the six kinds of sound data.
-pub const EXTENSIONS: [&str; 6] = ["sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "impact.data.ron", "ambience.data.ron"];
+/// The extensions of the seven kinds of sound data.
+pub const EXTENSIONS: [&str; 7] = ["sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "footwear.data.ron", "impact.data.ron", "ambience.data.ron"];
 
 /// Reads the text of a sound data file by its name.
 pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
@@ -52,6 +55,7 @@ pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
         _ if name.ends_with(".mix.data.ron") => data::read_mix(text).map(SoundData::Mix),
         _ if name.ends_with(".space.data.ron") => data::read_space(text).map(SoundData::Space),
         _ if name.ends_with(".surface.data.ron") => data::read_surface(text).map(SoundData::Surface),
+        _ if name.ends_with(".footwear.data.ron") => data::read_footwear(text).map(SoundData::Footwear),
         _ if name.ends_with(".impact.data.ron") => data::read_impact(text).map(SoundData::Impact),
         _ if name.ends_with(".ambience.data.ron") => data::read_ambience(text).map(SoundData::Ambience),
         _ => Err(format!("`{name}` is not a sound data file")),
@@ -90,6 +94,9 @@ impl SoundBanks {
             }
             SoundData::Surface(s) => {
                 self.surfaces.insert(s.id.clone(), s);
+            }
+            SoundData::Footwear(f) => {
+                self.footwear.insert(f.id.clone(), f);
             }
             SoundData::Impact(r) => self.impacts.push(r),
             SoundData::Ambience(a) => {
@@ -184,6 +191,7 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
             SoundData::Mix(_) => "m".into(),
             SoundData::Space(s) => format!("s{}", s.id),
             SoundData::Surface(s) => format!("u{}", s.id),
+            SoundData::Footwear(f) => format!("f{}", f.id),
             SoundData::Ambience(a) => format!("a{}", a.id),
         });
         for d in list {
@@ -191,12 +199,13 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
         }
         define_states(&mut audio, &fresh.mix);
         info!(
-            "prism.sound: {} banks, {} impact rules, {} mix states, {} spaces, {} surfaces, {} ambiences",
+            "prism.sound: {} banks, {} impact rules, {} mix states, {} spaces, {} surfaces, {} footwear, {} ambiences",
             fresh.banks.len(),
             fresh.impacts.len(),
             fresh.mix.states.len(),
             fresh.spaces.len(),
             fresh.surfaces.len(),
+            fresh.footwear.len(),
             fresh.ambiences.len()
         );
         *banks = fresh;
@@ -266,6 +275,7 @@ impl Plugin for PrismPackagePlugin {
             .register_type::<Mix>()
             .register_type::<Space>()
             .register_type::<Surface>()
+            .register_type::<Footwear>()
             .register_type::<ImpactRule>()
             .register_type::<Ambience>()
             .init_asset::<SoundData>()
@@ -280,7 +290,8 @@ impl Plugin for PrismPackagePlugin {
             .add_systems(Startup, start)
             .init_resource::<SpaceField>()
             .init_resource::<AmbienceDirector>()
-            .add_systems(Update, (collect, ambience::direct, tick).chain());
+            .init_resource::<StepLog>()
+            .add_systems(Update, (collect, ambience::direct, steps::adopt, steps::tune, steps::pace, steps::footfalls, steps::beasts, steps::decay, tick).chain());
     }
 }
 

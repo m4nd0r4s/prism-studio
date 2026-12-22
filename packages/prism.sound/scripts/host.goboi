@@ -36,6 +36,12 @@ fn attach(e: Entity, path: string)
 fn body_material(e: Entity) -> string
 /// The voice of a creature: its banks are `creature.<voice>.*` (empty: it has none).
 fn body_voice(e: Entity) -> string
+/// How loud a body is right now, the number a creature could hear: 0 silent, about 1 a boot on hard ground at a walk, up to 2 for armour at a run. 0 when it makes no steps.
+fn noise(e: Entity) -> float
+/// How far up the grades a beast is (0 the lowest, 1 the highest): the heavier it is, the harder it steps.
+fn set_grade(e: Entity, share: float)
+/// A body comes down hard (a fall the game makes itself): `force` 0 to 1.
+fn land(e: Entity, force: float)
 /// The ids of every bank, in order (the debug panel lists them).
 fn bank_ids() -> [string]
 /// Is there a bank with this id?

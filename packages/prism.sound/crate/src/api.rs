@@ -149,6 +149,25 @@ impl SoundApi {
     pub fn body_voice(ctx: &mut HostCtx, e: gobo::EntityId) -> String {
         body_of(ctx.world(), e).map(|b| b.voice).unwrap_or_default()
     }
+    /// How loud a body is right now, the number a creature could hear: 0 silent, about 1 a boot on hard ground at a walk, up to 2 for armour at a run. 0 when it makes no steps.
+    pub fn noise(ctx: &mut HostCtx, e: gobo::EntityId) -> f64 {
+        ctx.world().get::<crate::Stepper>(Entity::from_bits(e.0)).map_or(0.0, |s| f64::from(s.noise))
+    }
+    /// How far up the grades a beast is (0 the lowest, 1 the highest): the heavier it is, the harder it steps.
+    pub fn set_grade(ctx: &mut HostCtx, e: gobo::EntityId, share: f64) {
+        let entity = Entity::from_bits(e.0);
+        let world = ctx.world();
+        if let Some(mut s) = world.get_mut::<crate::Stepper>(entity) {
+            s.set_grade(share as f32);
+        }
+        if let Ok(mut e) = world.get_entity_mut(entity) {
+            e.insert(crate::steps::StepGrade(share as f32));
+        }
+    }
+    /// A body comes down hard (a fall the game makes itself): `force` 0 to 1.
+    pub fn land(ctx: &mut HostCtx, e: gobo::EntityId, force: f64) {
+        crate::steps::step_in_world(ctx.world(), Entity::from_bits(e.0), crate::steps::Gait::Land, crate::steps::TOP_SPEED * force.clamp(0.0, 1.0) as f32);
+    }
     /// The ids of every bank, in order (the debug panel lists them).
     pub fn bank_ids(ctx: &mut HostCtx) -> Vec<String> {
         ctx.world().resource::<SoundBanks>().banks.keys().cloned().collect()

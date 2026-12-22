@@ -157,6 +157,12 @@ fn an_ambience_that_names_the_wrong_bank_or_place_and_a_building_in_two_spaces_a
     fs::write(d.join("forge.space.data.ron"), "(version: 1, type: \"Space\", values: (id: \"forge\", enclosed: true, buildings: [\"smithy\"], zones: [\"deep\"]))\n").unwrap();
     // the same building and zone in another space
     fs::write(d.join("house.space.data.ron"), "(version: 1, type: \"Space\", values: (id: \"house\", enclosed: true, buildings: [\"smithy\", \"home\"], zones: [\"deep\"]))\n").unwrap();
+    // a ground that names a bank that is not there, a ground with no step, a floor that is no ground, and footwear that clinks with a bank that is not there
+    fs::write(d.join("stone.surface.data.ron"), "(version: 1, type: \"Surface\", values: (id: \"stone\", step: \"hit\", run: \"gone\"))\n").unwrap();
+    fs::write(d.join("void.surface.data.ron"), "(version: 1, type: \"Surface\", values: (id: \"void\", matter: \"air\"))\n").unwrap();
+    fs::write(d.join("cave.space.data.ron"), "(version: 1, type: \"Space\", values: (id: \"cave\", floor: \"ice\"))\n").unwrap();
+    fs::write(d.join("good.space.data.ron"), "(version: 1, type: \"Space\", values: (id: \"cavern\", floor: \"stone\"))\n").unwrap();
+    fs::write(d.join("iron.footwear.data.ron"), "(version: 1, type: \"Footwear\", values: (id: \"iron\", clink: \"nothing\"))\n").unwrap();
     fs::write(d.join("good.ambience.data.ron"), ambience("good", "places: [\"forge\"]", &["bed"], &["hit"])).unwrap();
     fs::write(d.join("ghost.ambience.data.ron"), ambience("ghost", "", &["nowhere"], &["gone"])).unwrap();
     fs::write(d.join("flat.ambience.data.ron"), ambience("flat", "", &["hit"], &["bed"])).unwrap();
@@ -171,5 +177,11 @@ fn an_ambience_that_names_the_wrong_bank_or_place_and_a_building_in_two_spaces_a
     assert!(has("sound/ambience-place", "data/sound/lost.ambience.data.ron"), "{got:?}");
     assert!(!got.iter().any(|c| c.ends_with("good.ambience.data.ron")), "the good one passes: {got:?}");
     assert_eq!(report.problems.iter().filter(|p| p.code == "sound/space-twice").count(), 2, "the smithy and the zone `deep`: {got:?}");
+    let count = |code: &str| report.problems.iter().filter(|p| p.code == code).count();
+    assert_eq!(count("sound/surface-bank"), 2, "the bank that is not there and the ground with no step: {got:?}");
+    assert!(has("sound/surface-bank", "data/sound/void.surface.data.ron") && has("sound/surface-bank", "data/sound/stone.surface.data.ron"), "{got:?}");
+    assert_eq!(count("sound/space-floor"), 1, "only the cave: {got:?}");
+    assert!(has("sound/space-floor", "data/sound/cave.space.data.ron"), "{got:?}");
+    assert!(has("sound/footwear-bank", "data/sound/iron.footwear.data.ron"), "{got:?}");
     assert!(report.problems.iter().filter(|p| p.code.starts_with("sound/")).all(|p| p.severity == Severity::Error || p.code == "sound/unused-file" || p.code == "sound/not-in-sources"), "{got:?}");
 }

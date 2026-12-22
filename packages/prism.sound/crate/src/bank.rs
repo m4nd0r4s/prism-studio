@@ -97,6 +97,7 @@ pub struct SoundBanks {
     pub mix: Mix,
     pub spaces: BTreeMap<String, Space>,
     pub surfaces: BTreeMap<String, Surface>,
+    pub footwear: BTreeMap<String, Footwear>,
     pub ambiences: BTreeMap<String, Ambience>,
     recent: HashMap<String, VecDeque<usize>>,
     /// Layers waiting for their delay: (when on the clock, sound).
@@ -119,6 +120,7 @@ impl Default for SoundBanks {
             mix: Mix::default(),
             spaces: BTreeMap::new(),
             surfaces: BTreeMap::new(),
+            footwear: BTreeMap::new(),
             ambiences: BTreeMap::new(),
             recent: HashMap::new(),
             pending: Vec::new(),
@@ -169,6 +171,22 @@ impl SoundBanks {
 
     pub fn bank(&self, id: &str) -> Option<&SoundBank> {
         self.banks.get(id)
+    }
+
+    /// The ground under the feet: a feature of the painted map that has a surface of its own (the first of `features` that has one wins, so the caller puts the most
+    /// telling first: water, mud, a trail), else the `floor` of the place. `None` when nothing names one.
+    pub fn ground(&self, place: &str, features: &[&str]) -> Option<&Surface> {
+        for f in features {
+            if let Some(s) = self.surfaces.values().find(|s| !s.feature.is_empty() && s.feature == *f) {
+                return Some(s);
+            }
+        }
+        self.spaces.get(place).and_then(|sp| self.surfaces.get(&sp.floor))
+    }
+
+    /// What is on the feet, by its id or by the material of the item (`leather`); nothing when it is not described.
+    pub fn footwear_of(&self, sole: &str) -> Option<&Footwear> {
+        self.footwear.get(sole).or_else(|| self.footwear.values().find(|f| f.matter() == sole))
     }
 
     /// The rule for a tool on a target: the exact pair, else the target for any tool.
@@ -383,10 +401,23 @@ impl SoundBanks {
             }
         }
         for s in self.surfaces.values() {
-            for b in [&s.step, &s.run, &s.drag, &s.land, &s.wet_step] {
-                if !b.is_empty() && !self.banks.contains_key(b) {
+            for b in s.banks() {
+                if !self.banks.contains_key(b) {
                     out.push(format!("surface `{}`: there is no bank `{b}`", s.id));
                 }
+            }
+            if s.step.is_empty() {
+                out.push(format!("surface `{}` has no step bank", s.id));
+            }
+        }
+        for f in self.footwear.values() {
+            if !f.clink.is_empty() && !self.banks.contains_key(&f.clink) {
+                out.push(format!("footwear `{}`: there is no bank `{}` for its clink", f.id, f.clink));
+            }
+        }
+        for sp in self.spaces.values() {
+            if !sp.floor.is_empty() && !self.surfaces.contains_key(&sp.floor) {
+                out.push(format!("space `{}`: its floor `{}` is no surface", sp.id, sp.floor));
             }
         }
         for d in &self.mix.ducks {

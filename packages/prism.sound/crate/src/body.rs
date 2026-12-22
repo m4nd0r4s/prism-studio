@@ -2,7 +2,7 @@
 //! `prism.weakpoints` and `prism.harvest` read their sections of).
 //!
 //! ```ron
-//! sound: ( material: "hide", voice: "boar" ),
+//! sound: ( material: "hide", voice: "boar", step: ( stride: 1.5, weight: 0.45, grade_weight: 0.45 ) ),
 //! ```
 //! `material` is what a blow on it feels like (the target class of the `ImpactRule`s) and `voice` is the name of its banks (`creature.<voice>.hurt`, `.die`...).
 use bevy::asset::{AssetLoader, LoadContext, io::Reader};
@@ -17,6 +17,20 @@ pub struct BodySound {
     pub material: String,
     /// The voice of the species: `creature.<voice>.*` are its banks; empty: it has none.
     pub voice: String,
+    /// How it steps (nothing when `stride` is 0: it flies, or does not walk).
+    pub step: StepSound,
+}
+
+/// How a creature steps: a footfall every `stride` metres it goes, from the bank `creature.<voice>.step` with the ground's own sound softly under it.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct StepSound {
+    /// Metres between two footfalls (0: none). A trot is a footfall about every metre and a half.
+    pub stride: f32,
+    /// How heavy it is, 0 a leaf to 1 a boulder.
+    pub weight: f32,
+    /// How much heavier it gets at the highest grade (`weight + grade_weight`, at most 1): a creature that eats its way up the grades steps harder.
+    pub grade_weight: f32,
 }
 
 #[derive(Deserialize, Default)]
