@@ -12,6 +12,7 @@ fn bag() -> Inventory {
         def("name: \"Long thing\", shape: \"XXXX\", weight: 1.0"),
         def("name: \"Bulk\", shape: \"XX/XX\", weight: 2.0, flags: [\"hard\"]"),
         def("name: \"Knife\", kind: \"weapon\", shape: \"XX\", weight: 0.3, flags: [\"cuts\", \"bare\"]"),
+        def("name: \"Glass vial\", shape: \"X\", weight: 0.1, flags: [\"fragile\"]"),
         def("name: \"Whetstone\", kind: \"tool\", shape: \"X\", weight: 0.3, material: \"whetstone\""),
         def("name: \"Iron Sword\", kind: \"weapon\", shape: \"XXXX\", weight: 1.0, belt: 2, back: 2, hands: 1, material: \"iron\", durability: 80.0, flags: [\"cuts\", \"bare\"]"),
         def("name: \"Iron Mace\", kind: \"weapon\", shape: \"XXX\", weight: 2.0, belt: 2, back: 2, hands: 1, material: \"iron\", durability: 80.0, flags: [\"hard\", \"bare\"]"),
@@ -84,6 +85,16 @@ fn a_bare_blade_is_refused_by_the_pack_and_the_hide_and_the_reason_is_told() {
     b.pieces.push(prism_inventory::Piece::new("Hide roll", Place::Pack(0, 3)));
     b.laid = true;
     assert!(b.can_place(0, Place::Hide(0, 0), 0).unwrap_err().contains("cut the hide"));
+}
+
+#[test]
+fn a_fragile_thing_is_refused_by_the_hide_but_the_pack_takes_it() {
+    let mut b = bag();
+    b.add("Glass vial");
+    b.pieces.push(prism_inventory::Piece::new("Hide roll", Place::Pack(0, 3)));
+    b.laid = true;
+    assert!(b.can_place(0, Place::Hide(0, 0), 0).unwrap_err().contains("break on the hide"));
+    assert!(b.can_place(0, Place::Pack(2, 0), 0).is_ok());
 }
 
 #[test]
