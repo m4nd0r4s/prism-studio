@@ -4,7 +4,7 @@
 /// Which part of the body an action moves. With `UpperBody` the legs go on walking.
 @module("motion") enum Layer { Full, UpperBody }
 /// A moment of a clip: a strike lands (`Hit`), a foot comes down, an action is over (`End`).
-@module("motion") enum Mark { Hit, StepLeft, StepRight, End }
+@module("motion") enum Mark { Hit, StepLeft, StepRight, End, Swing }
 /// Sent to the entity whose clip went by a mark.
 @event @module("motion") struct MotionMark { mark: Mark, clip: Clip }
 module motion

@@ -1,7 +1,7 @@
 //! What the Studio's sound editor does with the engine: it loads the project's sound data (the text of the open documents wins over the disk),
 //! plays a bank at a point round a listener that stands at the origin looking down -Z, and puts the listener in a space. All of it is plain
 //! functions over the `World`, so that the tests run it headless.
-use crate::{Play, SoundBanks, SpaceField, define_ducks, define_states, read_file};
+use crate::{Play, SoundBanks, SpaceField, define_mix, read_file};
 use bevy::prelude::*;
 use bevy_gobo::{EchoSettings, GoboAudio, ListenerRig, Place};
 
@@ -33,8 +33,7 @@ pub fn load(world: &mut World, files: &[(String, String)]) -> Loaded {
     out.banks = fresh.banks.len();
     out.spaces = fresh.spaces.len();
     if let Some(mut audio) = world.get_resource_mut::<GoboAudio>() {
-        define_states(&mut audio, &fresh.mix);
-        define_ducks(&mut audio, &fresh.mix);
+        define_mix(&mut audio, &fresh.mix);
     }
     if let Some(field) = world.get_resource::<SpaceField>() {
         field.set_spaces(fresh.spaces.values());

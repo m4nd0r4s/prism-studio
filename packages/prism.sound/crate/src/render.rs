@@ -85,8 +85,7 @@ fn rig(assets: &Path, files: &[String], banks: &SoundBanks, setup: &Setup, log: 
             audio.preload(f);
         }
         audio.log_to(log);
-        crate::define_states(&mut audio, &banks.mix);
-        crate::define_ducks(&mut audio, &banks.mix);
+        crate::define_mix(&mut audio, &banks.mix);
         audio.set_hrtf(setup.hrtf);
         if let Some(echo) = setup.echo {
             audio.set_echo(echo, 0.0);

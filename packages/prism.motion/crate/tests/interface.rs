@@ -40,7 +40,7 @@ fn a_strike_lands_once_and_ends_once_while_the_legs_walk() {
         let frame = motion.step(1.0 / 60.0, 0.0, 1.0, |_, mark| told.push(mark));
         legs_apart = legs_apart.max(frame.turn[bone::LEG_L].angle_between(frame.turn[bone::LEG_R]));
     }
-    assert_eq!(told, [Mark::Hit, Mark::End]);
+    assert_eq!(told, [Mark::Swing, Mark::Hit, Mark::End]);
     assert!(legs_apart > 0.5 && motion.action().is_none());
 }
 
@@ -68,4 +68,37 @@ fn what_is_held_stays() {
         motion.step(1.0 / 60.0, 0.0, 1.0, |_, _| {});
     }
     assert_eq!(motion.action(), None);
+}
+
+/// The whoosh of a blow follows the clip: every clip that has a `Hit` has a `Swing` a little before it (`SWING_LEAD` seconds, or the start), at any speed.
+#[test]
+fn every_blow_has_a_swing_before_its_hit() {
+    let lib = library();
+    let mut n = 0;
+    for clip in &lib.clips {
+        let Some(hit) = clip.marks.iter().find(|(m, _)| *m == Mark::Hit).map(|(_, at)| *at) else { continue };
+        let swing = clip.marks.iter().find(|(m, _)| *m == Mark::Swing).map(|(_, at)| *at).unwrap_or_else(|| panic!("{} has a Hit and no Swing", clip.name));
+        let lead = (hit - swing) * clip.length;
+        assert!(swing <= hit && lead <= prism_motion::SWING_LEAD + 1e-4, "{}: the swing is {lead:.3} s before the hit", clip.name);
+        assert!(lead >= prism_motion::SWING_LEAD - 1e-3 || swing == 0.0, "{}: {lead:.3} s", clip.name);
+        n += 1;
+    }
+    assert!(n >= 8, "the library has the blows: {n}");
+}
+
+#[test]
+fn the_swing_comes_before_the_hit_at_any_speed_and_the_gap_scales() {
+    for speed in [0.7f32, 1.0, 1.9] {
+        let mut motion = body();
+        motion.play(clip("Sword_Attack"), Layer::UpperBody, speed);
+        let (mut t, mut at) = (0.0f32, vec![]);
+        for _ in 0..240 {
+            motion.step(1.0 / 120.0, 0.0, 1.0, |_, mark| at.push((mark, t)));
+            t += 1.0 / 120.0;
+        }
+        let swing = at.iter().find(|(m, _)| *m == Mark::Swing).unwrap().1;
+        let hit = at.iter().find(|(m, _)| *m == Mark::Hit).unwrap().1;
+        let want = prism_motion::SWING_LEAD / speed;
+        assert!(((hit - swing) - want).abs() < 0.02, "speed {speed}: swing {swing:.3}, hit {hit:.3}, a gap of {:.3} (want {want:.3})", hit - swing);
+    }
 }

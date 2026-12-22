@@ -21,7 +21,7 @@
 //! )
 //! ```
 use bevy::prelude::*;
-use bevy_gobo::{Channel, Group};
+use bevy_gobo::{Bus, Channel, Group};
 use serde::Deserialize;
 
 /// The channels of the engine a bank can play on (the table of `05 Sistemas/Som` § Motor).
@@ -89,6 +89,32 @@ impl SoundGroup {
             SoundGroup::Hero => Group::Hero,
             SoundGroup::Interface => Group::Interface,
             SoundGroup::Music => Group::Music,
+        }
+    }
+}
+
+/// The volume sliders of the game (the engine's `Bus`).
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+pub enum SoundBus {
+    #[default]
+    Master,
+    Sfx,
+    Music,
+    Ambience,
+    Voices,
+    Interface,
+}
+
+impl SoundBus {
+    pub fn bus(self) -> Bus {
+        match self {
+            SoundBus::Master => Bus::Master,
+            SoundBus::Sfx => Bus::Sfx,
+            SoundBus::Music => Bus::Music,
+            SoundBus::Ambience => Bus::Ambience,
+            SoundBus::Voices => Bus::Voices,
+            SoundBus::Interface => Bus::Interface,
         }
     }
 }
@@ -458,6 +484,50 @@ impl DuckRule {
 pub struct Mix {
     pub states: Vec<MixStateDef>,
     pub ducks: Vec<DuckRule>,
+    /// How much of each world channel goes to the echo of the place (dB; below -80 is none). A close sound is sent little: the echo colours the place and does not make a room of it.
+    pub sends: Vec<(SoundChannel, f32)>,
+    /// A fixed gain for each channel (dB) on top of every state and duck: the balance of the game (effects up, music down), so that no state repeats it.
+    pub trims: Vec<(SoundChannel, f32)>,
+    /// The volume of each bus a new player starts with (the sliders show these), and the version of the choice: a player saved at the old default (full) under an older
+    /// version takes the new default, one who moved a slider keeps theirs.
+    pub bus_defaults: Vec<(SoundBus, f32)>,
+    pub defaults_version: u32,
+    /// What the mix is measured against (`tests/sound_room.rs`).
+    pub targets: MixTargets,
+}
+
+/// The loudness targets of the mix, in LUFS (BS.1770, integrated over a scene of about 18 s) at the default volumes, and how far a measure may be from them.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct MixTargets {
+    /// The fight scene: blows, steps and the swing.
+    pub fight_sfx_lufs: f32,
+    pub fight_music_lufs: f32,
+    pub fight_ambience_lufs: f32,
+    pub fight_voices_lufs: f32,
+    /// The walk scene: steps and a bird, the bed, the music when it plays.
+    pub walk_ambience_lufs: f32,
+    pub walk_music_lufs: f32,
+    /// How far a measure may be from its target (LU).
+    pub tolerance_lu: f32,
+    /// The music is at least this far under the effects (LU), in a fight and in a walk.
+    pub music_below_sfx_lu: f32,
+}
+
+impl Default for MixTargets {
+    fn default() -> Self {
+        MixTargets {
+            fight_sfx_lufs: -24.0,
+            fight_music_lufs: -30.0,
+            fight_ambience_lufs: -36.0,
+            fight_voices_lufs: -30.0,
+            walk_ambience_lufs: -31.0,
+            walk_music_lufs: -30.0,
+            tolerance_lu: 2.5,
+            music_below_sfx_lu: 4.0,
+        }
+    }
 }
 
 /// The echo of a kind of place.
@@ -495,6 +565,8 @@ pub struct Space {
     pub outside_cutoff_hz: f32,
     /// How much of the ambience of outside comes in, 0 to 1.
     pub ambience_in: f32,
+    /// The most the echo may add to a sound of this place, as dB under the dry sound (measured by `tests/sound_room.rs`): open places are nearly dry, a small room is short.
+    pub wet_max_db: f32,
     /// The map zones (`clearings`, `swamp`, `city`...) whose open air is this space.
     pub zones: Vec<String>,
     /// The kinds of building (`smithy`, `tavern`; `home` for the plain houses) whose inside is this space.
@@ -513,6 +585,7 @@ impl Default for Space {
             outside_db: 0.0,
             outside_cutoff_hz: 20_000.0,
             ambience_in: 1.0,
+            wet_max_db: -34.0,
             zones: Vec::new(),
             buildings: Vec::new(),
             floor: String::new(),

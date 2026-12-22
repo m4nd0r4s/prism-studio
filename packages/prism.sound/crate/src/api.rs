@@ -239,6 +239,11 @@ impl SoundApi {
     pub fn snapshot_name(ctx: &mut HostCtx) -> String {
         ctx.world().resource::<GoboAudio>().state_name().to_string()
     }
+    /// Writes a line of the game's own to the sound log when it is on (`note mark Hit`): the tests read the moments of the game next to the sounds.
+    pub fn note(ctx: &mut HostCtx, text: String) {
+        let now = ctx.world().resource::<Time<Real>>().elapsed_secs();
+        ctx.world().resource_mut::<GoboAudio>().log_line(format!("{now:.3} note {text}"));
+    }
     /// Start a duck of the mix (`hero_hurt`, `stinger`...): its channels go down for a moment and come back. False when there is no such duck.
     pub fn duck(ctx: &mut HostCtx, name: String) -> bool {
         ctx.world().resource_mut::<GoboAudio>().duck(&name)

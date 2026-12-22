@@ -62,11 +62,17 @@ pub enum Mark {
     StepRight,
     /// The action is over (or another one took its place).
     End,
+    /// The stroke gathers speed: `SWING_LEAD` seconds of the clip before its `Hit`. Every clip with a `Hit` has one (made when the library is read), so a whoosh
+    /// follows the clip, at any speed, and is not tied to the moment the blow was asked for.
+    Swing,
 }
 
 impl Mark {
-    pub const ALL: [Mark; 4] = [Mark::Hit, Mark::StepLeft, Mark::StepRight, Mark::End];
+    pub const ALL: [Mark; 5] = [Mark::Hit, Mark::StepLeft, Mark::StepRight, Mark::End, Mark::Swing];
 }
+
+/// How long before its `Hit` (seconds of the clip, at speed 1) a clip's `Swing` falls.
+pub const SWING_LEAD: f32 = 0.07;
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Clip {
@@ -135,7 +141,13 @@ impl Library {
                 Frame { hips: Vec3::new(float(0), float(1), float(2)), clear: float(3), turn, swing: 0.0 }
             })
             .collect();
-        Some(Library { clips: head.clips, frames, reference: head.reference })
+        let mut clips = head.clips;
+        for clip in &mut clips {
+            if clip.length > 0.0 && !clip.marks.iter().any(|(m, _)| *m == Mark::Swing) && let Some(hit) = clip.marks.iter().find(|(m, _)| *m == Mark::Hit).map(|(_, at)| *at) {
+                clip.marks.push((Mark::Swing, (hit - SWING_LEAD / clip.length).max(0.0)));
+            }
+        }
+        Some(Library { clips, frames, reference: head.reference })
     }
 
     pub fn find(&self, name: &str) -> Option<usize> {

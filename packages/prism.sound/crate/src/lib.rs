@@ -106,6 +106,13 @@ impl SoundBanks {
             SoundData::Mix(m) => {
                 self.mix.states.extend(m.states);
                 self.mix.ducks.extend(m.ducks);
+                self.mix.sends.extend(m.sends);
+                self.mix.trims.extend(m.trims);
+                self.mix.bus_defaults.extend(m.bus_defaults);
+                self.mix.defaults_version = self.mix.defaults_version.max(m.defaults_version);
+                if m.targets != MixTargets::default() {
+                    self.mix.targets = m.targets;
+                }
             }
             SoundData::Space(s) => {
                 self.spaces.insert(s.id.clone(), s);
@@ -191,6 +198,37 @@ pub fn define_ducks(audio: &mut GoboAudio, mix: &Mix) {
     }
 }
 
+/// Gives the engine the echo sends of the data.
+pub fn define_sends(audio: &mut GoboAudio, mix: &Mix) {
+    for (c, db) in &mix.sends {
+        audio.define_send(c.channel(), Some(*db));
+    }
+}
+
+/// Gives the engine the fixed gains of the data.
+pub fn define_trims(audio: &mut GoboAudio, mix: &Mix) {
+    for (c, db) in &mix.trims {
+        audio.define_trim(c.channel(), *db);
+    }
+}
+
+/// Gives the engine the volumes a player starts with.
+pub fn define_defaults(audio: &mut GoboAudio, mix: &Mix) {
+    if !mix.bus_defaults.is_empty() {
+        let volumes: Vec<(bevy_gobo::Bus, f32)> = mix.bus_defaults.iter().map(|(b, v)| (b.bus(), *v)).collect();
+        audio.set_default_volumes(mix.defaults_version, &volumes);
+    }
+}
+
+/// Everything of the mix data the engine takes: the states, the ducks, the echo sends and the default volumes.
+pub fn define_mix(audio: &mut GoboAudio, mix: &Mix) {
+    define_states(audio, mix);
+    define_ducks(audio, mix);
+    define_sends(audio, mix);
+    define_trims(audio, mix);
+    define_defaults(audio, mix);
+}
+
 /// Where the data is and whether it was read.
 #[derive(Resource)]
 pub struct SoundFolder {
@@ -234,8 +272,7 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
         for d in list {
             fresh.add_data(d.clone());
         }
-        define_states(&mut audio, &fresh.mix);
-        define_ducks(&mut audio, &fresh.mix);
+        define_mix(&mut audio, &fresh.mix);
         info!(
             "prism.sound: {} banks, {} impact rules, {} mix states, {} ducks, {} spaces, {} surfaces, {} footwear, {} ambiences, {} music pieces, {} scores",
             fresh.banks.len(),
@@ -315,6 +352,8 @@ pub struct PrismPackagePlugin;
 pub fn register_types(app: &mut App) {
     app.register_type::<SoundBank>()
         .register_type::<Mix>()
+        .register_type::<MixTargets>()
+        .register_type::<SoundBus>()
         .register_type::<Space>()
         .register_type::<Surface>()
         .register_type::<Footwear>()

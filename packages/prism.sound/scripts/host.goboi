@@ -70,6 +70,8 @@ fn has(bank: string) -> bool
 fn snapshot(name: string, fade: float) -> bool
 /// The state the mix is in.
 fn snapshot_name() -> string
+/// Writes a line of the game's own to the sound log when it is on (`note mark Hit`): the tests read the moments of the game next to the sounds.
+fn note(text: string)
 /// Start a duck of the mix (`hero_hurt`, `stinger`...): its channels go down for a moment and come back. False when there is no such duck.
 fn duck(name: string) -> bool
 /// Turn the subtitles of the important sounds on or off (the game keeps the choice in the preferences).
