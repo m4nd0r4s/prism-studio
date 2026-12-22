@@ -10,7 +10,7 @@ use math
 use math::Vec3
 use pkg::prism_creature_kit::appetite
 use pkg::prism_creature_kit::appetite::Appetite
-use pkg::prism_creature_kit::core::{Afflictions, Ailed, Blow, Drained, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_lead, quarry_position, tempo_of}
+use pkg::prism_creature_kit::core::{Afflictions, Ailed, Attacked, Blow, Drained, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_lead, quarry_position, tempo_of}
 use pkg::prism_creature_kit::patches
 use rand
 use time::wait
@@ -112,6 +112,7 @@ fn rest(creature: Entity) {
         pose.scrape = 0.0
         pose.fallen = 0.0
         pose.swell = 0.0
+        pose.melt = 0.0
         pose.haste = 8.0
     }
     creature.trigger(Warned { shape: Shape::Clear, at: Vec3::zero(), heading: 0.0, length: 0.0, width: 0.0, radius: 0.0, seconds: 0.0 })
@@ -193,6 +194,7 @@ fn deliver(creature: Entity, id: string, centre: Vec3) -> bool {
 }
 
 fn strike(creature: Entity, id: string) {
+    creature.trigger(Attacked {})
     let _hit = deliver(creature, id, ahead(creature, creaturekit::number(creature, "moves.{id}.strike.ahead"), 0.0))
 }
 
@@ -259,6 +261,7 @@ coro dash(creature: Entity, id: string) {
         mover.progress = 1.0
     }
     walk_at(creature, speed)
+    creature.trigger(Attacked {})
     let pace = tempo(creature)
     race {
         wait(length / speed * pace)
@@ -522,7 +525,10 @@ coro fall(creature: Entity) {
     pose_to(creature, "head_down", -0.5)
     release(creature)
     fly_to(creature, 0.0, 12.0)
-    if let Some(pose) = creature.get<mut Pose>() { pose.fallen = 1.0 }
+    // a body that melts (`stats.melt`, the seconds it takes) sinks into a puddle where it stands; the others lie on their back
+    if let Some(pose) = creature.get<mut Pose>() {
+        if creaturekit::number(creature, "stats.melt") > 0.0 { pose.melt = 1.0 } else { pose.fallen = 1.0 }
+    }
     cue(creature, "puff", 0.0, 1.0, 0.0, 2.0)
     cue(creature, "shake", 0.0, 0.0, 0.0, 0.1)
     creature.trigger(Died {})

@@ -49,6 +49,19 @@ fn noise(e: Entity) -> float
 fn set_grade(e: Entity, share: float)
 /// A body comes down hard (a fall the game makes itself): `force` 0 to 1.
 fn land(e: Entity, force: float)
+/// A creature makes one of its calls (`idle`, `alert`, `hunt`, `attack`, `hurt`, `flee`, `die`, `hungry`, `fed`, `digest`, `warn`, `feint`): its bank `creature.<voice>.<call>` plays from it,
+/// with its grade, level and life as numbers. False when nothing sounded (no such bank, too soon after the last, the zoo's cap).
+fn voice(e: Entity, call: string) -> bool
+/// The same with numbers the bank reads (`{"power": 0.8}`).
+fn voice_with(e: Entity, call: string, params: Map<string, float>) -> bool
+/// What a creature is doing: `calm`, `hunt`, `flee` or `dead`. Noticing the hero (calm to hunt) and the run (flee) have a call of their own; the calls of a day follow the mood.
+fn voice_mood(e: Entity, mood: string)
+/// What a creature's belly says: `normal`, `hungry`, `fed` or `digest` (holding a tier: a hum that carries).
+fn voice_belly(e: Entity, belly: string)
+/// The health a creature has left (0 to 1) and its level: the numbers its hurt and dying calls read.
+fn voice_life(e: Entity, life: float, level: float)
+/// A mark of the animation (`melt_start`, `melt_end`, `paw`, `swell`): the bank `creature.<voice>.mark.<name>` plays from the creature, if the species has it.
+fn mark(e: Entity, name: string) -> bool
 /// The ids of every bank, in order (the debug panel lists them).
 fn bank_ids() -> [string]
 /// Is there a bank with this id?

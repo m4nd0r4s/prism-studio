@@ -255,11 +255,13 @@ pub struct Stats {
     pub return_unseen: f32,
     /// Health lost each second while burning.
     pub burn_rate: f32,
+    /// Seconds a fallen body takes to melt into a puddle where it stands (0: it falls on its back). The pose channel `melt` goes to 1 at once; the rig eases it.
+    pub melt: f32,
 }
 
 impl Default for Stats {
     fn default() -> Self {
-        Stats { health: 100.0, damage: 10.0, level: 1, rank: String::new(), return_after: 180.0, return_unseen: 40.0, burn_rate: 4.0 }
+        Stats { health: 100.0, damage: 10.0, level: 1, rank: String::new(), return_after: 180.0, return_unseen: 40.0, burn_rate: 4.0, melt: 0.0 }
     }
 }
 
@@ -511,6 +513,8 @@ pub struct Kit {
     pub trail: Option<Trail>,
     pub latch: Option<Latching>,
     pub motor: Option<Motor>,
+    /// The patch a melting body (`stats.melt`) leaves where it stood: the game lays it with `patches::lay(creature, "puddle", at)` when the body has melted.
+    pub puddle: Option<Patch>,
     /// The same data as `serde_json`, which scripts read by path. Made when the file is read.
     #[serde(skip)]
     pub json: serde_json::Value,

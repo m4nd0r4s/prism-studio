@@ -25,6 +25,7 @@ pub mod debug;
 pub mod impact;
 pub mod space;
 pub mod steps;
+pub mod voice;
 pub mod subtitles;
 
 pub use bank::{Play, Shot, SoundBanks};
@@ -33,6 +34,7 @@ pub use ambience::{AmbienceDirector, SoundEmitter};
 pub use context::SoundContext;
 pub use space::{SoundVolume, SpaceField};
 pub use steps::{Footfall, Gait, Outfit, StepKind, StepLog, Stepper};
+pub use voice::{Belly, CallSound, VoiceLog, Voicer};
 pub use subtitles::{Subtitle, Subtitles};
 pub use data::*;
 pub use impact::{Blow, Layered, SoundClass, blow_in_world};
@@ -311,8 +313,9 @@ impl Plugin for PrismPackagePlugin {
             .init_resource::<SpaceField>()
             .init_resource::<AmbienceDirector>()
             .init_resource::<StepLog>()
+            .init_resource::<voice::VoiceLog>()
             .init_resource::<Subtitles>()
-            .add_systems(Update, (collect, ambience::direct, steps::adopt, steps::tune, steps::pace, steps::footfalls, steps::beasts, steps::decay, subtitles::collect, tick).chain());
+            .add_systems(Update, (collect, ambience::direct, steps::adopt, steps::tune, steps::pace, steps::footfalls, steps::beasts, steps::decay, voice::adopt, voice::rank, voice::director, subtitles::collect, tick).chain());
     }
 }
 

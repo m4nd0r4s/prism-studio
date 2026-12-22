@@ -21,6 +21,7 @@
 //! | `sound/class-bank` | error | a sound class (impacts by matter) whose strike, body, ring, rub or mark bank is not there, or that has no voice at all |
 //! | `sound/class-matter` | error | a matter listed in two sound classes |
 //! | `sound/footwear-bank` | error | footwear whose `clink` names a bank that is not there |
+//! | `sound/creature-voice` | error | a creature whose `sound: (voice: ..)` has no `creature.<voice>.hurt` or `creature.<voice>.die` bank (the other calls and the marks are optional) |
 //!
 //! It reads the data with `ron` as plain values, so that the Studio's core does not need the game's crates.
 
@@ -174,6 +175,28 @@ fn check_classes(root: &Path, files: &[PathBuf], ids: &BTreeMap<String, String>,
         for matter in field(class, "matters").map(items).unwrap_or(&[]).iter().filter_map(text) {
             if let Some(other) = owner.insert(matter.to_string(), id.clone()).filter(|o| *o != id) {
                 report.problems.push(Problem::new(Severity::Error, "sound/class-matter", format!("the matter `{matter}` is in the classes `{other}` and `{id}`")).at(&shown, None, None));
+            }
+        }
+    }
+}
+
+/// The voices of the creatures: a creature file that names a voice (`sound: (voice: "boar")`) has at least the cry of pain and the death, `creature.<voice>.hurt` and `.die`.
+fn check_voices(root: &Path, files: &[PathBuf], ids: &BTreeMap<String, String>, report: &mut CheckReport) {
+    for f in files.iter().filter(|f| f.to_string_lossy().ends_with(".data.ron") && !f.to_string_lossy().ends_with(".sound.data.ron")) {
+        let Ok(raw) = std::fs::read_to_string(f) else { continue };
+        if !raw.contains("voice:") {
+            continue;
+        }
+        let Ok(value) = ron::from_str::<Value>(&raw) else { continue };
+        if field(&value, "type").and_then(text) != Some("Creature") {
+            continue;
+        }
+        let Some(voice) = field(&value, "values").and_then(|v| field(v, "sound")).and_then(|s| field(s, "voice")).and_then(text).filter(|v| !v.is_empty()) else { continue };
+        let shown = f.strip_prefix(root).unwrap_or(f).to_string_lossy().replace('\\', "/");
+        for call in ["hurt", "die"] {
+            let bank = format!("creature.{voice}.{call}");
+            if !ids.contains_key(&bank) {
+                report.problems.push(Problem::new(Severity::Error, "sound/creature-voice", format!("the creature speaks with the voice `{voice}`, and the bank `{bank}` is not there")).at(&shown, None, None));
             }
         }
     }
@@ -335,6 +358,7 @@ pub fn check_sound(project: &Project, report: &mut CheckReport) {
         }
         check_ambience(&root.path, &files, &loops, report);
         check_classes(&root.path, &files, &ids, report);
+        check_voices(&root.path, &files, &ids, report);
         // the files: there, readable, mono where they are placed, not too hot
         let mut checked: BTreeSet<String> = BTreeSet::new();
         for (file, in_world, bank) in &played {

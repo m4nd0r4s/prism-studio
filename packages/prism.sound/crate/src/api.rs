@@ -184,6 +184,45 @@ impl SoundApi {
     pub fn land(ctx: &mut HostCtx, e: gobo::EntityId, force: f64) {
         crate::steps::step_in_world(ctx.world(), Entity::from_bits(e.0), crate::steps::Gait::Land, crate::steps::TOP_SPEED * force.clamp(0.0, 1.0) as f32);
     }
+    /// A creature makes one of its calls (`idle`, `alert`, `hunt`, `attack`, `hurt`, `flee`, `die`, `hungry`, `fed`, `digest`, `warn`, `feint`): its bank `creature.<voice>.<call>` plays from it,
+    /// with its grade, level and life as numbers. False when nothing sounded (no such bank, too soon after the last, the zoo's cap).
+    pub fn voice(ctx: &mut HostCtx, e: gobo::EntityId, call: String) -> bool {
+        crate::voice::call_in_world(ctx.world(), Entity::from_bits(e.0), &call, &[]) > 0
+    }
+    /// The same with numbers the bank reads (`{"power": 0.8}`).
+    #[gobo(values, sig = "(e: Entity, call: string, params: Map<string, float>) -> bool")]
+    pub fn voice_with(ctx: &mut HostCtx, e: Value, call: Value, values: Value) -> bool {
+        let Some(entity) = entity(&e) else { return false };
+        let mut extra = Vec::new();
+        if let Value::Map(pairs) = &values {
+            for (k, val) in pairs {
+                if let Value::Str(name) = k {
+                    extra.push((name.clone(), number(val)));
+                }
+            }
+        }
+        crate::voice::call_in_world(ctx.world(), entity, &text(&call), &extra) > 0
+    }
+    /// What a creature is doing: `calm`, `hunt`, `flee` or `dead`. Noticing the hero (calm to hunt) and the run (flee) have a call of their own; the calls of a day follow the mood.
+    pub fn voice_mood(ctx: &mut HostCtx, e: gobo::EntityId, mood: String) {
+        if let Some(m) = crate::voice::Mood::parse(&mood) {
+            crate::voice::set_mood_in_world(ctx.world(), Entity::from_bits(e.0), m);
+        }
+    }
+    /// What a creature's belly says: `normal`, `hungry`, `fed` or `digest` (holding a tier: a hum that carries).
+    pub fn voice_belly(ctx: &mut HostCtx, e: gobo::EntityId, belly: String) {
+        if let Some(b) = crate::voice::Belly::parse(&belly) {
+            crate::voice::set_belly_in_world(ctx.world(), Entity::from_bits(e.0), b);
+        }
+    }
+    /// The health a creature has left (0 to 1) and its level: the numbers its hurt and dying calls read.
+    pub fn voice_life(ctx: &mut HostCtx, e: gobo::EntityId, life: f64, level: f64) {
+        crate::voice::set_life_in_world(ctx.world(), Entity::from_bits(e.0), life as f32, level as f32);
+    }
+    /// A mark of the animation (`melt_start`, `melt_end`, `paw`, `swell`): the bank `creature.<voice>.mark.<name>` plays from the creature, if the species has it.
+    pub fn mark(ctx: &mut HostCtx, e: gobo::EntityId, name: String) -> bool {
+        crate::voice::mark_in_world(ctx.world(), Entity::from_bits(e.0), &name) > 0
+    }
     /// The ids of every bank, in order (the debug panel lists them).
     pub fn bank_ids(ctx: &mut HostCtx) -> Vec<String> {
         ctx.world().resource::<SoundBanks>().banks.keys().cloned().collect()

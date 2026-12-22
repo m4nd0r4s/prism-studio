@@ -215,3 +215,27 @@ fn a_sound_class_that_names_a_missing_bank_or_shares_a_matter_is_found() {
     assert!(codes.iter().any(|c| c.starts_with("sound/class-bank:") && c.ends_with("metal.class.data.ron")), "{codes:?}");
     assert!(codes.iter().any(|c| c.starts_with("sound/class-matter:")), "{codes:?}");
 }
+
+fn creature(voice: &str) -> String {
+    format!("(\n    version: 1,\n    type: \"Creature\",\n    values: (\n        sound: ( material: \"hide\", voice: \"{voice}\" ),\n    ),\n)\n")
+}
+
+#[test]
+fn a_creature_whose_voice_has_no_cry_or_death_bank_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    project(&root);
+    let a = root.join("assets");
+    fs::write(a.join("audio/ok.wav"), wav(1, 0.5)).unwrap();
+    fs::write(a.join("audio/fontes.toml"), SOURCES).unwrap();
+    fs::create_dir_all(a.join("data/creatures")).unwrap();
+    fs::write(a.join("data/sound/creature.boar.hurt.sound.data.ron"), bank("creature.boar.hurt", "Voices", &["audio/ok.wav"])).unwrap();
+    fs::write(a.join("data/creatures/boar.data.ron"), creature("boar")).unwrap();
+    let report = run(&root);
+    let found = codes(&report);
+    assert!(found.iter().any(|c| c.starts_with("sound/creature-voice:") && c.ends_with("boar.data.ron")), "no death bank: {found:?}");
+    fs::write(a.join("data/sound/creature.boar.die.sound.data.ron"), bank("creature.boar.die", "Voices", &["audio/ok.wav"])).unwrap();
+    let report = run(&root);
+    let found = codes(&report);
+    assert!(!found.iter().any(|c| c.starts_with("sound/creature-voice:")), "{found:?}");
+}

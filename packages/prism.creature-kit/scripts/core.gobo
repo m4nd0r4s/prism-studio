@@ -117,6 +117,8 @@ struct Pose {
     wing: float = 0.0,
     /// 0 to 1: the body swells (a mantle, a cap, a throat).
     swell: float = 0.0,
+    /// 0 to 1: the body melts into a puddle (a creature whose data says `stats.melt` falls like this instead of onto its back).
+    melt: float = 0.0,
     /// How fast the pose follows.
     haste: float = 8.0,
 }
@@ -132,6 +134,7 @@ impl Pose {
             "scrape" => { self.scrape = value }
             "wing" => { self.wing = value }
             "swell" => { self.swell = value }
+            "melt" => { self.melt = value }
             "haste" => { self.haste = value }
             _ => {}
         }
@@ -219,6 +222,16 @@ struct Warned {
     width: float,
     radius: float,
     seconds: float,
+}
+
+/// A creature lashes out: the beat of a move that strikes, or the start of a charge. The game voices it.
+@event
+struct Attacked {
+}
+
+/// A clever creature shows the windup of a move and does not land it (`tactics::feint`). The game voices it.
+@event
+struct Feinted {
 }
 
 /// A blow that reaches the quarry. The quarry's own behaviour decides what it costs.

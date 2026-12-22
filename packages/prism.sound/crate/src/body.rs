@@ -2,9 +2,9 @@
 //! `prism.weakpoints` and `prism.harvest` read their sections of).
 //!
 //! ```ron
-//! sound: ( material: "hide", voice: "boar", step: ( stride: 1.5, weight: 0.45, grade_weight: 0.45 ) ),
+//! sound: ( material: "hide", voice: "boar", step: ( stride: 1.5, weight: 0.45, grade_weight: 0.45 ), calls: ( idle: (9.0, 24.0), hunt: (3.0, 6.0) ) ),
 //! ```
-//! `material` is what a blow on it feels like (the target class of the `ImpactRule`s) and `voice` is the name of its banks (`creature.<voice>.hurt`, `.die`...).
+//! `material` is what a blow on it feels like (the target class of the `ImpactRule`s) and `voice` is the name of its banks (`creature.<voice>.hurt`, `.die`, `.idle`... see `voice`).
 use bevy::asset::{AssetLoader, LoadContext, io::Reader};
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -19,6 +19,8 @@ pub struct BodySound {
     pub voice: String,
     /// How it steps (nothing when `stride` is 0: it flies, or does not walk).
     pub step: StepSound,
+    /// How often it makes the calls of a day (`idle`, `hungry`, `fed`, `hunt`, `flee`): see `voice`.
+    pub calls: crate::voice::CallSound,
 }
 
 /// How a creature steps: a footfall every `stride` metres it goes, from the bank `creature.<voice>.step` with the ground's own sound softly under it.

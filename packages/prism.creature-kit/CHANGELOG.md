@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Voices (the game's sound reads them): the events `Attacked { id, kind }` (the strike beat of a move, or the start of a charge) and `Feinted { id }` (`tactics::feint`) are sent to the creature. A body that melts: `stats.melt` (seconds, 0: falls on its back) and the pose channel `Pose.melt` (0 to 1): `moves::fall` sets it instead of `fallen`, `rest` clears it, the rig eases it.
 - The creatures that fight for the quarry (`Mood::Ally`) take the blow and the ailment of a move that lands within reach of them (`Blow` and `Ailed` events sent to them): an ally can fall. The game decides what each does.
 - `Ailment::Poisoned` (data name "Poisoned"; `ailment_for` seconds, `ailment_strength` times the usual sting): a strike or a patch can poison the quarry, the game decides what it costs. `Quarry.veil` / `core::quarry_veil()`: how far the quarry is noticed (the game veils it: 0.5 halves the distance at which a calm creature feels crowded).
 - `Quarry.lead` (seconds, the game fills it): a quarry with a keen eye is warned longer of a blow. A move whose beat warns waits `lead` seconds more (and says so in `Warned.seconds`), so the strike lands later and the warning is up all that time. `core::quarry_lead()`.
