@@ -263,13 +263,33 @@ impl SoundApi {
     pub fn subtitle_alpha(ctx: &mut HostCtx, i: i64) -> f64 {
         ctx.world().resource::<crate::Subtitles>().lines.get(i.max(0) as usize).map_or(0.0, |l| f64::from(l.alpha()))
     }
-    /// Tell the sound a fact of where the hero is (a hand that holds it, the debug panel, wins): `zone`, `ring`, `space`, `surface`, `wet`, `danger`, `candle`, `raining`, `hour`. False when the name is not one.
+    /// Tell the sound a fact of where the hero is (a hand that holds it, the debug panel, wins): `zone`, `ring`, `space`, `surface`, `wet`, `danger`, `hunted`, `candle`, `raining`, `hour`. False when the name is not one.
     pub fn set_context(ctx: &mut HostCtx, key: String, value: String) -> bool {
         ctx.world().resource_mut::<SoundContext>().tell(&key, &value).is_ok()
     }
     /// A fact of the context as text.
     pub fn context(ctx: &mut HostCtx, key: String) -> String {
         ctx.world().resource::<SoundContext>().get(&key)
+    }
+    /// Turn a cue of the music on or off (the score's states ask for cues: `theme` on the title and the creator, `craft` at a bench, `master` after a rank, `dead` at the fall).
+    pub fn music_cue(ctx: &mut HostCtx, name: String, on: bool) {
+        ctx.world().resource_mut::<crate::MusicDirector>().cue(&name, on);
+    }
+    /// Turn a cue of the music on for `seconds` (it goes off by itself).
+    pub fn music_cue_for(ctx: &mut HostCtx, name: String, seconds: f64) {
+        ctx.world().resource_mut::<crate::MusicDirector>().cue_for(&name, seconds as f32);
+    }
+    /// Play a stinger of the score (`place`, `technique`, `delivered`, `rank`, `masterpiece`, `burn`, `die`) over the music. False when it is not there or it was just played.
+    pub fn stinger(ctx: &mut HostCtx, name: String) -> bool {
+        crate::music::stinger_in_world(ctx.world(), &name)
+    }
+    /// The state of the score that plays now (`explore`, `fight`, `theme`...), empty in silence.
+    pub fn music_state(ctx: &mut HostCtx) -> String {
+        ctx.world().resource::<crate::MusicDirector>().state.clone()
+    }
+    /// The tension of the music, 0 calm to 1 the foe on you.
+    pub fn music_tension(ctx: &mut HostCtx) -> f64 {
+        f64::from(ctx.world().resource::<crate::MusicDirector>().tension)
     }
     /// A step of a hands-free test (`play`, `impact`, `snapshot`, `context`, `expect`, `dump`, `level`, `capture`): what it says. See `PV_DO` of the game.
     pub fn debug(ctx: &mut HostCtx, verb: String, arg: String) -> String {

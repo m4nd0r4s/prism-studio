@@ -239,3 +239,46 @@ fn a_creature_whose_voice_has_no_cry_or_death_bank_is_found() {
     let found = codes(&report);
     assert!(!found.iter().any(|c| c.starts_with("sound/creature-voice:")), "{found:?}");
 }
+
+fn piece(id: &str, stems: &[(&str, &str)], looped: bool, bars: &str, layers: &str) -> String {
+    let stems: Vec<String> = stems.iter().map(|(s, f)| format!("(id: \"{s}\", file: \"{f}\")")).collect();
+    format!("(version: 1, type: \"Music\", values: (id: \"{id}\", stems: [{}], length: 10.0, bars: [{bars}], loops: {looped}, layers: [{layers}]))\n", stems.join(", "))
+}
+
+#[test]
+fn music_with_a_stem_that_is_missing_bars_that_do_not_grow_or_a_score_that_plays_nothing_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    project(&root);
+    let a = root.join("assets");
+    fs::write(a.join("audio/ok.wav"), wav(1, 0.5)).unwrap();
+    fs::create_dir_all(a.join("audio/music")).unwrap();
+    fs::write(a.join("audio/music/good_lead.stem.ogg"), b"OggS\0\0\0\0").unwrap();
+    fs::write(a.join("audio/music/bad_lead.stem.ogg"), b"RIFF not an ogg").unwrap();
+    fs::write(a.join("audio/music/extra_mix.stem.ogg"), b"OggS\0\0\0\0").unwrap();
+    fs::write(a.join("audio/fontes.toml"), format!("{SOURCES}\n[[file]]\npath = \"audio/music/good_lead.stem.ogg\"\norigin = \"synthesis\"\ntool = \"musica.js\"\n")).unwrap();
+    fs::write(a.join("data/sound/ok.sound.data.ron"), bank("ok", "Sfx", &["audio/ok.wav"])).unwrap();
+    let d = a.join("data/sound");
+    fs::write(d.join("good.music.data.ron"), piece("good", &[("lead", "audio/music/good_lead.stem.ogg")], true, "0.0, 2.5, 5.0", "(stem: \"lead\", from: 0.0, full: 0.2)")).unwrap();
+    // a stem that is not there, one that is not an ogg, one that is not streamed, bars that go back, a layer of a stem the piece has not
+    fs::write(d.join("lost.music.data.ron"), piece("lost", &[("lead", "audio/music/lost_lead.stem.ogg")], true, "0.0, 2.5", "")).unwrap();
+    fs::write(d.join("bad.music.data.ron"), piece("bad", &[("lead", "audio/music/bad_lead.stem.ogg"), ("pad", "audio/ok.wav")], true, "0.0, 5.0, 2.0", "(stem: \"drums\", from: 0.0, full: 0.2)")).unwrap();
+    fs::write(d.join("one.music.data.ron"), piece("one", &[("mix", "audio/music/extra_mix.stem.ogg")], false, "0.0", "")).unwrap();
+    fs::write(
+        d.join("tune.score.data.ron"),
+        "(version: 1, type: \"Score\", values: (id: \"tune\", states: [(id: \"a\", piece: \"good\", next: \"b\"), (id: \"b\", piece: \"ghost\"), (id: \"c\", piece: \"\", next: \"nowhere\")], stingers: [(id: \"s\", piece: \"one\"), (id: \"t\", piece: \"good\"), (id: \"u\", piece: \"gone\")]))\n",
+    )
+    .unwrap();
+    let report = run(&root);
+    let got = codes(&report);
+    let count = |code: &str, file: &str| report.problems.iter().filter(|p| p.code == code && p.file.as_deref() == Some(file)).count();
+    assert_eq!(count("sound/music-file", "data/sound/lost.music.data.ron"), 1, "{got:?}");
+    assert_eq!(count("sound/music-file", "data/sound/bad.music.data.ron"), 2, "not an ogg, and not a .stem.ogg: {got:?}");
+    assert_eq!(count("sound/music-bars", "data/sound/bad.music.data.ron"), 1, "{got:?}");
+    assert_eq!(count("sound/music-layer", "data/sound/bad.music.data.ron"), 1, "{got:?}");
+    assert!(!got.iter().any(|c| c.ends_with("good.music.data.ron")), "the good one passes: {got:?}");
+    assert_eq!(count("sound/score-piece", "data/sound/tune.score.data.ron"), 4, "a state on a ghost, a next that is no state, a stinger on a loop, a stinger on a ghost: {got:?}");
+    // a stem that fontes.toml does not list is a warning
+    assert_eq!(count("sound/music-source", "data/sound/one.music.data.ron"), 1, "{got:?}");
+    assert!(report.problems.iter().any(|p| p.code == "sound/music-source" && p.severity == Severity::Warning), "{got:?}");
+}

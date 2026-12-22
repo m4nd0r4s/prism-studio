@@ -23,6 +23,7 @@ pub mod context;
 pub mod data;
 pub mod debug;
 pub mod impact;
+pub mod music;
 pub mod space;
 pub mod steps;
 pub mod voice;
@@ -31,6 +32,7 @@ pub mod subtitles;
 pub use bank::{Play, Shot, SoundBanks};
 pub use body::{BodySound, SoundBody};
 pub use ambience::{AmbienceDirector, SoundEmitter};
+pub use music::MusicDirector;
 pub use context::SoundContext;
 pub use space::{SoundVolume, SpaceField};
 pub use steps::{Footfall, Gait, Outfit, StepKind, StepLog, Stepper};
@@ -50,10 +52,12 @@ pub enum SoundData {
     Impact(ImpactRule),
     Class(SoundClass),
     Ambience(Ambience),
+    Music(Music),
+    Score(Score),
 }
 
-/// The extensions of the eight kinds of sound data.
-pub const EXTENSIONS: [&str; 8] = ["class.data.ron", "sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "footwear.data.ron", "impact.data.ron", "ambience.data.ron"];
+/// The extensions of the ten kinds of sound data.
+pub const EXTENSIONS: [&str; 10] = ["class.data.ron", "sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "footwear.data.ron", "impact.data.ron", "ambience.data.ron", "music.data.ron", "score.data.ron"];
 
 /// Reads the text of a sound data file by its name.
 pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
@@ -66,6 +70,8 @@ pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
         _ if name.ends_with(".impact.data.ron") => data::read_impact(text).map(SoundData::Impact),
         _ if name.ends_with(".class.data.ron") => impact::read_class(text).map(SoundData::Class),
         _ if name.ends_with(".ambience.data.ron") => data::read_ambience(text).map(SoundData::Ambience),
+        _ if name.ends_with(".music.data.ron") => data::read_music(text).map(SoundData::Music),
+        _ if name.ends_with(".score.data.ron") => data::read_score(text).map(SoundData::Score),
         _ => Err(format!("`{name}` is not a sound data file")),
     }
 }
@@ -112,6 +118,12 @@ impl SoundBanks {
             }
             SoundData::Ambience(a) => {
                 self.ambiences.insert(a.id.clone(), a);
+            }
+            SoundData::Music(m) => {
+                self.music.insert(m.id.clone(), m);
+            }
+            SoundData::Score(c) => {
+                self.scores.insert(c.id.clone(), c);
             }
         }
     }
@@ -212,6 +224,8 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
             SoundData::Surface(s) => format!("u{}", s.id),
             SoundData::Footwear(f) => format!("f{}", f.id),
             SoundData::Ambience(a) => format!("a{}", a.id),
+            SoundData::Music(m) => format!("p{}", m.id),
+            SoundData::Score(c) => format!("q{}", c.id),
         });
         for d in list {
             fresh.add_data(d.clone());
@@ -219,7 +233,7 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
         define_states(&mut audio, &fresh.mix);
         define_ducks(&mut audio, &fresh.mix);
         info!(
-            "prism.sound: {} banks, {} impact rules, {} mix states, {} ducks, {} spaces, {} surfaces, {} footwear, {} ambiences",
+            "prism.sound: {} banks, {} impact rules, {} mix states, {} ducks, {} spaces, {} surfaces, {} footwear, {} ambiences, {} music pieces, {} scores",
             fresh.banks.len(),
             fresh.impacts.len(),
             fresh.mix.states.len(),
@@ -227,8 +241,16 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
             fresh.spaces.len(),
             fresh.surfaces.len(),
             fresh.footwear.len(),
-            fresh.ambiences.len()
+            fresh.ambiences.len(),
+            fresh.music.len(),
+            fresh.scores.len()
         );
+        // the stems are loaded (compressed: a few megabytes in all) before they are needed, so that the stems of a piece begin together
+        for m in fresh.music.values() {
+            for stem in &m.stems {
+                audio.preload(&stem.file);
+            }
+        }
         *banks = fresh;
         folder.ready = true;
     }
@@ -300,6 +322,8 @@ impl Plugin for PrismPackagePlugin {
             .register_type::<ImpactRule>()
             .register_type::<SoundClass>()
             .register_type::<Ambience>()
+            .register_type::<Music>()
+            .register_type::<Score>()
             .init_asset::<SoundData>()
             .init_asset_loader::<SoundLoader>()
             .init_asset::<BodySound>()
@@ -312,10 +336,11 @@ impl Plugin for PrismPackagePlugin {
             .add_systems(Startup, start)
             .init_resource::<SpaceField>()
             .init_resource::<AmbienceDirector>()
+            .init_resource::<MusicDirector>()
             .init_resource::<StepLog>()
             .init_resource::<voice::VoiceLog>()
             .init_resource::<Subtitles>()
-            .add_systems(Update, (collect, ambience::direct, steps::adopt, steps::tune, steps::pace, steps::footfalls, steps::beasts, steps::decay, voice::adopt, voice::rank, voice::director, subtitles::collect, tick).chain());
+            .add_systems(Update, (collect, ambience::direct, music::direct, steps::adopt, steps::tune, steps::pace, steps::footfalls, steps::beasts, steps::decay, voice::adopt, voice::rank, voice::director, subtitles::collect, tick).chain());
     }
 }
 

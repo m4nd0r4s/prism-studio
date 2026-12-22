@@ -21,6 +21,11 @@
 //! | `sound/class-bank` | error | a sound class (impacts by matter) whose strike, body, ring, rub or mark bank is not there, or that has no voice at all |
 //! | `sound/class-matter` | error | a matter listed in two sound classes |
 //! | `sound/footwear-bank` | error | footwear whose `clink` names a bank that is not there |
+//! | `sound/music-file` | error | a music stem that is not a `.stem.ogg` that is there and begins like an OGG |
+//! | `sound/music-bars` | error | the bars of a piece that do not grow, or leave its length |
+//! | `sound/music-layer` | error | a layer that names a stem the piece has not, or a piece with no stems |
+//! | `sound/music-source` | warning | a music stem that `fontes.toml` does not list |
+//! | `sound/score-piece` | error | a state of a score or a stinger that plays a piece that is not there (a stinger also has to be one stem, not a loop), or a state whose `next` is not a state |
 //! | `sound/creature-voice` | error | a creature whose `sound: (voice: ..)` has no `creature.<voice>.hurt` or `creature.<voice>.die` bank (the other calls and the marks are optional) |
 //!
 //! It reads the data with `ron` as plain values, so that the Studio's core does not need the game's crates.
@@ -293,6 +298,106 @@ fn check_ambience(root: &Path, files: &[PathBuf], loops: &BTreeMap<String, bool>
     }
 }
 
+/// The music: the pieces (`*.music.data.ron`) and the scores (`*.score.data.ron`).
+fn check_music(root: &Path, files: &[PathBuf], report: &mut CheckReport) {
+    let shown = |f: &Path| f.strip_prefix(root).unwrap_or(f).to_string_lossy().replace('\\', "/");
+    let read = |f: &Path, report: &mut CheckReport| -> Option<Value> {
+        let raw = std::fs::read_to_string(f).ok()?;
+        match ron::from_str::<Value>(&raw) {
+            Ok(v) => field(&v, "values").cloned(),
+            Err(e) => {
+                report.problems.push(Problem::new(Severity::Error, "sound/unreadable", e.code.to_string()).at(&shown(f), Some(e.span.start.line), Some(e.span.start.col)));
+                None
+            }
+        }
+    };
+    let number = |v: &Value| -> Option<f64> {
+        match v {
+            Value::Number(n) => Some(n.into_f64()),
+            _ => None,
+        }
+    };
+    let sources = std::fs::read_to_string(root.join("audio/fontes.toml")).unwrap_or_default();
+    // piece id -> (is a loop, how many stems)
+    let mut pieces: BTreeMap<String, (bool, usize)> = BTreeMap::new();
+    let mut pending: Vec<(PathBuf, Value)> = Vec::new();
+    for f in files.iter().filter(|f| f.to_string_lossy().ends_with(".music.data.ron")) {
+        let Some(m) = read(f, report) else { continue };
+        let id = field(&m, "id").and_then(text).unwrap_or("").to_string();
+        let looped = field(&m, "loops").is_some_and(|l| matches!(l, Value::Bool(true)));
+        let stems = field(&m, "stems").map(items).unwrap_or(&[]);
+        pieces.insert(id.clone(), (looped, stems.len()));
+        pending.push((f.clone(), m));
+    }
+    for (f, m) in &pending {
+        let id = field(m, "id").and_then(text).unwrap_or("");
+        let file = shown(f);
+        let mut push = |sev: Severity, code: &str, message: String| report.problems.push(Problem::new(sev, code, message).at(&file, None, None));
+        let stems = field(m, "stems").map(items).unwrap_or(&[]);
+        if stems.is_empty() {
+            push(Severity::Error, "sound/music-layer", format!("`{id}` has no stems"));
+        }
+        let mut names = BTreeSet::new();
+        for s in stems {
+            let sid = field(s, "id").and_then(text).unwrap_or("");
+            names.insert(sid.to_string());
+            let path = field(s, "file").and_then(text).unwrap_or("");
+            if !path.ends_with(".stem.ogg") {
+                push(Severity::Error, "sound/music-file", format!("`{id}`: the stem `{sid}` is `{path}`: a stem is streamed, so its name ends in `.stem.ogg`"));
+                continue;
+            }
+            match std::fs::read(root.join(path)) {
+                Err(_) => push(Severity::Error, "sound/music-file", format!("`{id}`: the stem `{sid}` is `{path}`, which is not there")),
+                Ok(bytes) if !bytes.starts_with(b"OggS") => push(Severity::Error, "sound/music-file", format!("`{id}`: `{path}` is not an OGG file")),
+                Ok(_) => {
+                    if !sources.contains(&format!("path = \"{path}\"")) {
+                        push(Severity::Warning, "sound/music-source", format!("`{path}` is not in fontes.toml: where it came from and its licence are not written down"));
+                    }
+                }
+            }
+        }
+        let length = field(m, "length").and_then(number).unwrap_or(0.0);
+        let bars: Vec<f64> = field(m, "bars").map(items).unwrap_or(&[]).iter().filter_map(number).collect();
+        if bars.windows(2).any(|w| w[0] >= w[1]) || bars.iter().any(|b| *b < 0.0 || *b >= length.max(0.001)) {
+            push(Severity::Error, "sound/music-bars", format!("`{id}`: the bars must grow and stay inside the length ({length} s)"));
+        }
+        for layer in field(m, "layers").map(items).unwrap_or(&[]) {
+            let stem = field(layer, "stem").and_then(text).unwrap_or("");
+            if !names.contains(stem) {
+                push(Severity::Error, "sound/music-layer", format!("`{id}`: a layer names the stem `{stem}`, which the piece has not"));
+            }
+        }
+    }
+    for f in files.iter().filter(|f| f.to_string_lossy().ends_with(".score.data.ron")) {
+        let Some(score) = read(f, report) else { continue };
+        let id = field(&score, "id").and_then(text).unwrap_or("");
+        let file = shown(f);
+        let mut push = |message: String| report.problems.push(Problem::new(Severity::Error, "sound/score-piece", message).at(&file, None, None));
+        let states = field(&score, "states").map(items).unwrap_or(&[]);
+        let state_ids: BTreeSet<&str> = states.iter().filter_map(|s| field(s, "id").and_then(text)).collect();
+        for s in states {
+            let sid = field(s, "id").and_then(text).unwrap_or("");
+            let piece = field(s, "piece").and_then(text).unwrap_or("");
+            if !piece.is_empty() && !pieces.contains_key(piece) {
+                push(format!("`{id}`: the state `{sid}` plays `{piece}`, and there is no such piece"));
+            }
+            let next = field(s, "next").and_then(text).unwrap_or("");
+            if !next.is_empty() && !state_ids.contains(next) {
+                push(format!("`{id}`: the state `{sid}` goes on to `{next}`, which is not a state of the score"));
+            }
+        }
+        for g in field(&score, "stingers").map(items).unwrap_or(&[]) {
+            let gid = field(g, "id").and_then(text).unwrap_or("");
+            let piece = field(g, "piece").and_then(text).unwrap_or("");
+            match pieces.get(piece) {
+                None => push(format!("`{id}`: the stinger `{gid}` plays `{piece}`, and there is no such piece")),
+                Some((looped, stems)) if *looped || *stems != 1 => push(format!("`{id}`: the stinger `{gid}` plays `{piece}`, which is a loop or has more than one stem: a stinger is one stem that plays once")),
+                Some(_) => {}
+            }
+        }
+    }
+}
+
 pub fn check_sound(project: &Project, report: &mut CheckReport) {
     let relative = |root: &Path, file: &Path| file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/");
     for root in project.asset_roots() {
@@ -357,6 +462,7 @@ pub fn check_sound(project: &Project, report: &mut CheckReport) {
             }
         }
         check_ambience(&root.path, &files, &loops, report);
+        check_music(&root.path, &files, report);
         check_classes(&root.path, &files, &ids, report);
         check_voices(&root.path, &files, &ids, report);
         // the files: there, readable, mono where they are placed, not too hot

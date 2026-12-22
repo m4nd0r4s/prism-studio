@@ -101,6 +101,9 @@ pub struct SoundBanks {
     pub surfaces: BTreeMap<String, Surface>,
     pub footwear: BTreeMap<String, Footwear>,
     pub ambiences: BTreeMap<String, Ambience>,
+    /// The pieces of music (stems, bars, layers) and the scores that say when each plays.
+    pub music: BTreeMap<String, Music>,
+    pub scores: BTreeMap<String, Score>,
     recent: HashMap<String, VecDeque<usize>>,
     /// Layers waiting for their delay: (when on the clock, sound).
     pending: Vec<(f32, Sound)>,
@@ -138,6 +141,8 @@ impl Default for SoundBanks {
             surfaces: BTreeMap::new(),
             footwear: BTreeMap::new(),
             ambiences: BTreeMap::new(),
+            music: BTreeMap::new(),
+            scores: BTreeMap::new(),
             recent: HashMap::new(),
             pending: Vec::new(),
             clock: 0.0,

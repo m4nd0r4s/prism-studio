@@ -16,6 +16,8 @@ pub struct SoundContext {
     pub wet: f32,
     /// How near and strong the nearest danger is, 0 to 1.
     pub danger: f32,
+    /// How near the foe that hunts the hero is, 0 to 1 (1 at his feet, 0 far off): the music's tension. `danger` also counts calm creatures.
+    pub hunted: f32,
     /// What is left of the candle (the hero's life), 1 full to 0 out.
     pub candle: f32,
     pub raining: bool,
@@ -33,7 +35,7 @@ pub struct SoundContext {
 
 impl Default for SoundContext {
     fn default() -> Self {
-        SoundContext { zone: String::new(), ring: -1, space: String::new(), surface: String::new(), wet: 0.0, danger: 0.0, candle: 1.0, raining: false, rain: 0.0, depth: 0.0, place: String::new(), hour: 8.0, forced: Vec::new() }
+        SoundContext { zone: String::new(), ring: -1, space: String::new(), surface: String::new(), wet: 0.0, danger: 0.0, hunted: 0.0, candle: 1.0, raining: false, rain: 0.0, depth: 0.0, place: String::new(), hour: 8.0, forced: Vec::new() }
     }
 }
 
@@ -53,6 +55,7 @@ impl SoundContext {
             "surface" => self.surface = value.to_string(),
             "wet" => self.wet = number(value)?.clamp(0.0, 1.0),
             "danger" => self.danger = number(value)?.clamp(0.0, 1.0),
+            "hunted" => self.hunted = number(value)?.clamp(0.0, 1.0),
             "candle" => self.candle = number(value)?.clamp(0.0, 1.0),
             "raining" => self.raining = matches!(value.trim(), "1" | "true" | "yes" | "on"),
             "rain" => self.rain = number(value)?.clamp(0.0, 1.0),
@@ -99,6 +102,7 @@ impl SoundContext {
             "surface" => self.surface.clone(),
             "wet" => format!("{:.2}", self.wet),
             "danger" => format!("{:.2}", self.danger),
+            "hunted" => format!("{:.2}", self.hunted),
             "candle" => format!("{:.2}", self.candle),
             "raining" => self.raining.to_string(),
             "rain" => format!("{:.2}", self.rain),
@@ -115,6 +119,7 @@ impl SoundContext {
             "ring" => self.ring as f32,
             "wet" => self.wet,
             "danger" => self.danger,
+            "hunted" => self.hunted,
             "candle" => self.candle,
             "raining" => f32::from(u8::from(self.raining)),
             "rain" => self.rain,
@@ -125,5 +130,5 @@ impl SoundContext {
         }
     }
 
-    pub const KEYS: [&'static str; 12] = ["zone", "ring", "space", "place", "surface", "wet", "danger", "candle", "raining", "rain", "depth", "hour"];
+    pub const KEYS: [&'static str; 13] = ["zone", "ring", "space", "place", "surface", "wet", "danger", "hunted", "candle", "raining", "rain", "depth", "hour"];
 }

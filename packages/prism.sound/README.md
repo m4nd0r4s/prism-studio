@@ -17,6 +17,8 @@ Files of `assets/data/sound/**` (any folder), read from `*.<kind>.data.ron`:
 | `x.space.data.ron` | `Space` | the echo of a kind of place (forge, hall, mine), and its `floor`: the `Surface` under the feet there |
 | `x.surface.data.ron` | `Surface` | the ground under the feet: `matter`, the banks of a `step`, `run`, `drag` and `land` (and `wet_*` for a wet ground), the painted-map `feature` it is (`water`, `mud`, `trail`) and how loud it is (`noise`) |
 | `x.footwear.data.ron` | `Footwear` | what is on the feet, by id or by the material of the item (`leather`, `oak`, `iron`, `felt`, `reed`, bare): `hard`, `gain_db`, `muffle`, `quiet`, an optional `clink` bank |
+| `x.music.data.ron` | `Music` | a piece of music: `stems` (OGG layers named `*.stem.ogg`, one length, streamed from the compressed bytes), `length`, `bars` (where each bar begins), `loops`, `layers` (a stem heard by the tension: `from`, `full`, `until`, `out_width`, `db`, `fade`), the `channel` (`Music`, `Stingers`, `Hero`) |
+| `x.score.data.ron` | `Score` | what a region's music does: how the `tension` is made (`hunted`, `danger`, the flame, a jolt; `rise`, `fall`), the `states` in order of importance (`piece`, `when`, `stay`, `only_next`, `fade`, `on_bar`, `max_wait`, `delay`, `hold`, `plays`, `silence`, `next`) and the `stingers` (`piece`, `jolt`, `cooldown`, `priority`) |
 
 A **parameter** is a number the game hands in with the call (`force`, `heat`, `bellows`): a `ParamRule` maps it through a curve to the bank's volume, its pitch or the volume of one layer, and a variation can be chosen by it (`when: Some(("force", 0.4, 0.75))`). A layer with `needs: "cracked"` plays only when that parameter is above half.
 
@@ -77,9 +79,15 @@ Every bank reads the numbers `grade` (0 to 1: the share of the grade, lower, ful
 
 The **zoo cap**: only the four creatures nearest to the listener (within 45 m) make the calls of a day, the digesting hum and the marks; a cry of pain, a death, a warning and an attack always sound. A creature does not repeat a call before a short gap (a second blow in a breath is another cry; a death is said once).
 
+## Music
+
+The `MusicDirector` (one system, `music::direct`) reads the `SoundContext` (the fact `hunted`, 0 to 1 by how near the foe that is after the hero is, is the thirteenth), the cues the game turns on and off and the `Score`, and plays the pieces as streamed stems. **Tension** is the largest of the hunter, a third of the creatures about, the flame below 20% and a stinger's jolt; it rises in 1.5 s and falls in 8. The first state of the score that holds plays; a switch waits for the next bar of the piece that sounds (read from the sampler's playhead, at most `max_wait`) and crosses over with equal power; a piece that ends rests (`silence`) and its state can not come back before the rest is over. Stingers asked for in one frame: the one with the highest `priority` plays, the others are dropped (and said so in the log). The stems of a piece begin in one frame (the director waits until all are loaded).
+
+Gobo: `sound::music_cue(name, on)`, `music_cue_for(name, seconds)`, `stinger(name) -> bool`, `music_state()`, `music_tension()`. Debug step `sound_music`: `now`, `cue:<name>[:on|off|auto|seconds]` (on and off are held against the game), `stinger:<name>`, `tension:<0..1|auto>`, `expect:<state>` (the run ends with code 3 if it is not there), `enable`, `disable`, `score:<id>`; `dump` shows the music too, and the sound log has `music state A -> B`, `stinger` and `done` lines. The engine side (`bevy_gobo`): `*.stem.ogg` files load as `StreamedOgg`, and `GoboAudio::loop_playhead` says where a loop is.
+
 ## Rules a bank can not break
 
-`SoundBanks::problems(has_file)` and `prism check` (rules `sound/*` in the Studio core): a sound class with a bank that is not there or a matter in two classes, a file that is not there, a bank without files or with a repeated id, a stereo file in a bank of the world, a peak above -1 dBFS, a file that `fontes.toml` does not list (where it came from, its licence; only CC0 comes in), a file no bank plays.
+`SoundBanks::problems(has_file)` and `prism check` (rules `sound/*` in the Studio core, with `sound/music-file`, `music-bars`, `music-layer`, `music-source` and `sound/score-piece` for music): a sound class with a bank that is not there or a matter in two classes, a file that is not there, a bank without files or with a repeated id, a stereo file in a bank of the world, a peak above -1 dBFS, a file that `fontes.toml` does not list (where it came from, its licence; only CC0 comes in), a file no bank plays.
 
 ## Testing without listening
 

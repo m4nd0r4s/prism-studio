@@ -19,6 +19,7 @@
 //! | `step` | `gait[:n[:speed]]` | the hero's feet come down `n` times (`step`, `run`, `land`, `drag`; speed in m/s) over the ground the context says, with the outfit it has |
 //! | `outfit` | `key:value` | holds a part of the hero's outfit or ground against the game (`sole:leather`, `plate:1`, `bag:0.8`, `weight`, `ground`, `wet`); `key:auto` lets it go |
 //! | `steps` | | the hero's ground, outfit and noise number, how many footfalls were played, and the last ones |
+//! | `music` | `now`, `cue:<name>[:on|off|auto|secs]`, `stinger:<name>`, `tension:<x|auto>`, `expect:<state>`, `enable`, `disable`, `score:<id>` | the music director: what it plays, a cue, a stinger, a held tension, a check of the state (the run ends with code 3 when it is not) |
 //! | `panel` | `levels` or `voices` | the live text of the panel: the mix, the context and the meters, or the voices |
 use crate::bank::Play;
 use crate::{SoundBanks, SoundContext};
@@ -256,6 +257,7 @@ pub fn run(world: &mut World, verb: &str, arg: &str) -> String {
         }
         "voice" => crate::voice::debug(world, arg),
         "voices" => crate::voice::report(world),
+        "music" => crate::music::debug(world, arg),
         other => format!("sound: no step `{other}`"),
     }
 }
@@ -295,6 +297,9 @@ pub fn dump(world: &World) -> String {
         out.push_str(&format!("  subtitles {}: {}\n", if subs.on { "on" } else { "off" }, subs.lines.iter().map(|l| l.line()).collect::<Vec<_>>().join(" | ")));
     }
     out.push_str(&ambience(world).lines().map(|l| format!("  {l}\n")).collect::<String>());
+    if let Some(music) = world.get_resource::<crate::MusicDirector>() {
+        out.push_str(&music.report(banks).lines().map(|l| format!("  {l}\n")).collect::<String>());
+    }
     for v in &audio.voices {
         out.push_str(&format!("  voice {} {} ch={} prio={} dist={}\n", v.id, v.bank.as_deref().unwrap_or(&v.path), v.channel.name(), v.priority, v.distance.map_or("-".into(), |d| format!("{d:.1}"))));
     }

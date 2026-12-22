@@ -82,9 +82,19 @@ fn subtitle_count() -> int
 fn subtitle(i: int) -> string
 /// How visible the line `i` is, 1 down to 0 as it goes.
 fn subtitle_alpha(i: int) -> float
-/// Tell the sound a fact of where the hero is (a hand that holds it, the debug panel, wins): `zone`, `ring`, `space`, `surface`, `wet`, `danger`, `candle`, `raining`, `hour`. False when the name is not one.
+/// Tell the sound a fact of where the hero is (a hand that holds it, the debug panel, wins): `zone`, `ring`, `space`, `surface`, `wet`, `danger`, `hunted`, `candle`, `raining`, `hour`. False when the name is not one.
 fn set_context(key: string, value: string) -> bool
 /// A fact of the context as text.
 fn context(key: string) -> string
+/// Turn a cue of the music on or off (the score's states ask for cues: `theme` on the title and the creator, `craft` at a bench, `master` after a rank, `dead` at the fall).
+fn music_cue(name: string, on: bool)
+/// Turn a cue of the music on for `seconds` (it goes off by itself).
+fn music_cue_for(name: string, seconds: float)
+/// Play a stinger of the score (`place`, `technique`, `delivered`, `rank`, `masterpiece`, `burn`, `die`) over the music. False when it is not there or it was just played.
+fn stinger(name: string) -> bool
+/// The state of the score that plays now (`explore`, `fight`, `theme`...), empty in silence.
+fn music_state() -> string
+/// The tension of the music, 0 calm to 1 the foe on you.
+fn music_tension() -> float
 /// A step of a hands-free test (`play`, `impact`, `snapshot`, `context`, `expect`, `dump`, `level`, `capture`): what it says. See `PV_DO` of the game.
 fn debug(verb: string, arg: string) -> string

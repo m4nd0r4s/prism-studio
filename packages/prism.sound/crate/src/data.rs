@@ -746,6 +746,332 @@ pub struct ImpactRule {
     pub note: String,
 }
 
+// ---- music ------------------------------------------------------------------------------------------------------------------------
+
+/// The channel a piece of music plays on.
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+pub enum MusicChannel {
+    /// The music of the game (priority 8).
+    #[default]
+    Music,
+    /// A short phrase over the music, which it ducks (priority 10).
+    Stingers,
+    /// The hero's own: the mix states of a fall do not hold it back.
+    Hero,
+}
+
+impl MusicChannel {
+    pub fn channel(self) -> Channel {
+        match self {
+            MusicChannel::Music => Channel::Music,
+            MusicChannel::Stingers => Channel::Stingers,
+            MusicChannel::Hero => Channel::Hero,
+        }
+    }
+}
+
+/// One layer of a piece: a file of the same length and tempo as the others, which is streamed (`.stem.ogg`).
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Stem {
+    pub id: String,
+    /// An OGG of the assets (`audio/music/<piece>_<stem>.stem.ogg`).
+    pub file: String,
+}
+
+/// When a stem is heard, by the tension (0 to 1): silent below `from`, all the way in at `full`, until `until`, where it goes out again.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct MusicLayer {
+    pub stem: String,
+    pub from: f32,
+    pub full: f32,
+    pub until: f32,
+    /// Where it goes out, how wide the going out is (tension units).
+    pub out_width: f32,
+    pub db: f32,
+    /// Seconds a change of this layer takes.
+    pub fade: f32,
+}
+
+impl Default for MusicLayer {
+    fn default() -> Self {
+        MusicLayer { stem: String::new(), from: 0.0, full: 0.0, until: 9.0, out_width: 0.12, db: 0.0, fade: 2.5 }
+    }
+}
+
+impl MusicLayer {
+    /// How much of the stem is heard (0 to 1) at this tension.
+    pub fn gain(&self, tension: f32) -> f32 {
+        let up = if self.full <= self.from { f32::from(u8::from(tension >= self.from)) } else { ((tension - self.from) / (self.full - self.from)).clamp(0.0, 1.0) };
+        let down = if self.until >= 9.0 { 1.0 } else { ((self.until + self.out_width - tension) / self.out_width.max(0.001)).clamp(0.0, 1.0) };
+        up * down
+    }
+}
+
+/// A piece of music (or a stinger): its layers, its bars and what it does when it ends. The files are baked by `vault/_ferramentas/som/musica.js`
+/// from the bard's generator, or written by a composer who gives layers of one length.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Music {
+    pub id: String,
+    pub stems: Vec<Stem>,
+    /// Seconds of every stem.
+    pub length: f32,
+    /// The start of each bar, in seconds from the start: a change of piece waits for the next one.
+    pub bars: Vec<f32>,
+    /// It goes round when it ends (a loop); else it plays once.
+    pub loops: bool,
+    /// The layers by tension; a stem that no layer names is always heard.
+    pub layers: Vec<MusicLayer>,
+    pub channel: MusicChannel,
+    /// Level of the whole piece, dB.
+    pub db: f32,
+    pub note: String,
+}
+
+impl Default for Music {
+    fn default() -> Self {
+        Music { id: String::new(), stems: Vec::new(), length: 0.0, bars: Vec::new(), loops: false, layers: Vec::new(), channel: MusicChannel::Music, db: 0.0, note: String::new() }
+    }
+}
+
+impl Music {
+    /// The layer of a stem, if it has one.
+    pub fn layer(&self, stem: &str) -> Option<&MusicLayer> {
+        self.layers.iter().find(|l| l.stem == stem)
+    }
+
+    /// Seconds from `at` (a place in the piece) to the next bar; the end of the piece counts as a bar.
+    pub fn to_next_bar(&self, at: f32) -> f32 {
+        let at = if self.length > 0.0 { at.rem_euclid(self.length) } else { at };
+        match self.bars.iter().find(|b| **b > at + 0.02) {
+            Some(b) => b - at,
+            None => (self.length - at).max(0.0),
+        }
+    }
+
+    pub fn problems(&self) -> Vec<String> {
+        let mut p = Vec::new();
+        let id = &self.id;
+        if id.is_empty() {
+            p.push("a piece of music needs an id".to_string());
+        }
+        if self.stems.is_empty() {
+            p.push(format!("`{id}` has no stems"));
+        }
+        if self.length <= 0.0 {
+            p.push(format!("`{id}` has no length"));
+        }
+        if self.bars.windows(2).any(|w| w[0] >= w[1]) || self.bars.iter().any(|b| *b < 0.0 || *b >= self.length.max(0.001)) {
+            p.push(format!("`{id}`: the bars must grow and stay inside the length"));
+        }
+        for (i, s) in self.stems.iter().enumerate() {
+            if s.id.is_empty() || s.file.is_empty() {
+                p.push(format!("`{id}`: a stem needs an id and a file"));
+            }
+            if self.stems[..i].iter().any(|o| o.id == s.id) {
+                p.push(format!("`{id}`: the stem `{}` is twice", s.id));
+            }
+        }
+        for l in &self.layers {
+            if !self.stems.iter().any(|s| s.id == l.stem) {
+                p.push(format!("`{id}`: the layer names the stem `{}`, which is not there", l.stem));
+            }
+            if l.fade < 0.0 || l.from < 0.0 || l.full < l.from {
+                p.push(format!("`{id}`: the layer of `{}` goes from low to high tension and has no negative fade", l.stem));
+            }
+        }
+        p
+    }
+}
+
+/// When a state of the score holds: every condition given has to hold.
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Hold {
+    /// Any of these zones of the map (empty: any).
+    pub zones: Vec<String>,
+    /// Any of these places (the `place` of the context: an enclosed space or the open space of the zone).
+    pub places: Vec<String>,
+    /// Hunted, 0 to 1: how near the nearest foe that is after the hero is.
+    pub hunted_above: Option<f32>,
+    pub hunted_below: Option<f32>,
+    /// The tension, 0 to 1 (§ `Tension`).
+    pub tension_above: Option<f32>,
+    pub tension_below: Option<f32>,
+    pub candle_below: Option<f32>,
+    /// Cues that are on (the game turns them on and off: `sound::music_cue`).
+    pub cues: Vec<String>,
+    /// Cues that are off.
+    pub not_cues: Vec<String>,
+}
+
+impl Hold {
+    /// Does it say nothing?
+    pub fn is_empty(&self) -> bool {
+        *self == Hold::default()
+    }
+}
+
+/// What makes the tension (0 calm to 1 the worst): the hunter near, the creatures about, the flame that is low, a stinger's jolt.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Tension {
+    /// Times the `hunted` fact.
+    pub hunted: f32,
+    /// Times the `danger` fact (any creature about, awake or not).
+    pub danger: f32,
+    /// Below this much candle (0 to 1) the flame makes tension: `candle_edge` at the line, `candle_out` at zero.
+    pub candle_below: f32,
+    pub candle_edge: f32,
+    pub candle_out: f32,
+    /// Seconds to go up and to come down.
+    pub rise: f32,
+    pub fall: f32,
+    /// Seconds a stinger's jolt takes to die away.
+    pub jolt_seconds: f32,
+}
+
+impl Default for Tension {
+    fn default() -> Self {
+        Tension { hunted: 1.0, danger: 0.35, candle_below: 0.2, candle_edge: 0.35, candle_out: 1.0, rise: 1.5, fall: 8.0, jolt_seconds: 6.0 }
+    }
+}
+
+/// One state of the score: which piece plays when its `when` holds. The first state of the list that holds wins; the one that plays stays while its `stay` holds
+/// (the `when`, when `stay` says nothing) unless one before it holds.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct MusicState {
+    pub id: String,
+    /// The piece (`Music`); empty: silence.
+    pub piece: String,
+    pub when: Hold,
+    pub stay: Hold,
+    /// Only another state's `next` brings it in.
+    pub only_next: bool,
+    /// Seconds of the crossfade into this state, and whether it begins on the next bar of what plays.
+    pub fade: f32,
+    pub on_bar: bool,
+    /// The most it waits for the bar before it goes anyway.
+    pub max_wait: f32,
+    /// Seconds before it starts after it was called for (and it does not start if it no longer holds).
+    pub delay: f32,
+    /// Seconds it stays at least once it plays.
+    pub hold: f32,
+    /// How many times a looping piece goes round before the state is over (0: until it stops holding).
+    pub plays: u32,
+    /// The quiet after the piece is done (from, to; drawn): the state can not come back before it, any other can.
+    pub silence: (f32, f32),
+    /// The state that follows when this one stops holding (a fight is followed by its after).
+    pub next: String,
+    pub db: f32,
+    pub note: String,
+}
+
+impl Default for MusicState {
+    fn default() -> Self {
+        MusicState {
+            id: String::new(),
+            piece: String::new(),
+            when: Hold::default(),
+            stay: Hold::default(),
+            only_next: false,
+            fade: 3.0,
+            on_bar: true,
+            max_wait: 4.0,
+            delay: 0.0,
+            hold: 0.0,
+            plays: 0,
+            silence: (0.0, 0.0),
+            next: String::new(),
+            db: 0.0,
+            note: String::new(),
+        }
+    }
+}
+
+/// A stinger: a short phrase over the music (it ducks it, § mix) that also jolts the tension.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Stinger {
+    /// What the game calls it (`sound::stinger("place")`).
+    pub id: String,
+    /// The piece (`Music`, one stem, no loop).
+    pub piece: String,
+    /// Tension added for `Tension.jolt_seconds`.
+    pub jolt: f32,
+    /// Seconds before the same stinger can play again.
+    pub cooldown: f32,
+    /// When several are asked for in one frame (an order delivered that makes a masterpiece and a rank), the highest plays and the others are dropped; while one sounds,
+    /// only a higher one plays over it.
+    pub priority: i32,
+    pub db: f32,
+}
+
+impl Default for Stinger {
+    fn default() -> Self {
+        Stinger { id: String::new(), piece: String::new(), jolt: 0.0, cooldown: 6.0, priority: 0, db: 0.0 }
+    }
+}
+
+/// What the music of a region does: how tension is made, the states and the stingers.
+#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Score {
+    pub id: String,
+    pub tension: Tension,
+    pub states: Vec<MusicState>,
+    pub stingers: Vec<Stinger>,
+    pub note: String,
+}
+
+impl Score {
+    pub fn state(&self, id: &str) -> Option<&MusicState> {
+        self.states.iter().find(|s| s.id == id)
+    }
+
+    pub fn stinger(&self, id: &str) -> Option<&Stinger> {
+        self.stingers.iter().find(|s| s.id == id)
+    }
+
+    pub fn problems(&self) -> Vec<String> {
+        let mut p = Vec::new();
+        let id = &self.id;
+        if id.is_empty() {
+            p.push("a score needs an id".to_string());
+        }
+        for (i, s) in self.states.iter().enumerate() {
+            if s.id.is_empty() {
+                p.push(format!("`{id}`: a state needs an id"));
+            }
+            if self.states[..i].iter().any(|o| o.id == s.id) {
+                p.push(format!("`{id}`: the state `{}` is twice", s.id));
+            }
+            if !s.next.is_empty() && self.state(&s.next).is_none() {
+                p.push(format!("`{id}`: the state `{}` goes on to `{}`, which is not there", s.id, s.next));
+            }
+            if s.silence.0 < 0.0 || s.silence.0 > s.silence.1 {
+                p.push(format!("`{id}`: the silence of `{}` goes from less to more", s.id));
+            }
+            if s.when.is_empty() && !s.only_next {
+                p.push(format!("`{id}`: the state `{}` has no `when` and is not `only_next`: it would always hold", s.id));
+            }
+        }
+        p
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename = "Data")]
 struct File<T> {
@@ -786,6 +1112,22 @@ pub fn read_ambience(text: &str) -> Result<Ambience, String> {
     match a.problems().first() {
         Some(p) => Err(p.clone()),
         None => Ok(a),
+    }
+}
+
+pub fn read_music(text: &str) -> Result<Music, String> {
+    let m: Music = read(text, "Music")?;
+    match m.problems().first() {
+        Some(p) => Err(p.clone()),
+        None => Ok(m),
+    }
+}
+
+pub fn read_score(text: &str) -> Result<Score, String> {
+    let s: Score = read(text, "Score")?;
+    match s.problems().first() {
+        Some(p) => Err(p.clone()),
+        None => Ok(s),
     }
 }
 
