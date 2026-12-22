@@ -1,0 +1,17 @@
+[package]
+id = "prism.market"
+version = "0.1.0"
+name = "Market"
+description = "Prices that come from somewhere and say so: a book of goods, towns, buyers with a purse a day and counters with stock; a quote that multiplies what a craft says a thing is worth by quality, name, saturation, need, place and the Market scale, with every reason written; facts of the game that move the need (rain, a harvest, a hunt); the last price seen at each counter."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["economy", "trade", "prices", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

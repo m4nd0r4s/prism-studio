@@ -214,6 +214,8 @@ pub struct Studio {
     pub profiler: crate::profiler_ui::ProfilerView,
     /// The Sound panel (S9).
     pub sound: crate::sound_editor::SoundView,
+    /// The Mercado panel (Pavio M5 A).
+    pub economy: crate::economy_ui::EconomyView,
     /// The debugger, the REPL and the test runner (S12).
     pub debug: crate::debug_ui::DebugUi,
     /// The Build output's filter, selection and folds (SH2).
@@ -284,6 +286,7 @@ impl Studio {
             play_view: Default::default(),
             profiler: Default::default(),
             sound: Default::default(),
+            economy: Default::default(),
             build_ui: Default::default(),
             export_ui: Default::default(),
             debug: Default::default(),

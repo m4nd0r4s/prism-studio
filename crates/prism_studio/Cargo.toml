@@ -29,6 +29,8 @@ prism_slp = { path = "../prism_slp" }
 prism_profiler = { path = "../prism_profiler" }
 # The sound editor: the sound data types, the bank draw and the engine, the same as the game's.
 prism_sound = { path = "../../packages/prism.sound/crate" }
+# The Mercado panel: the same market book and rules the game runs.
+prism_market = { path = "../../packages/prism.market/crate" }
 bevy_gobo = { path = "../../../gobo/bevy/bevy_gobo" }
 rfd.workspace = true
 image.workspace = true

@@ -81,6 +81,7 @@ pub fn classify(c: &StudioCommand) -> Undo {
         C::Console(c) => console_table(c),
         C::Profiler(c) => profiler_table(c),
         C::Sound(c) => sound_table(c),
+        C::Economy(c) => economy_table(c),
         C::Debug(c) => debug_table(c),
         C::Live(c) => live_table(c),
         C::Market(c) => market_table(c),
@@ -109,6 +110,7 @@ use crate::play_ui::ConsoleCmd;
 use crate::play_ui::LiveCmd;
 use crate::profiler_ui::ProfilerCmd;
 use crate::scene_model::SceneCmd;
+use crate::economy_ui::EconomyCmd;
 use crate::sound_editor::SoundCmd;
 use crate::ui_editor::model::UiCmd;
 use crate::viewport::model::ViewportCmd;
@@ -167,6 +169,7 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::Console(..) => Undo::Delegates,
     StudioCommand::Profiler(..) => Undo::Delegates,
     StudioCommand::Sound(..) => Undo::Delegates,
+    StudioCommand::Economy(..) => Undo::Delegates,
     StudioCommand::Debug(..) => Undo::Delegates,
     StudioCommand::Live(..) => Undo::Delegates,
     StudioCommand::History(..) => Undo::Delegates,
@@ -432,6 +435,19 @@ table!(profiler_table, PROFILER, crate::profiler_ui::ProfilerCmd, {
 /// A take of the sound recorder is a file under `.prism/`, which the project does not track.
 pub const RECORDING: &str = "plays a sound or writes a recording under .prism/recordings, which no document holds";
 
+/// The Mercado panel plays on a ledger of its own (a plain map in memory): nothing of the project changes.
+pub const LEDGER: &str = "moves the Mercado panel's own sandbox ledger in memory; no document or file changes";
+
+table!(economy_table, ECONOMY, crate::economy_ui::EconomyCmd, {
+    EconomyCmd::Reload => Undo::Not(LEDGER),
+    EconomyCmd::Reset => Undo::Not(LEDGER),
+    EconomyCmd::Day(..) => Undo::Not(LEDGER),
+    EconomyCmd::Fact(..) => Undo::Not(LEDGER),
+    EconomyCmd::Good(..) => Undo::Not(VIEW),
+    EconomyCmd::Quality(..) => Undo::Not(VIEW),
+    EconomyCmd::Sell(..) => Undo::Not(LEDGER),
+});
+
 table!(sound_table, SOUND, crate::sound_editor::SoundCmd, {
     SoundCmd::Tab(..) => Undo::Not(VIEW),
     SoundCmd::Section(..) => Undo::Not(VIEW),
@@ -553,6 +569,7 @@ pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("BuildCmd", BUILD),
     ("ProfilerCmd", PROFILER),
     ("SoundCmd", SOUND),
+    ("EconomyCmd", ECONOMY),
     ("DebugCmd", DEBUG),
     ("HistoryCmd", HISTORY),
     ("RecoverCmd", RECOVER),

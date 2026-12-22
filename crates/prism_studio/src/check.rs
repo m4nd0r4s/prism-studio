@@ -102,6 +102,7 @@ mod k4;
 mod k5;
 mod layout2;
 mod perf;
+mod market;
 mod pkgassets;
 mod play;
 mod prefabs;
@@ -1854,6 +1855,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=sound: the sound editor (S9), on the fixture project.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("sound") {
         sound::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=market: the Mercado panel (Pavio M5 A), on the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("market") {
+        market::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

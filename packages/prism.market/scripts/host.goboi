@@ -1,0 +1,84 @@
+// The interface of prism.market (made by `cargo test` in crate/): the market module.
+module market
+/// The id of the town the player is in.
+fn town() -> string
+fn set_town(town: string)
+/// The name of a good, empty when the book does not have it.
+fn good_name(good: string) -> string
+/// "basic", "craft" or "service".
+fn good_class(good: string) -> string
+/// What one unit of the good is worth clean when the game does not say.
+fn good_clean(good: string) -> float
+/// The good an item of the game is, by the item's name (empty when it is none).
+fn good_of(item: string) -> string
+/// The names of the items of the game that are this good.
+fn good_items(good: string) -> [string]
+/// The goods the Market scale takes: the ids.
+fn basic_goods() -> [string]
+fn buyer_name(buyer: string) -> string
+fn counter_name(counter: string) -> string
+/// The buyers and the counters of a place of the game.
+fn buyers_at(place: string) -> [string]
+fn counters_at(place: string) -> [string]
+/// Does the buyer take the good (the scale takes every basic one)?
+fn wants(buyer: string, good: string) -> bool
+/// Does the counter sell the good?
+fn sells(counter: string, good: string) -> bool
+/// The day the market is at.
+fn today() -> int
+/// Takes the market to this day (the game says it when the day changes). How many days went by.
+fn day(day: int) -> int
+/// A fact of the game is on: `market::fact("rain", 1.0, 1)`, for this many days from today.
+fn fact(name: string, value: float, days: int)
+/// A fact that counts up (the animals hunted), kept for this many days from now.
+fn fact_add(name: string, more: float, days: int)
+fn fact_clear(name: string)
+fn fact_value(name: string) -> float
+/// The name of the player in a trade: "doubted", "new", "known" or "sought".
+fn set_mark(trade: string, word: string)
+fn mark(trade: string) -> string
+/// What the buyer would pay (before the tax) for a unit worth `clean` days with this quality (0 to 1; -1 when the craft has none). 0 when he will not. Nothing changes.
+fn quote(buyer: string, good: string, clean: float, quality: float) -> float
+/// Sells one unit: the days the seller keeps (after the tax), 0 when the buyer will not (`why_not` says why). The game puts the days in the life.
+fn sell(buyer: string, good: string, clean: float, quality: float) -> float
+/// What the counter asks for one unit; -1 when it will not (out of stock, does not sell it). A `clean` over 0 is the day's price a craft names.
+fn ask(counter: string, good: string, clean: float) -> float
+/// The same for a number of units (kilos, loaves).
+fn ask_lot(counter: string, good: string, clean: float, units: float) -> float
+/// The units were bought and paid: the shelf has less.
+fn take(counter: string, good: string, units: float) -> bool
+/// The units come back (the bag was full).
+fn give_back(counter: string, good: string, units: float)
+/// Units on the shelf; -1 without a limit.
+fn stock(counter: string, good: string) -> int
+/// Days of life that the buyer still spends today.
+fn purse_left(buyer: string) -> float
+/// Days agreed for work, a fee or a tip: no quote and no tax; the market keeps the count. The days.
+fn agreed(days: float) -> float
+/// The sentence for the player, whether the last quote was a sale or a purchase: who pays or asks what, and why (or why not).
+fn says() -> string
+fn says_sell() -> string
+fn says_buy() -> string
+/// Why the last quote was refused; empty when it was not.
+fn why_not() -> string
+/// The reasons of the last quote, each on a line: "a good piece x1.12".
+fn reasons() -> [string]
+/// The reasons in one breath.
+fn reasons_text() -> string
+fn seen_count() -> int
+/// The one who sells or buys.
+fn seen_who(i: int) -> string
+fn seen_good(i: int) -> string
+/// "sells" or "buys".
+fn seen_kind(i: int) -> string
+fn seen_price(i: int) -> float
+fn seen_day(i: int) -> int
+/// Days of life the town has been given in tax, and the flame has burned.
+fn town_pot() -> float
+fn burned() -> float
+fn paid_out() -> float
+fn paid_in() -> float
+/// A line that tells what a buyer holds and has left today (a test).
+fn state_of(buyer: string) -> string
+/// Forgets all the market keeps (a test).
+fn forget()

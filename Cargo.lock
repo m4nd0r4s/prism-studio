@@ -5566,6 +5566,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism_market"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_gobo",
+ "gobo",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "prism_material"
 version = "0.0.0"
 dependencies = [
@@ -5698,6 +5709,7 @@ dependencies = [
  "muda",
  "prism_doc",
  "prism_inspector",
+ "prism_market",
  "prism_nodes",
  "prism_profiler",
  "prism_scene",
