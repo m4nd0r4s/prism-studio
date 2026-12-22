@@ -108,6 +108,7 @@ impl SoundBanks {
                 self.mix.ducks.extend(m.ducks);
                 self.mix.sends.extend(m.sends);
                 self.mix.trims.extend(m.trims);
+                self.mix.views.extend(m.views);
                 self.mix.bus_defaults.extend(m.bus_defaults);
                 self.mix.defaults_version = self.mix.defaults_version.max(m.defaults_version);
                 if m.targets != MixTargets::default() {
@@ -212,6 +213,13 @@ pub fn define_trims(audio: &mut GoboAudio, mix: &Mix) {
     }
 }
 
+/// Tells the engine from where each channel is judged.
+pub fn define_views(audio: &mut GoboAudio, mix: &Mix) {
+    for (c, view) in &mix.views {
+        audio.define_vantage(c.channel(), view.vantage());
+    }
+}
+
 /// Gives the engine the volumes a player starts with.
 pub fn define_defaults(audio: &mut GoboAudio, mix: &Mix) {
     if !mix.bus_defaults.is_empty() {
@@ -226,6 +234,7 @@ pub fn define_mix(audio: &mut GoboAudio, mix: &Mix) {
     define_ducks(audio, mix);
     define_sends(audio, mix);
     define_trims(audio, mix);
+    define_views(audio, mix);
     define_defaults(audio, mix);
 }
 

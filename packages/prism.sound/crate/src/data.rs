@@ -93,6 +93,25 @@ impl SoundGroup {
     }
 }
 
+/// From where the sounds of a channel are judged (the engine's `Vantage`): the hero's ears, or a point `Camera(pull)` metres from them towards the camera (third person: a
+/// footfall at the feet is as far as that point is, not a hand's breadth from the ears). The game's camera is orthographic and far off, so the point is held at `pull`.
+#[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(Default)]
+pub enum SoundView {
+    #[default]
+    Ears,
+    Camera(f32),
+}
+
+impl SoundView {
+    pub fn vantage(self) -> bevy_gobo::Vantage {
+        match self {
+            SoundView::Ears => bevy_gobo::Vantage::Ears,
+            SoundView::Camera(pull) => bevy_gobo::Vantage::Camera(pull),
+        }
+    }
+}
+
 /// The volume sliders of the game (the engine's `Bus`).
 #[derive(Reflect, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[reflect(Default)]
@@ -488,6 +507,8 @@ pub struct Mix {
     pub sends: Vec<(SoundChannel, f32)>,
     /// A fixed gain for each channel (dB) on top of every state and duck: the balance of the game (effects up, music down), so that no state repeats it.
     pub trims: Vec<(SoundChannel, f32)>,
+    /// From where each channel with a place is judged (the default is the ears). The steps are heard from the camera.
+    pub views: Vec<(SoundChannel, SoundView)>,
     /// The volume of each bus a new player starts with (the sliders show these), and the version of the choice: a player saved at the old default (full) under an older
     /// version takes the new default, one who moved a slider keeps theirs.
     pub bus_defaults: Vec<(SoundBus, f32)>,
@@ -513,12 +534,14 @@ pub struct MixTargets {
     pub tolerance_lu: f32,
     /// The music is at least this far under the effects (LU), in a fight and in a walk.
     pub music_below_sfx_lu: f32,
+    /// The steps (alone) are at least this far under the blows (alone), heard where the game hears them (LU).
+    pub steps_under_blows_lu: f32,
 }
 
 impl Default for MixTargets {
     fn default() -> Self {
         MixTargets {
-            fight_sfx_lufs: -24.0,
+            fight_sfx_lufs: -27.0,
             fight_music_lufs: -30.0,
             fight_ambience_lufs: -36.0,
             fight_voices_lufs: -30.0,
@@ -526,6 +549,7 @@ impl Default for MixTargets {
             walk_music_lufs: -30.0,
             tolerance_lu: 2.5,
             music_below_sfx_lu: 4.0,
+            steps_under_blows_lu: 6.0,
         }
     }
 }

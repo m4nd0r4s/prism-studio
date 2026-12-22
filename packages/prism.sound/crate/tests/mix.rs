@@ -139,3 +139,20 @@ fn a_bank_that_plays_starts_the_duck_that_waits_for_it() {
     let audio = app.world().resource::<GoboAudio>();
     assert!(audio.ducking().iter().any(|(n, _)| n == "confirm"), "the duck was started by the bank");
 }
+
+#[test]
+fn a_channel_can_be_heard_from_the_camera_side_and_the_data_gives_it_to_the_engine() {
+    use bevy_gobo::{Channel, Vantage};
+    let m = mix(r#"views: [(Steps, Camera(3.5))]"#);
+    assert_eq!(m.views.len(), 1);
+    let mut audio = GoboAudio::default();
+    assert_eq!(audio.vantage(Channel::Steps), Vantage::Ears, "the ears are the default");
+    prism_sound::define_views(&mut audio, &m);
+    assert_eq!(audio.vantage(Channel::Steps), Vantage::Camera(3.5));
+    assert_eq!(audio.vantage(Channel::Impacts), Vantage::Ears, "only the channels the data names");
+    // the views of two mix files are both kept
+    let mut banks = SoundBanks::seeded(1);
+    banks.add_data(prism_sound::SoundData::Mix(m));
+    banks.add_data(prism_sound::SoundData::Mix(mix(r#"views: [(Voices, Camera(2.0))]"#)));
+    assert_eq!(banks.mix.views.len(), 2);
+}
