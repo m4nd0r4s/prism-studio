@@ -61,6 +61,7 @@ pub fn holds(c: &Condition, ctx: &SoundContext) -> bool {
         && c.raining.is_none_or(|r| r == (ctx.rain > 0.05))
         && c.hours.is_none_or(|h| hour_in(ctx.hour, h))
         && c.danger_below.is_none_or(|d| ctx.danger <= d)
+        && c.candle_below.is_none_or(|c0| ctx.candle < c0)
 }
 
 /// The share of the ring: the number at the ring's place, the last one for the rings beyond, 1 when there is none or the hero is outside the rings.
@@ -216,7 +217,7 @@ pub fn direct(
                         ring_db: bed.ring_db.clone(),
                         drive: bed.drive.clone(),
                         danger_db: bed.danger_db,
-                        outside: a.when.places.is_empty(),
+                        outside: a.when.places.is_empty() && !a.own,
                         fade_in: a.fade_in.max(0.05),
                         fade_out: a.fade_out.max(0.05),
                         emitter: false,
@@ -342,7 +343,7 @@ pub fn direct(
             let distance = spot.distance.0 + (spot.distance.1 - spot.distance.0) * banks.random();
             let height = spot.height.0 + (spot.height.1 - spot.height.0) * banks.random();
             let at = Vec3::new(listener.x + angle.cos() * distance, listener.y - EARS_HEIGHT + height, listener.z + angle.sin() * distance);
-            let (occlusion, share) = match (&here, a.when.places.is_empty()) {
+            let (occlusion, share) = match (&here, a.when.places.is_empty() && !a.own) {
                 (Some(s), true) => (Occlusion::new(s.outside_db, s.outside_cutoff_hz), s.ambience_in),
                 _ => (Occlusion::NONE, 1.0),
             };

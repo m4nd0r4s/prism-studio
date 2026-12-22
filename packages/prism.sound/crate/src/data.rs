@@ -257,6 +257,8 @@ pub struct SoundBank {
     pub params: Vec<ParamRule>,
     /// A loop: it plays until it is stopped and starts at a drawn place in the file.
     pub looping: bool,
+    /// What it says to a player who cannot hear it (the subtitles of the important sounds); empty: nothing.
+    pub caption: Caption,
     /// What it is, for the person who edits it.
     pub note: String,
 }
@@ -278,6 +280,7 @@ impl Default for SoundBank {
             layers: Vec::new(),
             params: Vec::new(),
             looping: false,
+            caption: Caption::default(),
             note: String::new(),
         }
     }
@@ -327,6 +330,9 @@ impl SoundBank {
         if !(0.0..=1.0).contains(&self.chance) {
             p.push(format!("`{id}`: the chance is outside 0 to 1"));
         }
+        if !self.caption.text.is_empty() && (!self.caption.seconds.is_finite() || self.caption.seconds <= 0.0 || self.caption.range < 0.0) {
+            p.push(format!("`{id}`: the caption must stay for more than 0 seconds, and its range cannot be negative"));
+        }
         if !self.volume.is_finite() || self.volume < 0.0 {
             p.push(format!("`{id}`: the volume is negative"));
         }
@@ -355,6 +361,25 @@ impl SoundBank {
     }
 }
 
+/// The subtitle of a sound: the words, how long they stay, and how near the sound must be to be written at all.
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Caption {
+    /// What the line says (`Boar snorts`, `Heavy steps`). Empty: this sound is not captioned.
+    pub text: String,
+    /// Seconds the line stays.
+    pub seconds: f32,
+    /// Metres; further than this the sound is not written (0: the bank's own far distance, or without limit).
+    pub range: f32,
+}
+
+impl Default for Caption {
+    fn default() -> Self {
+        Caption { text: String::new(), seconds: 3.0, range: 0.0 }
+    }
+}
+
 /// A mix state: gains for channels and groups (dB), cut-offs for groups (Hz) and the echo return, as the engine's `MixState`.
 #[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
 #[reflect(Default)]
@@ -368,16 +393,62 @@ pub struct MixStateDef {
     pub echo_db: f32,
 }
 
-/// A rule that lowers one channel while a sound plays (read by the mix session).
-#[derive(Reflect, Deserialize, Clone, Debug, Default, PartialEq)]
+/// A rule that lowers some channels for a moment (the engine's `DuckSpec`): a heavy blow on the hero takes the world down, a stinger takes the music down.
+/// What starts it is a bank that plays (`on`), a channel that has a voice (`while_playing`), or a script (`sound::duck("<id>")`).
+#[derive(Reflect, Deserialize, Clone, Debug, PartialEq)]
 #[reflect(Default)]
 #[serde(default)]
 pub struct DuckRule {
-    /// The bank whose sound lowers the other.
+    /// The name scripts and the debug panel use.
+    pub id: String,
+    /// The bank whose sound starts it (empty: only a script does).
     pub on: String,
-    pub target: SoundChannel,
-    pub db: f32,
-    pub seconds: f32,
+    /// It stays down for as long as a voice plays on this channel (the stinger over the music).
+    pub while_playing: Option<SoundChannel>,
+    /// What goes down and by how much (dB, below 0).
+    pub channels: Vec<(SoundChannel, f32)>,
+    /// Seconds to go down, to stay down, and to come back.
+    pub attack: f32,
+    pub hold: f32,
+    pub release: f32,
+    pub note: String,
+}
+
+impl Default for DuckRule {
+    fn default() -> Self {
+        DuckRule { id: String::new(), on: String::new(), while_playing: None, channels: Vec::new(), attack: 0.05, hold: 0.5, release: 0.6, note: String::new() }
+    }
+}
+
+impl DuckRule {
+    /// The engine's duck.
+    pub fn spec(&self) -> bevy_gobo::DuckSpec {
+        let mut spec = bevy_gobo::DuckSpec::new(self.attack, self.hold, self.release);
+        for (c, db) in &self.channels {
+            spec = spec.lower(c.channel(), *db);
+        }
+        if let Some(c) = self.while_playing {
+            spec = spec.while_playing(c.channel());
+        }
+        spec
+    }
+    pub fn problems(&self) -> Vec<String> {
+        let mut p = Vec::new();
+        let id = &self.id;
+        if id.is_empty() {
+            p.push("a duck needs an id".to_string());
+        }
+        if self.channels.is_empty() {
+            p.push(format!("duck `{id}` lowers nothing: no channels"));
+        }
+        if self.channels.iter().any(|(_, db)| *db >= 0.0 || *db < -60.0) {
+            p.push(format!("duck `{id}`: a duck goes down by 0 to 60 dB"));
+        }
+        if self.attack < 0.0 || self.hold < 0.0 || self.release <= 0.0 || ![self.attack, self.hold, self.release].iter().all(|v| v.is_finite()) {
+            p.push(format!("duck `{id}`: the times must be positive (release above 0)"));
+        }
+        p
+    }
 }
 
 /// The mix of a game: its named states and what ducks what.
@@ -467,6 +538,8 @@ pub struct Condition {
     pub hours: Option<(f32, f32)>,
     /// Only while the danger is at most this (the quiet that comes before a fight).
     pub danger_below: Option<f32>,
+    /// Only while what is left of the hero's candle is below this (the flame that falters, the heart that is heard).
+    pub candle_below: Option<f32>,
 }
 
 /// A long loop of an ambience.
@@ -529,6 +602,8 @@ pub struct Ambience {
     /// Seconds to fade a bed in, and out when the condition stops holding.
     pub fade_in: f32,
     pub fade_out: f32,
+    /// The hero's own sound (the flame of the candle, the heart): the walls of a place never hold it back.
+    pub own: bool,
     pub note: String,
 }
 

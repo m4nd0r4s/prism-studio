@@ -25,6 +25,7 @@ pub mod debug;
 pub mod impact;
 pub mod space;
 pub mod steps;
+pub mod subtitles;
 
 pub use bank::{Play, Shot, SoundBanks};
 pub use body::{BodySound, SoundBody};
@@ -32,10 +33,11 @@ pub use ambience::{AmbienceDirector, SoundEmitter};
 pub use context::SoundContext;
 pub use space::{SoundVolume, SpaceField};
 pub use steps::{Footfall, Gait, Outfit, StepKind, StepLog, Stepper};
+pub use subtitles::{Subtitle, Subtitles};
 pub use data::*;
+pub use impact::{Blow, Layered, SoundClass, blow_in_world};
 
 /// What a file of `data/sound` holds.
-pub use impact::{Blow, Layered, SoundClass, blow_in_world};
 #[derive(Asset, TypePath, Clone, Debug)]
 pub enum SoundData {
     Bank(SoundBank),
@@ -44,9 +46,9 @@ pub enum SoundData {
     Surface(Surface),
     Footwear(Footwear),
     Impact(ImpactRule),
+    Class(SoundClass),
     Ambience(Ambience),
 }
-    Class(SoundClass),
 
 /// The extensions of the eight kinds of sound data.
 pub const EXTENSIONS: [&str; 8] = ["class.data.ron", "sound.data.ron", "mix.data.ron", "space.data.ron", "surface.data.ron", "footwear.data.ron", "impact.data.ron", "ambience.data.ron"];
@@ -60,9 +62,9 @@ pub fn read_file(name: &str, text: &str) -> Result<SoundData, String> {
         _ if name.ends_with(".surface.data.ron") => data::read_surface(text).map(SoundData::Surface),
         _ if name.ends_with(".footwear.data.ron") => data::read_footwear(text).map(SoundData::Footwear),
         _ if name.ends_with(".impact.data.ron") => data::read_impact(text).map(SoundData::Impact),
+        _ if name.ends_with(".class.data.ron") => impact::read_class(text).map(SoundData::Class),
         _ if name.ends_with(".ambience.data.ron") => data::read_ambience(text).map(SoundData::Ambience),
         _ => Err(format!("`{name}` is not a sound data file")),
-        _ if name.ends_with(".class.data.ron") => impact::read_class(text).map(SoundData::Class),
     }
 }
 
@@ -103,11 +105,11 @@ impl SoundBanks {
                 self.footwear.insert(f.id.clone(), f);
             }
             SoundData::Impact(r) => self.impacts.push(r),
-            SoundData::Ambience(a) => {
-                self.ambiences.insert(a.id.clone(), a);
             SoundData::Class(c) => {
                 self.classes.insert(c.id.clone(), c);
             }
+            SoundData::Ambience(a) => {
+                self.ambiences.insert(a.id.clone(), a);
             }
         }
     }
@@ -164,6 +166,13 @@ pub fn define_states(audio: &mut GoboAudio, mix: &Mix) {
     }
 }
 
+/// Gives the engine the ducks of the data.
+pub fn define_ducks(audio: &mut GoboAudio, mix: &Mix) {
+    for rule in &mix.ducks {
+        audio.define_duck(&rule.id, rule.spec());
+    }
+}
+
 /// Where the data is and whether it was read.
 #[derive(Resource)]
 pub struct SoundFolder {
@@ -195,6 +204,7 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
         list.sort_by_key(|d| match d {
             SoundData::Bank(b) => format!("b{}", b.id),
             SoundData::Impact(r) => format!("i{}{}", r.tool, r.target),
+            SoundData::Class(c) => format!("c{}", c.id),
             SoundData::Mix(_) => "m".into(),
             SoundData::Space(s) => format!("s{}", s.id),
             SoundData::Surface(s) => format!("u{}", s.id),
@@ -204,13 +214,14 @@ fn collect(server: Res<AssetServer>, mut folder: ResMut<SoundFolder>, files: Res
         for d in list {
             fresh.add_data(d.clone());
         }
-            SoundData::Class(c) => format!("c{}", c.id),
         define_states(&mut audio, &fresh.mix);
+        define_ducks(&mut audio, &fresh.mix);
         info!(
-            "prism.sound: {} banks, {} impact rules, {} mix states, {} spaces, {} surfaces, {} footwear, {} ambiences",
+            "prism.sound: {} banks, {} impact rules, {} mix states, {} ducks, {} spaces, {} surfaces, {} footwear, {} ambiences",
             fresh.banks.len(),
             fresh.impacts.len(),
             fresh.mix.states.len(),
+            fresh.mix.ducks.len(),
             fresh.spaces.len(),
             fresh.surfaces.len(),
             fresh.footwear.len(),
@@ -285,6 +296,7 @@ impl Plugin for PrismPackagePlugin {
             .register_type::<Surface>()
             .register_type::<Footwear>()
             .register_type::<ImpactRule>()
+            .register_type::<SoundClass>()
             .register_type::<Ambience>()
             .init_asset::<SoundData>()
             .init_asset_loader::<SoundLoader>()
@@ -296,11 +308,11 @@ impl Plugin for PrismPackagePlugin {
             .init_resource::<debug::Capture>()
             .init_resource::<debug::SoundDebug>()
             .add_systems(Startup, start)
-            .register_type::<SoundClass>()
             .init_resource::<SpaceField>()
             .init_resource::<AmbienceDirector>()
             .init_resource::<StepLog>()
-            .add_systems(Update, (collect, ambience::direct, steps::adopt, steps::tune, steps::pace, steps::footfalls, steps::beasts, steps::decay, tick).chain());
+            .init_resource::<Subtitles>()
+            .add_systems(Update, (collect, ambience::direct, steps::adopt, steps::tune, steps::pace, steps::footfalls, steps::beasts, steps::decay, subtitles::collect, tick).chain());
     }
 }
 

@@ -57,6 +57,18 @@ fn has(bank: string) -> bool
 fn snapshot(name: string, fade: float) -> bool
 /// The state the mix is in.
 fn snapshot_name() -> string
+/// Start a duck of the mix (`hero_hurt`, `stinger`...): its channels go down for a moment and come back. False when there is no such duck.
+fn duck(name: string) -> bool
+/// Turn the subtitles of the important sounds on or off (the game keeps the choice in the preferences).
+fn set_subtitles(on: bool)
+/// Are the subtitles on?
+fn subtitles_on() -> bool
+/// How many subtitle lines are written now (at most four).
+fn subtitle_count() -> int
+/// The words of the line `i`, with the arrow of its side (`< Boar snorts`, `Heavy steps (far)`); empty when there is no such line.
+fn subtitle(i: int) -> string
+/// How visible the line `i` is, 1 down to 0 as it goes.
+fn subtitle_alpha(i: int) -> float
 /// Tell the sound a fact of where the hero is (a hand that holds it, the debug panel, wins): `zone`, `ring`, `space`, `surface`, `wet`, `danger`, `candle`, `raining`, `hour`. False when the name is not one.
 fn set_context(key: string, value: string) -> bool
 /// A fact of the context as text.

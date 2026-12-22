@@ -59,10 +59,20 @@ Add a `Stepper` to a body and the package plays its feet: from the `prism.motion
 
 `sound::land(entity, force)` is for a fall the game makes; `sound::set_grade(entity, share)` for a beast that grows.
 
+## Mix, ducks, buses, subtitles
+
+The **mix states** (`normal`, `fight`, `pause`... in `x.mix.data.ron`) are chosen by the game with `sound::snapshot(name, fade)`; the package only holds what each does. A **duck** is a short dip that goes on top of the state and adds up with the others: `ducks: [(id: "hero_hurt", channels: [(Beds, -8.0), (Music, -4.0)], attack: 0.04, hold: 0.6, release: 0.9)]`, started by a script (`sound::duck("hero_hurt")`), by the bank named in `on` (the interface's confirmation lowers the music) or for as long as a voice plays on the channel in `while_playing` (a musical phrase over the music).
+
+The engine's **buses** are what the player's sliders move: `Master`, `Sfx` (effects), `Music`, `Ambience` (beds and spots), `Voices` and `Interface`; every channel belongs to one (`Channel::bus`) and `audio::set_volume(Bus::X, v)` is saved with the preferences by the engine. A game that wants headphones calls `audio::set_hrtf(true)` (the blows, steps, voices and trades go through a head model), and `audio::set_mute_unfocused(true)` silences the game while its window is behind.
+
+A bank with a `caption: (text: "Boar cries out", seconds: 2.5, range: 30.0)` writes a **subtitle** when it plays: with `sound::set_subtitles(true)` the `Subtitles` resource keeps up to four lines (`sound::subtitle(i)`: "< Boar cries out" on the left of where the hero looks, "Leech falls >" on the right, "(far)" at the edge of earshot; the same words renew a line); the game draws them.
+
+An ambience can be `own: true` (the walls of a space do not hold it back: the hero's own candle) and `when: (candle_below: Some(0.45))` (the flame of the hero is low: the heartbeat).
+
 ## Rules a bank can not break
 
 `SoundBanks::problems(has_file)` and `prism check` (rules `sound/*` in the Studio core): a sound class with a bank that is not there or a matter in two classes, a file that is not there, a bank without files or with a repeated id, a stereo file in a bank of the world, a peak above -1 dBFS, a file that `fontes.toml` does not list (where it came from, its licence; only CC0 comes in), a file no bank plays.
 
 ## Testing without listening
 
-`sound::debug(verb, argument)` (a game maps it to its test steps; Pavio: `PV_DO="7 sound_play fight.swing; 8 sound_expect fight.swing:1"`): `play`, `impact`, `snapshot`, `context`, `step` (`gait[:count[:speed]]`: the hero's feet), `outfit` (`key:value`, `auto` lets go), `steps` (the ground, the outfit, the noise and the last footfalls), `expect` (ends the run with code 3 when the bank did not play), `dump`, `level`, `capture` (the final output to a WAV, offline backend), and for a panel `panel`, `mute`, `unmute`, `solo`, `meters`, `dots`. The engine's own log (`PV_SOUND_LOG=1`) writes one line per sound with the bank and the variation. See `crate/tests/banks.rs` for what is proved about the draw.
+`sound::debug(verb, argument)` (a game maps it to its test steps; Pavio: `PV_DO="7 sound_play fight.swing; 8 sound_expect fight.swing:1"`): `play`, `impact`, `snapshot`, `context`, `duck`, `bus` (`name[:0..1]`), `listen` (`hrtf|focus|mute_unfocused[:off]`), `subtitles` (`on|off|now`), `step` (`gait[:count[:speed]]`: the hero's feet), `outfit` (`key:value`, `auto` lets go), `steps` (the ground, the outfit, the noise and the last footfalls), `expect` (ends the run with code 3 when the bank did not play), `dump`, `level`, `capture` (the final output to a WAV, offline backend), and for a panel `panel`, `mute`, `unmute`, `solo`, `meters`, `dots`. The engine's own log (`PV_SOUND_LOG=1`) writes one line per sound with the bank and the variation. See `crate/tests/banks.rs` for what is proved about the draw.

@@ -38,7 +38,8 @@ fn a_bank_is_read_from_its_data_file_and_a_bad_one_says_what_is_wrong() {
 
 #[test]
 fn the_other_data_types_are_read_too() {
-    let mix = read_mix(r#"(version: 1, type: "Mix", values: (states: [(name: "fight", channels: [(Beds, -6.0)], groups: [(World, -2.0)], cutoffs: [(Music, 900.0)], echo_db: -3.0)], ducks: [(on: "x", target: Music, db: -3.0, seconds: 0.5)]))"#).unwrap();
+    let mix = read_mix(r#"(version: 1, type: "Mix", values: (states: [(name: "fight", channels: [(Beds, -6.0)], groups: [(World, -2.0)], cutoffs: [(Music, 900.0)], echo_db: -3.0)], ducks: [(id: "x", on: "ui.confirm", channels: [(Music, -3.0)], attack: 0.03, hold: 0.25, release: 0.5)]))"#).unwrap();
+    assert_eq!((mix.ducks[0].on.as_str(), mix.ducks[0].channels[0].1), ("ui.confirm", -3.0));
     assert_eq!(mix.states[0].name, "fight");
     let state = prism_sound::mix_state(&mix.states[0]);
     assert_eq!(state.channel_db[bevy_gobo::Channel::Beds.index()], -8.0, "its own gain, then the group shift");

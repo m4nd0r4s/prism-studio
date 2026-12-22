@@ -221,8 +221,48 @@ pub fn run(world: &mut World, verb: &str, arg: &str) -> String {
             cap.path = Some(PathBuf::from(file));
             format!("sound capture {secs}s -> {file}")
         }
+        "duck" => {
+            let ok = world.resource_mut::<GoboAudio>().duck(parts[0]);
+            format!("sound duck {} {}", parts[0], if ok { "started" } else { "unknown" })
+        }
+        "bus" => {
+            let Some(bus) = parts.first().and_then(|n| bus_named(n)) else { return "sound bus needs master|sfx|music|ambience|voices|interface[:0..1]".into() };
+            let mut audio = world.resource_mut::<GoboAudio>();
+            if let Some(v) = parts.get(1).and_then(|v| v.parse::<f32>().ok()) {
+                audio.set_volume(bus, v);
+            }
+            format!("sound bus {} = {:.2}", parts[0], audio.volume(bus))
+        }
+        "listen" => {
+            let mut audio = world.resource_mut::<GoboAudio>();
+            match parts[0] {
+                "hrtf" => audio.set_hrtf(parts.get(1) != Some(&"off")),
+                "focus" => audio.set_focused(parts.get(1) != Some(&"off")),
+                "mute_unfocused" => audio.set_mute_unfocused(parts.get(1) != Some(&"off")),
+                other => return format!("sound listen: no `{other}` (hrtf|focus|mute_unfocused[:off])"),
+            }
+            let l = audio.listening();
+            format!("sound listen hrtf={} mute_unfocused={} focused={}", l.hrtf, l.mute_unfocused, audio.focused())
+        }
+        "subtitles" => {
+            let mut subs = world.resource_mut::<crate::Subtitles>();
+            match parts[0] {
+                "on" => subs.set_on(true),
+                "off" => subs.set_on(false),
+                _ => {}
+            }
+            let lines: Vec<String> = subs.lines.iter().map(|l| l.line()).collect();
+            format!("sound subtitles {}: [{}] ({} written)", if subs.on { "on" } else { "off" }, lines.join(" | "), subs.written.len())
+        }
+        "voice" => crate::voice::debug(world, arg),
+        "voices" => crate::voice::report(world),
         other => format!("sound: no step `{other}`"),
     }
+}
+
+fn bus_named(name: &str) -> Option<bevy_gobo::Bus> {
+    use bevy_gobo::Bus;
+    Bus::ALL.into_iter().find(|b| format!("{b:?}").eq_ignore_ascii_case(name))
 }
 
 /// What the ambience director has going: the place, the beds and emitters with their levels, and how many spots played of each bank.
@@ -248,6 +288,12 @@ pub fn dump(world: &World) -> String {
     let mut out = String::new();
     out.push_str(&format!("sound dump: {} voices ({} peak), mix `{}`, {} loops, {} banks, {} pending layers\n", audio.voices.len(), audio.stats.peak_voices, audio.state_name(), audio.loop_count(), banks.banks.len(), banks.pending()));
     out.push_str(&format!("  context: {}\n", SoundContext::KEYS.iter().map(|k| format!("{k}={}", ctx.get(k))).collect::<Vec<_>>().join(" ")));
+    let buses: Vec<String> = bevy_gobo::Bus::ALL.iter().map(|b| format!("{b:?} {:.2}{}", audio.volume(*b), if audio.is_muted(*b) { " (muted)" } else { "" })).collect();
+    let ducks: Vec<String> = audio.ducking().iter().map(|(n, l)| format!("{n} {l:.2}")).collect();
+    out.push_str(&format!("  buses: {}  ducks: {}  hrtf {} focused {}\n", buses.join(" "), if ducks.is_empty() { "-".into() } else { ducks.join(" ") }, audio.listening().hrtf, audio.focused()));
+    if let Some(subs) = world.get_resource::<crate::Subtitles>() {
+        out.push_str(&format!("  subtitles {}: {}\n", if subs.on { "on" } else { "off" }, subs.lines.iter().map(|l| l.line()).collect::<Vec<_>>().join(" | ")));
+    }
     out.push_str(&ambience(world).lines().map(|l| format!("  {l}\n")).collect::<String>());
     for v in &audio.voices {
         out.push_str(&format!("  voice {} {} ch={} prio={} dist={}\n", v.id, v.bank.as_deref().unwrap_or(&v.path), v.channel.name(), v.priority, v.distance.map_or("-".into(), |d| format!("{d:.1}"))));
@@ -282,6 +328,11 @@ pub fn panel(world: &World, part: &str) -> String {
     }
     let db = |v: f32| if v < -89.0 { "  -inf".to_string() } else { format!("{v:6.1}") };
     out.push_str(&format!("mix {}   {:.1} LUFS   true peak {:.1} dB\n", audio.state_name(), m.momentary_lufs.max(-99.9), m.true_peak_db.max(-99.9)));
+    let ducks: Vec<String> = audio.ducking().iter().map(|(n, l)| format!("{n} {l:.2}")).collect();
+    out.push_str(&format!("buses   {}   ducks {}\n", bevy_gobo::Bus::ALL.iter().map(|b| format!("{b:?} {:.0}%", audio.volume(*b) * 100.0)).collect::<Vec<_>>().join(" "), if ducks.is_empty() { "-".into() } else { ducks.join(" ") }));
+    if let Some(subs) = world.get_resource::<crate::Subtitles>() {
+        out.push_str(&format!("subtitles {}   {}\n", if subs.on { "on" } else { "off" }, subs.lines.iter().map(|l| l.line()).collect::<Vec<_>>().join(" | ")));
+    }
     out.push_str(&format!("{}\n", SoundContext::KEYS.iter().map(|k| format!("{k} {}{}", ctx.get(k), if ctx.is_forced(k) { "*" } else { "" })).collect::<Vec<_>>().join("  ")));
     if let Some(dir) = world.get_resource::<crate::AmbienceDirector>() {
         let beds = dir.beds_on();

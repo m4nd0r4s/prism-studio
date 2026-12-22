@@ -111,6 +111,19 @@ pub struct SoundBanks {
     pub plays: BTreeMap<String, u32>,
     /// Banks asked for that are not there (warned once each).
     missing: Vec<String>,
+    /// The captions of the sounds played since the subtitles last looked.
+    pub captions: Vec<CaptionEvent>,
+}
+
+/// A sound with a caption that was played: where, and what it says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptionEvent {
+    pub bank: String,
+    pub text: String,
+    pub place: Place,
+    pub seconds: f32,
+    /// Metres (0: no limit).
+    pub range: f32,
 }
 
 impl Default for SoundBanks {
@@ -119,6 +132,7 @@ impl Default for SoundBanks {
         SoundBanks {
             banks: BTreeMap::new(),
             impacts: Vec::new(),
+            classes: BTreeMap::new(),
             mix: Mix::default(),
             spaces: BTreeMap::new(),
             surfaces: BTreeMap::new(),
@@ -131,8 +145,8 @@ impl Default for SoundBanks {
             rng: seed,
             plays: BTreeMap::new(),
             missing: Vec::new(),
+            captions: Vec::new(),
         }
-            classes: BTreeMap::new(),
     }
 }
 
@@ -315,7 +329,11 @@ impl SoundBanks {
     /// Play a bank through the engine. Gives the voice number of the main sound (0: nothing played).
     pub fn play(&mut self, audio: &mut GoboAudio, id: &str, play: &Play) -> u64 {
         let mut first = 0;
-        for shot in self.plan(id, play) {
+        let shots = self.plan(id, play);
+        if !shots.is_empty() {
+            self.announce(audio, id, play);
+        }
+        for shot in shots {
             if shot.delay > 0.0 {
                 self.pending.push((self.clock + shot.delay, shot.sound));
             } else {
@@ -326,6 +344,23 @@ impl SoundBanks {
             }
         }
         first
+    }
+
+    /// What happens besides the sound: the ducks that start with the bank, and its caption for the subtitles.
+    fn announce(&mut self, audio: &mut GoboAudio, id: &str, play: &Play) {
+        for rule in &self.mix.ducks {
+            if rule.on == id {
+                audio.duck(&rule.id);
+            }
+        }
+        if let Some(bank) = self.banks.get(id)
+            && !bank.caption.text.is_empty()
+        {
+            let range = if bank.caption.range > 0.0 { bank.caption.range } else { bank.spatial.map_or(0.0, |s| s.max * 0.75) };
+            if self.captions.len() < 64 {
+                self.captions.push(CaptionEvent { bank: id.to_string(), text: bank.caption.text.clone(), place: play.place, seconds: bank.caption.seconds, range });
+            }
+        }
     }
 
     /// Start a looping bank (its volume and pitch are the bank's times `play`'s). Gives the loop id (0: nothing).
@@ -423,9 +458,20 @@ impl SoundBanks {
                 out.push(format!("space `{}`: its floor `{}` is no surface", sp.id, sp.floor));
             }
         }
+        let mut seen_ducks: Vec<&str> = Vec::new();
         for d in &self.mix.ducks {
-            if !self.banks.contains_key(&d.on) {
-                out.push(format!("duck on `{}`: there is no such bank", d.on));
+            out.extend(d.problems());
+            if !d.on.is_empty() && !self.banks.contains_key(&d.on) {
+                out.push(format!("duck `{}`: there is no bank `{}` to start it", d.id, d.on));
+            }
+            if seen_ducks.contains(&d.id.as_str()) {
+                out.push(format!("the duck `{}` is defined twice", d.id));
+            }
+            seen_ducks.push(&d.id);
+        }
+        for bank in self.banks.values() {
+            if !bank.caption.text.is_empty() && (bank.caption.seconds <= 0.0 || bank.caption.range < 0.0) {
+                out.push(format!("`{}`: the caption stays for seconds above 0 and its range cannot be negative", bank.id));
             }
         }
         for a in self.ambiences.values() {

@@ -200,6 +200,30 @@ impl SoundApi {
     pub fn snapshot_name(ctx: &mut HostCtx) -> String {
         ctx.world().resource::<GoboAudio>().state_name().to_string()
     }
+    /// Start a duck of the mix (`hero_hurt`, `stinger`...): its channels go down for a moment and come back. False when there is no such duck.
+    pub fn duck(ctx: &mut HostCtx, name: String) -> bool {
+        ctx.world().resource_mut::<GoboAudio>().duck(&name)
+    }
+    /// Turn the subtitles of the important sounds on or off (the game keeps the choice in the preferences).
+    pub fn set_subtitles(ctx: &mut HostCtx, on: bool) {
+        ctx.world().resource_mut::<crate::Subtitles>().set_on(on);
+    }
+    /// Are the subtitles on?
+    pub fn subtitles_on(ctx: &mut HostCtx) -> bool {
+        ctx.world().resource::<crate::Subtitles>().on
+    }
+    /// How many subtitle lines are written now (at most four).
+    pub fn subtitle_count(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<crate::Subtitles>().lines.len() as i64
+    }
+    /// The words of the line `i`, with the arrow of its side (`< Boar snorts`, `Heavy steps (far)`); empty when there is no such line.
+    pub fn subtitle(ctx: &mut HostCtx, i: i64) -> String {
+        ctx.world().resource::<crate::Subtitles>().lines.get(i.max(0) as usize).map(|l| l.line()).unwrap_or_default()
+    }
+    /// How visible the line `i` is, 1 down to 0 as it goes.
+    pub fn subtitle_alpha(ctx: &mut HostCtx, i: i64) -> f64 {
+        ctx.world().resource::<crate::Subtitles>().lines.get(i.max(0) as usize).map_or(0.0, |l| f64::from(l.alpha()))
+    }
     /// Tell the sound a fact of where the hero is (a hand that holds it, the debug panel, wins): `zone`, `ring`, `space`, `surface`, `wet`, `danger`, `candle`, `raining`, `hour`. False when the name is not one.
     pub fn set_context(ctx: &mut HostCtx, key: String, value: String) -> bool {
         ctx.world().resource_mut::<SoundContext>().tell(&key, &value).is_ok()
@@ -226,10 +250,6 @@ fn start(ctx: &mut HostCtx, bank: &str, play: Play) -> i64 {
     })
 }
 
-/// A blow: the rule of the pair gives the bank of the body, and a bank for each mark that is on.
-pub fn impact_with(ctx: &mut HostCtx, tool: &str, target: &str, force: f32, place: Place, mark: &str) -> i64 {
-    crate::impact_in_world(ctx.world(), tool, target, force, place, mark) as i64
-}
 fn blow_with(ctx: &mut HostCtx, tool: &str, target: &str, force: f32, extra: &Value, place: Place, mark: &str) {
     let mut blow = crate::Blow::new(tool, target, force).mark(if mark == "plain" { "" } else { mark });
     if let Value::Map(pairs) = extra {
@@ -242,3 +262,7 @@ fn blow_with(ctx: &mut HostCtx, tool: &str, target: &str, force: f32, extra: &Va
     crate::blow_in_world(ctx.world(), &blow, place);
 }
 
+/// A blow: the rule of the pair gives the bank of the body, and a bank for each mark that is on.
+pub fn impact_with(ctx: &mut HostCtx, tool: &str, target: &str, force: f32, place: Place, mark: &str) -> i64 {
+    crate::impact_in_world(ctx.world(), tool, target, force, place, mark) as i64
+}
