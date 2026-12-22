@@ -210,7 +210,7 @@ impl Motion {
     /// Goes on by `dt` seconds and gives the pose. `told` hears the marks that went by.
     pub fn step(&mut self, dt: f32, heading: f32, scale: f32, mut told: impl FnMut(usize, Mark)) -> Frame {
         let dt = dt.max(1e-4);
-        let frame = self.at_rest(dt);
+        let frame = self.at_rest(dt, &mut told);
         let (mut frame, moving) = self.walking(frame, dt, scale, &mut told);
         if self.leans {
             self.lean_into(&mut frame, dt, heading);
@@ -223,9 +223,18 @@ impl Motion {
         frame
     }
 
-    fn at_rest(&mut self, dt: f32) -> Frame {
+    fn at_rest(&mut self, dt: f32, told: &mut impl FnMut(usize, Mark)) -> Frame {
         let clip = self.idle();
+        let before = self.idle_phase;
         self.idle_phase += dt * self.idle_rate / clip.length;
+        // a gait played as the idle clip (a figure that a crowd walks without a speed) also puts its feet down
+        if self.steps {
+            tell(self.idle, before, self.idle_phase, &mut |c, m| {
+                if matches!(m, Mark::StepLeft | Mark::StepRight) {
+                    told(c, m);
+                }
+            });
+        }
         if self.idle_phase >= 1.0 {
             self.idle_phase = self.idle_phase.fract();
             self.rounds += 1;
