@@ -1,0 +1,17 @@
+[package]
+id = "prism.buildings"
+version = "0.1.0"
+name = "Buildings"
+description = "Buildings you can tell apart from above: a building type is a region shell (the climate style of the place: stone in the cold, mud in the dry, stilts in the wet, timber in the forest) plus a trade identity kit (a roof feature, one accent colour, a big sign with the trade's symbol that faces the camera, yard props, smoke and light), all written as data. A new type is a new kit in the JSON, no code."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["world", "city", "art", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

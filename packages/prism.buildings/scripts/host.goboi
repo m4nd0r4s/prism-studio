@@ -1,0 +1,23 @@
+// The interface of prism.buildings (made by `cargo test` in crate/): the buildings module.
+module buildings
+/// The kinds of building that have a kit.
+fn kinds() -> [string]
+/// Does this kind of building have a kit?
+fn has(kind: string) -> bool
+/// The accent colour of a trade's kit as a hex text (`c8583a`), or empty.
+fn accent(kind: string) -> string
+/// The name of the symbol on a trade's sign, or empty.
+fn symbol(kind: string) -> string
+/// The shell a region of the world wears.
+fn shell_of(region: string) -> string
+/// The region the city is in.
+fn region() -> string
+/// How many buildings were dressed with a kit.
+fn dressed() -> int
+/// How many solids, signs, smoke sources and lamps were made.
+fn parts() -> int
+fn signs() -> int
+fn emitters() -> int
+fn lamps() -> int
+/// Puffs of smoke alive now.
+fn puffs() -> int
