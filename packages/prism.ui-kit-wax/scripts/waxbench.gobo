@@ -1,0 +1,135 @@
+// prism.ui-kit-wax 1.5: the bench. The work screens of a game (a forge, a kitchen, the carving of a body) show one ficha of instruments at the top left and one strip along the bottom
+// (what the work says, the numbered tabs of its stations, the keys). A project writes
+//     use pkg::prism_ui_kit_wax::waxbench
+// and fills two slots with `ui::fill(slot, widget)` (it draws again only when the tree changes, so it is fine every frame):
+//
+//     let card = waxbench::card("forge", "anvil", ["Forge", "Plain 47", ""], [waxbench::big("Yellow", "1096°"), waxbench::meter("Length", "28.0 / 28.0", 100, "ok"),
+//         waxbench::chips([waxbench::chip("no edge yet", "plain"), waxbench::chip("hand 33% steady", "low")])])
+//     let strip = waxbench::strip([waxbench::state("Iron stock 0.23 kg: a bar to draw out.")], waxbench::tabs([waxbench::tab("1", "Fire", true), waxbench::tab("2", "Anvil", false)]), keys, true, true)
+//
+// `keys` is a row of clauses (`waxbench::keys([clause, clause])`); a clause is words and key caps side by side (`waxbench::clause([waxficha::cap("Space"), waxbench::word("bellows")])`).
+// Text is the game's: this file has no words. Every size is 16 px or more, and a meter always has its number written beside it (colour is never alone).
+use ui
+use ui::Widget
+use pkg::prism_ui_kit_wax::waxficha
+
+/// The card: a band in the colour of the trade (`head` is [title, side, sub]) and a body of rows. `trade` is one of the trades of `waxficha` (forge kitchen tannery woodcutter mine garden scribe...).
+fn card(trade: string, glyph_name: string, head: [string], rows: [Widget]) -> Widget {
+    return ui::stack("class: wax_ficha wax_bench_card", [
+        ui::column("", [waxficha::band(trade, glyph_name, head), ui::column("class: wax_bench_body", rows)]),
+        ui::panel("class: wax_ficha_stitch", []),
+    ])
+}
+
+/// The big line of a card: a word in ember on the left, a number or a grade on the right (the heat of the iron, the fire).
+fn big(left: string, right: string) -> Widget {
+    return ui::row("class: wax_bench_head", [ui::text(left, "class: wax_bench_big"), ui::text(right, "class: wax_bench_big_side")])
+}
+
+/// A line of the card: a label and its value.
+fn row(label: string, value: string) -> Widget {
+    return ui::row("class: wax_bench_row", [ui::text(label, "class: wax_bench_label"), ui::text(value, "class: wax_bench_value")])
+}
+
+/// A line of a list (the larder of a kitchen): the name, a value on the right, and `on` for the one the keys are on (a strip of paper, like the tab at work).
+fn entry(name: string, value: string, on: bool) -> Widget {
+    let tone = if on { "_on" } else { "" }
+    return ui::row("class: wax_bench_entry wax_bench_entry{tone}", [ui::text(name, "class: wax_bench_entry_name wax_bench_entry_name{tone}"), ui::text(value, "class: wax_bench_entry_value wax_bench_entry_value{tone}")])
+}
+
+/// A plain line of text (it wraps) and a smaller one.
+fn text(words: string) -> Widget { return ui::text(words, "class: wax_bench_text") }
+
+fn note(words: string) -> Widget { return ui::text(words, "class: wax_bench_note") }
+
+fn section(label: string) -> Widget { return ui::text(label, "class: wax_bench_sect") }
+
+/// A meter: a label, a track filled `part` percent (0 to 100) and the value in words. `tone` is `ok`, `low`, `bad`, `hot` or `plain`.
+fn meter(label: string, value: string, part: int, tone: string) -> Widget {
+    var shown = part
+    if shown < 0 { shown = 0 }
+    if shown > 100 { shown = 100 }
+    let track = ui::row("class: wax_bench_track", [ui::panel("class: wax_bench_fill wax_fill_{tone}; width: {shown}%", [])])
+    return ui::row("class: wax_bench_row", [ui::text(label, "class: wax_bench_label"), track, ui::text(value, "class: wax_bench_value")])
+}
+
+/// A chip of the card: `has`, `low`, `missing` (each with its mark) or `plain`. The words wrap when they are long.
+fn chip(words: string, state: string) -> Widget {
+    var kids: [Widget] = []
+    let mark = match state {
+        "has" => "tick",
+        "low" => "bang",
+        "missing" => "cross",
+        _ => "",
+    }
+    if mark != "" { kids.push(waxficha::glyph(mark, 2)) }
+    let ink = if state == "plain" { "wax_bench_chip_text" } else { "wax_bench_chip_{state}_text" }
+    kids.push(ui::text(words, "class: {ink}"))
+    return ui::row("class: wax_bench_chip {if state == "plain" { "" } else { "wax_bench_chip_{state}" }}", kids)
+}
+
+fn chips(list: [Widget]) -> Widget { return ui::row("class: wax_bench_chips", list) }
+
+// ---- the strip
+
+/// A line of the strip: what the iron said (`said`), what the bench asks now (`state`), what the lesson is (`lesson`).
+fn said(words: string) -> Widget { return ui::text(words, "class: wax_strip_said") }
+
+fn state(words: string) -> Widget { return ui::text(words, "class: wax_strip_state") }
+
+fn lesson(words: string) -> Widget { return ui::text(words, "class: wax_strip_lesson") }
+
+/// One tab: the key that goes to it as a cap, and its name; `on` is the one at work (a strip of paper).
+fn tab(key: string, name: string, on: bool) -> Widget {
+    return ui::row("class: wax_tab {if on { "wax_tab_on" } else { "" }}", [waxficha::cap(key), ui::text(name, "class: {if on { "wax_tab_name_on" } else { "wax_tab_name" }}")])
+}
+
+fn tabs(list: [Widget]) -> Widget { return ui::row("class: wax_tabs", list) }
+
+/// A word of a key line.
+fn word(words: string) -> Widget { return ui::text(words, "class: wax_strip_word") }
+
+/// Words and key caps that belong together (they wrap between clauses, not inside one).
+fn clause(kids: [Widget]) -> Widget { return ui::row("class: wax_strip_clause", kids) }
+
+/// The clauses of a key line, a dim dot between each two.
+fn keys(clauses: [Widget]) -> Widget {
+    var out: [Widget] = []
+    var first = true
+    for one in clauses {
+        if not first { out.push(ui::text("·", "class: wax_strip_dot")) }
+        first = false
+        out.push(one)
+    }
+    return ui::row("class: wax_strip_keys", out)
+}
+
+/// The strip: its lines (said, state, lesson; may be none), the tabs and the keys (`has_tabs` and `has_keys` say whether to show them).
+fn strip(lines: [Widget], tab_row: Widget, key_row: Widget, has_tabs: bool, has_keys: bool) -> Widget {
+    var kids: [Widget] = []
+    for line in lines { kids.push(line) }
+    if has_tabs { kids.push(tab_row) }
+    if has_keys { kids.push(key_row) }
+    return ui::column("class: wax_strip", kids)
+}
+
+/// A toast for the lane that leaves the card's side free (a bench is open).
+fn toast(words: string) -> Widget {
+    let flame = ui::stack("class: wax_toast_flame", [
+        ui::panel("class: wax_bf1", []),
+        ui::panel("class: wax_bf2", []),
+        ui::panel("class: wax_bf3", []),
+        ui::panel("class: wax_bf4", []),
+        ui::panel("class: wax_bf5", []),
+        ui::panel("position: absolute; left: 4; top: 12; width: 2; height: 6; background: #e8d8b8", []),
+    ])
+    return ui::row("class: wax_toast wax_toast_narrow", [flame, ui::text(words, "class: wax_toast_text wax_toast_text_narrow")])
+}
+
+/// The question over the work: a small ficha with a band, the question, and under it the detail (a line of words and keys).
+fn ask(trade: string, glyph_name: string, question: string, detail: Widget) -> Widget {
+    return ui::stack("class: wax_ficha wax_ficha_m", [
+        ui::column("", [waxficha::band(trade, glyph_name, [question, "", ""]), ui::column("class: wax_bench_body", [detail])]),
+        ui::panel("class: wax_ficha_stitch", []),
+    ])
+}
