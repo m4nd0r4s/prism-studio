@@ -5447,6 +5447,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism_codex"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_gobo",
+ "gobo",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "prism_compute"
 version = "0.0.0"
 dependencies = [
@@ -5718,6 +5729,7 @@ dependencies = [
  "gobo-host",
  "image",
  "muda",
+ "prism_codex",
  "prism_doc",
  "prism_inspector",
  "prism_market",

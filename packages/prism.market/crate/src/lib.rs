@@ -95,9 +95,27 @@ pub struct FactRule {
     /// The fact counts from this value up.
     #[serde(default = "one")]
     pub min: f32,
+    /// What the need is multiplied by while the fact is on (1 when the rule moves with `per`).
+    #[serde(default = "one")]
     pub factor: f32,
+    /// A need that moves with the fact: each unit of it adds this much (0.1: three places make x1.3), up to `cap` units (0: no cap). `{n}` in `why` is the units counted.
+    #[serde(default)]
+    pub per: f32,
+    #[serde(default)]
+    pub cap: f32,
     /// The reason, as it is written to the player.
     pub why: String,
+}
+
+impl FactRule {
+    /// The factor of the rule for the value of its fact, and the reason with `{n}` filled in.
+    pub fn applied(&self, value: f32) -> (f32, String) {
+        if self.per <= 0.0 {
+            return (self.factor, self.why.clone());
+        }
+        let n = if self.cap > 0.0 { value.min(self.cap) } else { value };
+        (self.factor * (1.0 + self.per * n), self.why.replace("{n}", &format!("{}", n.round() as i64)))
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -399,7 +417,7 @@ impl Market {
             for n in &t.need {
                 self.good(&n.good).ok_or_else(|| format!("town {} needs {}, which is no good", t.id, n.good))?;
                 for f in &n.facts {
-                    if f.factor <= 0.0 || f.why.is_empty() {
+                    if f.factor <= 0.0 || f.per < 0.0 || f.why.is_empty() {
                         return Err(format!("town {}: the fact {} for {} needs a factor over 0 and a reason", t.id, f.fact, n.good));
                     }
                 }
@@ -552,9 +570,11 @@ impl Market {
                 }
             }
             for rule in n.facts.iter().filter(|_| age == 0) {
-                if Self::fact_value(s, &rule.fact) >= rule.min.max(f32::MIN_POSITIVE) {
-                    total *= rule.factor;
-                    found.push(Reason { factor: rule.factor, text: rule.why.clone() });
+                let value = Self::fact_value(s, &rule.fact);
+                if value >= rule.min.max(f32::MIN_POSITIVE) {
+                    let (factor, why) = rule.applied(value);
+                    total *= factor;
+                    found.push(Reason { factor, text: why });
                 }
             }
         }

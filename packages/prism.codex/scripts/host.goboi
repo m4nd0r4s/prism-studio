@@ -1,0 +1,60 @@
+// The interface of prism.codex (made by `cargo test` in crate/): the codex module.
+module codex
+/// The ids of the kinds of the book, in order; the name of a kind (the chapter); what a new entry of it pays.
+fn kinds() -> [string]
+fn kind_name(kind: string) -> string
+fn kind_pay(kind: string) -> float
+/// The most days of life the keeper pays in one game day.
+fn daily_cap() -> float
+/// The ids of the entries of a kind in the order they were noted, and how many.
+fn ids(kind: string) -> [string]
+fn count(kind: string) -> int
+/// How many entries of a kind are in a state (0 heard of, 1 seen, 2 had, 3 registered).
+fn count_state(kind: string, state: int) -> int
+/// The state of an entry, -1 when there is none.
+fn state(kind: string, id: string) -> int
+fn title(kind: string, id: string) -> string
+fn origin(kind: string, id: string) -> string
+fn facts(kind: string, id: string) -> [string]
+fn extra(kind: string, id: string) -> string
+/// Is the thing still in hand? Was the page bought?
+fn held(kind: string, id: string) -> bool
+fn bought(kind: string, id: string) -> bool
+/// Makes an entry or raises its state (0 heard of, 1 seen, 2 had, 3 registered). True when it was new or went up.
+fn note(kind: string, id: string, title: string, origin: string, state: int) -> bool
+fn set_title(kind: string, id: string, title: string) -> bool
+/// Replaces the origin of an entry.
+fn set_origin(kind: string, id: string, origin: string) -> bool
+/// Adds a line to the facts of an entry (once); replaces all the facts (lines split by a newline); sets the free data text.
+fn fact_add(kind: string, id: string, text: string) -> bool
+fn set_facts(kind: string, id: string, lines: string) -> bool
+fn set_extra(kind: string, id: string, extra: string) -> bool
+/// The thing is in hand (true) or was lost (false); the page was bought.
+fn hold(kind: string, id: string, held: bool) -> bool
+fn set_bought(kind: string, id: string, bought: bool) -> bool
+/// How many entries wait to be registered, what they would pay with no ceiling, and what the ceiling leaves of this game day.
+fn pending() -> int
+fn pending_pay() -> float
+fn left_today(today: int) -> float
+/// The entries waiting, as `kind|id` in the order they would be written down.
+fn pending_list() -> [string]
+/// What an entry would pay when registered (0 for a bought one).
+fn pay_of(kind: string, id: string) -> float
+/// Writes down what is new up to what the day's ceiling leaves, whole entries only. `paid|left|kind:id:title:days;...`: the days of life to pay, how many did not fit, and what was written.
+fn register(today: int) -> string
+/// How many entries of a kind are registered.
+fn registered(kind: string) -> int
+/// Of these ids (joined with commas) the ones the kind has not registered yet.
+fn unregistered(kind: string, ids: string) -> [string]
+/// The pages the keeper sells: all the ids of the book, and those not bought yet; each one's kind, name, price in days of life, facts and free data.
+fn pages() -> [string]
+fn for_sale() -> [string]
+fn page_kind(id: string) -> string
+fn page_name(id: string) -> string
+fn page_price(id: string) -> float
+fn page_facts(id: string) -> [string]
+fn page_data(id: string) -> string
+/// The page is bought: it becomes an entry, had, marked bought and with its facts. False when it was not for sale.
+fn take_page(id: string) -> bool
+/// Forgets all the catalogue keeps (a test).
+fn forget()

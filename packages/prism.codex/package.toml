@@ -1,0 +1,17 @@
+[package]
+id = "prism.codex"
+version = "0.1.0"
+name = "Codex"
+description = "What a player has come to know, kept as a catalogue by kind: each entry has a title, facts, where it came from and four states (heard of, seen, had, registered); a keeper registers what is new for days of life up to a daily ceiling, every thing paying once, and a bought page pays nothing."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["exploration", "discovery", "archive", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

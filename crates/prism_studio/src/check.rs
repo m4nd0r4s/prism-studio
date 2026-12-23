@@ -104,6 +104,7 @@ mod layout2;
 mod perf;
 mod secrets;
 mod market;
+mod codex;
 mod pkgassets;
 mod play;
 mod prefabs;
@@ -1863,6 +1864,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=market: the Mercado panel (Pavio M5 A), on the fixture project.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("market") {
         market::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=codex: the rules of prism.codex (Pavio M6 C), on the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("codex") {
+        codex::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

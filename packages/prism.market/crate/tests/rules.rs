@@ -27,7 +27,8 @@ const TOWNS: &str = r#"{"towns": [
  {"id": "casca", "name": "Casca", "place": {}, "need": [
    {"good": "stew", "days": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.1], "day_why": "the day the guards are paid",
     "facts": [{"fact": "rain", "factor": 1.3, "why": "it is raining: people want something hot"}, {"fact": "hunted", "min": 3, "factor": 0.9, "why": "game came in"}]},
-   {"good": "bread", "facts": [{"fact": "harvest", "factor": 0.9, "why": "grain came in"}, {"fact": "drought", "factor": 2.0, "why": "no grain"}]}
+   {"good": "bread", "facts": [{"fact": "harvest", "factor": 0.9, "why": "grain came in"}, {"fact": "drought", "factor": 2.0, "why": "no grain"}]},
+   {"good": "map", "facts": [{"fact": "new_places", "per": 0.1, "cap": 3, "why": "it shows {n} places the archive does not have"}]}
  ]},
  {"id": "ferro", "name": "Ferro", "place": {"stew": 1.5}, "place_why": {"stew": "stew is a luxury in Ferro"}, "need": []}
 ]}"#;
@@ -394,4 +395,19 @@ fn old_news_of_a_town_reads_its_week_back_and_ignores_the_facts() {
     // news 0 days old is the town itself
     Market::set_news_age(&mut s, "vessa", 0);
     assert!(near(m.quote_sell(&s, "peddler", "stew", 1.0, -1.0).price, 1.6));
+}
+
+#[test]
+fn a_need_can_move_with_the_value_of_a_fact() {
+    let m = market();
+    let mut s = store(0);
+    assert!(near(m.quote_sell(&s, "ismar", "map", 2.0, -1.0).price, 2.0), "no fact, no change");
+    Market::fact_set(&mut s, "new_places", 2.0, 1);
+    let q = m.quote_sell(&s, "ismar", "map", 2.0, -1.0);
+    assert!(near(q.price, 2.0 * 1.2), "two places: x1.2, got {}", q.price);
+    assert!(q.why().contains("it shows 2 places the archive does not have"), "{}", q.why());
+    Market::fact_set(&mut s, "new_places", 7.0, 1);
+    let top = m.quote_sell(&s, "ismar", "map", 2.0, -1.0);
+    assert!(near(top.price, 2.0 * 1.3), "the cap holds at x1.3, got {}", top.price);
+    assert!(top.why().contains("it shows 3 places"), "{}", top.why());
 }
