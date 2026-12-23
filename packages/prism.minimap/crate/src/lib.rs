@@ -8,6 +8,7 @@
 mod draw;
 mod known;
 mod places;
+mod sheet;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -21,6 +22,7 @@ use gobo::core::schema::Value;
 pub use draw::{Canvas, Scene, ScenePlace, ground_radius, to_world};
 pub use known::{Area, CELL, MapKnown};
 pub use places::{HEARD, ICONS, MapPlaces, Place, UNKNOWN, VISITED, icon_texels};
+pub use sheet::{PIN_HALF, PIN_LIFT, Sheet, SheetPlace, metres_per_texel, sheet_texel, sheet_world};
 
 /// The node of a UI document where the map is drawn. Give it a size that is a multiple of `texels`.
 #[derive(Component, Reflect, Clone, Debug)]
@@ -34,6 +36,12 @@ pub struct Minimap {
     pub compass: bool,
     /// The map follows the pointer: the place under it is `MapPlaces::hovered`, and a game shows its name (a big map).
     pub hover: bool,
+    /// A sheet of paper instead of a round map (a big map): a rectangle, the north up, `reach` metres from its middle to its top and bottom, the places as pins.
+    pub paper: bool,
+    /// Texels high of a paper map (0: as many as wide).
+    pub rows: u32,
+    /// The middle of a paper map in the world (x, z): a script moves it (`minimap::paper_look`).
+    pub at: Vec2,
 }
 
 impl Default for Minimap {
@@ -43,6 +51,9 @@ impl Default for Minimap {
             reach: 60.0,
             compass: true,
             hover: false,
+            paper: false,
+            rows: 0,
+            at: Vec2::ZERO,
         }
     }
 }
@@ -207,9 +218,10 @@ fn open(
 ) {
     for (entity, map) in &maps {
         let side = map.texels.clamp(16, 512);
+        let high = if map.paper && map.rows > 0 { map.rows.clamp(16, 512) } else { side };
         let size = Extent3d {
             width: side,
-            height: side,
+            height: high,
             depth_or_array_layers: 1,
         };
         let mut image = Image::new_fill(
@@ -262,6 +274,38 @@ fn redraw(
         let Some(mut image) = images.get_mut(&node.image) else {
             continue;
         };
+        if map.paper {
+            let mut canvas = Canvas::rect(image.width(), image.height());
+            let sheet_places: Vec<SheetPlace> = places
+                .list
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.state != UNKNOWN)
+                .map(|(i, p)| SheetPlace {
+                    at: p.at,
+                    kind: &p.kind,
+                    state: p.state,
+                    hovered: places.hovered == Some(i),
+                    selected: places.selected == Some(i),
+                    asked: guide.goal.is_some_and(|g| g.xz().distance(p.at) < 8.0),
+                    circle: p.circle,
+                })
+                .collect();
+            let sheet = Sheet {
+                picture: &picture,
+                eye: view.centre.xz(),
+                look: map.at,
+                reach: map.reach.max(1.0),
+                heading: view.heading,
+                places: &sheet_places,
+                goal: guide.goal.map(|g| g.xz()),
+                route: if guide.shows(Way::Map) { &guide.route } else { &[] },
+                now: time.elapsed_secs(),
+            };
+            sheet.draw(&mut canvas, if known.fog { Some(&known) } else { None });
+            image.data = Some(canvas.data);
+            continue;
+        }
         let mut canvas = Canvas::new(image.width());
         let scene = Scene {
             picture: &picture,
@@ -304,6 +348,30 @@ fn hover(
             continue;
         }
         let side = map.texels.clamp(16, 512) as f32;
+        if map.paper {
+            let size = Vec2::new(side, if map.rows > 0 { map.rows.clamp(16, 512) as f32 } else { side });
+            let plate = |p: &Place| sheet_texel(p.at, size, map.at, map.reach.max(1.0)) - Vec2::new(0.0, PIN_LIFT);
+            let over = pointer.1.as_ref().and_then(|id| places.find(id)).map(|i| (plate(&places.list[i]) - size * 0.5) / size);
+            let at = match (over, pointer.0) {
+                (Some(p), _) | (None, Some(p)) => Some(p),
+                (None, None) if cursor.cursor_over => cursor.normalized,
+                (None, None) => None,
+            };
+            let Some(at) = at else { continue };
+            let texel = size * 0.5 + at * size;
+            let grab = PIN_HALF as f32 + 2.0;
+            found = places
+                .list
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.state != UNKNOWN && plate(p).distance(texel) <= grab)
+                .min_by(|a, b| plate(a.1).distance_squared(texel).total_cmp(&plate(b.1).distance_squared(texel)))
+                .map(|(i, _)| i);
+            if let Some(i) = found {
+                anchor = (transform.translation + (plate(&places.list[i]) - size * 0.5) * (computed.size() / size)) * computed.inverse_scale_factor();
+            }
+            continue;
+        }
         let radius = ground_radius(side, map.compass);
         let reach = map.reach.max(1.0);
         // the pointer of a test can sit on a place by its id
@@ -587,6 +655,81 @@ impl MinimapApi {
     /// How many places a sheet draws now.
     pub fn fix_count(ctx: &mut HostCtx) -> i64 {
         ctx.world().resource::<MapKnown>().areas().len() as i64
+    }
+    /// Moves a paper map (a `Minimap` with `paper`): the point of the world in its middle, and the metres from its middle to its top and bottom (the zoom).
+    pub fn paper_look(ctx: &mut HostCtx, x: f64, z: f64, reach: f64) {
+        let world = ctx.world();
+        for mut map in world.query::<&mut Minimap>().iter_mut(world) {
+            if map.paper {
+                map.at = Vec2::new(x as f32, z as f32);
+                map.reach = (reach as f32).clamp(10.0, 4000.0);
+            }
+        }
+    }
+    /// Half the side of the ground the map was drawn from, in metres (0 before it exists): how far a paper map may be pushed.
+    pub fn world_half(ctx: &mut HostCtx) -> f64 {
+        let picture = ctx.world().resource::<MapPicture>();
+        if picture.texels_per_metre > 0.0 { f64::from(picture.width as f32 / picture.texels_per_metre * 0.5) } else { 0.0 }
+    }
+    /// How many places the map holds, known or not (for a list: `place_id(i)` names them in the order they were added).
+    pub fn place_count(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<MapPlaces>().list.len() as i64
+    }
+    /// The id of the i-th place, or empty.
+    pub fn place_id(ctx: &mut HostCtx, i: i64) -> String {
+        let places = ctx.world().resource::<MapPlaces>();
+        usize::try_from(i).ok().and_then(|i| places.list.get(i)).map(|p| p.id.clone()).unwrap_or_default()
+    }
+    /// What a place is (`smithy`, `secret`...), or empty.
+    pub fn place_kind(ctx: &mut HostCtx, id: String) -> String {
+        let places = ctx.world().resource::<MapPlaces>();
+        places.find(&id).map(|i| places.list[i].kind.clone()).unwrap_or_default()
+    }
+    /// The circle a rumour draws round a place on a paper map, in metres: 0 for none.
+    pub fn place_circle(ctx: &mut HostCtx, id: String) -> f64 {
+        let places = ctx.world().resource::<MapPlaces>();
+        places.find(&id).map_or(0.0, |i| f64::from(places.list[i].circle))
+    }
+    pub fn place_circle_set(ctx: &mut HostCtx, id: String, metres: f64) {
+        let mut places = ctx.world().resource_mut::<MapPlaces>();
+        if let Some(i) = places.find(&id) {
+            places.list[i].circle = metres.max(0.0) as f32;
+        }
+    }
+    /// A paper map frames this place (the one picked from a list). False when there is no such place.
+    pub fn place_select(ctx: &mut HostCtx, id: String) -> bool {
+        let mut places = ctx.world().resource_mut::<MapPlaces>();
+        let found = places.find(&id);
+        places.selected = found;
+        found.is_some()
+    }
+    pub fn place_select_clear(ctx: &mut HostCtx) {
+        ctx.world().resource_mut::<MapPlaces>().selected = None;
+    }
+    /// The id of the place under the pointer on a map with `hover`, or empty.
+    pub fn hover_id(ctx: &mut HostCtx) -> String {
+        let places = ctx.world().resource::<MapPlaces>();
+        places.hovered.map(|i| places.list[i].id.clone()).unwrap_or_default()
+    }
+    /// Where the plate of a place's pin is on the screen (logical pixels from the top left of the window); (-1, -1) when no paper map shows it.
+    #[gobo(values, sig = "(id: string) -> Vec2")]
+    pub fn place_screen(ctx: &mut HostCtx, id: Value) -> Value {
+        let none = Value::Vec(vec![-1.0, -1.0]);
+        let Value::Str(id) = id else { return none };
+        let world = ctx.world();
+        let Some(spot) = world.resource::<MapPlaces>().find(&id).map(|i| world.resource::<MapPlaces>().list[i].at) else { return none };
+        let mut maps = world.query::<(&Minimap, &ComputedNode, &UiGlobalTransform)>();
+        for (map, computed, transform) in maps.iter(world) {
+            if !map.paper || computed.size().x < 1.0 {
+                continue;
+            }
+            let side = map.texels.clamp(16, 512) as f32;
+            let size = Vec2::new(side, if map.rows > 0 { map.rows.clamp(16, 512) as f32 } else { side });
+            let plate = sheet_texel(spot, size, map.at, map.reach.max(1.0)) - Vec2::new(0.0, PIN_LIFT);
+            let at = (transform.translation + (plate - size * 0.5) * (computed.size() / size)) * computed.inverse_scale_factor();
+            return Value::Vec(vec![f64::from(at.x), f64::from(at.y)]);
+        }
+        none
     }
     /// Shows or hides the pin of an entity that has a `MapPin`.
     pub fn show_pin(ctx: &mut HostCtx, pin: EntityId, shown: bool) {

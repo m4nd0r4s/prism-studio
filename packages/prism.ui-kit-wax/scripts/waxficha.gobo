@@ -168,3 +168,95 @@ fn action(key: string, label: string) -> Widget {
 fn portrait(trade: string) -> Widget {
     return ui::column("class: wax_portrait {tint(trade)}", [glyph(trade_glyph(trade), 4)])
 }
+
+// ---- the library (1.3): the Archive's book. The shelves behind, a ficha with drawers of leather, catalogue cards and a desk. The ids are the caller's: the buttons are what the keys, the pad and the pointer reach.
+
+/// The shelves behind the library, under a veil (both fill the screen; put them first in the slot).
+fn shelves() -> [Widget] {
+    return [ui::image("packages/prism_ui_kit_wax/ui/library/shelves.png", "class: wax_shelves"), ui::panel("class: wax_shelves_veil", [])]
+}
+
+/// The button that takes the pointer, the focus and the click, as big as the box it lies in; what is drawn over it is for the eye.
+fn hit(id: string, class: string) -> Widget {
+    return ui::button("", "id: {id}; name: {id}; class: {class}")
+}
+
+/// A brass plaque with a short text (a count).
+fn plaque(text: string) -> Widget {
+    return ui::row("class: wax_plaque", [ui::text(text, "class: wax_plaque_text")])
+}
+
+/// A drawer: a glyph, its name and a plaque with the count (`parts` is [glyph, name, count]). `look` is `` (a plain one), `wax_drawer_on` (the one that is open) or `wax_drawer_sale` (teal, for what is sold).
+fn drawer(id: string, parts: [string], look: string) -> Widget {
+    var kids: [Widget] = [hit(id, "wax_drawer {look}"), ui::row("class: wax_drawer_over", [glyph(parts[0], 2), ui::text(parts[1], "class: wax_drawer_text"), plaque(parts[2])])]
+    // the flame of the candle stands by the drawer that is open: it says where you are
+    if look == "wax_drawer_on" { kids.push(ui::image(glyph_path("flame", 2), "class: wax_drawer_wick")) }
+    return ui::stack("class: wax_drawer_box", kids)
+}
+
+/// A catalogue card: a title, a line under it and a mark on the right (a stamp, a gain, or a spacer). `dim` is a thing only heard of or gone from the bag.
+fn card(id: string, title: string, sub: string, mark: Widget, dim: bool) -> Widget {
+    return ui::stack("class: wax_card_box", [
+        ui::row("class: wax_card_face {if dim { "wax_card_face_dim" } else { "" }}", [ui::column("class: wax_card_text", [ui::text(title, "class: wax_card_title"), ui::text(sub, "class: wax_card_sub")]), mark]),
+        hit(id, "wax_card_hit"),
+    ])
+}
+
+/// The stamp of the Archive: red for a thing written down for good, blue (`bought`) for a page that was bought.
+fn stamp(text: string, bought: bool) -> Widget {
+    return ui::row("class: wax_stamp {if bought { "wax_stamp_bought" } else { "" }}", [ui::text(text, "class: {if bought { "wax_stamp_bought_text" } else { "wax_stamp_text" }}")])
+}
+
+/// What a card would pay when written down: a drop of wax and the days.
+fn gain(days: string) -> Widget {
+    return ui::row("class: wax_gain", [glyph("drop", 2), ui::text(days, "class: wax_gain_text")])
+}
+
+/// The desk: the column on the right, on a dark plate.
+fn desk(lines: [Widget]) -> Widget { return ui::column("class: wax_desk", lines) }
+
+fn desk_head(text: string) -> Widget { return ui::text(text, "class: wax_desk_head") }
+
+fn desk_text(text: string) -> Widget { return ui::text(text, "class: wax_desk_text") }
+
+/// What the keeper says (a reply), in a warm colour.
+fn desk_says(text: string) -> Widget { return ui::text(text, "class: wax_desk_says") }
+
+fn desk_rule() -> Widget { return ui::panel("class: wax_desk_rule", []) }
+
+/// A line at the desk that is a button (the one in focus gets an ember frame and a warm tint).
+fn desk_button(id: string, label: string) -> Widget {
+    return ui::stack("class: wax_desk_box", [ui::row("class: wax_desk_face", [ui::text(label, "class: wax_desk_face_text")]), hit(id, "wax_desk_hit")])
+}
+
+/// The three columns of the library: drawers, cards, desk.
+fn library(drawers: [Widget], middle: [Widget], desk_widget: Widget) -> Widget {
+    return ui::row("class: wax_lib_cols", [ui::column("class: wax_drawers", drawers), ui::column("class: wax_cards", middle), desk_widget])
+}
+
+// ---- the map sheet (1.3): a page of paper with the map on it, a list of places and a legend.
+
+/// A line of the list of places (a button): `on` is the one picked, `dim` a place only heard of.
+fn map_row(id: string, label: string, on: bool, dim: bool) -> Widget {
+    return ui::stack("class: wax_map_row_box", [
+        ui::row("class: wax_map_row_face {if on { "wax_map_row_on" } else { "" }}", [ui::text(label, "class: wax_map_row_text {if dim { "wax_map_row_dim" } else { "" }}")]),
+        hit(id, "wax_map_row_hit"),
+    ])
+}
+
+/// A key of the legend: a swatch (`you asked place heard rumour way`) and what it says.
+fn legend_item(swatch: string, text: string) -> Widget {
+    return ui::row("class: wax_legend_item", [ui::panel("class: wax_swatch wax_swatch_{swatch}", []), ui::text(text, "class: wax_legend_text")])
+}
+
+/// A name that hangs over a place of the map: `x` and `y` are the window's logical pixels.
+fn map_label(id: string, x: int, y: int, text: string) -> Widget {
+    return ui::row("id: {id}; name: {id}; class: wax_map_label; left: {x}; top: {y}", [ui::text(text, "class: wax_map_label_text")])
+}
+
+/// The plate of the place under the little map: its name, and a line under it (the hour).
+fn where_plate(name: string, sub: string) -> Widget {
+    var kids: [Widget] = [ui::text(name, "class: wax_where_text")]
+    if sub != "" { kids.push(ui::text(sub, "class: wax_where_sub")) }
+    return ui::column("class: wax_where", kids)
+}

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+- **A paper map** (Pavio screens S3): a `Minimap` with `paper: true` is a sheet, not a round map: a rectangle (`texels` wide, `rows` high), the north always up, `reach` metres from its middle to its top and bottom, `at` the point of the world in its middle (`minimap::paper_look(x, z, reach)` moves and zooms it). The ground shows where the player has seen it and the rest is paper with a faint graticule of 50 m and a ragged edge; the places are pins (a square of the colour of what the place is: blue when the quest asks for it, gold when picked or under the pointer, amber for a place known, grey dashed for one only heard of, red-brown for a rumour; its icon in it; a stalk to the spot), a rumour draws a dashed circle (`minimap::place_circle_set`), the way is a trail of dots, the player is a red arrow (at the edge, pointing, when off the sheet), and a rose in the corner.
+- `minimap::place_count`, `place_id(i)`, `place_kind(id)`, `place_circle(id)`, `place_circle_set(id, metres)`, `place_select(id)`, `place_select_clear()`, `hover_id()`, `place_screen(id)` (where a pin's plate is in the window, for a label), `world_half()`.
+- `Sheet`, `SheetPlace`, `sheet_world`, `sheet_texel` and `Canvas::rect(wide, high)` in the crate.
+- `hover` works on a paper map by the plate of each pin.
+
 ## Unreleased
 
 - The icon `secret` (a keyhole): what a game hides, in colour when found and faded when only heard of (`prism.secrets`, pavio-jogo-81e.1).

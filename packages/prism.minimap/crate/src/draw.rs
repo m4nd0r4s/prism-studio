@@ -6,20 +6,20 @@ use bevy::math::Vec2;
 type Colour = [u8; 3];
 
 const RIM: Colour = [0x4a, 0x3f, 0x33];
-const RIM_LIGHT: Colour = [0xc2, 0xb0, 0x8a];
+pub(crate) const RIM_LIGHT: Colour = [0xc2, 0xb0, 0x8a];
 const BEYOND: Colour = [0x12, 0x30, 0x2f];
 /// The paper of a map that does not show the ground there (not seen yet).
-const PAPER: Colour = [0xdf, 0xd3, 0xb2];
-const INK: Colour = [0x0b, 0x1a, 0x1e];
-const HERO: Colour = [0xff, 0xfb, 0xe0];
-const GOLD: Colour = [0xff, 0xd9, 0x4a];
-const FOE: Colour = [0xff, 0x40, 0x30];
-const PERSON: Colour = [0xe8, 0xd8, 0xb8];
-const PLATE: Colour = [0xf4, 0xea, 0xcf];
+pub(crate) const PAPER: Colour = [0xdf, 0xd3, 0xb2];
+pub(crate) const INK: Colour = [0x0b, 0x1a, 0x1e];
+pub(crate) const HERO: Colour = [0xff, 0xfb, 0xe0];
+pub(crate) const GOLD: Colour = [0xff, 0xd9, 0x4a];
+pub(crate) const FOE: Colour = [0xff, 0x40, 0x30];
+pub(crate) const PERSON: Colour = [0xe8, 0xd8, 0xb8];
+pub(crate) const PLATE: Colour = [0xf4, 0xea, 0xcf];
 const PLACE: Colour = [0x70, 0xf4, 0xff];
 
 /// The letters of the compass, a row per line, and where each one lies in the world (x, z).
-const LETTERS: [([&str; 5], Vec2); 4] = [
+pub(crate) const LETTERS: [([&str; 5], Vec2); 4] = [
     (["#...#", "##..#", "#.#.#", "#..##", "#...#"], Vec2::new(0.0, -1.0)),
     (["####", "#...", "###.", "#...", "####"], Vec2::new(1.0, 0.0)),
     ([".###", "#...", ".##.", "...#", "###."], Vec2::new(0.0, 1.0)),
@@ -60,15 +60,24 @@ pub struct Scene<'a> {
 }
 
 pub struct Canvas {
+    /// Texels wide.
     pub side: i32,
+    /// Texels high (the same as `side` for a round map; a sheet is wider than it is high).
+    pub high: i32,
     pub data: Vec<u8>,
 }
 
 impl Canvas {
     pub fn new(side: u32) -> Self {
+        Canvas::rect(side, side)
+    }
+
+    /// A canvas that is not square (the paper sheet of a big map).
+    pub fn rect(wide: u32, high: u32) -> Self {
         Canvas {
-            side: side as i32,
-            data: vec![0; (side * side * 4) as usize],
+            side: wide as i32,
+            high: high as i32,
+            data: vec![0; (wide * high * 4) as usize],
         }
     }
 
@@ -76,15 +85,15 @@ impl Canvas {
         self.side as f32 * 0.5
     }
 
-    fn put(&mut self, x: i32, y: i32, c: Colour) {
-        if x >= 0 && y >= 0 && x < self.side && y < self.side {
+    pub(crate) fn put(&mut self, x: i32, y: i32, c: Colour) {
+        if x >= 0 && y >= 0 && x < self.side && y < self.high {
             let at = ((y * self.side + x) * 4) as usize;
             self.data[at..at + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
         }
     }
 
     /// Texels with the centre closer than `radius` to `at`.
-    fn dot(&mut self, at: Vec2, radius: f32, c: Colour) {
+    pub(crate) fn dot(&mut self, at: Vec2, radius: f32, c: Colour) {
         let r = radius.ceil() as i32;
         let (cx, cy) = (at.x.floor() as i32, at.y.floor() as i32);
         for y in -r..=r {
@@ -96,7 +105,7 @@ impl Canvas {
         }
     }
 
-    fn diamond(&mut self, at: Vec2, radius: i32, c: Colour) {
+    pub(crate) fn diamond(&mut self, at: Vec2, radius: i32, c: Colour) {
         let (cx, cy) = (at.x.floor() as i32, at.y.floor() as i32);
         for y in -radius..=radius {
             let half = radius - y.abs();
@@ -107,7 +116,7 @@ impl Canvas {
     }
 
     /// A place: its seven-texel icon (times `scale` on a map with many texels), and a gold frame round it while the pointer is on it.
-    fn icon(&mut self, at: Vec2, kind: &str, state: u8, hovered: bool, scale: i32) {
+    pub(crate) fn icon(&mut self, at: Vec2, kind: &str, state: u8, hovered: bool, scale: i32) {
         let (cx, cy) = (at.x.floor() as i32, at.y.floor() as i32);
         let half = 4 * scale;
         if hovered {
@@ -140,7 +149,7 @@ impl Canvas {
     }
 
     /// A triangle that points along `way`.
-    fn arrow(&mut self, at: Vec2, way: Vec2, size: f32, c: Colour) {
+    pub(crate) fn arrow(&mut self, at: Vec2, way: Vec2, size: f32, c: Colour) {
         let side = way.perp();
         let r = size.ceil() as i32 + 1;
         for y in -r..=r {

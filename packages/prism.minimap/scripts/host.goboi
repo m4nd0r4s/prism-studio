@@ -77,5 +77,25 @@ fn fix_drop(id: string)
 fn fix_clear()
 /// How many places a sheet draws now.
 fn fix_count() -> int
+/// Moves a paper map (a `Minimap` with `paper`): the point of the world in its middle, and the metres from its middle to its top and bottom (the zoom).
+fn paper_look(x: float, z: float, reach: float)
+/// Half the side of the ground the map was drawn from, in metres (0 before it exists): how far a paper map may be pushed.
+fn world_half() -> float
+/// How many places the map holds, known or not (for a list: `place_id(i)` names them in the order they were added).
+fn place_count() -> int
+/// The id of the i-th place, or empty.
+fn place_id(i: int) -> string
+/// What a place is (`smithy`, `secret`...), or empty.
+fn place_kind(id: string) -> string
+/// The circle a rumour draws round a place on a paper map, in metres: 0 for none.
+fn place_circle(id: string) -> float
+fn place_circle_set(id: string, metres: float)
+/// A paper map frames this place (the one picked from a list). False when there is no such place.
+fn place_select(id: string) -> bool
+fn place_select_clear()
+/// The id of the place under the pointer on a map with `hover`, or empty.
+fn hover_id() -> string
+/// Where the plate of a place's pin is on the screen (logical pixels from the top left of the window); (-1, -1) when no paper map shows it.
+fn place_screen(id: string) -> Vec2
 /// Shows or hides the pin of an entity that has a `MapPin`.
 fn show_pin(pin: Entity, shown: bool)

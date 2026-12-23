@@ -25,6 +25,8 @@ pub struct Place {
     /// Metres from `at` at which standing there counts as a visit.
     pub reach: f32,
     pub state: u8,
+    /// Metres of the circle a rumour draws round the place on a sheet (0: none).
+    pub circle: f32,
 }
 
 #[derive(Resource, Default)]
@@ -36,6 +38,8 @@ pub struct MapPlaces {
     pub hovered: Option<usize>,
     /// Where the hovered place's icon is on the screen (logical pixels).
     pub hover_at: Vec2,
+    /// The place the player picked from a list: a sheet frames it.
+    pub selected: Option<usize>,
     /// What a save said before the places were added.
     pending: HashMap<String, u8>,
 }
@@ -52,7 +56,7 @@ impl MapPlaces {
                 p.reach = reach;
             }
             None => {
-                self.list.push(Place { id: id.into(), name: name.into(), kind: kind.into(), at, reach, state });
+                self.list.push(Place { id: id.into(), name: name.into(), kind: kind.into(), at, reach, state, circle: 0.0 });
                 if state != UNKNOWN {
                     self.version += 1;
                 }
@@ -123,6 +127,7 @@ impl MapPlaces {
         self.list.clear();
         self.pending.clear();
         self.hovered = None;
+        self.selected = None;
         self.version += 1;
     }
 }
