@@ -1,0 +1,14 @@
+// The paper card of one life under its candle: the name, what it is, where, and the life that is left (or `Lived ..` and the OUT stamp).
+(
+    version: 1,
+    role: Prefab,
+    name: "SlotTag",
+    entities: [
+        ( id: "tag", name: "Tag", components: { "UiWidget": ( kind: Panel, class: "wax_tag" ) } ),
+        ( id: "name", name: "Name", parent: "tag", components: { "UiWidget": ( kind: Text, class: "wax_tag_name" ), "Text": ( "{name}" ) } ),
+        ( id: "kind", name: "Kind", parent: "tag", components: { "UiWidget": ( kind: Text, class: "wax_tag_line" ), "Text": ( "{kind}" ) } ),
+        ( id: "place", name: "Place", parent: "tag", components: { "UiWidget": ( kind: Text, class: "wax_tag_line" ), "Text": ( "{place}" ) } ),
+        ( id: "life", name: "Life", parent: "tag", components: { "UiWidget": ( kind: Text, class: "wax_tag_life" ), "Text": ( "{life}" ) } ),
+        ( id: "stamp", name: "Stamp", parent: "tag", components: { "UiWidget": ( kind: Text, class: "wax_tag_stamp" ), "Text": ( "OUT" ) } ),
+    ],
+)

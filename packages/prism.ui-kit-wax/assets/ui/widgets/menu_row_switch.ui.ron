@@ -1,0 +1,11 @@
+// A setting that is on or off: a name and a seal of red wax (on) or grey (off).
+(
+    version: 1,
+    role: Prefab,
+    name: "MenuRowSwitch",
+    entities: [
+        ( id: "row", name: "Row", components: { "UiWidget": ( kind: Panel, class: "wax_row" ) } ),
+        ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_label" ), "Text": ( "{label}" ) } ),
+        ( id: "switch", name: "Switch", parent: "row", components: { "UiWidget": ( kind: Toggle, class: "wax_switch" ) } ),
+    ],
+)

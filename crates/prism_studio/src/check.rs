@@ -101,6 +101,7 @@ mod k3;
 mod k4;
 mod k5;
 mod layout2;
+mod menus;
 mod perf;
 mod secrets;
 mod market;
@@ -1866,6 +1867,27 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         market::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=edit2d: the 2D edit mode (chrome, sprite outline, drag, save, undo).
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("edit2d") {
+        edit2d::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=ux2a: the pictures of the UX2a screens, on a copy of Volley.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("ux2a") {
+        ux2a::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=menus: the menus of Pavio (title, pause, settings, died) in the UI editor, on a copy of the game's documents.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("menus") {
+        menus::run(&mut p, &shots, &root);
     }
 
     // PRISM_STUDIO_CHECK_ONLY=codex: the rules of prism.codex (Pavio M6 C), on the fixture project.

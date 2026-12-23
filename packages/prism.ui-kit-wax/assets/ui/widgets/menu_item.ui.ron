@@ -1,0 +1,12 @@
+// A line of a menu: a Button of paper when chosen. `{label}` is its text, `{value}` the `< name >` on the right (leave it empty for none).
+(
+    version: 1,
+    role: Prefab,
+    name: "MenuItem",
+    entities: [
+        ( id: "item", name: "Item", components: { "UiWidget": ( kind: Button, class: "wax_item" ) } ),
+        ( id: "wick", name: "Wick", parent: "item", components: { "UiWidget": ( kind: Panel, class: "wax_item_wick" ) } ),
+        ( id: "label", name: "Label", parent: "item", components: { "UiWidget": ( kind: Text, class: "wax_item_text" ), "Text": ( "{label}" ) } ),
+        ( id: "value", name: "Value", parent: "item", components: { "UiWidget": ( kind: Text, class: "wax_item_value" ), "Text": ( "{value}" ) } ),
+    ],
+)

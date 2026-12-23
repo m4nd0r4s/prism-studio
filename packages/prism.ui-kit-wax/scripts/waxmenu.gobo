@@ -1,0 +1,71 @@
+// prism.ui-kit-wax: the part of the kit that moves. A project writes
+//     use pkg::prism_ui_kit_wax::waxmenu
+// Every frame of a screen made of `wax_item` lines:
+//     waxmenu::tick(root, ["play", "options", "quit"])    // the flame goes beside the focused line, and its strip slides in
+// The lines are Buttons with these ids; each one has a child `<id>_wick` (the flame). Pages (a menu that opens another; the caller says where the focus goes back to):
+//     waxmenu::open("options_page", "options", "options_first")   // hides the page now on top, shows this one, remembers `options` to give the focus back
+//     waxmenu::back()                                              // the page before, with the focus where it was
+// `waxmenu::calm(true)` makes the glides instant (the player's "Calm menus").
+use ecs::{res, Entity, @resource}
+use ui
+
+/// What the menus remember: the line that had the flame at the last `tick` (its place in the list, -1 for none).
+@resource
+struct Waxed {
+    lit: int = -1,
+}
+
+/// How long the strip takes to slide in, in seconds, and how many steps it takes.
+fn glide_seconds() -> float { 0.1 }
+fn glide_steps() -> int { 3 }
+fn slide_pixels() -> float { 18.0 }
+
+/// Makes every glide of the screen instant, or lets them run.
+fn calm(on: bool) {
+    ui::set_calm(on)
+}
+
+/// The flame follows the focus, and the strip of the line that got it slides in.
+fn tick(root: Entity, ids: [string]) {
+    var now = -1
+    var i = 0
+    for id in ids {
+        if ui::is_focused(ui::find_in(root, id)) { now = i }
+        i += 1
+    }
+    var waxed = res<mut Waxed>()
+    if now == waxed.lit { return }
+    waxed.lit = now
+    var n = 0
+    for id in ids {
+        ui::set_visible(ui::find_in(root, "{id}_wick"), n == now)
+        n += 1
+    }
+    if now >= 0 {
+        ui::glide(ui::find_in(root, ids[now]), "left", 0.0 - slide_pixels(), 0.0, glide_seconds(), glide_steps())
+    }
+}
+
+/// A page opens over the others: it shows, the focus moves in it and goes to `first`.
+fn enter(page: string, first: string) {
+    ui::set_visible(ui::find(page), true)
+    ui::focus_scope(ui::find(page))
+    if first != "" { ui::focus(ui::find(first)) }
+}
+
+/// A page closes and the focus goes back to `line` of `back_page` (an empty `back_page` leaves the focus free).
+fn leave(page: string, back_page: string, line: string) {
+    ui::set_visible(ui::find(page), false)
+    if back_page == "" {
+        ui::clear_focus_scope()
+        return
+    }
+    ui::focus_scope(ui::find(back_page))
+    if line != "" { ui::focus(ui::find(line)) }
+}
+
+/// A screen starts over: no line has the flame yet.
+fn reset() {
+    var waxed = res<mut Waxed>()
+    waxed.lit = -1
+}

@@ -1,0 +1,11 @@
+// A setting that is a candle: a name, and a bar of wax whose length is the value.
+(
+    version: 1,
+    role: Prefab,
+    name: "MenuRowSlider",
+    entities: [
+        ( id: "row", name: "Row", components: { "UiWidget": ( kind: Panel, class: "wax_row" ) } ),
+        ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_label" ), "Text": ( "{label}" ) } ),
+        ( id: "slider", name: "Slider", parent: "row", components: { "UiWidget": ( kind: Slider, class: "wax_wick" ), "UiSlider": ( min: 0.0, max: 1.0, value: 1.0, step: 0.05 ) } ),
+    ],
+)

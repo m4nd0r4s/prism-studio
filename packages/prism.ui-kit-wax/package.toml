@@ -1,0 +1,17 @@
+[package]
+id = "prism.ui-kit-wax"
+version = "1.0.0"
+name = "Wax UI kit"
+description = "Menus of wax, paper and ink under a flame: a style sheet (page, item, row, wick, wax switch, choice, tab, tag, hint bar, dialog), seven widget prefabs, and a Gobo module (waxmenu) for the focus strip, the flame that follows it and pages that open and close with the focus. Moves by keyboard, gamepad and mouse (bevy_gobo_ui focus)."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["ui", "theme", "menu", "keyboard", "gamepad", "paper", "candle"]
+kinds = ["ui-kit"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+assets = "assets/"
+scripts = "scripts/"

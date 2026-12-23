@@ -1,0 +1,12 @@
+// The keys of the screen: a cap and a word, for each thing a key does. Fill the caps and the words from the input map (`hints::keys_of`).
+(
+    version: 1,
+    role: Prefab,
+    name: "HintBar",
+    entities: [
+        ( id: "bar", name: "Bar", components: { "UiWidget": ( kind: Panel, class: "wax_hintbar" ) } ),
+        ( id: "one", name: "One", parent: "bar", components: { "UiWidget": ( kind: Panel, class: "wax_hint" ) } ),
+        ( id: "one_cap", name: "Cap", parent: "one", components: { "UiWidget": ( kind: Text, class: "wax_cap" ), "Text": ( "{key}" ) } ),
+        ( id: "one_text", name: "Text", parent: "one", components: { "UiWidget": ( kind: Text, class: "wax_hint_text" ), "Text": ( "{text}" ) } ),
+    ],
+)

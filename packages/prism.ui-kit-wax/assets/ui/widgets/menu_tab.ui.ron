@@ -1,0 +1,10 @@
+// A tab of leather, like the notebook's: Q and E change it.
+(
+    version: 1,
+    role: Prefab,
+    name: "MenuTab",
+    entities: [
+        ( id: "tab", name: "Tab", components: { "UiWidget": ( kind: Button, class: "wax_tab" ) } ),
+        ( id: "label", name: "Label", parent: "tab", components: { "UiWidget": ( kind: Text, class: "wax_row_label" ), "Text": ( "{label}" ) } ),
+    ],
+)

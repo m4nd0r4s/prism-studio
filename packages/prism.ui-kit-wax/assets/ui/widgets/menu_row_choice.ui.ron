@@ -1,0 +1,11 @@
+// A setting with a few values: A and D (or the arrows of the pad) change `{value}`, shown as `< value >`.
+(
+    version: 1,
+    role: Prefab,
+    name: "MenuRowChoice",
+    entities: [
+        ( id: "row", name: "Row", components: { "UiWidget": ( kind: Button, class: "wax_row" ) } ),
+        ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_label" ), "Text": ( "{label}" ) } ),
+        ( id: "value", name: "Value", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_choice" ), "Text": ( "< {value} >" ) } ),
+    ],
+)
