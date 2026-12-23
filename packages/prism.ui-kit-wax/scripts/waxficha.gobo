@@ -1,0 +1,170 @@
+// prism.ui-kit-wax: the ficha, the page of a place or a person. A project writes
+//     use pkg::prism_ui_kit_wax::waxficha
+// and builds a widget tree for `ui::fill(slot, widget)`; `fill` leaves the slot alone when the tree is the same as last time, so it is fine to build it every frame.
+//
+//     let card = waxficha::ficha("wax_ficha_card", "forge",
+//         waxficha::band("forge", "anvil", "The Smithy", "Pedoa Rular, smith", "53 years old"),
+//         [waxficha::para("At the bench you can draw out a bar."), waxficha::section("THE BENCH NEEDS"), waxficha::chips([waxficha::chip("Iron bar x1 · in bag", "has")])],
+//         waxficha::foot([waxficha::key_item("V", "forge at the bench", true), waxficha::key_item("G", "talk", false)]))
+//
+// The trade is one of: forge kitchen tavern temple archive tannery woodcutter mine garden scribe square (the colour of the band and nothing else changes).
+// A glyph is one of the pixel drawings in ui/glyphs: anvil loaf mug axe pick sprout quill scale book drop flame map key lock pin hammer needle star
+// (and the chip marks tick bang cross, and dot). Text is the game's: this file has no words.
+// Every size is 16 px or more, every word on a coloured thing has the contrast of its ink (the band picks dark or light ink), and a chip always carries a word and a mark.
+use ui
+use ui::Widget
+
+fn glyph_dir() -> string { "packages/prism_ui_kit_wax/ui/glyphs" }
+
+/// The path of a glyph at a whole-pixel scale (2 for a band or a plate, 3, 4 for a portrait).
+fn glyph_path(name: string, scale: int) -> string { "{glyph_dir()}/{name}_{scale}.png" }
+
+fn glyph(name: string, scale: int) -> Widget {
+    return ui::image(glyph_path(name, scale), "")
+}
+
+/// The glyph of a trade (the drawing on its band, its sign and its portrait slot).
+fn trade_glyph(trade: string) -> string {
+    return match trade {
+        "forge" => "anvil",
+        "kitchen" => "loaf",
+        "tavern" => "mug",
+        "temple" => "flame",
+        "archive" => "book",
+        "tannery" => "needle",
+        "woodcutter" => "axe",
+        "mine" => "pick",
+        "garden" => "sprout",
+        "scribe" => "quill",
+        _ => "scale",
+    }
+}
+
+/// The colour class of a trade (the band and the portrait slot).
+fn tint(trade: string) -> string {
+    return match trade {
+        "forge" | "kitchen" | "tavern" | "temple" | "archive" | "tannery" | "woodcutter" | "mine" | "garden" | "scribe" => "wax_t_{trade}",
+        _ => "wax_t_square",
+    }
+}
+
+/// The ink that reads best on the colour of a trade: dark on the light bands, cream on the dark ones.
+fn ink(trade: string) -> string {
+    return match trade {
+        "forge" | "kitchen" | "temple" | "garden" => "wax_on_light",
+        _ => "wax_on_dark",
+    }
+}
+
+/// A key cap: the key as the map has it (`V`, `LMB`, a pad button).
+fn cap(label: string) -> Widget {
+    return ui::panel("class: wax_keycap", [ui::text(label, "class: wax_keycap_text")])
+}
+
+/// The band: a glyph, the title, and on the right a name and a small line under it (both may be empty). `text` is [title, side, sub].
+/// (A Gobo call takes at most four strings or lists, so the three texts travel as one list.)
+fn band(trade: string, glyph_name: string, text: [string]) -> Widget {
+    let paint = ink(trade)
+    var right: [Widget] = []
+    if text[1] != "" { right.push(ui::text(text[1], "class: wax_band_side {paint}")) }
+    if text[2] != "" { right.push(ui::text(text[2], "class: wax_band_sub {paint}")) }
+    var kids: [Widget] = [glyph(glyph_name, 2), ui::text(text[0], "class: wax_band_title {paint}")]
+    if right.len() > 0 { kids.push(ui::column("class: wax_band_who", right)) }
+    return ui::row("class: wax_band {tint(trade)}", kids)
+}
+
+fn section(label: string) -> Widget { return ui::text(label, "class: wax_sect") }
+
+fn para(text: string) -> Widget { return ui::text(text, "class: wax_para") }
+
+fn note(text: string) -> Widget { return ui::text(text, "class: wax_note") }
+
+/// A paragraph that shares a row with something else (a chip, a price): it takes what is left.
+fn para_row(text: string) -> Widget { return ui::text(text, "class: wax_para; width: auto; grow: 1") }
+
+/// Things side by side on one line of the page.
+fn row(kids: [Widget]) -> Widget { return ui::row("class: wax_row_flex", kids) }
+
+/// Takes no room: the right side of a ledger line that has no price.
+fn spacer() -> Widget { return ui::panel("width: 1; height: 1", []) }
+
+/// A line of the ledger: the key to press, what it does, and on the right a price (or a spacer).
+fn line(key: string, label: string, right: Widget) -> Widget {
+    return ui::row("class: wax_line_row", [cap(key), ui::text(label, "class: wax_line_text"), right])
+}
+
+/// A chip: `has` (you have it), `low` (some, not enough), `missing`, or `plain`. The mark is a drawing and the word is the text, so the state is never only a colour.
+fn chip(text: string, state: string) -> Widget {
+    var kids: [Widget] = []
+    let mark = match state {
+        "has" => "tick",
+        "low" => "bang",
+        "missing" => "cross",
+        _ => "",
+    }
+    if mark != "" { kids.push(glyph(mark, 2)) }
+    let text_class = if state == "plain" { "wax_chip_text" } else { "wax_chip_{state}_text" }
+    kids.push(ui::text(text, "class: {text_class}"))
+    return ui::row("class: wax_chip {if state == "plain" { "" } else { "wax_chip_{state}" }}", kids)
+}
+
+fn chips(list: [Widget]) -> Widget { return ui::row("class: wax_chips", list) }
+
+/// A price in days of life: a drop of wax and the number (`0.9d`).
+fn price(days: string) -> Widget {
+    return ui::row("class: wax_price", [glyph("drop", 2), ui::text(days, "class: wax_price_text")])
+}
+
+/// One key of a foot: the cap and what it does; `go` says it is the main one (its words are in ember).
+fn key_item(key: string, label: string, go: bool) -> Widget {
+    return ui::row("class: wax_foot_item", [cap(key), ui::text(label, "class: {if go { "wax_foot_go" } else { "wax_foot_text" }}")])
+}
+
+/// Several keys for one thing (`W S  choose`): the caps side by side, then the words.
+fn keys_item(keys: [string], label: string, go: bool) -> Widget {
+    var kids: [Widget] = []
+    for key in keys { kids.push(cap(key)) }
+    kids.push(ui::text(label, "class: {if go { "wax_foot_go" } else { "wax_foot_text" }}"))
+    return ui::row("class: wax_foot_item", kids)
+}
+
+fn foot(items: [Widget]) -> Widget { return ui::row("class: wax_foot", items) }
+
+/// The page: `size` is a class (`wax_ficha_card`, `wax_ficha_s|m|l|xl`), then the band, the lines and the foot.
+fn ficha(size: string, band_widget: Widget, lines: [Widget], foot_widget: Widget) -> Widget {
+    return ui::stack("class: wax_ficha {size}", [
+        ui::column("", [band_widget, ui::column("class: wax_ficha_body", lines), foot_widget]),
+        ui::panel("class: wax_ficha_stitch", []),
+    ])
+}
+
+/// A seal for a change of life (`+3d`, `-3d`) next to the candle: a drop of wax and the amount, on wax-red when life is lost and green when it is gained. The game shows it for two seconds.
+fn seal(text: string, gain: bool) -> Widget {
+    return ui::row("class: wax_seal {if gain { "wax_seal_gain" } else { "wax_seal_loss" }}", [glyph("drop", 2), ui::text(text, "class: wax_seal_text")])
+}
+
+/// A toast: the flame of the candle and a line. One at a time, in the lane (`wax_lane`).
+fn toast(text: string) -> Widget {
+    let flame = ui::stack("class: wax_toast_flame", [
+        ui::panel("class: wax_bf1", []),
+        ui::panel("class: wax_bf2", []),
+        ui::panel("class: wax_bf3", []),
+        ui::panel("class: wax_bf4", []),
+        ui::panel("class: wax_bf5", []),
+        ui::panel("position: absolute; left: 4; top: 12; width: 2; height: 6; background: #e8d8b8", []),
+    ])
+    return ui::row("class: wax_toast", [flame, ui::text(text, "class: wax_toast_text")])
+}
+
+/// The action pill: a key and what it does (for what is not a place: pick up, read the board).
+fn action(key: string, label: string) -> Widget {
+    var kids: [Widget] = []
+    if key != "" { kids.push(cap(key)) }
+    kids.push(ui::text(label, "class: wax_pill_action_text"))
+    return ui::row("class: wax_pill_action", kids)
+}
+
+/// The portrait slot of a dialog: the glyph of the trade on its colour.
+fn portrait(trade: string) -> Widget {
+    return ui::column("class: wax_portrait {tint(trade)}", [glyph(trade_glyph(trade), 4)])
+}
