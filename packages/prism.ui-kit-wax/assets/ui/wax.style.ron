@@ -426,7 +426,7 @@
         "wax_strip_dot": ( font_size: 22.0, color: "#c8aa7a" ),
         "wax_strip_word": ( font_size: 19.0, color: "$faded" ),
         // a question over the work (finish the piece?): a small ficha in the middle
-        "wax_bench_ask": ( position: "absolute", left: 0.0, top: 150.0, width: "100%", direction: "column", align: "center", z: 12 ),
+        "wax_bench_ask": ( position: "absolute", left: 424.0, right: 24.0, top: 410.0, direction: "column", align: "center", z: 12 ),
         "wax_ask_text": ( font_size: 28.0, color: "$ink", text_align: "center" ),
         "wax_ask_detail": ( font_size: 20.0, color: "$faded", text_align: "center" ),
         "wax_toast_narrow": ( max_width: 440.0 ),

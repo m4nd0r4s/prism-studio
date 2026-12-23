@@ -1,6 +1,6 @@
 [package]
 id = "prism.ui-kit-wax"
-version = "1.5.0"
+version = "1.5.1"
 name = "Wax UI kit"
 description = "Menus of wax, paper and ink under a flame: a style sheet (page, item, row, wick, wax switch, choice, tab, tag, hint bar, dialog), eight widget prefabs, the ficha (cards of a place, dialog, toasts and trade glyphs: module waxficha), the frame of the world (HUD plates, belt, key box, chits: module waxhud), and a Gobo module (waxmenu) for the focus strip, the flame that follows it and pages that open and close with the focus. Moves by keyboard, gamepad and mouse (bevy_gobo_ui focus)."
 authors = ["Prism"]

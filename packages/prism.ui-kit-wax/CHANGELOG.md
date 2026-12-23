@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.1
+- `wax_bench_ask` leaves the card's side free (it is centred in what is right of the card) and sits low, under the work (top 410).
+
 ## 1.5.0
 - **The bench** (Pavio screens S5, the forge, the kitchen, the carving): a card of instruments at the top left and one strip along the bottom for the work screens, as classes `wax_bench_*` and a Gobo module `waxbench` (`use pkg::prism_ui_kit_wax::waxbench`). The game gives lines of words; the kit has no words of its own.
 - Card: `waxbench::card(trade, glyph, [title, side, sub], rows)` and the rows `big(left, right)` (a word in ember and a grade or number), `row(label, value)`, `meter(label, value, part, tone)` (a track filled `part` percent, tone `ok low bad hot plain`; the value is always written beside it), `chip(words, "has|low|missing|plain")` and `chips(list)` (wrap), `entry(name, value, on)` (a line of a list, the one the keys are on in paper), `text`, `note`, `section`.
