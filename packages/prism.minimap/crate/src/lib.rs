@@ -6,6 +6,7 @@
 //! * the resources a game fills: [`MapPicture`] (the ground), [`MapView`] (who is in the middle), [`MapGuide`] (goal and route)
 //!   and [`MapDots`] (a crowd).
 mod draw;
+mod known;
 mod places;
 
 use bevy::asset::RenderAssetUsages;
@@ -18,6 +19,7 @@ use gobo::EntityId;
 use gobo::core::schema::Value;
 
 pub use draw::{Canvas, Scene, ScenePlace, ground_radius, to_world};
+pub use known::{Area, CELL, MapKnown};
 pub use places::{HEARD, ICONS, MapPlaces, Place, UNKNOWN, VISITED, icon_texels};
 
 /// The node of a UI document where the map is drawn. Give it a size that is a multiple of `texels`.
@@ -229,7 +231,7 @@ fn open(
 
 fn redraw(
     time: Res<Time<Real>>,
-    (picture, view, guide, dots, places): (Res<MapPicture>, Res<MapView>, Res<MapGuide>, Res<MapDots>, Res<MapPlaces>),
+    (picture, view, guide, dots, places, known): (Res<MapPicture>, Res<MapView>, Res<MapGuide>, Res<MapDots>, Res<MapPlaces>, Res<MapKnown>),
     maps: Query<(&Minimap, &ImageNode, &ComputedNode)>,
     pins: Query<(&MapPin, &GlobalTransform)>,
     mut images: ResMut<Assets<Image>>,
@@ -245,7 +247,7 @@ fn redraw(
         .filter(|p| p.0.shown)
         .map(|(pin, at)| (at.translation().xz(), pin.look))
         .collect();
-    let known: Vec<ScenePlace> = places
+    let shown: Vec<ScenePlace> = places
         .list
         .iter()
         .enumerate()
@@ -261,7 +263,7 @@ fn redraw(
             continue;
         };
         let mut canvas = Canvas::new(image.width());
-        Scene {
+        let scene = Scene {
             picture: &picture,
             centre: view.centre.xz(),
             turn: view.turn,
@@ -269,13 +271,17 @@ fn redraw(
             reach: map.reach.max(1.0),
             dots: &dots.0,
             pins: &pins,
-            places: &known,
+            places: &shown,
             goal: guide.goal.map(|g| g.xz()),
             route: if guide.shows(Way::Map) { &guide.route } else { &[] },
             compass: map.compass,
             now: time.elapsed_secs(),
+        };
+        if known.fog {
+            scene.draw_known(&mut canvas, &known);
+        } else {
+            scene.draw(&mut canvas);
         }
-        .draw(&mut canvas);
         image.data = Some(canvas.data);
     }
 }
@@ -481,6 +487,107 @@ impl MinimapApi {
         let at = ctx.world().resource::<MapPlaces>().hover_at;
         Value::Vec(vec![at.x as f64, at.y as f64])
     }
+    /// The map starts blank: the ground shows only where the player sees (`eye`), has seen before, or a sheet draws it (`fix_area`). Off, all the ground shows.
+    pub fn fog(ctx: &mut HostCtx, on: bool) {
+        ctx.world().resource_mut::<MapKnown>().fog = on;
+    }
+    /// Metres the player sees round them (25 by default).
+    pub fn eye(ctx: &mut HostCtx, metres: f64) {
+        ctx.world().resource_mut::<MapKnown>().eye = (metres as f32).clamp(1.0, 2000.0);
+    }
+    /// Metres the player sees round them now.
+    pub fn eye_reach(ctx: &mut HostCtx) -> f64 {
+        f64::from(ctx.world().resource::<MapKnown>().eye)
+    }
+    /// The player looks from where they stand: every square within `metres` is learned for good. Returns how many were new.
+    pub fn see(ctx: &mut HostCtx, metres: f64) -> i64 {
+        let world = ctx.world();
+        let centre = world.resource::<MapView>().centre.xz();
+        world.resource_mut::<MapKnown>().see(centre, metres as f32) as i64
+    }
+    /// The player has seen what lies within `metres` of a point (a lookout, a walk by cart). Returns how many squares were new.
+    #[gobo(values, sig = "(at: Vec3, metres: float) -> int")]
+    pub fn see_at(ctx: &mut HostCtx, at: Value, metres: Value) -> Value {
+        let metres = match metres {
+            Value::Float(m) => m as f32,
+            Value::Int(m) => m as f32,
+            _ => 0.0,
+        };
+        let new = match &at {
+            Value::Vec(v) if v.len() == 3 => ctx.world().resource_mut::<MapKnown>().see(Vec2::new(v[0] as f32, v[2] as f32), metres),
+            _ => 0,
+        };
+        Value::Int(new as i64)
+    }
+    /// Squares of the ground the player has seen (8 m a side).
+    pub fn known_count(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<MapKnown>().count() as i64
+    }
+    /// What the player has seen, as text for the save (a few KB at most). `known_load` brings it back, before or after the ground exists.
+    pub fn known_save(ctx: &mut HostCtx) -> String {
+        ctx.world().resource::<MapKnown>().save()
+    }
+    pub fn known_load(ctx: &mut HostCtx, text: String) {
+        ctx.world().resource_mut::<MapKnown>().load(&text);
+    }
+    /// Goes up whenever a square is learned: save when it does.
+    pub fn known_version(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<MapKnown>().version as i64
+    }
+    /// Forgets everything seen (a new character).
+    pub fn known_clear(ctx: &mut HostCtx) {
+        ctx.world().resource_mut::<MapKnown>().forget();
+    }
+    /// What the map shows at a point: 0 paper, 1 ground the player sees or has seen, 2 ground a sheet draws (it may be shifted by its error). Without fog, always 1.
+    #[gobo(values, sig = "(at: Vec3) -> int")]
+    pub fn ground_at(ctx: &mut HostCtx, at: Value) -> Value {
+        let world = ctx.world();
+        let from = world.resource::<MapView>().centre.xz();
+        let known = world.resource::<MapKnown>();
+        let shown = match &at {
+            Value::Vec(v) if v.len() == 3 => {
+                let p = Vec2::new(v[0] as f32, v[2] as f32);
+                if !known.fog {
+                    1
+                } else {
+                    match known.sees(p, from) {
+                        None => 0,
+                        Some(shift) if shift == Vec2::ZERO => 1,
+                        Some(_) => 2,
+                    }
+                }
+            }
+            _ => 0,
+        };
+        Value::Int(shown)
+    }
+    /// A sheet draws the ground round a place: a disc of `radius` metres round `centre`, shifted by `shift` (the error of whoever drew it). The same id again replaces it.
+    #[gobo(values, sig = "(id: string, centre: Vec3, radius: float, shift: Vec3)")]
+    pub fn fix_area(ctx: &mut HostCtx, id: Value, centre: Value, radius: Value, shift: Value) {
+        let radius = match radius {
+            Value::Float(r) => r as f32,
+            Value::Int(r) => r as f32,
+            _ => 0.0,
+        };
+        if let (Value::Str(id), Value::Vec(c), Value::Vec(s)) = (&id, &centre, &shift)
+            && c.len() == 3
+            && s.len() == 3
+        {
+            ctx.world().resource_mut::<MapKnown>().fix_area(id, Vec2::new(c[0] as f32, c[2] as f32), radius, Vec2::new(s[0] as f32, s[2] as f32));
+        }
+    }
+    /// The sheet no longer draws the ground round this place.
+    pub fn fix_drop(ctx: &mut HostCtx, id: String) {
+        ctx.world().resource_mut::<MapKnown>().drop_area(&id);
+    }
+    /// No sheet draws any ground.
+    pub fn fix_clear(ctx: &mut HostCtx) {
+        ctx.world().resource_mut::<MapKnown>().clear_areas();
+    }
+    /// How many places a sheet draws now.
+    pub fn fix_count(ctx: &mut HostCtx) -> i64 {
+        ctx.world().resource::<MapKnown>().areas().len() as i64
+    }
     /// Shows or hides the pin of an entity that has a `MapPin`.
     pub fn show_pin(ctx: &mut HostCtx, pin: EntityId, shown: bool) {
         if let Some(mut pin) = ctx.world().get_mut::<MapPin>(Entity::from_bits(pin.0)) {
@@ -508,8 +615,9 @@ impl Plugin for PrismPackagePlugin {
             .init_resource::<MapGuide>()
             .init_resource::<MapDots>()
             .init_resource::<MapPlaces>()
+            .init_resource::<MapKnown>()
             .init_resource::<MapPointer>()
-            .add_systems(Update, (open, places::visit_near))
+            .add_systems(Update, (open, places::visit_near, known::fit_to_picture, known::look_round).chain())
             .add_systems(PostUpdate, (hover, redraw).chain().after(TransformSystems::Propagate));
     }
 }

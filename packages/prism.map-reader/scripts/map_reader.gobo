@@ -2,6 +2,7 @@
 // they can make out. The places a reader learns of are heard of on the minimap, faded until they are seen.
 use inventory
 use mapreader
+use math::Vec3
 use minimap
 use save
 use toast
@@ -26,3 +27,19 @@ fn read(uid: int, eye: float) -> int {
 }
 
 fn line(uid: int) -> string { return mapreader::summary(inventory::field(uid, "places")) }
+
+/// The sheets in the bag draw the ground round their places on the map (a map with fog): 60 m round each place, pushed off by the error of whoever drew the sheet.
+/// Two sheets of the same place keep the better one. Call it when the sheets in the bag change; with no sheet the map draws nothing of its own.
+fn show(sheets: [string], radius: float) -> int {
+    var merged = ""
+    for sheet in sheets { merged = mapreader::merge(merged, sheet) }
+    minimap::fix_clear()
+    var drawn = 0
+    for line in mapreader::areas(merged, radius) {
+        let f = line.split("|")
+        if f.len() < 5 { continue }
+        minimap::fix_area(f[0], minimap::place_at(f[0]), f[2].parse_float().unwrap_or(radius), Vec3::new(f[3].parse_float().unwrap_or(0.0), 0.0, f[4].parse_float().unwrap_or(0.0)))
+        drawn += 1
+    }
+    return drawn
+}

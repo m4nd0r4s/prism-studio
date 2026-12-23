@@ -48,5 +48,34 @@ fn pointer_over(id: string)
 fn pointer_clear()
 /// Where the icon of the place under the pointer is on the screen, in logical pixels from the top left of the window.
 fn hover_at() -> Vec2
+/// The map starts blank: the ground shows only where the player sees (`eye`), has seen before, or a sheet draws it (`fix_area`). Off, all the ground shows.
+fn fog(on: bool)
+/// Metres the player sees round them (25 by default).
+fn eye(metres: float)
+/// Metres the player sees round them now.
+fn eye_reach() -> float
+/// The player looks from where they stand: every square within `metres` is learned for good. Returns how many were new.
+fn see(metres: float) -> int
+/// The player has seen what lies within `metres` of a point (a lookout, a walk by cart). Returns how many squares were new.
+fn see_at(at: Vec3, metres: float) -> int
+/// Squares of the ground the player has seen (8 m a side).
+fn known_count() -> int
+/// What the player has seen, as text for the save (a few KB at most). `known_load` brings it back, before or after the ground exists.
+fn known_save() -> string
+fn known_load(text: string)
+/// Goes up whenever a square is learned: save when it does.
+fn known_version() -> int
+/// Forgets everything seen (a new character).
+fn known_clear()
+/// What the map shows at a point: 0 paper, 1 ground the player sees or has seen, 2 ground a sheet draws (it may be shifted by its error). Without fog, always 1.
+fn ground_at(at: Vec3) -> int
+/// A sheet draws the ground round a place: a disc of `radius` metres round `centre`, shifted by `shift` (the error of whoever drew it). The same id again replaces it.
+fn fix_area(id: string, centre: Vec3, radius: float, shift: Vec3)
+/// The sheet no longer draws the ground round this place.
+fn fix_drop(id: string)
+/// No sheet draws any ground.
+fn fix_clear()
+/// How many places a sheet draws now.
+fn fix_count() -> int
 /// Shows or hides the pin of an entity that has a `MapPin`.
 fn show_pin(pin: Entity, shown: bool)

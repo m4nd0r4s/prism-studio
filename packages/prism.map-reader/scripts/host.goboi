@@ -12,5 +12,7 @@ fn news(sheet: string, limit: float, known: string) -> [string]
 fn add(sheet: string, id: string, error: float) -> string
 /// Two sheets as one, with the better fix of each place.
 fn merge(a: string, b: string) -> string
+/// The discs a sheet draws on the map, one text each: `id|error|radius|dx|dz` (metres). The ground inside a disc shows `dx`, `dz` metres off where it lies.
+fn areas(sheet: string, radius: float) -> [string]
 /// A sheet told in a line.
 fn summary(sheet: string) -> string

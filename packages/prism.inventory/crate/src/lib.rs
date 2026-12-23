@@ -389,6 +389,14 @@ impl InventoryApi {
             (0..b.pieces.len()).filter(|&i| b.pieces[i].name == item && !b.pieces[i].broken && b.reachable(i)).min_by(|&x, &y| b.pieces[x].wear.total_cmp(&b.pieces[y].wear)).map_or(0, |i| i64::from(b.pieces[i].uid))
         })
     }
+    /// The numbers of every reachable piece with this name, with commas (the least worn first): for lists where each piece is told apart by its fields.
+    pub fn uids_of(ctx: &mut HostCtx, item: String) -> String {
+        with(ctx, |b| {
+            let mut found: Vec<usize> = (0..b.pieces.len()).filter(|&i| b.pieces[i].name == item && !b.pieces[i].broken && b.reachable(i)).collect();
+            found.sort_by(|&x, &y| b.pieces[x].wear.total_cmp(&b.pieces[y].wear));
+            found.iter().map(|&i| b.pieces[i].uid.to_string()).collect::<Vec<_>>().join(",")
+        })
+    }
     /// Where a piece is: "pack", "hide", "ground", a strap ("hands", "back", "belt", "hip") or a place of the body ("head", "chest", "arms", "legs", "waist"); empty when there is no such piece.
     pub fn place_of(ctx: &mut HostCtx, uid: i64) -> String {
         with(ctx, |b| {

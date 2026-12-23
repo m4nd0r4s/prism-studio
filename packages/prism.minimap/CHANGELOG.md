@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- A map that starts blank (`MapKnown`, `minimap::fog(true)`): the ground shows only where the player sees (`minimap::eye`, 25 m), where they have seen before (squares of 8 m that never fade) and where a sheet draws it. The rest is paper. `minimap::see`, `see_at`, `known_count`, `known_save`/`known_load`/`known_version`/`known_clear`, `ground_at`.
+- Sheets draw the ground: `minimap::fix_area(id, centre, radius, shift)` draws a disc round a place, shifted by the error of whoever drew it; `fix_drop`, `fix_clear`, `fix_count`. Seen ground always wins over a sheet.
+- `Scene::draw_known`. Without fog nothing changes.
+- The `quarry` icon had a row of eight texels.
+
 ## 1.1.0
 
 - Places that are learned (1.1.0): `MapPlaces` and `minimap::place_add`, `place_hear`, `place_visit`, `place_state`, `place_nearest`, `place_name`, `places_save`, `places_load`, `places_version`, `places_clear`. Heard-of places are drawn faded, visited ones in colour, each with a seven-texel icon (`smithy`, `bakery`, `tavern`, `market`, `archive`, `temple`, `healing`, `guard`, `master`, `flag`); the middle of the map coming within a place's reach is a visit.

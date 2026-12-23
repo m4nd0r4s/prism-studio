@@ -141,6 +141,8 @@ pub struct Meta {
     pub title: String,
     /// The seal engraved in it, for the enchanting to come (the Hours' Magic).
     pub seal: String,
+    /// The places a sheet of paper (a map) lists, as `id` or `id@metres` joined with commas (prism.map-reader reads it).
+    pub places: String,
     /// Each material and where it came from ("hide", "moss boar you hunted").
     pub materials: Vec<(String, String)>,
     /// What happened to it, oldest first.
@@ -184,6 +186,7 @@ impl Meta {
             "grade" => self.grade = value.into(),
             "title" => self.title = value.into(),
             "seal" => self.seal = value.into(),
+            "places" => self.places = value.into(),
             "durability" => self.durability = value.parse().unwrap_or(0.0),
             "charges" => self.charges = value.parse().unwrap_or(0),
             "material" => {
@@ -261,6 +264,7 @@ impl Meta {
             "grade" => self.grade.clone(),
             "title" => self.title.clone(),
             "seal" => self.seal.clone(),
+            "places" => self.places.clone(),
             "durability" => format!("{}", self.durability),
             "charges" => self.charges.to_string(),
             "material" => self.materials.iter().map(|(n, o)| if o.is_empty() { n.clone() } else { format!("{n} ({o})") }).collect::<Vec<_>>().join(", "),
@@ -284,7 +288,7 @@ impl Meta {
     /// As text for a save: `key=value` joined by `^`, with what would break the text written as `%XX`.
     pub fn encode(&self) -> String {
         let mut out: Vec<String> = vec![];
-        for key in ["maker", "when", "place", "grade", "title", "seal"] {
+        for key in ["maker", "when", "place", "grade", "title", "seal", "places"] {
             let v = self.get(key);
             if !v.is_empty() {
                 out.push(format!("{key}={}", escape(&v)));

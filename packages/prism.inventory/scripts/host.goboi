@@ -72,6 +72,8 @@ fn page_tear(uid: int, page: int) -> bool
 fn field(uid: int, key: string) -> string
 /// The number of the piece that can be reached and has this name (the least worn one first), 0 when there is none.
 fn uid_of(item: string) -> int
+/// The numbers of every reachable piece with this name, with commas (the least worn first): for lists where each piece is told apart by its fields.
+fn uids_of(item: string) -> string
 /// Where a piece is: "pack", "hide", "ground", a strap ("hands", "back", "belt", "hip") or a place of the body ("head", "chest", "arms", "legs", "waist"); empty when there is no such piece.
 fn place_of(uid: int) -> string
 /// How worn a piece is, from 0 (new) to 1 (about to break). For making things in a test or a trade.

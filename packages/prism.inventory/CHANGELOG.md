@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- The field `places` (`set_field(uid, "places", ...)`, `field(uid, "places")`): the places a map lists, kept in the save. Until now the key was refused, so no map carried its places.
+- `uids_of(item)`: the numbers of every reachable piece with that name (written by another session).
+
 ## 1.9.0
 - Stamped piles: pieces that differ only in their stamp (maker, place, grade, day, with no measures or factors) share a pile when the stamp is the same, so a gift of three loaves is one pile that says who made it. A piece with measures or factors still never stacks. `Meta::is_stamp()`.
 - `add_stamped(item, maker, place, grade, day)` host fn: a unique instance with maker and grade (quest rewards, shop stock). Gobo `inventory::add_stamped`.

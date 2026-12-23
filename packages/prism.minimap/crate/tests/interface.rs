@@ -1,7 +1,7 @@
 //! `scripts/host.goboi` is what the language server reads: it must match the crate. Run with
 //! `UPDATE_GOBOI=1` to rewrite it.
 use bevy::prelude::*;
-use prism_minimap::{Canvas, MapGuide, MapPicture, PinLook, Scene};
+use prism_minimap::{Canvas, MapGuide, MapKnown, MapPicture, PinLook, Scene};
 use std::path::Path;
 
 #[test]
@@ -153,4 +153,66 @@ fn the_pointer_maps_back_to_the_world() {
     let texels = Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
     let back = prism_minimap::to_world(texels, radius, reach, turn, centre);
     assert!(back.distance(world) < 1e-3, "{back}");
+}
+
+#[test]
+fn a_map_with_fog_shows_ground_only_where_it_was_seen() {
+    let picture = land();
+    let mut known = MapKnown::default();
+    known.fog = true;
+    known.eye = 10.0;
+    known.fit(Vec2::splat(-100.0), Vec2::splat(200.0));
+    // a square away to the right was seen before: it stays
+    known.see(Vec2::new(30.0, 0.0), 6.0);
+    let mut canvas = Canvas::new(106);
+    Scene {
+        picture: &picture,
+        centre: Vec2::ZERO,
+        turn: 0.0,
+        heading: 0.0,
+        reach: 50.0,
+        dots: &[],
+        pins: &[],
+        places: &[],
+        goal: None,
+        route: &[],
+        compass: false,
+        now: 0.0,
+    }
+    .draw_known(&mut canvas, &known);
+    // in the eye: the ground (the middle is under the arrow of the hero, so look beside it)
+    assert_eq!(colour(&canvas, 53 + 5, 53 + 5)[..3], GRASS);
+    // seen before and far from the eye: the house
+    assert_eq!(colour(&canvas, 53 + 30, 53)[..3], HOUSE);
+    // never seen: paper, not grass, not the dark beyond
+    let paper = colour(&canvas, 53 - 35, 53 - 35);
+    assert_ne!(paper[..3], GRASS);
+    assert_eq!(paper[3], 255);
+}
+
+#[test]
+fn a_wide_map_with_fog_still_shows_the_eye() {
+    let picture = land();
+    let mut known = MapKnown::default();
+    known.fog = true;
+    known.fit(Vec2::splat(-100.0), Vec2::splat(200.0));
+    let mut canvas = Canvas::new(280);
+    Scene {
+        picture: &picture,
+        centre: Vec2::ZERO,
+        turn: 0.0,
+        heading: 0.0,
+        reach: 230.0,
+        dots: &[],
+        pins: &[],
+        places: &[],
+        goal: None,
+        route: &[],
+        compass: true,
+        now: 0.0,
+    }
+    .draw_known(&mut canvas, &known);
+    // 25 m of eye is a dozen texels here: grass beside the hero, paper beyond
+    assert_eq!(colour(&canvas, 140 + 6, 140 + 6)[..3], GRASS);
+    assert_ne!(colour(&canvas, 140 + 60, 140 + 60)[..3], GRASS);
 }

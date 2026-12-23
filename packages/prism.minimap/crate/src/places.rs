@@ -178,7 +178,7 @@ pub const ICONS: &[Icon] = &[
     // a mine mouth under timber
     Icon { kind: "mine", rows: [".#####.", "#aaaaa#", "#a###a#", "#a#b#a#", "#a#b#a#", "#a#b#a#", "#######"], palette: [[0x8a, 0x82, 0x7a], [0x2a, 0x22, 0x1e], [0xd6, 0xa4, 0x41]] },
     // a rock slope with a seam
-    Icon { kind: "quarry", rows: ["...#...", "..#a#..", ".#aab#.", ".#abba#", "#aabaa#", "#aaaaab#", "#######"], palette: [[0x9a, 0x94, 0x8c], [0xc2, 0x6a, 0x3a], [0xff, 0xfb, 0xe0]] },
+    Icon { kind: "quarry", rows: ["...#...", "..#a#..", ".#aab#.", ".#abba#", "#aabaa#", "#aaaab#", "#######"], palette: [[0x9a, 0x94, 0x8c], [0xc2, 0x6a, 0x3a], [0xff, 0xfb, 0xe0]] },
     // mud with an iron nodule
     Icon { kind: "bog", rows: [".......", "..###..", ".#bbb#.", "#aabaa#", "#aaaaa#", ".#####.", "......."], palette: [[0x5a, 0x46, 0x36], [0xb0, 0x58, 0x3a], [0xff, 0xfb, 0xe0]] },
     // a lump of clay beside water

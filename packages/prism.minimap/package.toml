@@ -1,8 +1,8 @@
 [package]
 id = "prism.minimap"
-version = "1.1.0"
+version = "1.2.0"
 name = "Minimap"
-description = "A round pixel-art map that turns with the camera: pins on entities, a goal that stays on the rim when it is far, and a dotted route."
+description = "A round pixel-art map that turns with the camera: pins on entities, a goal that stays on the rim when it is far, a dotted route, places that are learned, and a map that can start blank and keeps what the player has seen."
 authors = ["Prism"]
 license = "MIT OR Apache-2.0"
 tags = ["ui", "map", "rust"]

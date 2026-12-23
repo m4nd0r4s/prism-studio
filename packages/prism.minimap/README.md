@@ -31,3 +31,16 @@ minimap::places_version()            // goes up when something was learned: save
 
 Kinds with an icon of their own: `smithy`, `bakery`, `tavern`, `market`, `archive`, `temple`, `healing`, `guard`, `master`; any other word draws a flag.
 A `Minimap` with `hover: true` (a big map) finds the place under the pointer: `minimap::hover_name()`, `hover_state()` and `hover_at()` (where its icon is on the screen, for a tooltip). `minimap::pointer_at(x, y)` stands in for the mouse (-0.5 to 0.5 across the map) in tests.
+
+## A map that starts blank
+
+```gobo
+minimap::fog(true)              // the ground shows only where the player sees, has seen, or a sheet draws it; the rest is paper
+minimap::eye(25.0)              // metres the player sees round them
+save::set_string("known", minimap::known_save())    // squares of 8 m, as text (a few KB); `known_load` brings it back, before the ground exists too
+minimap::known_version()        // goes up when a square is learned: save then
+minimap::fix_area("smithy.0", at, 60.0, shift)      // a sheet in the bag draws 60 m round a place, `shift` metres off where it lies; `fix_drop`, `fix_clear`
+minimap::ground_at(point)       // 0 paper, 1 seen, 2 drawn by a sheet
+```
+
+What was seen never fades. Seen ground always shows true; a sheet fills only what is still paper.

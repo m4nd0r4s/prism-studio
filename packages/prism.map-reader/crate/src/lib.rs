@@ -52,6 +52,37 @@ pub fn merge(a: &str, b: &str) -> String {
     write(&out)
 }
 
+/// A disc a sheet draws on the map: the place, how far out the mapmaker's fix of it was, how far from the place the sheet shows the ground, and where the error pushed it (metres, x and z).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Disc {
+    pub id: String,
+    pub error: f32,
+    pub radius: f32,
+    pub dx: f32,
+    pub dz: f32,
+}
+
+/// The way a place is out on a sheet: the same for the same place every time (a hash of its id), so a crooked sheet stays crooked the same way.
+fn direction(id: &str) -> (f32, f32) {
+    let mut h: u32 = 2166136261;
+    for b in id.bytes() {
+        h = (h ^ b as u32).wrapping_mul(16777619);
+    }
+    let angle = (h % 3600) as f32 / 3600.0 * std::f32::consts::TAU;
+    (angle.cos(), angle.sin())
+}
+
+/// The discs a sheet draws: `radius` metres round each of its places, pushed `error` metres off where the place lies.
+pub fn areas(sheet: &str, radius: f32) -> Vec<Disc> {
+    parse(sheet)
+        .into_iter()
+        .map(|e| {
+            let (x, z) = direction(&e.id);
+            Disc { dx: x * e.error, dz: z * e.error, id: e.id, error: e.error, radius }
+        })
+        .collect()
+}
+
 /// A sheet in a line: how many places and how well they are fixed.
 pub fn summary(sheet: &str) -> String {
     let all = parse(sheet);
@@ -91,6 +122,10 @@ impl MapreaderApi {
     pub fn merge(_ctx: &mut HostCtx, a: String, b: String) -> String {
         merge(&a, &b)
     }
+    /// The discs a sheet draws on the map, one text each: `id|error|radius|dx|dz` (metres). The ground inside a disc shows `dx`, `dz` metres off where it lies.
+    pub fn areas(_ctx: &mut HostCtx, sheet: String, radius: f64) -> Vec<String> {
+        areas(&sheet, radius as f32).into_iter().map(|d| format!("{}|{:.1}|{:.0}|{:.2}|{:.2}", d.id, d.error, d.radius, d.dx, d.dz)).collect()
+    }
     /// A sheet told in a line.
     pub fn summary(_ctx: &mut HostCtx, sheet: String) -> String {
         summary(&sheet)
@@ -114,4 +149,20 @@ impl Plugin for PrismPackagePlugin {
 /// The text of `scripts/host.goboi`: the interface of `mapreader` for the language server.
 pub fn interface() -> String {
     format!("// The interface of prism.map-reader (made by `cargo test` in crate/): the mapreader module.\n{}", MapreaderApi::module().goboi())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sheet_draws_a_disc_round_each_place_pushed_by_its_error() {
+        let discs = areas("temple,mill@16,well@31", 60.0);
+        assert_eq!(discs.len(), 3);
+        assert_eq!((discs[0].dx, discs[0].dz), (0.0, 0.0), "an exact place is not pushed");
+        let mill = &discs[1];
+        assert!(((mill.dx * mill.dx + mill.dz * mill.dz).sqrt() - 16.0).abs() < 0.01);
+        assert_eq!(mill.radius, 60.0);
+        assert_eq!(areas("mill@16", 60.0)[0], *mill, "the same push every time");
+    }
 }

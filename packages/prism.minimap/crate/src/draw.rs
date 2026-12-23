@@ -1,6 +1,6 @@
 //! Draws the map, texel by texel: a hundred texels a side cost a fraction of a millisecond, and need no shader.
 use crate::places::{icon_texels, VISITED};
-use crate::{MapPicture, PinLook};
+use crate::{MapKnown, MapPicture, PinLook};
 use bevy::math::Vec2;
 
 type Colour = [u8; 3];
@@ -8,6 +8,8 @@ type Colour = [u8; 3];
 const RIM: Colour = [0x4a, 0x3f, 0x33];
 const RIM_LIGHT: Colour = [0xc2, 0xb0, 0x8a];
 const BEYOND: Colour = [0x12, 0x30, 0x2f];
+/// The paper of a map that does not show the ground there (not seen yet).
+const PAPER: Colour = [0xdf, 0xd3, 0xb2];
 const INK: Colour = [0x0b, 0x1a, 0x1e];
 const HERO: Colour = [0xff, 0xfb, 0xe0];
 const GOLD: Colour = [0xff, 0xd9, 0x4a];
@@ -174,7 +176,27 @@ impl Scene<'_> {
         Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c)
     }
 
+    /// The colour of the ground at a point of the world. A map with fog shows the ground only where the player sees or has seen, or a sheet draws it (a sheet's disc is shifted by its error); the rest is paper.
+    fn ground(&self, p: Vec2, known: Option<&MapKnown>) -> Colour {
+        match known {
+            None => self.picture.at(p).unwrap_or(BEYOND),
+            Some(k) => match k.sees(p, self.centre) {
+                Some(shift) => self.picture.at(p - shift).unwrap_or(BEYOND),
+                None => PAPER,
+            },
+        }
+    }
+
     pub fn draw(&self, canvas: &mut Canvas) {
+        self.draw_with(canvas, None);
+    }
+
+    /// The same, with the ground hidden where the player has not seen it (see [`MapKnown`]).
+    pub fn draw_known(&self, canvas: &mut Canvas, known: &MapKnown) {
+        self.draw_with(canvas, Some(known));
+    }
+
+    fn draw_with(&self, canvas: &mut Canvas, known: Option<&MapKnown>) {
         let (middle, side) = (canvas.middle(), canvas.side);
         let radius = ground_radius(canvas.side as f32, self.compass);
         let centre = Vec2::splat(middle);
@@ -191,7 +213,7 @@ impl Scene<'_> {
                     let (mut sum, mut n) = ([0u32; 3], 0u32);
                     for (dx, dy) in taps {
                         let (u, v) = ((p.x + dx * spread) * metres, (p.y + dy * spread) * metres);
-                        let colour = self.picture.at(self.centre + Vec2::new(u * c + v * s, v * c - u * s)).unwrap_or(BEYOND);
+                        let colour = self.ground(self.centre + Vec2::new(u * c + v * s, v * c - u * s), known);
                         for k in 0..3 {
                             sum[k] += colour[k] as u32;
                         }

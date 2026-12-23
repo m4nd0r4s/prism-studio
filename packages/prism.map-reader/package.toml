@@ -1,6 +1,6 @@
 [package]
 id = "prism.map-reader"
-version = "0.1.0"
+version = "0.2.0"
 name = "Map reader"
 description = "What a drawn map says to whoever reads it: a sheet that lists places with how far out each one is, which of them can still be read, which the reader learns of, how maps merge and how a sheet is told in a line."
 authors = ["Prism"]
