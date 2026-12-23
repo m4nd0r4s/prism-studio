@@ -1,0 +1,17 @@
+[package]
+id = "prism.secrets"
+version = "0.1.0"
+name = "Secrets"
+description = "Things a game hides and how a player comes to know them: a secret has a place, clues (a thing someone says, a small thing seen, a sheet that lists it, a trade that knows it) and three states (unknown, rumour, found); a rumour is a faded mark that says maybe here, looking closely at the spot finds it, and each find gives the clue to the next."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["exploration", "discovery", "map", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

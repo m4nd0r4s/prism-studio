@@ -38,7 +38,8 @@ const SHOPS: &str = r#"{
   {"id": "ismar", "name": "Ismar", "town": "casca", "purse": 4.0, "wants": [{"good": "map"}]},
   {"id": "bard", "name": "The room", "town": "casca", "purse": 1.0, "wants": [{"good": "song", "taxed": false}]},
   {"id": "scale", "name": "The Market scale", "town": "casca", "place": "Market", "purse": 3.0, "any_basic": true, "pay": 0.4},
-  {"id": "far", "name": "Far buyer", "town": "ferro", "purse": 50.0, "wants": [{"good": "stew"}]}
+  {"id": "far", "name": "Far buyer", "town": "ferro", "purse": 50.0, "wants": [{"good": "stew"}]},
+  {"id": "night", "name": "The night stall", "town": "casca", "purse": 5.0, "hidden": true, "wants": [{"good": "map"}]}
  ],
  "counters": [
   {"id": "bakery", "name": "Bakery", "town": "casca", "place": "Bakery", "goods": [{"good": "bread", "price": 2.0, "cap": 12, "out": "The baker bakes 12 loaves a day and they are gone."}]},
@@ -284,6 +285,16 @@ fn a_sale_pays_five_percent_to_the_town_and_burns_five() {
     assert!(near(t2.price, 0.3));
     assert!(m.sell(&mut s, "bard", "song", 0.3, -1.0).ok());
     assert!(!m.sell(&mut s, "bard", "song", 0.3, -1.0).ok(), "the room's purse is 1 day");
+}
+
+#[test]
+fn a_hidden_buyer_pays_the_town_nothing_and_the_flame_its_share() {
+    let m = market();
+    let mut s = store(0);
+    let q = m.sell(&mut s, "night", "map", 2.0, -1.0);
+    assert!(near(q.town_tax, 0.0) && near(q.burned, 0.1) && near(q.net, 1.9), "{q:?}");
+    assert!(near(Market::town_pot(&s, "casca"), 0.0));
+    assert!(near(Market::burned(&s), 0.1));
 }
 
 #[test]

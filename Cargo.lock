@@ -5656,6 +5656,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism_secrets"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_gobo",
+ "gobo",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "prism_shader"
 version = "0.0.0"
 dependencies = [
@@ -5713,6 +5724,7 @@ dependencies = [
  "prism_nodes",
  "prism_profiler",
  "prism_scene",
+ "prism_secrets",
  "prism_slp",
  "prism_sound",
  "prism_studio_core",

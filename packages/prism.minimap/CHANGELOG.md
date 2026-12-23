@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The icon `secret` (a keyhole): what a game hides, in colour when found and faded when only heard of (`prism.secrets`, pavio-jogo-81e.1).
+
 ## 1.2.0
 
 - A map that starts blank (`MapKnown`, `minimap::fog(true)`): the ground shows only where the player sees (`minimap::eye`, 25 m), where they have seen before (squares of 8 m that never fade) and where a sheet draws it. The rest is paper. `minimap::see`, `see_at`, `known_count`, `known_save`/`known_load`/`known_version`/`known_clear`, `ground_at`.

@@ -31,6 +31,8 @@ prism_profiler = { path = "../prism_profiler" }
 prism_sound = { path = "../../packages/prism.sound/crate" }
 # The Mercado panel: the same market book and rules the game runs.
 prism_market = { path = "../../packages/prism.market/crate" }
+# The Segredos panel: the same book of secrets and rules the game runs.
+prism_secrets = { path = "../../packages/prism.secrets/crate" }
 bevy_gobo = { path = "../../../gobo/bevy/bevy_gobo" }
 rfd.workspace = true
 image.workspace = true

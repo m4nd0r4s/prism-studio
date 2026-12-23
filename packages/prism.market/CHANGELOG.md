@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `Buyer.hidden`: a buyer the town does not see (a hidden stall of `prism.secrets`): the town takes no share of what he pays, the flame still burns its 5% (pavio-jogo-81e.1).
 - `Market::set_news_age` / `news_age` and `market::set_news_age` / `news_age`: the news of a town can be old (a peddler brings what a town paid when he left it): its weekday table is read that many days back, no fact counts, and the quote says so in its reasons (pavio-jogo-ssu.1).
 
 ## 0.1.0

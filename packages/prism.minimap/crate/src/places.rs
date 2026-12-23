@@ -175,6 +175,8 @@ pub const ICONS: &[Icon] = &[
     Icon { kind: "guard", rows: ["#######", "#aabaa#", "#aabaa#", "#bbbbb#", ".#aba#.", "..#a#..", "...#..."], palette: [[0x3a, 0x6a, 0xc2], [0xff, 0xd9, 0x4a], [0xff, 0xfb, 0xe0]] },
     // a star
     Icon { kind: "master", rows: ["...#...", "..#b#..", "#######", ".#bbb#.", "..#b#..", ".#b#b#.", ".#...#."], palette: [[0xa0, 0x6a, 0xd6], [0xff, 0xd9, 0x4a], [0xff, 0xfb, 0xe0]] },
+    // a keyhole: what a game hides (a secret found, or only heard of)
+    Icon { kind: "secret", rows: ["#######", "#aabaa#", "#abbba#", "#aabaa#", "#aabaa#", "#aaaaa#", "#######"], palette: [[0x6a, 0x4a, 0x8a], [0xff, 0xd9, 0x4a], [0xff, 0xfb, 0xe0]] },
     // a mine mouth under timber
     Icon { kind: "mine", rows: [".#####.", "#aaaaa#", "#a###a#", "#a#b#a#", "#a#b#a#", "#a#b#a#", "#######"], palette: [[0x8a, 0x82, 0x7a], [0x2a, 0x22, 0x1e], [0xd6, 0xa4, 0x41]] },
     // a rock slope with a seam

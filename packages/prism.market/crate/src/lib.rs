@@ -154,6 +154,9 @@ pub struct Buyer {
     pub any_basic: bool,
     #[serde(default = "one")]
     pub pay: f32,
+    /// A buyer the town does not see (a hidden stall): the town takes no share of what he pays, the flame still burns its own.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -658,7 +661,7 @@ impl Market {
             return q;
         }
         if taxed {
-            q.town_tax = price * TAX_TOWN;
+            q.town_tax = if b.hidden { 0.0 } else { price * TAX_TOWN };
             q.burned = price * TAX_BURN;
         }
         q.net = price - q.town_tax - q.burned;

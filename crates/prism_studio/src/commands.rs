@@ -147,6 +147,8 @@ pub enum StudioCommand {
     Sound(crate::sound_editor::SoundCmd),
     /// Something on the Mercado panel (Pavio M5 A).
     Economy(crate::economy_ui::EconomyCmd),
+    /// Something on the Segredos panel (Pavio M6 B).
+    Secrets(crate::secrets_ui::SecretsCmd),
     /// Something on the debugger, the REPL or the test runner (S12).
     Debug(crate::debug_ui::DebugCmd),
     /// Something in play mode: the running world's tree, Details' live values (S7, PM1).
@@ -389,6 +391,7 @@ impl Studio {
             C::Profiler(c) => self.run_profiler(&c),
             C::Sound(c) => self.run_sound(&c),
             C::Economy(c) => self.run_economy(&c),
+            C::Secrets(c) => self.run_secrets(&c),
             C::Debug(c) => self.run_debug(c, fx),
             C::Live(l) => self.run_live(l, fx),
             C::History(h) => self.run_history(h, fx),

@@ -82,7 +82,7 @@ pub struct Gesture {
 }
 
 /// A technique of a trade. `kind`: "active" (a key slot) or "passive" (always on). `side`: "work" or "fight". `post`: "spark", "craft", "turn" or "mastery" (the four steps).
-/// `unlock`: "spark", "rank:N", "event:name" or "direction".
+/// `unlock`: "spark", "rank:N", "event:name", "direction" or "secret:id" (taught by a hidden master: only `grant` opens it).
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct Technique {
     pub id: String,
@@ -244,7 +244,7 @@ impl TradeBook {
             if !matches!(t.kind.as_str(), "active" | "passive") || !matches!(t.side.as_str(), "work" | "fight") || !matches!(t.post.as_str(), "spark" | "craft" | "turn" | "mastery") {
                 return Err(format!("technique {} has a kind, side or post the book does not know", t.id));
             }
-            let ok = t.unlock == "spark" || t.unlock == "direction" || t.unlock.strip_prefix("rank:").is_some_and(|n| n.parse::<i64>().is_ok()) || t.unlock.strip_prefix("event:").is_some_and(|n| !n.is_empty());
+            let ok = t.unlock == "spark" || t.unlock == "direction" || t.unlock.strip_prefix("rank:").is_some_and(|n| n.parse::<i64>().is_ok()) || t.unlock.strip_prefix("event:").is_some_and(|n| !n.is_empty()) || t.unlock.strip_prefix("secret:").is_some_and(|n| !n.is_empty());
             if !ok {
                 return Err(format!("technique {} unlocks by '{}'", t.id, t.unlock));
             }
@@ -326,7 +326,7 @@ impl TradeBook {
         } else if let Some(name) = t.unlock.strip_prefix("event:") {
             self.count_of(s, &t.trade, name) > 0
         } else {
-            // a direction: there is no system to choose one yet, `grant` is the only way in
+            // a direction, or a hidden master's lesson (`secret:id`): there is no system to choose one yet, `grant` is the only way in
             false
         }
     }
@@ -340,7 +340,8 @@ impl TradeBook {
         let all = s.text(&k);
         s.set_text(&k, &format!("{}{}|", if all.is_empty() { "|" } else { &all }, id));
         self.learned.push(id.to_string());
-        if say {
+        // a lesson of a hidden master (`secret:id`) is told by the game, in that master's words, not by the master of the trade
+        if say && !t.unlock.starts_with("secret:") {
             let master = self.trade(&t.trade).map(|x| x.master.name.clone()).unwrap_or_default();
             self.news.push_back(format!("{master} teaches you {}.", t.name));
         }

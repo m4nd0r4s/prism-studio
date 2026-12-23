@@ -1,0 +1,76 @@
+// The interface of prism.secrets (made by `cargo test` in crate/): the secrets module.
+module secrets
+/// How many secrets the book has, and their ids.
+fn count() -> int
+fn ids() -> [string]
+/// The ids of the secrets of a kind.
+fn ids_of(kind: string) -> [string]
+fn name(id: string) -> string
+fn kind(id: string) -> string
+/// Where the spot is.
+fn at_x(id: string) -> float
+fn at_z(id: string) -> float
+/// Where a rumour puts the mark (inside the circle, never on the spot), and the radius of the circle.
+fn rumour_x(id: string) -> float
+fn rumour_z(id: string) -> float
+fn rumour_radius(id: string) -> float
+/// How close one stands to look, and for how many seconds.
+fn reach(id: string) -> float
+fn seconds(id: string) -> float
+/// What the small thing at the spot looks like, and what looking closely shows.
+fn sign(id: string) -> string
+fn art(id: string) -> string
+fn found_art(id: string) -> string
+fn found_text(id: string) -> string
+/// A field of the game's own data of the secret (`to`, `master`...): text, a number as text, or a list joined with commas; a path with dots goes inside (`to.0` is the first of a list).
+fn field(id: string, key: string) -> string
+fn field_number(id: string, key: string) -> float
+/// The ids this one reveals when it is found.
+fn reveals(id: string) -> [string]
+/// The clues of a secret: how many, and for each how it comes (`said`...), who says it, the line, the condition the game checks, and where a seen one is.
+fn clue_count(id: string) -> int
+fn clue_how(id: string, i: int) -> string
+fn clue_who(id: string, i: int) -> string
+fn clue_art(id: string, i: int) -> string
+fn clue_text(id: string, i: int) -> string
+fn clue_when(id: string, i: int) -> string
+fn clue_x(id: string, i: int) -> float
+fn clue_z(id: string, i: int) -> float
+/// Can the clue come now (what it needs is found)?
+fn clue_open(id: string, i: int) -> bool
+/// The clues of a secret in words.
+fn clue_lines(id: string) -> [string]
+/// 0 unknown, 1 rumour, 2 found.
+fn state(id: string) -> int
+/// Sets a state (a test).
+fn set_state(id: string, state: int)
+/// 1 for the first secret found, 2 for the next; 0 when it is not found.
+fn order(id: string) -> int
+fn found_count() -> int
+fn rumour_count() -> int
+/// Can anything about it be known yet (what it needs is found)?
+fn open(id: string) -> bool
+/// Somebody says something: the secrets with a said clue in it are rumours now. The ids that were news.
+fn hear(text: string) -> [string]
+/// A trade of this rank knows what it knows. The ids that were news.
+fn craft(trade: string, rank: int) -> [string]
+/// A sheet lists these marks (ids joined with commas). The ids that were news.
+fn sheet(listed: string) -> [string]
+/// Looks at the small thing of a seen clue near this spot: `id|what one sees|1 when it was news`, or empty when there is none.
+fn see(x: float, z: float) -> string
+/// What `see` would show here, changing nothing: `id|what one sees|1 when it would be news`, or empty.
+fn sign_at(x: float, z: float) -> string
+/// The id of the secret in rumour within reach of this spot, or empty.
+fn at_hand(x: float, z: float) -> string
+/// Looks closely at the spot: a secret in rumour within reach is found (its id), or empty. `revealed` says what that put in rumour.
+fn look(x: float, z: float) -> string
+/// Marks a secret found by another way (a chest opened, a door used) and reveals the next ones. The ids that were news.
+fn find(id: string) -> [string]
+/// What the last find put in rumour.
+fn revealed() -> [string]
+/// The ids of the secrets whose spot is within this many metres (any state).
+fn near(x: float, z: float, radius: float) -> [string]
+/// A line for a test: `id=state` of every secret.
+fn list() -> string
+/// Forgets all the book keeps (a test).
+fn forget()
