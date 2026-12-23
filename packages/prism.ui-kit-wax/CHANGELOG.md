@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0
+- **The making of a life** (Pavio screens S8: the character creator, the death screen, the loading screen): a Gobo module `waxlife` (`use pkg::prism_ui_kit_wax::waxlife`) and the classes `wax_steps wax_step* wax_make_* wax_seal_* wax_ghost_* wax_attr* wax_pick_* wax_row_* wax_tab_make_* wax_dye* wax_name_line wax_wick wax_years wax_walk* wax_dead_* wax_memo* wax_load_*`.
+- `waxlife::steps(names, at)`: the bar of steps, a flame for each (lit when reached, ember for the one on show). `foot(keys, buttons)`, `seal(id, label, key, ready, wide)` (the wax seal; dull and no button when not ready), `ghost(id, label, key)` (the quiet button).
+- Cards: `attr` (a candle of points with the wax in three kinds, the number, a minus and a plus), `eff`, `legend`, `gift`, `skill` (a card of paper, a tick and a word when taken), `tab` and `body_row` (a row of the body with its arrows and two dyes), `step_button(id, sign, paper)` (a drawn face with the real button over it), `walk`, `name_line`, `wick`, `years`, `sum_picture`.
+- The death screen: `stub(frame)` (the stub of a candle with smoke, three frames) and `memo(parts, lines)` (the paper card with the OUT stamp). The loading screen: `loading_candle(height, frame)` and `flame(frame, scale)`, drawn with panels only, so it shows while the next screen's assets load.
+- Pictures in `assets/ui/candle/` (flames and stubs, from `vault/_ferramentas/telas/candle_png.py` in Pavio). Every size is 16 px or more; a state is a word or a mark as well as a colour.
+- A game that installs the kit copies `ui/wax.style.ron` and `ui/candle/` into its assets (`prism pkg update`).
+
 ## 1.5.1
 - `wax_bench_ask` leaves the card's side free (it is centred in what is right of the card) and sits low, under the work (top 410).
 

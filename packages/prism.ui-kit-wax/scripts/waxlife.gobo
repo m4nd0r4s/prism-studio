@@ -1,0 +1,240 @@
+// prism.ui-kit-wax 1.7: the making of a life. The bar of steps (a flame for each), the wax seal that goes on, the cards of the points, of the gifts and of the first skills, the rows of the body,
+// the memory card of a life that went out with the stub of its candle, and the candle that grows while a game loads. A project writes
+//     use pkg::prism_ui_kit_wax::waxlife
+// and builds widget trees for `ui::fill(slot, widget)` (it draws again only when the tree changes, so it is fine every frame):
+//
+//     let bar = waxlife::steps(["Class", "Body", "Gifts"], 1)
+//     let foot = waxlife::foot([waxficha::keys_item(["A", "D"], "choose", false)], [waxlife::ghost("back", "Back", "Esc"), waxlife::seal("next", "Next", "Enter", true, false)])
+//
+// Every thing that takes the pointer is a real button (`hit(id, class)` over a drawing), so the keys, the pad and the pointer reach it the same way. Text is the game's: this file has no words.
+// Every size is 16 px or more; a state (taken, on, dull) is a word or a mark as well as a colour.
+use ui
+use ui::Widget
+use pkg::prism_ui_kit_wax::waxficha
+
+fn candle_path(name: string) -> string { "packages/prism_ui_kit_wax/ui/candle/{name}.png" }
+
+/// The bar on top of the screen: a flame and a name for every step. The steps reached have a lit flame, the one on show is in ember, the ones to come have a cold flame.
+fn steps(names: [string], at: int) -> Widget {
+    var items: [Widget] = []
+    var i = 0
+    for name in names {
+        let reached = i <= at
+        let text_class = if i == at { "wax_step_text_on" } else if reached { "wax_step_text_done" } else { "wax_step_text" }
+        items.push(ui::row("class: wax_step", [ui::image(candle_path(if reached { "flame_on_2" } else { "flame_off_2" }), ""), ui::text(name, "class: {text_class}")]))
+        i += 1
+    }
+    return ui::row("class: wax_steps", items)
+}
+
+/// The foot of a sheet: the keys at the left, the buttons at the right.
+fn foot(keys: [Widget], buttons: [Widget]) -> Widget {
+    var kids: [Widget] = []
+    for key in keys { kids.push(key) }
+    kids.push(ui::panel("class: wax_make_gap", []))
+    for button in buttons { kids.push(button) }
+    return waxficha::foot(kids)
+}
+
+/// The wax seal, the button that goes on: seal-red, the word and the key. `ready` false draws it dull and leaves the button out (nothing to press yet); `wide` is for a long word.
+fn seal(id: string, label: string, key: string, ready: bool, wide: bool) -> Widget {
+    var face: [Widget] = [ui::text(label, "class: {if ready { "wax_seal_label" } else { "wax_seal_label_dull" }}")]
+    if ready and key != "" { face.push(waxficha::cap(key)) }
+    var kids: [Widget] = [ui::row("class: wax_seal_face {if ready { "" } else { "wax_seal_face_dull" }}", face)]
+    if ready { kids.push(waxficha::hit(id, "wax_seal_hit")) }
+    return ui::stack("class: {if wide { "wax_seal_box_wide" } else { "wax_seal_box" }}", kids)
+}
+
+/// A quiet button beside the seal (Back): a dark pill with the word and the key.
+fn ghost(id: string, label: string, key: string) -> Widget {
+    var face: [Widget] = [ui::text(label, "class: wax_ghost_label")]
+    if key != "" { face.push(waxficha::cap(key)) }
+    return ui::stack("class: wax_ghost_box", [ui::row("class: wax_ghost_face", face), waxficha::hit(id, "wax_seal_hit")])
+}
+
+// ---- the points
+
+/// A small square button (a minus, a plus, an arrow): a drawn face with the real button over it. `paper` is for one on the chosen card or row.
+fn step_button(id: string, sign: string, paper: bool) -> Widget {
+    return ui::stack("class: wax_pm_box", [
+        ui::row("class: wax_pm_face {if paper { "wax_pm_face_paper" } else { "" }}", [ui::text(sign, "class: {if paper { "wax_pm_text_paper" } else { "wax_pm_text" }}")]),
+        waxficha::hit(id, "wax_pick_hit"),
+    ])
+}
+
+fn bar_part(points: int, kind: string) -> Widget {
+    return ui::panel("class: wax_bar_part wax_bar_part_{kind}; height: {points * 3 + 4}", [])
+}
+
+/// One of the eight points: a candle whose wax is the points (`parts` is [everyone's, the class's, yours], in points), the number, the name, and a minus and a plus. `flags` is [chosen, raised above the base].
+/// The card is a button (`attr<index>`), the minus is `minus<index>` and the plus `plus<index>`.
+fn attr(index: int, name: string, total: string, parts: [int], flags: [bool]) -> Widget {
+    let on = flags[0]
+    let raised = flags[1]
+    var wax: [Widget] = []
+    if on { wax.push(ui::image(candle_path("flame_on_2"), "")) }
+    if parts[2] > 0 { wax.push(bar_part(parts[2], "own")) }
+    if parts[1] > 0 { wax.push(bar_part(parts[1], "class")) }
+    wax.push(bar_part(parts[0], "all"))
+    let number = if on { "wax_attr_num_on" } else if raised { "wax_attr_num_up" } else { "wax_attr_num" }
+    return ui::stack("class: wax_attr_box", [ui::column("class: wax_attr {if on { "wax_attr_on" } else { "" }}", [
+        waxficha::hit("attr{index}", "wax_pick_hit"),
+        ui::column("class: wax_attr_cn", wax),
+        ui::text(name, "class: {if on { "wax_attr_name_on" } else { "wax_attr_name" }}"),
+        ui::text(total, "class: {number}"),
+        ui::row("class: wax_attr_pm", [step_button("minus{index}", "-", on), step_button("plus{index}", "+", on)]),
+    ])])
+}
+
+/// What the points do: a name and a value on a line.
+fn eff(name: string, value: string) -> Widget {
+    return ui::row("class: wax_eff", [ui::text(name, "class: wax_eff_name"), ui::text(value, "class: wax_eff_value")])
+}
+
+/// The three kinds of wax of a candle, named in their own colours.
+fn legend(all: string, class: string, own: string) -> Widget {
+    return ui::row("class: wax_legend_row", [ui::text(all, "class: wax_legend_all"), ui::text(class, "class: wax_legend_class"), ui::text(own, "class: wax_legend_own")])
+}
+
+// ---- the gifts and the first skills
+
+/// A gift: its name, what it gives (green) and what it costs (red). `flags` is [the cursor is on it, taken]; a taken one carries a mark with a tick and the word `taken_word`.
+fn gift(index: int, parts: [string], flags: [bool], taken_word: string) -> Widget {
+    let on = flags[0]
+    let taken = flags[1]
+    var head: [Widget] = [ui::text(parts[0], "class: {if on { "wax_pick_name_on" } else { "wax_pick_name" }}")]
+    if taken { head.push(ui::row("class: wax_pick_mark", [waxficha::glyph("tick", 2), ui::text(taken_word, "class: wax_pick_mark_text")])) }
+    let kids: [Widget] = [
+        ui::row("justify: between; align: center; width: 100%", head),
+        ui::text(parts[1], "class: {if on { "wax_pick_gain_on" } else { "wax_pick_gain" }}"),
+        ui::text(parts[2], "class: {if on { "wax_pick_price_on" } else { "wax_pick_price" }}"),
+        waxficha::hit("gift{index}", "wax_pick_hit"),
+    ]
+    return ui::stack("class: wax_pick_half", [ui::column("class: wax_pick_face {if on { "wax_pick_face_on" } else if taken { "wax_pick_face_taken" } else { "" }}", kids)])
+}
+
+/// A first skill: its picture, its branch and name, and what it does. `parts` is [picture, branch, name, text]; `flags` is [the cursor is on it, picked]. `id` is the button's.
+fn skill(id: string, parts: [string], flags: [bool], picked_word: string) -> Widget {
+    let on = flags[0]
+    let picked = flags[1]
+    var branch: [Widget] = [ui::text(parts[1], "class: {if on { "wax_pick_branch_on" } else { "wax_pick_branch" }}")]
+    if picked { branch.push(ui::row("class: wax_pick_mark", [waxficha::glyph("tick", 2), ui::text(picked_word, "class: wax_pick_mark_text")])) }
+    let kids: [Widget] = [
+        ui::row("gap: 10; align: center", [
+            ui::image(parts[0], "class: wax_pick_picture"),
+            ui::column("gap: 1", [ui::row("gap: 8; align: center", branch), ui::text(parts[2], "class: {if on { "wax_pick_name_on" } else { "wax_pick_name" }}; max_width: 140")]),
+        ]),
+        ui::text(parts[3], "class: {if on { "wax_pick_text_on" } else { "wax_pick_text" }}; max_width: 196"),
+        waxficha::hit(id, "wax_pick_hit"),
+    ]
+    return ui::stack("class: wax_pick_box_skill", [ui::column("class: wax_pick_face {if on { "wax_pick_face_on" } else if picked { "wax_pick_face_taken" } else { "" }}", kids)])
+}
+
+// ---- the body
+
+/// A tab of the body sheet (`tab<index>`): the one on show is paper. `flags` is [on show, the cursor is on it]; the cursor puts an ember frame on it.
+fn tab(index: int, name: string, flags: [bool]) -> Widget {
+    let on = flags[0]
+    return ui::stack("class: wax_tab_make_box", [
+        ui::row("class: wax_tab_make_face {if on { "wax_tab_make_face_on" } else { "" }} {if flags[1] { "wax_tab_make_face_cur" } else { "" }}", [ui::text(name, "class: {if on { "wax_tab_make_text_on" } else { "wax_tab_make_text" }}")]),
+        waxficha::hit("tab{index}", "wax_pick_hit"),
+    ])
+}
+
+/// A row of the body: the name, a minus, the value, a plus and up to two dyes (the dyes are buttons `first_color<index>` and `second_color<index>`; the game paints them). `flags` is [the cursor is on the row, has a first dye, has a second dye].
+/// `on` marks which of the dyes (0 none, 1 first, 2 second) the cursor is on.
+fn body_row(index: int, name: string, value: string, flags: [bool], on: int) -> Widget {
+    let here = flags[0]
+    var kids: [Widget] = [
+        waxficha::hit("row{index}", "wax_pick_hit"),
+        ui::text(name, "class: {if here { "wax_row_name_on" } else { "wax_row_name" }}"),
+        step_button("previous{index}", "<", here),
+        ui::text(value, "class: {if here { "wax_row_value_on" } else { "wax_row_value" }}"),
+        step_button("next{index}", ">", here),
+    ]
+    if flags[1] { kids.push(ui::button("", "id: first_color{index}; name: first_color{index}; class: wax_dye {if on == 1 { "wax_dye_on" } else { "" }}")) }
+    if flags[2] { kids.push(ui::button("", "id: second_color{index}; name: second_color{index}; class: wax_dye {if on == 2 { "wax_dye_on" } else { "" }}")) }
+    return ui::row("class: wax_row_face {if here { "wax_row_face_on" } else { "" }}", kids)
+}
+
+// ---- the class, walking the hall
+
+/// A round button at a side of the screen that walks the hall (`id`), with its arrow.
+fn walk(id: string, arrow: string, left: bool) -> Widget {
+    return ui::stack("class: wax_walk {if left { "wax_walk_left" } else { "wax_walk_right" }}", [ui::column("class: wax_walk_face", [ui::text(arrow, "class: wax_walk_arrow")]), waxficha::hit(id, "wax_walk_hit")])
+}
+
+// ---- the light: the name and the wick
+
+/// The name, typed so far, over a rule.
+fn name_line(text: string) -> Widget {
+    return ui::column("gap: 2; width: 100%", [ui::text(text, "class: wax_name_line"), ui::panel("class: wax_name_rule", [])])
+}
+
+/// The wick that is held: a track with the part that burns (the game sets its value); the node is `id`.
+fn wick(id: string) -> Widget {
+    return ui::progress("id: {id}; name: {id}; value: 0; class: wax_wick")
+}
+
+fn years(text: string) -> Widget { return ui::text(text, "class: wax_years") }
+
+/// The picture of a skill or a gift on the sum of the character.
+fn sum_picture(path: string) -> Widget { return ui::image(path, "class: wax_sum_pic") }
+
+// ---- the death screen
+
+/// The stub of a candle that went out, with its smoke (`frame` 0 to 2 moves the smoke).
+fn stub(frame: int) -> Widget { return ui::image(candle_path("stub_{frame}"), "") }
+
+/// The memory card of a life that went out: its name, what it was, how long it lived and a few lines; the OUT stamp on the corner. `parts` is [name, kind, lived, stamp]; `lines` are the lines under it.
+fn memo(parts: [string], lines: [string]) -> Widget {
+    var kids: [Widget] = [
+        ui::text(parts[0], "class: wax_memo_name"),
+        ui::text(parts[1], "class: wax_memo_kind"),
+        ui::text(parts[2], "class: wax_memo_lived"),
+    ]
+    for line in lines { kids.push(ui::text(line, "class: wax_memo_line")) }
+    kids.push(ui::panel("class: wax_memo_stitch", []))
+    kids.push(ui::row("class: wax_memo_stamp", [ui::text(parts[3], "class: wax_memo_stamp_text")]))
+    return ui::stack("", [ui::column("class: wax_memo", kids)])
+}
+
+// ---- the loading screen
+
+/// The shapes of a flame (5 x 9 pixels, 0 nothing, 1 fire, 2 gold, 3 the hot core): upright, leaning right, leaning left.
+fn flame_cells(frame: int) -> [[int]] {
+    return match frame {
+        1 => [[0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 1, 1, 1, 0], [0, 1, 1, 1, 0], [1, 1, 2, 1, 1], [1, 1, 2, 1, 1], [1, 1, 2, 3, 1], [0, 2, 3, 3, 0], [0, 0, 3, 0, 0]],
+        2 => [[0, 0, 0, 1, 0], [0, 0, 1, 0, 0], [0, 1, 1, 1, 0], [0, 1, 1, 1, 0], [1, 1, 2, 1, 1], [1, 1, 2, 1, 1], [1, 3, 2, 1, 1], [0, 3, 3, 2, 0], [0, 0, 3, 0, 0]],
+        _ => [[0, 0, 1, 0, 0], [0, 0, 1, 0, 0], [0, 1, 1, 1, 0], [0, 1, 1, 1, 0], [1, 1, 2, 1, 1], [1, 1, 2, 1, 1], [1, 1, 2, 3, 1], [0, 2, 3, 3, 0], [0, 0, 3, 0, 0]],
+    }
+}
+
+/// A flame drawn with panels, one for each pixel (`scale` screen pixels to the pixel). It needs no picture, so it shows on a screen that is up while the assets of the next one load.
+fn flame(frame: int, scale: int) -> Widget {
+    var pixels: [Widget] = []
+    var y = 0
+    for row in flame_cells(frame) {
+        var x = 0
+        for cell in row {
+            if cell > 0 {
+                let colour = if cell == 1 { "#f09a3e" } else if cell == 2 { "#ffd070" } else { "#fff3c4" }
+                pixels.push(ui::panel("position: absolute; left: {x * scale}; top: {y * scale}; width: {scale}; height: {scale}; background: {colour}", []))
+            }
+            x += 1
+        }
+        y += 1
+    }
+    return ui::stack("width: {5 * scale}; height: {9 * scale}", pixels)
+}
+
+/// The candle that grows while a game loads: `height` pixels of wax (the game steps it), the flame on top (`frame` 0 to 2). All of it is panels, no pictures.
+fn loading_candle(height: int, frame: int) -> Widget {
+    return ui::column("class: wax_load_candle", [
+        flame(frame, 6),
+        ui::panel("class: wax_load_wick", []),
+        ui::row("height: {height}", [ui::panel("width: 6; height: 100%; background: #f6ead0", []), ui::panel("width: 26; height: 100%; background: #e8d8b8", []), ui::panel("width: 8; height: 100%; background: #c2b08a", [])]),
+        ui::panel("class: wax_load_pool", []),
+        ui::panel("class: wax_load_foot", []),
+    ])
+}
