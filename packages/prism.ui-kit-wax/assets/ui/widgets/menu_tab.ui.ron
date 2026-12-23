@@ -1,10 +1,10 @@
-// A tab of leather, like the notebook's: Q and E change it.
+// A tab of leather, like the notebook's: Q and E change it. `wax_leaf_game` is the red one; `wax_leaf_sound` (green), `wax_leaf_screen` (blue) and `wax_leaf_keys` (purple) are the other colours.
 (
     version: 1,
     role: Prefab,
     name: "MenuTab",
     entities: [
-        ( id: "tab", name: "Tab", components: { "UiWidget": ( kind: Button, class: "wax_tab" ) } ),
-        ( id: "label", name: "Label", parent: "tab", components: { "UiWidget": ( kind: Text, class: "wax_row_label" ), "Text": ( "{label}" ) } ),
+    ( id: "tab", name: "Tab", components: { "UiWidget": ( kind: Button, class: "wax_leaf wax_leaf_game" ) } ),
+    ( id: "label", name: "Label", parent: "tab", components: { "UiWidget": ( kind: Text, class: "wax_leaf_text" ), "Text": ( "{label}" ) } ),
     ],
 )

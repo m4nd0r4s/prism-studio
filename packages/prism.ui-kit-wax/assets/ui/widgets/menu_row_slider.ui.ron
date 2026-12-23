@@ -1,11 +1,30 @@
-// A setting that is a candle: a name, and a bar of wax whose length is the value.
+// A setting that is a candle: a name, a bar of wax whose length is the value, the flame at its tip, and the number. The page moves the flame and the two lights of the bar with the value
+// (`left` of `flame`, `width` of `sheen` and `shade`) and paints the row as a strip of paper when the slider has the focus.
 (
     version: 1,
     role: Prefab,
     name: "MenuRowSlider",
     entities: [
-        ( id: "row", name: "Row", components: { "UiWidget": ( kind: Panel, class: "wax_row" ) } ),
-        ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_label" ), "Text": ( "{label}" ) } ),
-        ( id: "slider", name: "Slider", parent: "row", components: { "UiWidget": ( kind: Slider, class: "wax_wick" ), "UiSlider": ( min: 0.0, max: 1.0, value: 1.0, step: 0.05 ) } ),
+    ( id: "row", name: "Row", components: { "UiWidget": ( kind: Panel, class: "wax_row_slot" ) } ),
+    ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_name" ), "Text": ( "{label}" ) } ),
+    ( id: "slider", name: "Slider", parent: "row", components: { "UiWidget": ( kind: Slider, class: "wax_bar" ), "UiSlider": ( min: 0.0, max: 1.0, value: 1.0, step: 0.05 ) } ),
+    ( id: "sheen", name: "Sheen", parent: "slider", components: { "UiWidget": ( kind: Panel, class: "wax_bar_sheen" ) } ),
+    ( id: "shade", name: "Shade", parent: "slider", components: { "UiWidget": ( kind: Panel, class: "wax_bar_shade" ) } ),
+    ( id: "flame", name: "flame", parent: "slider", components: { "UiWidget": ( kind: Panel, class: "wax_bar_flame" ) } ),
+    ( id: "flame_1", name: "px", parent: "flame", components: { "UiWidget": ( kind: Panel, class: "wax_bf1" ) } ),
+    ( id: "flame_2", name: "px", parent: "flame", components: { "UiWidget": ( kind: Panel, class: "wax_bf2" ) } ),
+    ( id: "flame_3", name: "px", parent: "flame", components: { "UiWidget": ( kind: Panel, class: "wax_bf3" ) } ),
+    ( id: "flame_4", name: "px", parent: "flame", components: { "UiWidget": ( kind: Panel, class: "wax_bf4" ) } ),
+    ( id: "flame_5", name: "px", parent: "flame", components: { "UiWidget": ( kind: Panel, class: "wax_bf5" ) } ),
+    ( id: "flame_6", name: "px", parent: "flame", components: { "UiWidget": ( kind: Panel, class: "wax_bf6" ) } ),
+    ( id: "value", name: "Value", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_val" ), "Text": ( "{value}" ) } ),
+    ( id: "wick", name: "wick", parent: "row", components: { "UiWidget": ( kind: Panel, class: "wax_line_flame" ) } ),
+    ( id: "wick_1", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl1" ) } ),
+    ( id: "wick_2", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl2" ) } ),
+    ( id: "wick_3", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl3" ) } ),
+    ( id: "wick_4", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl4" ) } ),
+    ( id: "wick_5", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl5" ) } ),
+    ( id: "wick_6", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl6" ) } ),
+    ( id: "wick_7", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl7" ) } ),
     ],
 )

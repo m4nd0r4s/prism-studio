@@ -1,0 +1,22 @@
+// A key of the game: its name and two boxes, the keyboard's and the gamepad's. Enter on a box waits for the new key.
+(
+    version: 1,
+    role: Prefab,
+    name: "MenuRowKey",
+    entities: [
+    ( id: "row", name: "Row", components: { "UiWidget": ( kind: Panel, class: "wax_krow" ) } ),
+    ( id: "name", name: "Name", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_kname" ), "Text": ( "{action}" ) } ),
+    ( id: "keyboard", name: "Keyboard", parent: "row", components: { "UiWidget": ( kind: Button, class: "wax_cell" ) } ),
+    ( id: "keyboard_text", name: "Text", parent: "keyboard", components: { "UiWidget": ( kind: Text, class: "wax_cell_text" ), "Text": ( "{keyboard}" ) } ),
+    ( id: "gamepad", name: "Gamepad", parent: "row", components: { "UiWidget": ( kind: Button, class: "wax_cell" ) } ),
+    ( id: "gamepad_text", name: "Text", parent: "gamepad", components: { "UiWidget": ( kind: Text, class: "wax_cell_text" ), "Text": ( "{gamepad}" ) } ),
+    ( id: "wick", name: "wick", parent: "row", components: { "UiWidget": ( kind: Panel, class: "wax_line_flame_key" ) } ),
+    ( id: "wick_1", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl1" ) } ),
+    ( id: "wick_2", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl2" ) } ),
+    ( id: "wick_3", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl3" ) } ),
+    ( id: "wick_4", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl4" ) } ),
+    ( id: "wick_5", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl5" ) } ),
+    ( id: "wick_6", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl6" ) } ),
+    ( id: "wick_7", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl7" ) } ),
+    ],
+)

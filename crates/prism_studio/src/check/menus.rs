@@ -1,8 +1,8 @@
-//! The scripted check of **the menus of Pavio** (session A: title, pause, settings, died) in the UI editor, on a copy of the game's own documents.
+//! The scripted check of **the menus of Pavio** (title, pause, settings, died, subtitles) in the UI editor, on a copy of the game's own documents.
 //!
-//! The four `.ui.ron` of the menus and the wax kit's style sheet and prefabs (the package `prism.ui-kit-wax`, installed into the game) are copied from Pavio into the
+//! The five `.ui.ron` of the menus and the wax kit's style sheet and prefabs (the package `prism.ui-kit-wax`, installed into the game) are copied from Pavio into the
 //! fixture project; each document is opened in the editor, must be drawn (its entities have rectangles, no class is missing from the sheets) and the palette must list the kit's
-//! seven widget prefabs. Without a Pavio next to the Studio the scenario is skipped.
+//! eight widget prefabs. Without a Pavio next to the Studio the scenario is skipped.
 //!
 //! `PRISM_STUDIO_CHECK_ONLY=menus PRISM_STUDIO_SHOTS=<dir>` runs it alone and keeps the pictures.
 
@@ -12,11 +12,12 @@ use std::path::Path;
 use super::volley::copy_dir;
 use super::*;
 
-const DOCS: [(&str, &str); 4] = [
+const DOCS: [(&str, &str); 5] = [
     ("assets/ui/title.ui.ron", "continue_t"),
     ("assets/ui/pause.ui.ron", "pause_resume_t"),
     ("assets/ui/settings.ui.ron", "settings_title"),
     ("assets/ui/died.ui.ron", "to_the_candles_t"),
+    ("assets/ui/subtitles.ui.ron", "sub1"),
 ];
 
 const KIT: &str = "assets/packages/prism_ui_kit_wax/ui";
@@ -66,11 +67,11 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             let s = studio(w);
             r.ok(s.ui.problems.is_empty(), format!("{rel}: the canvas had nothing it could not draw ({:?})", s.ui.problems));
         });
-        p.shot(shots, ["menus_title", "menus_pause", "menus_settings", "menus_died"][i]);
+        p.shot(shots, ["menus_title", "menus_pause", "menus_settings", "menus_died", "menus_subtitles"][i]);
     }
     p.act(4, "menus: the palette lists the wax kit's prefabs", |w, r| {
         let have = |name: &str| studio(w).ui.prefabs.iter().any(|(p, _)| p.ends_with(name));
-        for name in ["menu_item", "menu_row_slider", "menu_row_switch", "menu_row_choice", "menu_tab", "slot_tag", "hint_bar"] {
+        for name in ["menu_item", "menu_row_slider", "menu_row_switch", "menu_row_choice", "menu_row_key", "menu_tab", "slot_tag", "hint_bar"] {
             r.ok(have(&format!("{name}.ui.ron")), format!("the palette lists {name}"));
         }
     });

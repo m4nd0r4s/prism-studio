@@ -1,11 +1,22 @@
-// A setting that is on or off: a name and a seal of red wax (on) or grey (off).
+// A setting that is on or off: a name and a drop of wax, grey when off, a red seal when on (the page shows one of the two, `switch_off` or `switch_on`).
 (
     version: 1,
     role: Prefab,
     name: "MenuRowSwitch",
     entities: [
-        ( id: "row", name: "Row", components: { "UiWidget": ( kind: Panel, class: "wax_row" ) } ),
-        ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_label" ), "Text": ( "{label}" ) } ),
-        ( id: "switch", name: "Switch", parent: "row", components: { "UiWidget": ( kind: Toggle, class: "wax_switch" ) } ),
+    ( id: "row", name: "Row", components: { "UiWidget": ( kind: Button, class: "wax_row" ) } ),
+    ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_grow" ), "Text": ( "{label}" ) } ),
+    ( id: "switch_off", name: "off", parent: "row", components: { "UiWidget": ( kind: Panel, class: "wax_pill" ) } ),
+    ( id: "switch_off_t", name: "text", parent: "switch_off", components: { "UiWidget": ( kind: Text, class: "wax_pill_text" ), "Text": ( "OFF" ) } ),
+    ( id: "switch_on", name: "on", parent: "row", components: { "UiWidget": ( kind: Panel, class: "wax_pill wax_pill_on" ) } ),
+    ( id: "switch_on_t", name: "text", parent: "switch_on", components: { "UiWidget": ( kind: Text, class: "wax_pill_text_on" ), "Text": ( "ON" ) } ),
+    ( id: "wick", name: "wick", parent: "row", components: { "UiWidget": ( kind: Panel, class: "wax_line_flame" ) } ),
+    ( id: "wick_1", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl1" ) } ),
+    ( id: "wick_2", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl2" ) } ),
+    ( id: "wick_3", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl3" ) } ),
+    ( id: "wick_4", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl4" ) } ),
+    ( id: "wick_5", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl5" ) } ),
+    ( id: "wick_6", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl6" ) } ),
+    ( id: "wick_7", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl7" ) } ),
     ],
 )

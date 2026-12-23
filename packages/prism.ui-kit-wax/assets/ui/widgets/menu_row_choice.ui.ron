@@ -1,11 +1,22 @@
-// A setting with a few values: A and D (or the arrows of the pad) change `{value}`, shown as `< value >`.
+// A setting with a few values: A and D (or the arrows of the pad) change the value, shown as `< value >`.
 (
     version: 1,
     role: Prefab,
     name: "MenuRowChoice",
     entities: [
-        ( id: "row", name: "Row", components: { "UiWidget": ( kind: Button, class: "wax_row" ) } ),
-        ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_label" ), "Text": ( "{label}" ) } ),
-        ( id: "value", name: "Value", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_choice" ), "Text": ( "< {value} >" ) } ),
+    ( id: "row", name: "Row", components: { "UiWidget": ( kind: Button, class: "wax_row" ) } ),
+    ( id: "label", name: "Label", parent: "row", components: { "UiWidget": ( kind: Text, class: "wax_row_grow" ), "Text": ( "{label}" ) } ),
+    ( id: "box", name: "Value", parent: "row", components: { "UiWidget": ( kind: Panel, class: "wax_choice" ) } ),
+    ( id: "left", name: "Left", parent: "box", components: { "UiWidget": ( kind: Text, class: "wax_choice_text" ), "Text": ( "<" ) } ),
+    ( id: "value", name: "Value", parent: "box", components: { "UiWidget": ( kind: Text, class: "wax_choice_text" ), "Text": ( "{value}" ) } ),
+    ( id: "right", name: "Right", parent: "box", components: { "UiWidget": ( kind: Text, class: "wax_choice_text" ), "Text": ( ">" ) } ),
+    ( id: "wick", name: "wick", parent: "row", components: { "UiWidget": ( kind: Panel, class: "wax_line_flame" ) } ),
+    ( id: "wick_1", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl1" ) } ),
+    ( id: "wick_2", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl2" ) } ),
+    ( id: "wick_3", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl3" ) } ),
+    ( id: "wick_4", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl4" ) } ),
+    ( id: "wick_5", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl5" ) } ),
+    ( id: "wick_6", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl6" ) } ),
+    ( id: "wick_7", name: "px", parent: "wick", components: { "UiWidget": ( kind: Panel, class: "wax_fl7" ) } ),
     ],
 )
