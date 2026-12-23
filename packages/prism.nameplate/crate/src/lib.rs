@@ -109,13 +109,16 @@ struct ChipUi {
 }
 
 /// Height of the grade line, of the status icons on it and of the gem: they are all the same.
-const LINE: f32 = 14.0;
+const LINE: f32 = 17.0;
 const RING: f32 = LINE;
 const RING_WIDTH: f32 = 1.0;
 /// The plate is as wide as its widest line but never narrower than this; the three lines (name, grade, bar) share its width.
-const MIN_WIDTH: f32 = 84.0;
-const NAME_SIZE: f32 = 13.0;
-const GRADE_SIZE: f32 = 12.0;
+const MIN_WIDTH: f32 = 112.0;
+/// Both lines read at 16 px, the least the screens allow (`ui_audit`); the plate is a card of the same ink as the HUD's, so they are legible over any ground.
+const NAME_SIZE: f32 = 16.0;
+const GRADE_SIZE: f32 = 16.0;
+const BAR_HEIGHT: f32 = 10.0;
+const INK: Color = Color::srgb(1.0, 0.984, 0.878);
 
 /// How the plate lines up: all three lines at the left edge, or all centred. Insert it before the plates spawn.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,7 +138,7 @@ fn spawn(mut commands: Commands, style: Option<Res<NameplateStyle>>, new: Query<
     for owner in &new {
         let text = |commands: &mut Commands, size: f32| {
             commands
-                .spawn((Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, LineHeight::Px(size), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }))
+                .spawn((Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(INK), LineHeight::Px(size)))
                 .id()
         };
         let level = text(&mut commands, NAME_SIZE);
@@ -143,7 +146,7 @@ fn spawn(mut commands: Commands, style: Option<Res<NameplateStyle>>, new: Query<
         // the gem is a square turned on its corner: as tall as a capital of the grade word
         let gem = commands
             .spawn((
-                Node { width: Val::Px(6.0), height: Val::Px(6.0), border: UiRect::all(Val::Px(1.0)), margin: UiRect::horizontal(Val::Px(3.0)), ..default() },
+                Node { width: Val::Px(7.0), height: Val::Px(7.0), border: UiRect::all(Val::Px(1.0)), margin: UiRect::horizontal(Val::Px(4.0)), ..default() },
                 BorderColor::all(Color::BLACK),
                 BackgroundColor(Color::WHITE),
                 UiTransform::from_rotation(Rot2::degrees(45.0)),
@@ -171,7 +174,7 @@ fn spawn(mut commands: Commands, style: Option<Res<NameplateStyle>>, new: Query<
         let grade = commands.spawn(Node { justify_content: along, ..default() }).add_child(grade_words).id();
         let bar = commands
             .spawn((
-                Node { height: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() },
+                Node { height: Val::Px(BAR_HEIGHT), border: UiRect::all(Val::Px(1.0)), ..default() },
                 BorderColor::all(Color::BLACK),
                 BackgroundColor(Color::srgb(0.1, 0.05, 0.08)),
             ))
@@ -186,9 +189,15 @@ fn spawn(mut commands: Commands, style: Option<Res<NameplateStyle>>, new: Query<
                     min_width: Val::Px(MIN_WIDTH),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
-                    row_gap: Val::Px(1.0),
+                    row_gap: Val::Px(2.0),
+                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                    border: UiRect::all(Val::Px(2.0)),
+                    border_radius: BorderRadius::all(Val::Px(5.0)),
                     ..default()
                 },
+                // the card of the HUD: the same ink and the same teal edge
+                BackgroundColor(Color::srgba(0.043, 0.102, 0.118, 0.91)),
+                BorderColor::all(Color::srgb(0.153, 0.314, 0.298)),
                 // the bottom middle of the plate stands at the anchor
                 UiTransform { translation: Val2::percent(-50.0, -100.0), ..default() },
                 GlobalZIndex(1),

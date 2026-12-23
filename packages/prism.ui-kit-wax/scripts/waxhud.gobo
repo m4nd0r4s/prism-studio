@@ -1,0 +1,52 @@
+// prism.ui-kit-wax 1.4: the frame of the world. The plates that stand over the scene (the quest in hand, the chits of what is heard, the keys that matter now),
+// built for `ui::fill(slot, widget)` like the ficha. A project writes
+//     use pkg::prism_ui_kit_wax::waxhud
+// The life plate, the belt and the little map are the game's own nodes (they hold drawings); their looks are the classes `wax_hud_*` of the style sheet.
+// Text is the game's: this file has no words. Every text is 16 px or more and stands on a plate.
+use ui
+use ui::Widget
+
+fn glyph_path(name: string, scale: int) -> string { "packages/prism_ui_kit_wax/ui/glyphs/{name}_{scale}.png" }
+
+/// A key cap: the key as the map has it.
+fn cap(label: string) -> Widget {
+    return ui::panel("class: wax_keycap", [ui::text(label, "class: wax_keycap_text")])
+}
+
+/// A plain word of a line.
+fn word(text: string) -> Widget { return ui::text(text, "class: wax_hud_word") }
+
+/// A line that wraps: words and key caps side by side. `kids` are `word(..)` and `cap(..)` widgets.
+fn words(kids: [Widget]) -> Widget { return ui::row("class: wax_hud_words", kids) }
+
+/// The plate of the quest in hand: a small line with the flame (the name of the story), the goal in ember, and under it the hint (`hint` is a `words(..)` line when `has_hint`).
+fn quest(title: string, goal: string, hint: Widget, has_hint: bool) -> Widget {
+    var kids: [Widget] = []
+    if title != "" {
+        kids.push(ui::row("class: wax_hud_quest_head", [ui::image(glyph_path("flame", 2), ""), ui::text(title, "class: wax_hud_quest_title")]))
+    }
+    kids.push(ui::text(goal, "class: wax_hud_quest_goal"))
+    if has_hint { kids.push(hint) }
+    return ui::column("class: wax_hud_quest", kids)
+}
+
+/// A chit of what was heard: the words, and a mark on the side the sound came from (`<` left, `>` right, empty when it has no side).
+fn chit(text: string, side: string) -> Widget {
+    var kids: [Widget] = []
+    if side == "<" { kids.push(ui::text("<", "class: wax_hud_chit_side")) }
+    kids.push(ui::text(text, "class: wax_hud_chit_text"))
+    if side == ">" { kids.push(ui::text(">", "class: wax_hud_chit_side")) }
+    return ui::row("class: wax_hud_chit", kids)
+}
+
+/// A line of the key box: the caps of the keys, then what they do. `caps` are the labels (`W A S D` is one cap for each).
+fn key_line(caps: [string], text: string) -> Widget {
+    var cap_widgets: [Widget] = []
+    for label in caps { cap_widgets.push(cap(label)) }
+    return ui::row("class: wax_hud_key_row", [ui::row("class: wax_hud_caps", cap_widgets), ui::text(text, "class: wax_hud_key_text")])
+}
+
+/// The key box: the lines that matter now, then the line for all the keys.
+fn key_box(lines: [Widget]) -> Widget {
+    return ui::column("class: wax_hud_keybox", lines)
+}

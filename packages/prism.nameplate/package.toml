@@ -1,6 +1,6 @@
 [package]
 id = "prism.nameplate"
-version = "1.1.0"
+version = "1.2.0"
 name = "Nameplate"
 description = "A plate above anything in the world: a health bar, a level and a coloured tag with a gem. It shows when the thing is hurt, picked, or near the player."
 authors = ["Prism"]
