@@ -147,7 +147,7 @@ fn body_row(index: int, name: string, value: string, flags: [bool], on: int) -> 
     let here = flags[0]
     var kids: [Widget] = [
         waxficha::hit("row{index}", "wax_pick_hit"),
-        ui::text(name, "class: {if here { "wax_row_name_on" } else { "wax_row_name" }}"),
+        ui::text(name, "class: {if here { "wax_body_name_on" } else { "wax_body_name" }}"),
         step_button("previous{index}", "<", here),
         ui::text(value, "class: {if here { "wax_row_value_on" } else { "wax_row_value" }}"),
         step_button("next{index}", ">", here),

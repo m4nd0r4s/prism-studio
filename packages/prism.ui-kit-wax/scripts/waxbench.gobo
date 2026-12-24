@@ -84,7 +84,7 @@ fn tab(key: string, name: string, on: bool) -> Widget {
     return ui::row("class: wax_tab {if on { "wax_tab_on" } else { "" }}", [waxficha::cap(key), ui::text(name, "class: {if on { "wax_tab_name_on" } else { "wax_tab_name" }}")])
 }
 
-fn tabs(list: [Widget]) -> Widget { return ui::row("class: wax_tabs", list) }
+fn tabs(list: [Widget]) -> Widget { return ui::row("class: wax_bench_tabs", list) }
 
 /// A word of a key line.
 fn word(words: string) -> Widget { return ui::text(words, "class: wax_strip_word") }

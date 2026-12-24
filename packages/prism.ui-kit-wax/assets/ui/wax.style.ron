@@ -115,8 +115,7 @@
         "wax_over2": ( z: 60 ),
         "wax_logo": ( color: "$ember", font_size: 118.0 ),
         "wax_logo_at": ( position: "absolute", left: 66.0, top: 56.0, color: "$ember", font_size: 118.0 ),
-        "wax_tagline_at": ( position: "absolute", left: 74.0, top: 188.0, color: "$faded", font_size: 22.0 ),
-        "wax_tagline": ( color: "$faded", font_size: 22.0 ),
+        "wax_tagline_at": ( position: "absolute", left: 74.0, top: 208.0, color: "$faded", font_size: 22.0 ),
         "wax_menu": ( position: "absolute", left: 70.0, top: 286.0, direction: "column", gap: 10.0 ),
         // a menu line: light letters in the dark, a strip of paper when it is chosen
         "wax_item": ( width: 420.0, padding: [6.0, 18.0], direction: "row", justify: "between", align: "center", background: "#00000000", color: "$ink", font_size: 32.0, border: [0.0, 4.0, 4.0, 0.0], border_color: "#00000000", hover: ( background: "$papel", color: "$tinta", border_color: "$noite" ), pressed: ( background: "$cera", color: "$tinta", border_color: "$noite" ), disabled: ( color: "$cinza" ) ),
@@ -128,13 +127,10 @@
         "wax_row_hint": ( font_size: 19.0, color: "$faded" ),
         // the paper card of one life
         "wax_tag": ( position: "absolute", width: 218.0, padding: [10.0, 14.0], direction: "column", gap: 3.0, background: "$papel", color: "$tinta", border: 3.0, border_color: "$noite", radius: 3.0 ),
-        "wax_tag_on": ( border_color: "$ember" ),
-        "wax_tag_out": ( background: "$papel_cego", color: "#4a4338" ),
-        "wax_tag_blank": ( background: "$papel_livre" ),
         "wax_tag_name": ( font_size: 28.0, color: "$tinta" ),
         "wax_tag_line": ( font_size: 17.0, color: "$tinta" ),
-        "wax_tag_life": ( font_size: 22.0, color: "$selo" ),
-        "wax_tag_stamp": ( position: "absolute", right: 8.0, top: 8.0, padding: [0.0, 6.0], border: 3.0, border_color: "$selo", color: "$selo", font_size: 22.0 ),
+        "wax_tag_life": ( font_size: 22.0, color: "#80422f" ),
+        "wax_tag_stamp": ( position: "absolute", right: -6.0, top: -22.0, padding: [0.0, 6.0], border: 3.0, border_color: "#80422f", color: "#80422f", background: "$papel", font_size: 22.0 ),
         // the keys of the screen
         "wax_hintbar": ( position: "absolute", left: 0.0, bottom: 14.0, width: "100%", direction: "row", gap: 16.0, justify: "center", align: "center" ),
         "wax_hint": ( direction: "row", gap: 8.0, align: "center", background: "#0b1a1ee0", padding: [6.0, 12.0], radius: 3.0, color: "$ink", font_size: 20.0 ),
@@ -225,12 +221,10 @@
         // a plate under text that sits on the world (a nameplate, a single line of voice)
         "wax_plate": ( direction: "row", align: "center", gap: 10.0, background: "#0b1a1ee6", radius: 4.0, padding: [4.0, 12.0] ),
         "wax_plate_text": ( font_size: 20.0, color: "$ink" ),
-        "wax_plate_ember": ( font_size: 20.0, color: "$ember" ),
         // the action pill (zone E): a key and what it does, for a thing that is not a place
         "wax_pill_action": ( direction: "row", align: "center", gap: 10.0, background: "#0b1a1eee", radius: 4.0, padding: [6.0, 16.0] ),
         "wax_pill_action_text": ( font_size: 24.0, color: "$ink" ),
         // the seal of a change of life (waxficha::seal), beside the candle
-        "wax_seal_slot": ( direction: "row", align: "center" ),
         "wax_seal": ( direction: "row", align: "center", gap: 5.0, padding: [2.0, 9.0], radius: 4.0 ),
         "wax_seal_loss": ( background: "#8c4a3a" ),
         "wax_seal_gain": ( background: "#2f6b45" ),
@@ -323,7 +317,6 @@
         "wax_hud_auto_start": ( direction: "column", align: "start" ),
         "wax_hud_auto": ( direction: "column", align: "center" ),
         "wax_hud_order": ( direction: "column", gap: 3.0, width: 316.0, background: "#0b1a1ee8", border: 2.0, border_color: "$edge", radius: 6.0, padding: [8.0, 12.0] ),
-        "wax_hud_plate": ( direction: "column", background: "#0b1a1ee8", border: 2.0, border_color: "$edge", radius: 6.0, padding: [8.0, 12.0] ),
         // the life plate: the candle, then the days of life, the hour and the bars; the seal of a change hangs outside its right edge
         "wax_hud_life": ( direction: "row", gap: 10.0, align: "start", background: "#0b1a1ee8", border: 2.0, border_color: "$edge", radius: 6.0, padding: [8.0, 12.0] ),
         "wax_hud_candle": ( width: 68.0, height: 128.0 ),
@@ -419,7 +412,7 @@
         "wax_strip_said": ( font_size: 22.0, color: "#ffb08a", text_align: "center", width: "100%" ),
         "wax_strip_state": ( font_size: 22.0, color: "$ember", text_align: "center", width: "100%" ),
         "wax_strip_lesson": ( font_size: 21.0, color: "#b8d8a0", text_align: "center", width: "100%" ),
-        "wax_tabs": ( direction: "row", gap: 8.0, justify: "center", wrap: true ),
+        "wax_bench_tabs": ( direction: "row", gap: 8.0, justify: "center", wrap: true ),
         "wax_tab": ( direction: "row", align: "center", gap: 8.0, padding: [3.0, 14.0], radius: 4.0, background: "$button", border: [0.0, 0.0, 3.0, 0.0], border_color: "#0b1a1e" ),
         "wax_tab_on": ( background: "$papel", border_color: "#8c6a4a" ),
         "wax_tab_name": ( font_size: 22.0, color: "$ink" ),
@@ -430,8 +423,6 @@
         "wax_strip_word": ( font_size: 19.0, color: "$faded" ),
         // a question over the work (finish the piece?): a small ficha in the middle
         "wax_bench_ask": ( position: "absolute", left: 424.0, right: 24.0, top: 410.0, direction: "column", align: "center", z: 12 ),
-        "wax_ask_text": ( font_size: 28.0, color: "$ink", text_align: "center" ),
-        "wax_ask_detail": ( font_size: 20.0, color: "$faded", text_align: "center" ),
         // ---- the bag (1.6): leather tabs on the left of the layout, a paper tag with a stem to the piece, and the load under the leather ----
         "wax_bag_stage": ( position: "absolute", left: "50%", top: "50%", width: 2.0, height: 2.0, z: 8 ),
         "wax_btabs": ( position: "absolute", direction: "column", gap: 8.0, align: "end" ),
@@ -529,6 +520,10 @@
         "wax_pm_face_paper": ( background: "#c4b48e" ),
         "wax_pm_text": ( font_size: 26.0, color: "$ink" ),
         "wax_pm_text_paper": ( font_size: 26.0, color: "$tinta" ),
+        // the small arrows of a row that turns (the bench of the smithy): a box of 30 x 26, so that eight rows are not taller than the screen
+        "wax_wb_box": ( width: 30.0, height: 26.0 ),
+        "wax_wb_text": ( font_size: 22.0, color: "$ink" ),
+        "wax_wb_text_paper": ( font_size: 22.0, color: "$tinta" ),
         "wax_bar_part": ( width: 22.0, border: 2.0, border_color: "$tinta" ),
         "wax_bar_part_all": ( background: "#9a8a6a" ),
         "wax_bar_part_class": ( background: "#d9a441" ),
@@ -541,7 +536,6 @@
         "wax_legend_class": ( font_size: 18.0, color: "#e3b44f" ),
         "wax_legend_own": ( font_size: 18.0, color: "#fff3c4" ),
         // a card of paper that can be chosen (a gift, a first skill): a face and the real button over it
-        "wax_pick_box": ( width: "100%", height: 124.0 ),
         "wax_pick_box_skill": ( width: 224.0, height: 156.0 ),
         "wax_pick_face": ( position: "absolute", left: 0.0, top: 0.0, width: "100%", height: "100%", direction: "column", gap: 3.0, padding: [10.0, 14.0], background: "#10282b", border: 2.0, border_color: "#12302f", radius: 4.0 ),
         "wax_pick_face_on": ( background: "$papel", border_color: "$ember" ),
@@ -565,8 +559,8 @@
         // rows of the body: label, minus, value, plus, two dyes; the row of the cursor is paper
         "wax_row_face": ( direction: "row", align: "center", gap: 8.0, width: "100%", height: 34.0, padding: [0.0, 10.0], radius: 3.0 ),
         "wax_row_face_on": ( background: "$papel" ),
-        "wax_row_name": ( font_size: 22.0, color: "$faded", width: 118.0 ),
-        "wax_row_name_on": ( font_size: 22.0, color: "#5a4630", width: 118.0 ),
+        "wax_body_name": ( font_size: 22.0, color: "$faded", width: 118.0 ),
+        "wax_body_name_on": ( font_size: 22.0, color: "#5a4630", width: 118.0 ),
         "wax_row_value": ( font_size: 23.0, color: "$ink", width: 190.0, text_align: "center" ),
         "wax_row_value_on": ( font_size: 23.0, color: "$tinta", width: 190.0, text_align: "center" ),
         "wax_dye": ( width: 30.0, height: 30.0, padding: 0.0, border: 3.0, border_color: "#c2b08a", radius: 3.0, hover: ( border_color: "$ember" ) ),
@@ -610,7 +604,6 @@
         "wax_load_stage": ( position: "absolute", left: 0.0, top: 0.0, width: "100%", height: "100%", direction: "column", justify: "center", align: "center", gap: 6.0, background: "#0b1a1e" ),
         "wax_load_slot": ( width: 240.0, height: 250.0, direction: "column", align: "center" ),
         "wax_load_candle": ( width: 240.0, height: 250.0, direction: "column", justify: "end", align: "center" ),
-        "wax_load_body": ( width: 36.0, background: "$cera", border: [0.0, 8.0, 0.0, 8.0], border_color: "#c2b08a" ),
         "wax_load_foot": ( width: 96.0, height: 8.0, background: "#8e7a88", border: [0.0, 0.0, 0.0, 0.0] ),
         "wax_load_pool": ( width: 80.0, height: 6.0, background: "#c2b08a" ),
         "wax_load_wick": ( width: 4.0, height: 10.0, background: "#5a4630" ),

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.2
+- The audit pass of Pavio (screens S9): the title card's life line and the OUT stamp are `#80422f` (4.5 to 1 and more on the paper, the old seal red was at the edge), the stamp hangs off the card's top-right corner instead of lying over the name, and the tagline sits lower so that it never touches the logo.
+- Two class names were defined twice, and the later one hid the earlier: `wax_tabs` (the leather tabs of the settings sheet, lost to the bench tabs: they lay under the sheet) and `wax_row_name` (the settings rows, lost to the body rows of the creator). The bench tabs are now `wax_bench_tabs` and the creator's row names `wax_body_name` and `wax_body_name_on`.
+- Small arrows for a row that turns: `wax_wb_box wax_wb_text wax_wb_text_paper` (30 x 26), used by the bench of the smithy.
+- Classes nothing used any more are gone: `wax_tagline wax_tag_on wax_tag_out wax_tag_blank wax_plate_ember wax_seal_slot wax_hud_plate wax_ask_text wax_ask_detail wax_pick_box wax_load_body`.
+
 ## 1.7.0
 - **The making of a life** (Pavio screens S8: the character creator, the death screen, the loading screen): a Gobo module `waxlife` (`use pkg::prism_ui_kit_wax::waxlife`) and the classes `wax_steps wax_step* wax_make_* wax_seal_* wax_ghost_* wax_attr* wax_pick_* wax_row_* wax_tab_make_* wax_dye* wax_name_line wax_wick wax_years wax_walk* wax_dead_* wax_memo* wax_load_*`.
 - `waxlife::steps(names, at)`: the bar of steps, a flame for each (lit when reached, ember for the one on show). `foot(keys, buttons)`, `seal(id, label, key, ready, wide)` (the wax seal; dull and no button when not ready), `ghost(id, label, key)` (the quiet button).
