@@ -5,7 +5,7 @@ use bevy::Transform
 use creaturekit
 use math
 use math::{Quat, Vec3}
-use pkg::prism_creature_kit::core::{Afflictions, Latch, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, quarry_veil, turn_between}
+use pkg::prism_creature_kit::core::{Afflictions, Errand, ErrandKind, Latch, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, quarry_veil, turn_between}
 use rand
 
 /// Fills a creature's pieces once its data has loaded, and tells it (`Loaded`).
@@ -111,5 +111,19 @@ fn suffer(dt: float) {
         afflictions.burning -= dt
         creature.hurt(dt * creature.burn_rate)
         if rand::float() < dt * 12.0 { entity.trigger(Cue { kind: CueKind::Flame, at: t.translation + Vec3::new(0.0, 1.3, 0.0), towards: Vec3::zero(), scale: 0.35 }) }
+    }
+}
+
+/// Counts the time of an errand (`moves::send`): when it is up, or the creature has fallen, the errand is over.
+@system(Update)
+fn errands(dt: float) {
+    for (own, creature) in query<mut Errand, Creature>() {
+        if own.kind == ErrandKind::None { continue }
+        own.age += dt
+        if own.age >= own.seconds or creature.mood == Mood::Dead {
+            own.kind = ErrandKind::None
+            own.has_target = false
+            own.arrived = false
+        }
     }
 }

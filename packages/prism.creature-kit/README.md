@@ -54,7 +54,9 @@ The file is checked when it loads (`creaturekit::attach`); `cargo test` in `crat
 
 ## What the game adds
 
-The kit says what happened; the game reacts to the events `Loaded`, `Cue`, `Warned`, `Blow`, `Died`, `Returned` and to the `Watch` resource (who the creatures look for). Grades, what a death drops, how a warning is drawn, class effects and the like stay in the game (see Pavio: `scripts/creatures/rules.gobo`, `afflicted.gobo`, `risen.gobo`, `ground.gobo`). The ground: a system `after: [steer], before: [place]` can push the creature back (walls, slopes).
+* **Errands:** `moves::send(creature, kind, target, has_target, place, seconds, pace, bite, reach, tag)` sends a calm creature to a place or a creature (`Go`: walks there, stays a moment and says it `arrived`), after a creature (`Hunt`: closes in and bites, `Bitten { by, damage }` goes to the bitten one) or away from one (`Bolt`). The creature needs the `Errand` component (`@behaviour(requires: [..., Errand])`); `tag` is a number the sender chooses to say what it was for. `prism.ecology` uses them.
+
+The kit says what happened; the game reacts to the events `Loaded`, `Cue`, `Warned`, `Blow`, `Bitten`, `Died`, `Returned` and to the `Watch` resource (who the creatures look for). Grades, what a death drops, how a warning is drawn, class effects and the like stay in the game (see Pavio: `scripts/creatures/rules.gobo`, `afflicted.gobo`, `risen.gobo`, `ground.gobo`). The ground: a system `after: [steer], before: [place]` can push the creature back (walls, slopes).
 
 ## Known limits
 

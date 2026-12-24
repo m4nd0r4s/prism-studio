@@ -287,6 +287,42 @@ struct Latch {
     height: float = 0.5,
 }
 
+/// What a calm creature does besides roaming and besides fighting the quarry, when the game (or a package such as prism.ecology) sends it on an errand.
+enum ErrandKind {
+    None,
+    /// Walks to a creature or a place, stays there a moment (it eats), and has `arrived`.
+    Go,
+    /// Goes after a creature and bites it until it falls, it gets away or the time is up.
+    Hunt,
+    /// Runs from a point for a few seconds.
+    Bolt,
+}
+
+/// An errand of a creature: who or where, how long it may last, how fast it goes (a share of its walk), how hard it bites (a share of its damage) and how close it must be.
+/// The kit counts the time (`age`) and ends the errand when it is up; `tag` says what it was for (a number the game chooses) and the game reads it when `arrived` is set.
+@component
+struct Errand {
+    kind: ErrandKind = ErrandKind::None,
+    target: Entity,
+    has_target: bool = false,
+    place: Vec3,
+    seconds: float = 0.0,
+    age: float = 0.0,
+    pace: float = 1.0,
+    bite: float = 1.0,
+    reach: float = 1.8,
+    tag: int,
+    /// It got there (a `Go`): the game takes the meal and clears the errand.
+    arrived: bool = false,
+}
+
+/// A creature bites another creature (not the quarry). The one bitten decides what it costs; the game reads who bit.
+@event
+struct Bitten {
+    by: Entity,
+    damage: float,
+}
+
 /// The creature's data has loaded and its pieces are filled.
 @event
 struct Loaded {

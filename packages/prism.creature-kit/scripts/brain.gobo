@@ -2,7 +2,7 @@
 //     impl Brain for MossBoar { coro fight(self) { .. } coro roam(self) { .. } }
 //     impl MossBoar { @on(run) coro live(var self) { brain::live(self, self.entity) } }
 // A creature whose state is Withdraw (holding enough life to cross a tier) goes to the refuge the game named and stays there while it digests; one whose state is Flee runs instead of fighting;
-// a calm one that is lured by a drop of life on the ground goes to it (`appetite.gobo`).
+// a calm one that is lured by a drop of life on the ground goes to it (`appetite.gobo`); one that has an errand (`moves::send`) plays it (go to, hunt, bolt from).
 // A species brain keeps no state of its own: what changes lives in the pieces (`Creature`, `Mover`, `Pose`, ..), which the moves and the systems share.
 use ecs::Entity
 use pkg::prism_creature_kit::appetite
@@ -28,16 +28,22 @@ coro live<T: Brain>(brain: T, creature: Entity) {
                         moves::withdraw(creature)
                         wait_until { moves::mood(creature) != Mood::Calm or not appetite::withdrawing(creature) }
                     }
+                } else if moves::errand(creature) {
+                    // sent to something, after someone, or away from a point (the game, or a package such as prism.ecology, said): it does that until it is over or its mood changes
+                    race {
+                        moves::run_errand(creature)
+                        wait_until { moves::mood(creature) != Mood::Calm or not moves::errand(creature) or appetite::withdrawing(creature) }
+                    }
                 } else if appetite::lured(creature) {
                     // a drop of life has lain on the ground long enough: it goes and eats it (the game does the eating once it is near)
                     race {
                         moves::go_to(creature, appetite::lure_place(creature), 1.5, 25.0)
-                        wait_until { moves::mood(creature) != Mood::Calm or not appetite::lured(creature) or appetite::withdrawing(creature) }
+                        wait_until { moves::mood(creature) != Mood::Calm or not appetite::lured(creature) or appetite::withdrawing(creature) or moves::errand(creature) }
                     }
                 } else {
                     race {
                         brain.roam()
-                        wait_until { moves::mood(creature) != Mood::Calm or appetite::withdrawing(creature) or appetite::lured(creature) }
+                        wait_until { moves::mood(creature) != Mood::Calm or appetite::withdrawing(creature) or appetite::lured(creature) or moves::errand(creature) }
                     }
                 }
             }

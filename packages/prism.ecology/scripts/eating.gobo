@@ -1,0 +1,171 @@
+// What the wilds do while nobody looks, and what they do for real when somebody does (prism.ecology).
+// Every second the creatures are offered to the rules (`ecology::offer`: how full the stomach is, how hurt, whether free) and the rules answer (`ecology::next`):
+//   eat      far from the hero a hunter caught its prey: `Eaten` goes to the prey and, once it has fallen, `Devoured` to the hunter (the game decides what a meal is worth);
+//   hunt     near the hero: the hunter is sent after the prey (`moves::send` Hunt) and bites it for real (`Bitten`), the prey is sent running (Bolt); a kill by the bite ends in the same `Devoured`;
+//   graze, sip, patch, carrion   a meal far away: the life goes into the stomach (`Fed`); a patch of the game (a garden) is told with `Raided`;
+//   go       near the hero: it walks to the plant, the victim or the remains and eats when it gets there (`they_arrive`);
+//   bolt     near the hero: it runs from what it fears for a few seconds;
+//   born     a species fell below its floor: one is born out of sight (`spawns::summon`).
+// The package knows nothing of life or drops: the game answers `Eaten`, `Bitten` and `Devoured`.
+use ecs::{query, res, Entity, @event, @resource, @system}
+use ecology
+use math
+use math::Vec3
+use spawns
+use pkg::prism_creature_kit::appetite::{Appetite, Behaviour, Fed, fullness}
+use pkg::prism_creature_kit::core::{Bitten, Creature, Errand, ErrandKind, Mood}
+use pkg::prism_creature_kit::moves
+
+/// To the prey: it was caught and eaten by `by`, who takes `meal` of its life (a share). The game makes it fall (and tells `by` it has `Devoured` it).
+@event
+struct Eaten {
+    by: Entity,
+    meal: float,
+}
+
+/// To the hunter: `prey` has fallen to it and it takes `meal` of its life. The game puts that into the stomach and leaves the rest as remains (`ecology::remains`).
+@event
+struct Devoured {
+    prey: Entity,
+    meal: float,
+}
+
+/// To the creature that ate a patch of the game (a garden bed): `days` of its life were taken from the patch with this number (the game names its patches by number). The game takes them from the bed.
+@event
+struct Raided {
+    patch: int,
+    days: float,
+}
+
+@resource
+struct Pass {
+    since: float = 0.0,
+    /// Seconds between two passes.
+    every: float = 1.0,
+}
+
+/// What an errand to eat is for, as the number the kit carries (and back).
+fn tag_of(kind: string) -> int {
+    return match kind {
+        "graze" => 1,
+        "sip" => 2,
+        "patch" => 3,
+        "carrion" => 4,
+        _ => 0,
+    }
+}
+
+fn kind_of(tag: int) -> string {
+    return match tag {
+        1 => "graze",
+        2 => "sip",
+        3 => "patch",
+        4 => "carrion",
+        _ => "",
+    }
+}
+
+fn name_of(creature: Entity) -> string {
+    spawns::rule_of(creature)
+}
+
+@system(Update)
+fn the_wilds_go_on(dt: float) {
+    var pass = res<mut Pass>()
+    pass.since += dt
+    if pass.since < pass.every { return }
+    pass.since = 0.0
+    if not ecology::ready() { return }
+    ecology::begin()
+    var beasts: [Entity] = []
+    for (entity, creature, appetite) in query<Entity, Creature, Appetite>() {
+        if not creature.loaded or creature.mood == Mood::Dead or creature.mood == Mood::Ally { continue }
+        let free = creature.mood == Mood::Calm and not moves::errand(entity) and appetite.behaviour != Behaviour::Withdraw
+        if ecology::offer(entity, fullness(entity, appetite.stomach), math::max(creature.health_left, 0.0) / math::max(creature.health, 0.001), free) >= 0 { beasts.push(entity) }
+    }
+    ecology::resolve()
+    while ecology::next() { act(beasts) }
+}
+
+fn act(beasts: [Entity]) {
+    let what = ecology::what()
+    let who = ecology::who()
+    let target = ecology::target()
+    let days = ecology::days()
+    let at = Vec3::new(ecology::at_x(), 0.0, ecology::at_z())
+    match what {
+        "eat" => {
+            print("FX eco eat predator={name_of(beasts[who])} prey={name_of(beasts[target])} far")
+            beasts[target].trigger(Eaten { by: beasts[who], meal: ecology::share() })
+        }
+        "hunt" => {
+            let hunter = beasts[who]
+            let prey = beasts[target]
+            print("FX eco hunt predator={name_of(hunter)} prey={name_of(prey)} near")
+            moves::send(hunter, ErrandKind::Hunt, prey, true, at, 45.0, ecology::diet_number(hunter, "chase"), ecology::diet_number(hunter, "bite"), 3.4, 0)
+            moves::send(prey, ErrandKind::Bolt, hunter, true, at, 12.0, 1.0, 1.0, 0.0, 0)
+        }
+        "graze" => {
+            print("FX eco graze predator={name_of(beasts[who])} plant={name_of(beasts[target])} days={days:.2}")
+            beasts[who].trigger(Fed { days: days, notable: false })
+        }
+        "sip" => {
+            print("FX eco sip predator={name_of(beasts[who])} victim={name_of(beasts[target])} days={days:.2}")
+            hurt_by(beasts[who], beasts[target])
+            beasts[who].trigger(Fed { days: days, notable: false })
+        }
+        "patch" => {
+            print("FX eco patch predator={name_of(beasts[who])} patch={ecology::patch_id()} days={days:.2}")
+            beasts[who].trigger(Raided { patch: ecology::patch_id().parse_int().unwrap_or(-1), days: days })
+            beasts[who].trigger(Fed { days: days, notable: false })
+        }
+        "carrion" => {
+            print("FX eco carrion predator={name_of(beasts[who])} days={days:.2}")
+            beasts[who].trigger(Fed { days: days, notable: false })
+        }
+        "go" => {
+            let walker = beasts[who]
+            if target >= 0 {
+                moves::send(walker, ErrandKind::Go, beasts[target], true, at, 25.0, 1.0, 1.0, 2.2, tag_of(ecology::kind()))
+            } else {
+                moves::send(walker, ErrandKind::Go, walker, false, at, 25.0, 1.0, 1.0, 2.5, tag_of(ecology::kind()))
+            }
+        }
+        "bolt" => {
+            print("FX eco bolt {name_of(beasts[who])}")
+            moves::send(beasts[who], ErrandKind::Bolt, beasts[who], false, at, 4.0, 1.0, 1.0, 0.0, 0)
+        }
+        "born" => {
+            let made = spawns::summon(ecology::species(), at.x, at.z)
+            print("FX eco born {ecology::species()} {made}")
+        }
+        _ => {}
+    }
+}
+
+/// A sip: the leech bites its victim once, as hard as its data says, and never to the death (a leech drinks, it does not kill).
+fn hurt_by(leech: Entity, victim: Entity) {
+    if let Some(core) = leech.get<Creature>() {
+        var damage = core.damage * ecology::diet_number(leech, "hurt")
+        if let Some(left) = victim.get<Creature>() { damage = math::min(damage, math::max(left.health_left - 1.0, 0.0)) }
+        if damage > 0.0 { victim.trigger(Bitten { by: leech, damage: damage }) }
+    }
+}
+
+/// A creature that was sent to eat has got there: the meal is taken now.
+@system(Update)
+fn they_arrive() {
+    for (entity, own) in query<Entity, mut Errand>() {
+        if not own.arrived { continue }
+        let word = kind_of(own.tag)
+        let target = own.target
+        own.kind = ErrandKind::None
+        own.arrived = false
+        own.has_target = false
+        let days = ecology::arrive(word, entity, target)
+        if days <= 0.0 { continue }
+        if word == "sip" { hurt_by(entity, target) }
+        print("FX eco {word} predator={name_of(entity)} days={days:.2}")
+        entity.trigger(Fed { days: days, notable: false })
+    }
+}

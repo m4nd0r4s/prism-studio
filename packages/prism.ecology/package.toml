@@ -1,0 +1,17 @@
+[package]
+id = "prism.ecology"
+version = "0.1.0"
+name = "Ecology"
+description = "What creatures eat, hunt and fear, as data in the creature's own file: grazing plants, hunting prey, drinking from the hurt, eating a garden at night or carrion, fearing a species or fire. Far from the hero the wilds settle who ate whom (one kill each 90 s, never emptying the wood); near the hero they really chase and bite. Plants are a pool of life that is eaten, grows back and is raised by care."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["creatures", "world", "ecosystem", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = { "prism.creature-kit" = "^0.1", "prism.spawns" = "^0.1" }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

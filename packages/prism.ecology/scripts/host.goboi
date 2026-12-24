@@ -1,0 +1,69 @@
+// The interface of prism.ecology (made by `cargo test` in crate/): the ecology module.
+module ecology
+/// Takes the `diet` and `plant` sections of a creature asset (the file's name is the species: `moss_boar` for `data/creatures/moss_boar.data.ron`).
+fn diets(path: string)
+/// Is every species loaded?
+fn ready() -> bool
+/// Turns a condition on or off (`night`, `rain`): a diet's patches name the condition they are eaten in, a plant grows faster in `rain`.
+fn set_condition(name: string, on: bool)
+/// Makes the ecology's own time run `factor` times faster than the game's (a test lets a day go by in seconds); 1 is the game's.
+fn warp(factor: float)
+fn warped() -> float
+/// Closer than this to a hero (metres), what the creatures do is played for real; farther, it is settled at once.
+fn set_near(metres: float)
+/// The seconds of the ecology's own time.
+fn now() -> float
+/// Starts a pass: forgets what was offered (the patches of the game stay until the game changes or takes them away).
+fn begin()
+/// Offers a creature: how full its stomach is (0 to 1), how much of its health is left (0 to 1), and whether it is free (calm and its own master). Its place in this pass, or -1 when it is not of a species the ecology knows.
+fn offer(e: Entity, fed: float, health: float, free: bool) -> int
+/// A thing of the game that creatures eat (a garden bed): where it is and the days of life it holds. It stays until the game says it again with another life, or `unpatch`es it.
+fn patch(id: string, kind: string, x: float, z: float, life: float)
+/// Takes every patch of a kind away (the game offers the ones that are still there again, a bed that was dug up is simply not offered).
+fn clear_patches(kind: string)
+/// Runs the rules on what was offered. Then `next` hands out what they say.
+fn resolve()
+/// Takes the next thing the rules said; false when there is none. Then `what` is `eat`, `hunt`, `graze`, `sip`, `patch`, `carrion`, `go`, `bolt` or `born`, and `who`, `target` (places in this pass; -1 when none),
+/// `days`, `share`, `at_x`, `at_z`, `species`, `patch_id` and `kind` tell the rest.
+fn next() -> bool
+fn what() -> string
+fn who() -> int
+fn target() -> int
+/// Days of life the meal gave (graze, sip, patch, carrion).
+fn days() -> float
+/// The share of the prey's life that goes into the predator's stomach (eat).
+fn share() -> float
+fn at_x() -> float
+fn at_z() -> float
+/// The species to be born (born).
+fn species() -> string
+/// The id of the patch of the game that was eaten (patch).
+fn patch_id() -> string
+/// What a `go` is for: `graze`, `sip` or `carrion`.
+fn kind() -> string
+/// A walk ended (`kind` as `go` said): the meal is taken now. `target` is the plant or the victim (the creature itself for carrion). Returns the days of life it gave.
+fn arrive(kind: string, who: Entity, target: Entity) -> float
+/// A hunt that was played for real ended in a kill by this creature: its clock for the next one starts now.
+fn killed(who: Entity)
+/// What a kill left that its killer could not take, in days, where it lies: a carrion eater comes for it.
+fn remains(x: float, z: float, days: float)
+/// How many days of remains lie about now.
+fn remains_days() -> float
+/// The days of life a plant creature holds now (0 when it is no plant).
+fn plant_life(e: Entity) -> float
+/// How much of what it can hold it holds, 0 to 1 (1 when it is no plant).
+fn plant_share(e: Entity) -> float
+/// What it is worth as food, 0 to 1: its life against the most it could ever hold.
+fn plant_grade(e: Entity) -> float
+/// Tends a plant creature: what it can hold goes up by `days`.
+fn plant_tend(e: Entity, days: float)
+/// A number of the creature's diet (`chase`, `bite`, `hurt` (a sip's share of the leech's damage), `range`, `scare`, `kill_every`, `meal`, `floor`); 0 when it has none.
+fn diet_number(e: Entity, name: string) -> float
+/// How many of a species were alive at the last pass.
+fn count(species: string) -> int
+/// What the wilds did since `reset`, as one line.
+fn report() -> string
+/// Clears what `report` counts.
+fn reset()
+/// Forgets what the ecology remembers of the creatures (a test).
+fn forget()

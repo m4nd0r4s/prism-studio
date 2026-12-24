@@ -10,7 +10,7 @@ use math
 use math::Vec3
 use pkg::prism_creature_kit::appetite
 use pkg::prism_creature_kit::appetite::Appetite
-use pkg::prism_creature_kit::core::{Afflictions, Ailed, Attacked, Blow, Drained, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_lead, quarry_position, tempo_of}
+use pkg::prism_creature_kit::core::{Afflictions, Ailed, Attacked, Bitten, Blow, Drained, Errand, ErrandKind, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_lead, quarry_position, tempo_of}
 use pkg::prism_creature_kit::patches
 use rand
 use time::wait
@@ -475,6 +475,149 @@ coro go_to(creature: Entity, place: Vec3, within: float, seconds: float) {
 
 coro graze(creature: Entity) {
     loop { walk_near_home(creature) }
+}
+
+// ---- errands: going to something, going after someone, running from a point (not the quarry)
+
+/// Does it have an errand now (and the time for it is not up)?
+fn errand(creature: Entity) -> bool {
+    if let Some(own) = creature.get<Errand>() { return own.kind != ErrandKind::None }
+    false
+}
+
+/// Sends it on an errand. `pace` is a share of its walk, `bite` a share of its damage, `reach` how close it must be, `seconds` how long it may last.
+fn send(creature: Entity, kind: ErrandKind, target: Entity, has_target: bool, place: Vec3, seconds: float, pace: float, bite: float, reach: float, tag: int) {
+    if let Some(own) = creature.get<mut Errand>() {
+        own.kind = kind
+        own.target = target
+        own.has_target = has_target
+        own.place = place
+        own.seconds = seconds
+        own.age = 0.0
+        own.pace = pace
+        own.bite = bite
+        own.reach = reach
+        own.tag = tag
+        own.arrived = false
+    }
+}
+
+/// Ends the errand (whatever it was) and stands easy.
+fn end_errand(creature: Entity) {
+    if let Some(own) = creature.get<mut Errand>() {
+        own.kind = ErrandKind::None
+        own.has_target = false
+        own.arrived = false
+    }
+    rest(creature)
+}
+
+/// Where the errand is going now: the creature it follows, else the place.
+fn errand_place(creature: Entity) -> Vec3 {
+    if let Some(own) = creature.get<Errand>() {
+        if own.has_target {
+            if let Some(there) = own.target.get<Transform>() { return there.translation }
+        }
+        return own.place
+    }
+    here(creature)
+}
+
+/// Is the creature it hunts or goes to still there and alive?
+fn errand_target_alive(creature: Entity) -> bool {
+    if let Some(own) = creature.get<Errand>() {
+        if not own.has_target { return true }
+        if let Some(core) = own.target.get<Creature>() { return core.mood != Mood::Dead }
+        return false
+    }
+    false
+}
+
+/// Does the errand it is on need it near the target to go on (it has not arrived, and the time is not up)?
+fn errand_on(creature: Entity) -> bool {
+    if let Some(own) = creature.get<Errand>() { return own.kind != ErrandKind::None and not own.arrived }
+    false
+}
+
+/// Plays the errand until it ends: a `Go` walks there and eats for a moment, a `Hunt` closes in and bites, a `Bolt` runs. Never ends by itself otherwise: the caller races it with the mood.
+coro run_errand(creature: Entity) {
+    let walk = creaturekit::number(creature, "body.walk")
+    var kind = ErrandKind::None
+    var pace = 1.0
+    var bite = 1.0
+    var reach = 1.8
+    if let Some(own) = creature.get<Errand>() {
+        kind = own.kind
+        pace = own.pace
+        bite = own.bite
+        reach = own.reach
+    }
+    match kind {
+        ErrandKind::Go => {
+            pose_to(creature, "head_down", 0.1)
+            walk_at(creature, walk * pace)
+            race {
+                wait_until { flat_distance(here(creature), errand_place(creature)) < reach or not errand_target_alive(creature) or not errand_on(creature) }
+                loop {
+                    turn_to(creature, errand_place(creature))
+                    wait(0.3)
+                }
+            }
+            walk_at(creature, 0.0)
+            if errand_on(creature) and errand_target_alive(creature) {
+                turn_to(creature, errand_place(creature))
+                pose_to(creature, "head_down", 0.8)
+                wait(2.0)
+                if let Some(own) = creature.get<mut Errand>() { own.arrived = true }
+            } else {
+                end_errand(creature)
+            }
+            // the game takes the meal and clears the errand; until it does, it stands
+            wait_until { not errand_on(creature) or not errand(creature) }
+        }
+        ErrandKind::Hunt => {
+            loop {
+                if not errand_on(creature) or not errand_target_alive(creature) { break }
+                let there = errand_place(creature)
+                let gap = flat_distance(here(creature), there)
+                turn_to(creature, there)
+                if gap > reach {
+                    pose_to(creature, "head_down", 0.2)
+                    walk_at(creature, walk * pace)
+                    wait(0.2)
+                } else {
+                    walk_at(creature, 0.0)
+                    pose_to(creature, "head_down", 0.7)
+                    cue(creature, "slash", 0.9, 0.5, 1.0, 0.8)
+                    if let Some(own) = creature.get<Errand>() {
+                        var core_damage = 8.0
+                        if let Some(core) = creature.get<Creature>() { core_damage = core.damage }
+                        own.target.trigger(Bitten { by: creature, damage: core_damage * bite })
+                    }
+                    wait(0.9)
+                    pose_to(creature, "head_down", 0.0)
+                    wait(0.35)
+                }
+            }
+            end_errand(creature)
+        }
+        ErrandKind::Bolt => {
+            if let Some(mover) = creature.get<mut Mover>() {
+                mover.turning = 6.0
+                mover.speed = mover.run_away
+            }
+            pose_to(creature, "head_down", -0.3)
+            loop {
+                if not errand_on(creature) { break }
+                let from = errand_place(creature)
+                let away = heading_to(from, here(creature))
+                if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = away + rand::range(-0.5, 0.5) }
+                wait(0.6)
+            }
+            end_errand(creature)
+        }
+        ErrandKind::None => { wait(0.2) }
+    }
 }
 
 /// Runs from the quarry, anywhere but towards it, and turns round angry once it has got away.
