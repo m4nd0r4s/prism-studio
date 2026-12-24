@@ -20,9 +20,9 @@ pub use art::{draw_leather, draw_page, draw_tab, icon_bits};
 pub const PAGE: (i32, i32) = (180, 260);
 pub const COVER: i32 = 14;
 /// Tabs on the right edge: the width of one at rest and open, its height and the step between two.
-pub const TAB_W: (i32, i32) = (22, 30);
-pub const TAB_H: i32 = 38;
-pub const TAB_STEP: i32 = 37;
+pub const TAB_W: (i32, i32) = (84, 94);
+pub const TAB_H: i32 = 33;
+pub const TAB_STEP: i32 = 36;
 
 /// Seconds a single leaf takes to turn, alone and when it is one of many in a long jump.
 const FLIP_ALONE: f32 = 0.45;
@@ -337,7 +337,7 @@ impl NotebookApi {
     pub fn clear(ctx: &mut HostCtx) {
         ctx.world().resource_mut::<Notebook>().clear();
     }
-    /// A section with a tab on the edge: its name, the colour of the tab and its icon (a name: "jobs", "bestiary", "people", "standing", "me", or 25 characters of 0 and 1 for a 5 by 5 picture). Gives its number.
+    /// A section with a tab on the edge: its name, the colour of the tab and its icon (a name: "jobs", "archive", "people", "standing", "me", "skills", "seals", or 49 characters of 0 and 1 for a 7 by 7 picture, or 25 for a 5 by 5 one). Gives its number.
     pub fn section(ctx: &mut HostCtx, name: String, colour: String, icon: String) -> i64 {
         ctx.world().resource_mut::<Notebook>().add_section(&name, &colour, &icon) as i64
     }

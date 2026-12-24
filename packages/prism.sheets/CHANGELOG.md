@@ -5,6 +5,8 @@
 - The first version: `Sheets` (named RGBA pictures with a nearest-filtered `Image` each), the `sheet` Gobo module (`new`, `fill`, `rect`, `line`, `text`, `text_width`, `ink`), text in any TTF with the edge cut to whole pixels, and a stamp that turns a picture into ink.
 
 ## Unreleased
+- `sheet::set_min_hand(prefix, size)`: the smallest size `hand` and `entry` write at on the sheets whose name starts with the prefix (a notebook page that is hard to read gets bigger letters; `Sheets::hand_size` is the rule).
+
 - `sheet::stroke` and `sheet::path`: a pen with a round nib (thick lines, shaking as much as the handwriting does) and strokes given as text, to draw what the player draws (the seals of the notebook) and the drawing of a rune.
 
 - Handwriting and art quality, each a single number from 0 to 1 (both start at 0.2): `sheet::set_handwriting`, `sheet::set_art`.

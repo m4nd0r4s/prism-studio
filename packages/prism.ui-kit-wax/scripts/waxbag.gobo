@@ -1,0 +1,93 @@
+// prism.ui-kit-wax 1.6: the bag. The leather tabs of the layout, the paper tag of a piece with the stem that runs to it, and the load under the leather, built for `ui::fill(slot, widget)` like the ficha.
+// A project writes
+//     use pkg::prism_ui_kit_wax::waxbag
+// and fills three slots whose class is a child of `wax_bag_stage` (a stage of no size at the middle of the screen, so that every place is an offset from the middle):
+//
+//     let tabs = waxbag::tabs(left, top, [waxbag::tab(0, "pack", "Pack", true, false), waxbag::tab(1, "belt", "Belt", false, false)])
+//     let tag  = waxbag::tag(left, top, stem, waxbag::paper([waxbag::title("Bread x3"), waxbag::sub("Food · fresh"), waxbag::body("Easy to take."), waxbag::chips([waxbag::chip("eats in 3.2 s", "plain")])]))
+//     let load = waxbag::load(left, top, "Load", "14 / 34 kg", 41, "ok", "walks at 100%")
+//
+// A tab is a button over its drawing (`btab0`, `btab1`..: the game reads the click as `ui::Clicked`), so the pointer, and the keys the game gives it, reach it. Text is the game's: this file has no words.
+// Every size is 16 px or more and the weight is always written beside its bar (a colour is never alone).
+use ui
+use math
+use ui::Widget
+use pkg::prism_ui_kit_wax::waxficha
+
+/// A tab of leather: its glyph (`pack`, `belt`, `worn`, `ground`) and its name; `on` is the open one (wider and brighter); `small` shows the glyph alone when there is no room for the name.
+fn tab(index: int, tone: string, name: string, glyph_name: string, on: bool, small: bool) -> Widget {
+    let state = if on { "_on" } else { "" }
+    var kids: [Widget] = [waxficha::glyph(glyph_name, 2)]
+    if not small { kids.push(ui::text(name, "class: wax_btab_text{state}")) }
+    let width = if small { "wax_btab_w_small{state}" } else { "wax_btab_w{state}" }
+    return ui::stack("class: wax_btab {width} wax_btab_{tone}{state}", [
+        ui::row("class: wax_btab_in", kids),
+        ui::button("", "id: btab{index}; name: btab{index}; class: wax_btab_hit"),
+    ])
+}
+
+/// The column of tabs, its upper left corner `left` and `top` from the middle of the screen.
+fn tabs(left: int, top: int, list: [Widget]) -> Widget {
+    return ui::column("class: wax_btabs; left: {left}; top: {top}", list)
+}
+
+// ---- the tag
+
+/// The paper of a tag: the title (large), the line under it, the words, the little lines, the chips; the shadow and the stitched line are drawn behind and over.
+fn paper(lines: [Widget]) -> Widget {
+    return ui::stack("class: wax_ptag_wrap", [
+        ui::panel("class: wax_ptag_shadow", []),
+        ui::column("class: wax_ptag", lines),
+        ui::panel("class: wax_ptag_stitch", []),
+    ])
+}
+
+fn title(words: string) -> Widget { return ui::text(words, "class: wax_ptag_title") }
+
+fn sub(words: string) -> Widget { return ui::text(words, "class: wax_ptag_sub") }
+
+fn body(words: string) -> Widget { return ui::text(words, "class: wax_ptag_body") }
+
+fn line(words: string) -> Widget { return ui::text(words, "class: wax_ptag_line") }
+
+/// A chip of the paper: `has`, `low`, `missing` (each with its mark) or `plain`.
+fn chip(words: string, state: string) -> Widget {
+    var kids: [Widget] = []
+    let mark = match state {
+        "has" => "tick",
+        "low" => "bang",
+        "missing" => "cross",
+        _ => "",
+    }
+    if mark != "" { kids.push(waxficha::glyph(mark, 2)) }
+    let ink = if state == "plain" { "wax_pchip_text" } else { "wax_pchip_{state}_text" }
+    kids.push(ui::text(words, "class: {ink}"))
+    return ui::row("class: wax_pchip {if state == "plain" { "" } else { "wax_pchip_{state}" }}", kids)
+}
+
+fn chips(list: [Widget]) -> Widget { return ui::row("class: wax_ptag_chips", list) }
+
+/// The tag with its stem: the tag's upper left corner is `left`, `top` from the middle of the screen; the stem is a row of dots `stem` pixels long that ends at the tag's left edge, `drop` pixels under its top (where the piece is).
+fn tag(left: int, top: int, stem: int, drop: int, paper_widget: Widget) -> Widget {
+    var dots: [Widget] = []
+    var n = stem / 8
+    if n > 40 { n = 40 }
+    for i in math::range(n) { dots.push(ui::panel("class: wax_stem_dot", [])) }
+    return ui::stack("class: wax_bag_tag; left: {left}; top: {top}", [
+        paper_widget,
+        ui::row("class: wax_stem; position: absolute; left: {0 - n * 8 - 4}; top: {drop}", dots),
+    ])
+}
+
+// ---- the load
+
+/// The weight under the leather: a label, a bar filled `part` percent (tone `ok`, `low`, `bad`), the weight written, and a note of what it does to the walk.
+fn load(left: int, top: int, label: string, value: string, part: int, tone: string, note: string) -> Widget {
+    var shown = part
+    if shown < 0 { shown = 0 }
+    if shown > 100 { shown = 100 }
+    let track = ui::row("class: wax_load_track", [ui::panel("class: wax_bench_fill wax_fill_{tone}; width: {shown}%", [])])
+    var kids: [Widget] = [ui::text(label, "class: wax_load_label"), track, ui::text(value, "class: wax_load_value")]
+    if note != "" { kids.push(ui::text(note, "class: wax_load_note")) }
+    return ui::row("class: wax_load; left: {left}; top: {top}", kids)
+}

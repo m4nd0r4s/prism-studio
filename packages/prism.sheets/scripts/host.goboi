@@ -20,6 +20,8 @@ fn text_width(text: string, size: float) -> int
 fn hand(name: string, text: string, x: int, y: int, size: float, colour: string, wrap: int) -> int
 /// The start of an entry (a name, a title): written by hand like `hand`, and from handwriting 0.7 it starts with a red capital (the rubric). From 0.6 the pen is a broad nib (thick up and down, thin across), from 0.85 lines end with a small swash.
 fn entry(name: string, text: string, x: int, y: int, size: float, colour: string, wrap: int) -> int
+/// The smallest size `hand` and `entry` write at on the sheets whose name starts with `prefix` (0 takes the floor away): the pages of a book that is hard to read.
+fn set_min_hand(prefix: string, size: float)
 /// How well the hand writes, 0 to 1 (0.2 at first).
 fn set_handwriting(quality: float)
 fn handwriting() -> float

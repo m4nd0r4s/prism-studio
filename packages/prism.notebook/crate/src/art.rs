@@ -103,21 +103,29 @@ pub fn draw_leather(s: &mut Sheet) {
     }
 }
 
-/// The picture of a section, as 25 characters of 0 and 1 (5 by 5), by a name or given whole.
+/// The picture of a section, by a name or given whole: 49 characters of 0 and 1 (7 by 7, drawn twice as big) or the older 25 (5 by 5, three times as big).
 pub fn icon_bits(name: &str) -> &str {
     match name {
-        "jobs" => "0111001001010010101011110",
-        "bestiary" => "0010001110111110111001010",
-        "people" => "0111001110011100101011111",
-        "standing" => "1000110101011100111001110",
-        "me" => "0010001110001000111001010",
-        "skills" => "0010001110010100010011111",
+        // a ledger: the page with its lines
+        "jobs" => "1111111100000110111011000001101110110000011111111",
+        // a book with its spine and lines
+        "archive" | "bestiary" => "0111110101000110101011010001101010110100010111110",
+        // a bust
+        "people" => "0011100011111001111100011100011111011111111111111",
+        // a medal star
+        "standing" => "0001000001110011111110111110001110001101100100010",
+        // a figure
+        "me" => "0011100001110000010000111110101110100101000010100",
+        // a sword
+        "skills" => "0000001000001100001101001100011100000110000100100",
+        // a drop of wax
+        "seals" => "0001000001110001111100111110111111111111110111110",
         other => other,
     }
 }
 
-/// A cloth tab: its colour, a light line along the top and a dark one under it, the corners on its free side cut, and its icon, bigger when it is the open one.
-pub fn draw_tab(s: &mut Sheet, colour: &str, icon: &str, active: bool) {
+/// A cloth tab: its colour, a light line along the top and a dark one under it, the corners on its free side cut, its icon and its name, brighter and wider when it is the open one.
+pub fn draw_tab(s: &mut Sheet, colour: &str, icon: &str, name: &str, active: bool, font: Option<&FontArc>) {
     let (w, h) = (s.w as i32, s.h as i32);
     let base = parse_colour(colour);
     s.rect(0, 0, w, h, base);
@@ -139,15 +147,35 @@ pub fn draw_tab(s: &mut Sheet, colour: &str, icon: &str, active: bool) {
         s.set(w - 1 - dx, dy, [0; 4]);
         s.set(w - 1 - dx, h - 1 - dy, [0; 4]);
     }
+    let ink = if active { parse_colour("#fff6dc") } else { parse_colour("#eadcb8") };
+    let shade = [0x14, 0x0c, 0x08, 150];
     let bits = icon_bits(icon);
-    if bits.len() == 25 {
-        let ink = if active { parse_colour("#fff0c8") } else { parse_colour("#e8d8b0") };
-        let (ox, oy) = (if active { 10 } else { 6 }, (h - 15) / 2);
-        for (k, c) in bits.chars().enumerate() {
-            if c == '1' {
-                let (cx, cy) = (k as i32 % 5, k as i32 / 5);
-                s.rect(ox + cx * 3, oy + cy * 3, 3, 3, ink);
+    let (cells, scale) = match bits.len() {
+        49 => (7, 2),
+        25 => (5, 3),
+        _ => (0, 0),
+    };
+    let ox = if active { 7 } else { 5 };
+    if cells > 0 {
+        let oy = (h - cells * scale) / 2;
+        // a dark edge under the drawing keeps it apart from any colour of leather
+        for pass in [1, 0] {
+            for (k, c) in bits.chars().enumerate() {
+                if c == '1' {
+                    let (cx, cy) = (k as i32 % cells, k as i32 / cells);
+                    let (x, y) = (ox + cx * scale, oy + cy * scale);
+                    if pass == 1 {
+                        s.rect(x + 1, y + 1, scale, scale, shade);
+                    } else {
+                        s.rect(x, y, scale, scale, ink);
+                    }
+                }
             }
         }
+    }
+    if let (Some(font), false) = (font, name.is_empty()) {
+        let at = ox + cells * scale + 5;
+        s.text(font, name, at + 1, (h - 14) / 2 + 1, 12.5, shade, 0);
+        s.text(font, name, at, (h - 14) / 2, 12.5, ink, 0);
     }
 }

@@ -39,6 +39,8 @@ pub struct Sheets {
     /// How well the player writes (0 a wandering hand with blots, 1 steady) and draws (0 a shaking line, 1 clean with hatching): `hand` and `sketch` read them. Both start low.
     pub handwriting: f32,
     pub art: f32,
+    /// The smallest size `hand` and `entry` write at on the sheets whose name starts with a prefix (`set_min_hand`): a page that is hard to read gets bigger letters.
+    pub min_hand: Vec<(String, f32)>,
     items: HashMap<String, Entry>,
     pictures: HashMap<String, Picture>,
 }
@@ -56,6 +58,11 @@ fn blank(sheet: &Sheet) -> Image {
 }
 
 impl Sheets {
+    /// The size `hand` writes at on this sheet: the one asked for, or the floor of the sheet's prefix.
+    pub fn hand_size(&self, name: &str, size: f32) -> f32 {
+        self.min_hand.iter().filter(|(p, _)| name.starts_with(p.as_str())).fold(size, |s, (_, floor)| s.max(*floor))
+    }
+
     /// The font every `text` uses (a TTF).
     pub fn set_font(&mut self, bytes: Vec<u8>) {
         self.font = FontArc::try_from_vec(bytes).ok();
@@ -196,8 +203,9 @@ impl SheetApi {
         let mut sheets = ctx.world().resource_mut::<Sheets>();
         let Some(font) = sheets.font.clone() else { return y };
         let quality = sheets.handwriting;
+        let size = sheets.hand_size(&name, size as f32);
         match sheets.sheet(&name) {
-            Some(sheet) => sheet.hand(&font, &text, x as i32, y as i32, size as f32, parse_colour(&colour), wrap as i32, quality) as i64,
+            Some(sheet) => sheet.hand(&font, &text, x as i32, y as i32, size, parse_colour(&colour), wrap as i32, quality) as i64,
             None => y,
         }
     }
@@ -206,9 +214,18 @@ impl SheetApi {
         let mut sheets = ctx.world().resource_mut::<Sheets>();
         let Some(font) = sheets.font.clone() else { return y };
         let quality = sheets.handwriting;
+        let size = sheets.hand_size(&name, size as f32);
         match sheets.sheet(&name) {
-            Some(sheet) => sheet.entry(&font, &text, x as i32, y as i32, size as f32, parse_colour(&colour), wrap as i32, quality) as i64,
+            Some(sheet) => sheet.entry(&font, &text, x as i32, y as i32, size, parse_colour(&colour), wrap as i32, quality) as i64,
             None => y,
+        }
+    }
+    /// The smallest size `hand` and `entry` write at on the sheets whose name starts with `prefix` (0 takes the floor away): the pages of a book that is hard to read.
+    pub fn set_min_hand(ctx: &mut HostCtx, prefix: String, size: f64) {
+        let mut sheets = ctx.world().resource_mut::<Sheets>();
+        sheets.min_hand.retain(|(p, _)| *p != prefix);
+        if size > 0.0 {
+            sheets.min_hand.push((prefix, size as f32));
         }
     }
     /// How well the hand writes, 0 to 1 (0.2 at first).

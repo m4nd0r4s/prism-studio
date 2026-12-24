@@ -8,6 +8,13 @@
 - Pictures in `assets/ui/candle/` (flames and stubs, from `vault/_ferramentas/telas/candle_png.py` in Pavio). Every size is 16 px or more; a state is a word or a mark as well as a colour.
 - A game that installs the kit copies `ui/wax.style.ron` and `ui/candle/` into its assets (`prism pkg update`).
 
+## 1.7.1
+- **The bag** (Pavio screens S7): the leather tabs of the layout, the paper tag of a piece with the dotted stem that runs to it, and the load under the leather, as classes `wax_btab*`, `wax_bag_*`, `wax_ptag*`, `wax_pchip*`, `wax_stem*`, `wax_load*` and a Gobo module `waxbag` (`use pkg::prism_ui_kit_wax::waxbag`). Everything is an offset from the middle of the screen (`wax_bag_stage` has no size and sits there), so a game can follow the 3D layout.
+- `waxbag::tab(index, tone, name, glyph, on, small)` and `tabs(left, top, list)`: tabs of leather (tone `pack belt worn ground`), the open one wider and brighter, a button over each (`btab<index>`); `small` is the glyph alone for a narrow place. `waxbag::paper(lines)` with `title`, `sub`, `body`, `line`, `chip(words, "has|low|missing|plain")` and `chips(list)`; `waxbag::tag(left, top, stem, drop, paper)`; `waxbag::load(left, top, label, value, part, tone, note)` (one row: label, track, value, and a note when the walk is slowed). The slots a game fills (`ui::fill`) need a class such as `wax_slot_fill`, and `wax_bag_stage` is 2 x 2 px (a 0 x 0 stage hides what is in it).
+- `waxhud::key_strip(lines)` lays the key box's lines along the bottom of the screen, a plate each (`wax_hud_strip`, and the slot class `wax_book_keys`), for a screen that covers the corner the box sits in.
+- Four glyphs: `pack`, `belt`, `worn`, `ground` (`vault/_ferramentas/telas/icons.js` in Pavio).
+- A game that installs the kit copies `ui/wax.style.ron` into its assets (`prism pkg update`).
+
 ## 1.5.1
 - `wax_bench_ask` leaves the card's side free (it is centred in what is right of the card) and sits low, under the work (top 410).
 

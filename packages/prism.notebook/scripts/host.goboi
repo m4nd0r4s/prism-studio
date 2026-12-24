@@ -2,7 +2,7 @@
 module notebook
 /// Forgets all sections and pages (the place is kept).
 fn clear()
-/// A section with a tab on the edge: its name, the colour of the tab and its icon (a name: "jobs", "bestiary", "people", "standing", "me", or 25 characters of 0 and 1 for a 5 by 5 picture). Gives its number.
+/// A section with a tab on the edge: its name, the colour of the tab and its icon (a name: "jobs", "archive", "people", "standing", "me", "skills", "seals", or 49 characters of 0 and 1 for a 7 by 7 picture, or 25 for a 5 by 5 one). Gives its number.
 fn section(name: string, colour: string, icon: string) -> int
 /// A spread of the section: the sheets of its left and right pages.
 fn spread(section: int, left: string, right: string)

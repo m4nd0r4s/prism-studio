@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Tabs with names (Pavio screens S7): a tab is 68 texels wide (78 when open) and 33 high and carries its icon (7 by 7, drawn twice as big, with a dark edge) and its name: `draw_tab(sheet, colour, icon, name, active, font)`. Seven fit on the edge of the book. New icons `archive`, `skills` and `seals` beside `jobs`, `people`, `standing` and `me`.
+
 - The tabs sit 37 texels apart (was 42) so that seven fit on the edge of the book.
 
 ## 0.1.0

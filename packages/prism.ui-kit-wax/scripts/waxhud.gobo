@@ -50,3 +50,10 @@ fn key_line(caps: [string], text: string) -> Widget {
 fn key_box(lines: [Widget]) -> Widget {
     return ui::column("class: wax_hud_keybox", lines)
 }
+
+/// The same lines laid along the bottom of the screen, one small plate for each, for a screen that fills the left side (the notebook).
+fn key_strip(lines: [Widget]) -> Widget {
+    var plates: [Widget] = []
+    for line in lines { plates.push(ui::column("class: wax_hud_keybox", [line])) }
+    return ui::row("class: wax_hud_strip", plates)
+}
