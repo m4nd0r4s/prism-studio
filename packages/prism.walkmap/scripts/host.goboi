@@ -1,0 +1,24 @@
+// The interface of prism.walkmap (made by `cargo test` in crate/): the walk module.
+module walk
+/// Can a body of this radius stand here?
+fn free(x: float, z: float, radius: float) -> bool
+/// The free spot closest to a point for a body of this radius.
+fn nearest(at: Vec3, radius: float) -> Vec3
+/// Where a body of this radius ends when it walks `by` from a point, sliding along what is in the way (it never goes through).
+fn step(from: Vec3, by: Vec3, radius: float) -> Vec3
+/// How long the way through the streets is, in metres (a person is about 0.3 m wide).
+fn route_length(from: Vec3, to: Vec3, radius: float) -> float
+/// How many points the way through the streets has.
+fn route_points(from: Vec3, to: Vec3) -> int
+/// Puts something solid on the ground: a box `width` by `depth` metres, turned `turn` radians (front +z).
+fn block(x: float, z: float, turn: float, width: float, depth: float)
+/// Takes away a box put down with `block` (the same numbers). Whether there was one.
+fn unblock(x: float, z: float, turn: float, width: float, depth: float) -> bool
+/// Takes away every solid thing within `radius` metres of a point. How many went.
+fn clear(x: float, z: float, radius: float) -> int
+/// How many solid things the map has.
+fn blocks() -> int
+/// How many of them are scene objects (`WalkBlock`).
+fn scene_blocks() -> int
+/// How many corners the streets have.
+fn corners() -> int

@@ -1,0 +1,53 @@
+// The interface of prism.residents (made by `cargo test` in crate/): the residents module.
+module residents
+/// The ids of the residents and how many.
+fn ids() -> [string]
+fn count() -> int
+/// The id of the resident a word names (the id, the name or its first word, whatever the case), or empty.
+fn find(text: string) -> string
+fn name(id: string) -> string
+fn job(id: string) -> string
+fn age(id: string) -> int
+/// The place where they work (a game anchors its things to it, not to where they stand now).
+fn post_id(id: string) -> string
+fn post(id: string) -> Vec3
+/// Does the book have this resident?
+fn has(id: string) -> bool
+/// The places of the book, their names, spots and whether they are houses.
+fn places() -> [string]
+fn place_name(id: string) -> string
+fn place_x(id: string) -> float
+fn place_z(id: string) -> float
+fn place_indoors(id: string) -> bool
+/// Where a passing resident comes into the world, as a place id (empty when the resident does not come and go).
+fn enters(id: string) -> string
+fn line_count(id: string) -> int
+/// What they say, the n-th line (empty past the last).
+fn line(id: string, n: int) -> string
+/// normal, hurt or away.
+fn state(id: string) -> string
+fn set_state(id: string, state: string)
+/// Calls a passing resident for a day, and sends them away again.
+fn call(id: string, day: int)
+fn dismiss(id: string)
+/// Is the resident in the world at that day and hour?
+fn present(id: string, day: int, hour: float) -> bool
+/// The place they are at (empty when not in the world), what they are doing there, and whether it is a house.
+fn place_of(id: string, day: int, hour: float) -> string
+fn doing_of(id: string, day: int, hour: float) -> string
+fn indoors_of(id: string, day: int, hour: float) -> bool
+fn x_of(id: string, day: int, hour: float) -> float
+fn z_of(id: string, day: int, hour: float) -> float
+/// normal, hurt, away or passing.
+fn mode_of(id: string, day: int, hour: float) -> string
+/// Who is in the same place as they are at that hour, and who is within `radius` metres by the plan.
+fn together(id: string, day: int, hour: float) -> [string]
+fn near(id: string, day: int, hour: float, radius: float) -> [string]
+/// Who is together at that hour, a line a place: `place:id,id` (a house is private; two or more).
+fn meetings(day: int, hour: float) -> [string]
+/// The day of a resident in words, a line a leg.
+fn day_lines(id: string) -> [string]
+/// A line for a test: where a resident is at a day and an hour.
+fn describe(id: string, day: int, hour: float) -> string
+/// Forgets the states and the calls (a test).
+fn forget()

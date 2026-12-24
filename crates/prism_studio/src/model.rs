@@ -218,6 +218,8 @@ pub struct Studio {
     pub economy: crate::economy_ui::EconomyView,
     /// The Segredos panel (Pavio M6 B).
     pub secrets: crate::secrets_ui::SecretsView,
+    /// The Moradores panel (Pavio V3).
+    pub residents: crate::residents_ui::ResidentsView,
     /// The debugger, the REPL and the test runner (S12).
     pub debug: crate::debug_ui::DebugUi,
     /// The Build output's filter, selection and folds (SH2).
@@ -290,6 +292,7 @@ impl Studio {
             sound: Default::default(),
             economy: Default::default(),
             secrets: Default::default(),
+            residents: Default::default(),
             build_ui: Default::default(),
             export_ui: Default::default(),
             debug: Default::default(),

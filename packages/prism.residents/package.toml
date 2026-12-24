@@ -1,0 +1,17 @@
+[package]
+id = "prism.residents"
+version = "0.1.0"
+name = "Residents"
+description = "The people who live in a place and what their day is: who lives where, the plan by hour (wake, work, eat, sleep) in named places, who is near whom, who is together in one place at one hour, what they say; states normal, hurt, away and passing (a peddler who arrives and leaves on some days)."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["people", "routine", "npc", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

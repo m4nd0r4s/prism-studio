@@ -1,0 +1,17 @@
+[package]
+id = "prism.walkmap"
+version = "0.1.0"
+name = "Walk map"
+description = "The ground a game's people walk on: obstacles (turned rectangles, put down by hand or taken from the scene's objects with the WalkBlock component), a body that slides along walls and never goes through, and routes through the streets with both ends moved out of anything solid."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["navigation", "collision", "streets", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

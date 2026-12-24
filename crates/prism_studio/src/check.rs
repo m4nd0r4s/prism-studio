@@ -103,8 +103,10 @@ mod k5;
 mod layout2;
 mod menus;
 mod perf;
-mod secrets;
 mod market;
+mod secrets;
+mod residents;
+mod walkmap;
 mod codex;
 mod pkgassets;
 mod play;
@@ -1902,6 +1904,20 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=secrets: the Segredos panel (Pavio M6 B), on the fixture project.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("secrets") {
         secrets::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=residents: the Moradores panel and the rules of prism.residents (Pavio V3), on the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("residents") {
+        residents::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=walkmap: the rules of prism.walkmap (Pavio V3): obstacles, sliding, routes, scene objects.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("walkmap") {
+        walkmap::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

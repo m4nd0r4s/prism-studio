@@ -353,7 +353,7 @@ const BOTTOM: [&str; 7] = [
 
 /// Panels that a layout saved before they existed does not hold: `open` adds them to the bottom
 /// dock's group (S12).
-const LATE_BOTTOM: [&str; 6] = ["studio.debugger", "studio.repl", "studio.tests", "studio.sound", "studio.economy", "studio.secrets"];
+const LATE_BOTTOM: [&str; 7] = ["studio.debugger", "studio.repl", "studio.tests", "studio.sound", "studio.economy", "studio.secrets", "studio.residents"];
 
 impl Default for Layout {
     fn default() -> Self {

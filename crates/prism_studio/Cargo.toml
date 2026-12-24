@@ -35,6 +35,10 @@ prism_market = { path = "../../packages/prism.market/crate" }
 prism_secrets = { path = "../../packages/prism.secrets/crate" }
 # The check of the Archive catalogue: the same book and rules the game runs.
 prism_codex = { path = "../../packages/prism.codex/crate" }
+# The check of the walk map: the same rules of walking the game runs.
+prism_walkmap = { path = "../../packages/prism.walkmap/crate" }
+# The Moradores panel: the same book of residents and rules the game runs.
+prism_residents = { path = "../../packages/prism.residents/crate" }
 bevy_gobo = { path = "../../../gobo/bevy/bevy_gobo" }
 rfd.workspace = true
 image.workspace = true

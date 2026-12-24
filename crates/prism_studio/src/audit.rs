@@ -83,6 +83,7 @@ pub fn classify(c: &StudioCommand) -> Undo {
         C::Sound(c) => sound_table(c),
         C::Economy(c) => economy_table(c),
         C::Secrets(c) => secrets_table(c),
+        C::Residents(c) => residents_table(c),
         C::Debug(c) => debug_table(c),
         C::Live(c) => live_table(c),
         C::Market(c) => market_table(c),
@@ -113,6 +114,7 @@ use crate::profiler_ui::ProfilerCmd;
 use crate::scene_model::SceneCmd;
 use crate::economy_ui::EconomyCmd;
 use crate::secrets_ui::SecretsCmd;
+use crate::residents_ui::ResidentsCmd;
 use crate::sound_editor::SoundCmd;
 use crate::ui_editor::model::UiCmd;
 use crate::viewport::model::ViewportCmd;
@@ -173,6 +175,7 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::Sound(..) => Undo::Delegates,
     StudioCommand::Economy(..) => Undo::Delegates,
     StudioCommand::Secrets(..) => Undo::Delegates,
+    StudioCommand::Residents(..) => Undo::Delegates,
     StudioCommand::Debug(..) => Undo::Delegates,
     StudioCommand::Live(..) => Undo::Delegates,
     StudioCommand::History(..) => Undo::Delegates,
@@ -452,7 +455,7 @@ table!(economy_table, ECONOMY, crate::economy_ui::EconomyCmd, {
 });
 
 /// The Segredos panel plays on a sandbox save of its own (a plain map in memory): nothing of the project changes.
-pub const SANDBOX: &str = "moves the Segredos panel's own sandbox save in memory; no document or file changes";
+pub const SANDBOX: &str = "moves the own sandbox save of a panel (Segredos, Moradores) in memory; no document or file changes";
 
 table!(secrets_table, SECRETS, crate::secrets_ui::SecretsCmd, {
     SecretsCmd::Reload => Undo::Not(SANDBOX),
@@ -460,6 +463,15 @@ table!(secrets_table, SECRETS, crate::secrets_ui::SecretsCmd, {
     SecretsCmd::Try(..) => Undo::Not(SANDBOX),
     SecretsCmd::Look(..) => Undo::Not(SANDBOX),
     SecretsCmd::Find(..) => Undo::Not(SANDBOX),
+});
+
+table!(residents_table, RESIDENTS, crate::residents_ui::ResidentsCmd, {
+    ResidentsCmd::Reload => Undo::Not(SANDBOX),
+    ResidentsCmd::Reset => Undo::Not(SANDBOX),
+    ResidentsCmd::Hour(..) => Undo::Not(SANDBOX),
+    ResidentsCmd::Step(..) => Undo::Not(SANDBOX),
+    ResidentsCmd::Day(..) => Undo::Not(SANDBOX),
+    ResidentsCmd::State(..) => Undo::Not(SANDBOX),
 });
 
 table!(sound_table, SOUND, crate::sound_editor::SoundCmd, {
@@ -585,6 +597,7 @@ pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("SoundCmd", SOUND),
     ("EconomyCmd", ECONOMY),
     ("SecretsCmd", SECRETS),
+    ("ResidentsCmd", RESIDENTS),
     ("DebugCmd", DEBUG),
     ("HistoryCmd", HISTORY),
     ("RecoverCmd", RECOVER),

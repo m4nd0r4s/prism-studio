@@ -63,6 +63,7 @@ pub mod profiler_ui;
 pub mod sound_editor;
 pub mod economy_ui;
 pub mod secrets_ui;
+pub mod residents_ui;
 pub mod project_assets;
 pub mod refs;
 pub mod scene_model;
@@ -207,6 +208,7 @@ impl Plugin for StudioPlugin {
         app.add_systems(Update, sound_editor::sync.after(sync_regions));
         app.add_systems(Update, economy_ui::sync.after(sync_regions));
         app.add_systems(Update, secrets_ui::sync.after(sync_regions));
+        app.add_systems(Update, residents_ui::sync.after(sync_regions));
         // The script editor follows the analysis and the regions (S11).
         app.add_systems(
             Update,
@@ -270,6 +272,7 @@ fn ui_plugin(app: &mut App) {
     sound_editor::plugin(app);
     economy_ui::plugin(app);
     secrets_ui::plugin(app);
+    residents_ui::plugin(app);
     topbar::plugin(app);
     build_ui::plugin(app);
     export_ui::plugin(app);

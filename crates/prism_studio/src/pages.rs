@@ -40,6 +40,8 @@ pub const SOUND: Panel = Panel::new("studio.sound");
 pub const ECONOMY: Panel = Panel::new("studio.economy");
 /// The secrets of the project: states, clues and the walk through them (Pavio M6 B).
 pub const SECRETS: Panel = Panel::new("studio.secrets");
+/// The residents of the project: where each is at an hour, their day, who is together (Pavio V3).
+pub const RESIDENTS: Panel = Panel::new("studio.residents");
 /// The debugger (S12).
 pub const DEBUGGER: Panel = Panel::new("studio.debugger");
 /// The REPL (S12).
@@ -73,7 +75,7 @@ pub const VOID: Panel = Panel::new("studio.void");
 pub const ALL: [Panel; 1] = [VOID];
 
 /// The Studio's panels the dock tree draws: not pages of the shell.
-pub const DOCK_PANELS: [Panel; 17] = [
+pub const DOCK_PANELS: [Panel; 18] = [
     EXPORT,
     HIERARCHY,
     ASSETS,
@@ -84,6 +86,7 @@ pub const DOCK_PANELS: [Panel; 17] = [
     SOUND,
     ECONOMY,
     SECRETS,
+    RESIDENTS,
     DEBUGGER,
     REPL,
     TESTS,
@@ -250,6 +253,7 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         ECONOMY => crate::economy_ui::build_page(world, body),
         SECRETS => crate::secrets_ui::build_page(world, body),
         DEBUGGER => crate::debug_ui::build_debugger(world, body),
+        RESIDENTS => crate::residents_ui::build_page(world, body),
         REPL => crate::debug_ui::build_repl(world, body),
         TESTS => crate::debug_ui::build_tests(world, body),
         _ => {}
