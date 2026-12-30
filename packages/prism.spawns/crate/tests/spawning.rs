@@ -271,6 +271,24 @@ fn the_far_are_taken_away_but_a_summoned_one_stays() {
 }
 
 #[test]
+fn a_creature_made_by_hand_can_join_the_director_and_is_replaced_when_it_falls() {
+    let m = map();
+    let player = Vec2::new(50.0, 100.0);
+    let mut d = Director::new(11);
+    d.add_rule("boar", rule(&BOAR.replace("max_alive: 3", "max_alive: 1")));
+    d.adopt(0, 0, player + Vec2::new(0.0, 5.0), 321);
+    assert_eq!(d.alive(0), 1, "it counts for its rule");
+    assert!(run(&mut d, &m, &[player], &[], 0.0, 60.0).is_empty(), "the rule is full: the director makes no other");
+    // it is pinned: far from the player it stays
+    assert!(!d.step(61.0, &m, &[Vec2::new(190.0, 190.0)], &[]).contains(&Action::Remove(321)));
+    d.died(321, 100.0);
+    d.tracked[0].pos = Vec2::new(10.0, 10.0);
+    // the delay is 100 s: its place is kept empty, then a wild one comes
+    assert!(run(&mut d, &m, &[player], &[], 100.0, 90.0).is_empty());
+    assert_eq!(run(&mut d, &m, &[player], &[], 201.0, 30.0).len(), 1, "a new one fills its place");
+}
+
+#[test]
 fn nothing_without_a_player() {
     let m = map();
     let mut d = Director::new(1);

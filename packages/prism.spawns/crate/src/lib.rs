@@ -183,6 +183,27 @@ impl Api {
             entity.insert(Spawned { rule: -1, zone: -1, ring: -1, greeted: true, label: rule });
         }
     }
+    /// A creature made by hand (the debug panel, a test zoo) becomes one of the director's: it counts as alive for its rule, it has the zone and the ring of the place it stands in
+    /// (so the pressure of the zone and the level of the ring work on it), it stays while the player is away, and when it falls (`spawns::died`) the rule fills its place again after its delay.
+    /// False, and nothing done, when that rule is not loaded: `spawns::label` then names it without the director.
+    pub fn adopt(ctx: &mut HostCtx, e: EntityId, rule: String, x: f64, z: f64) -> bool {
+        let at = Vec2::new(x as f32, z as f32);
+        let Some(i) = spawns(ctx).director.rule_index(&rule) else { return false };
+        let (zone, ring, zone_id) = match map_of(ctx) {
+            Some(m) => {
+                let zone = m.zone_at(at);
+                (zone.map_or(-1, |z| z as i32), m.ring_at(at).map_or(-1, |r| r as i32), zone.map(|z| m.zones[z].id.clone()))
+            }
+            None => (-1, -1, None),
+        };
+        // the home of the rule that is in the zone it stands in (the first when it stands elsewhere)
+        let home = zone_id.and_then(|id| spawns(ctx).director.rules[i].homes.iter().position(|h| h.zone == id)).unwrap_or(0);
+        spawns(ctx).director.adopt(i, home, at, e.0);
+        if let Ok(mut entity) = ctx.world().get_entity_mut(entity_of(e)) {
+            entity.insert(Spawned { rule: i as i32, zone, ring, greeted: false, label: String::new() });
+        }
+        true
+    }
     /// A creature of the director fell: its place is filled again after the rule's delay.
     pub fn died(ctx: &mut HostCtx, e: EntityId) {
         let mut s = spawns(ctx);

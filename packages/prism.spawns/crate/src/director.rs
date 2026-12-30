@@ -115,6 +115,13 @@ impl Director {
         self.state[t.rule].refill_at.push(now + delay);
     }
 
+    /// A creature the game made by hand (the debug panel, a test zoo) joins the director: it counts as alive for its rule, stays while the player is away
+    /// (it is pinned) and, when it falls, its place is filled again after the rule's delay like the others'.
+    pub fn adopt(&mut self, rule: usize, home: usize, at: Vec2, entity: u64) {
+        let ticket = self.take_ticket();
+        self.tracked.push(Tracked { entity, ticket, rule, home, pos: at, dead_at: None, pinned: true });
+    }
+
     /// The creature is gone from the world without the director: forget it (its place is free at once).
     pub fn forget(&mut self, entity: u64) {
         self.tracked.retain(|t| t.entity != entity);

@@ -2,7 +2,7 @@
 // A species behaviour requires the pieces it uses (`requires: [Creature, Mover, Senses, Roam]`) and only decides WHEN to do what.
 // The kit never draws and never knows the game's rules: it sends events to the creature (`Cue`, `Warned`, `Died`, `Returned`, `Loaded`)
 // and to the quarry (`Blow`); a behaviour of the game on the same entity turns them into particles, damage numbers and drops.
-use ecs::{query, Entity, @component, @event, @resource}
+use ecs::{query, res, Entity, @component, @event, @resource}
 use bevy::Transform
 use math
 use math::Vec3
@@ -32,6 +32,17 @@ struct Quarry {
 @resource
 struct Watch {
     on: bool = true,
+}
+
+/// Creatures think and walk only while this is on. A game turns it off to hold every creature where it stands, to look at something else (the debug panel's "Pause AI"):
+/// the brains stop where they are (what a creature was doing is dropped, it chooses again when this is on), nothing steers, nobody is crowded into anger. Blows and burns still land.
+@resource
+struct Think {
+    on: bool = true,
+}
+
+fn thinking() -> bool {
+    return res<Think>().on
 }
 
 /// The core of a creature. Filled from its data when it has loaded (`loaded`).

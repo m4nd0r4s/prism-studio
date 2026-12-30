@@ -25,6 +25,10 @@ fn bind(ticket: int, e: Entity)
 /// Counts a creature made by hand (the test zoo, the debug panel) as one of that rule, so `rule_of` names it and what is tied to the rule (drops, quests) works on it.
 /// The director does not know it: nothing is made again when it falls.
 fn label(e: Entity, rule: string)
+/// A creature made by hand (the debug panel, a test zoo) becomes one of the director's: it counts as alive for its rule, it has the zone and the ring of the place it stands in
+/// (so the pressure of the zone and the level of the ring work on it), it stays while the player is away, and when it falls (`spawns::died`) the rule fills its place again after its delay.
+/// False, and nothing done, when that rule is not loaded: `spawns::label` then names it without the director.
+fn adopt(e: Entity, rule: string, x: float, z: float) -> bool
 /// A creature of the director fell: its place is filled again after the rule's delay.
 fn died(e: Entity)
 /// Makes a creature of this rule at a point, whatever the density says (a tutorial boar). It stays until it is gone by hand or it falls.

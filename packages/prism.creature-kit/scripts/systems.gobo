@@ -5,7 +5,7 @@ use bevy::Transform
 use creaturekit
 use math
 use math::{Quat, Vec3}
-use pkg::prism_creature_kit::core::{Afflictions, Errand, ErrandKind, Latch, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, quarry_veil, turn_between}
+use pkg::prism_creature_kit::core::{Afflictions, Errand, ErrandKind, Latch, Mover, Cue, CueKind, Creature, Loaded, Mood, Pose, Roam, Senses, Watch, thinking, direction_of, flat_distance, tempo_of, has_quarry, quarry_position, quarry_veil, turn_between}
 use rand
 
 /// Fills a creature's pieces once its data has loaded, and tells it (`Loaded`).
@@ -46,15 +46,17 @@ fn configure() {
 /// Turns the body, works out the step it wants to take, and lets a blow's knock fade.
 @system(Update)
 fn steer(dt: float) {
+    let still = not thinking()
     for (body, pose, afflictions, _creature) in query<mut Mover, mut Pose, Afflictions, Creature>() {
         let turn = turn_between(body.heading, body.wanted_heading)
         body.heading += math::clamp(turn, -body.turning * dt, body.turning * dt)
-        body.step = direction_of(body.heading) * (body.speed * dt / tempo_of(afflictions)) + body.knock * dt
+        // thinking is off: nobody walks (a blow's knock still carries)
+        body.step = if still { body.knock * dt } else { direction_of(body.heading) * (body.speed * dt / tempo_of(afflictions)) + body.knock * dt }
         body.knock = body.knock * math::exp(-14.0 * dt)
         body.rolled = math::lerp(body.rolled, pose.fallen, 1.0 - math::exp(-6.0 * dt))
         body.altitude += math::clamp(body.wanted_altitude - body.altitude, -body.climb * dt, body.climb * dt)
         body.flinch = math::max(body.flinch - dt, 0.0)
-        pose.speed = body.speed
+        pose.speed = if still { 0.0 } else { body.speed }
         if body.flinch > 0.0 { pose.head_side = math::sin(body.flinch * 40.0) * 0.35 }
     }
 }
@@ -85,7 +87,7 @@ fn hold() {
 /// A calm creature stands someone near for a while, not someone who runs at it.
 @system(Update)
 fn sense(dt: float) {
-    if not res<Watch>().on or not has_quarry() { return }
+    if not res<Watch>().on or not thinking() or not has_quarry() { return }
     let quarry = quarry_position()
     let veil = quarry_veil()
     for (creature, senses, t) in query<mut Creature, mut Senses, Transform>() {
