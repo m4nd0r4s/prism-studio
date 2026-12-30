@@ -1,0 +1,17 @@
+[package]
+id = "prism.status"
+version = "0.1.0"
+name = "Creature statuses"
+description = "What an affliction looks like on a creature, the same wherever it comes from: a colour on the body, what flies off it, a ground light, the icon with its ring under the plate and the word and number that rise. Seven statuses (poison, bleed, stun, slow, marked, brand, burn) with their own colour, shape and icon."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["combat", "creatures", "effects", "scripts"]
+kinds = ["script-library"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = { "prism.fight-fx" = "^0.1", "prism.nameplate" = "^1.2" }
+provides = []
+permissions = []
+
+[contents]
+assets = "assets/"
+scripts = "scripts/"

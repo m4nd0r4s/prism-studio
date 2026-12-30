@@ -1,0 +1,21 @@
+[package]
+id = "prism.fight-fx"
+version = "0.1.0"
+name = "Fight effects"
+description = "What a fight looks like: forty-nine kinds of particle burst (hits, slashes, sparks, bones, curses, wards, coins, drops, stars), drawings of light on the ground or round a body (ring, wave, sigil, dome, pillar, rays), warnings drawn on the ground, a body that blinks white or is washed with a colour, screen shake and hit-stop, as the effects Gobo module."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["combat", "effects", "particles", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+assets = "assets/"
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Fight effects"

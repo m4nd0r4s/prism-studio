@@ -1,0 +1,34 @@
+// The interface of prism.fight-fx (made by `cargo test` in crate/): the effects module and its enums.
+
+/// A burst of particles.
+@module("effects") enum Burst { Hit, Slash, Dust, Spores, Moss, Spark, Blaze, Ultimate, Bones, Curse, Ward, Pact, Impact, Ember, Mark, Crit, Plate, Drift, Shout, Cage, Shards, Counter, Name, Brand, Inflow, Fingers, Whisper, Rotting, Tether, Shade, Coins, Riseup, Crescent, Sand, Gust, Iron, Siphon, Streak, Bubbles, Drops, Stars, Mire, Weak, Mote, Bolt, Rim, Swirl, Scatter, Gather }
+/// A shape of light: on the ground (a ring, a wave that spreads, a sigil, rays), around a body (a dome) or standing up (a pillar).
+@module("effects") enum Shine { Ring, Wave, Sigil, Dome, Pillar, Rays }
+/// Who a warning on the ground belongs to.
+@module("effects") enum Side { Enemy, Mine }
+module effects
+/// Particles at a point. `towards` is where they fly (zero: everywhere) and `amount` 1 is the usual size.
+fn burst(burst: Burst, at: Vec3, towards: Vec3, amount: float)
+/// A row of bursts from `from` to `to`, one every half metre (a trail, a cord between two bodies). `towards` of each is the way from `from` to `to`.
+fn line(burst: Burst, from: Vec3, to: Vec3, amount: float)
+/// Particles of the colour of an Hour: `Mote` (rising from a disc of `size` metres), `Bolt` (flying `size` metres towards `towards`), `Rim` (the edge of a ring of that radius),
+/// `Swirl`, `Scatter` and `Gather` (spinning, going out, coming in, within `size`). `picture` is 0 spark, 1 flame, 2 drop, 3 wisp; `amount` 1 is the usual number.
+fn conjure(burst: Burst, at: Vec3, towards: Vec3, colour: Vec3, size: float, picture: int, amount: float)
+/// A shape of light at a point, as wide as `radius`, that lasts `seconds`. `colour` is red green blue from 0 to 1.
+fn mark(mark: Shine, at: Vec3, radius: float, seconds: float, colour: Vec3)
+/// The same, but on a body: it follows it (at its feet) until it ends.
+fn mark_on(mark: Shine, body: Entity, radius: float, seconds: float, colour: Vec3)
+/// A circle on the ground that fills up in `seconds`. One of each side at a time.
+fn warn_circle(side: Side, at: Vec3, radius: float, seconds: float)
+/// A lane on the ground from `at` towards `heading` (radians, 0 is +z), that fills up in `seconds`.
+fn warn_lane(side: Side, at: Vec3, heading: float, length: float, width: float, seconds: float)
+/// Takes the warning of a side off the ground.
+fn clear_warning(side: Side)
+/// Shakes the screen by about this many metres, fading at once.
+fn shake(metres: float)
+/// A white blink on a body (an entity with the material of the people), lasting this many seconds.
+fn blink(body: Entity, seconds: float)
+/// Washes a body with a colour (it pulses a little) for this many seconds: the sign of poison, a bleed, a stun. Ask again to keep it.
+fn wash(body: Entity, colour: Vec3, seconds: float)
+/// The game almost stops for a moment, so that a blow is felt.
+fn hit_stop(seconds: float)

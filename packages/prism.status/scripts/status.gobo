@@ -1,0 +1,119 @@
+// What an affliction looks like on a creature, the same for each one wherever it comes from: a colour on its body, what flies off it,
+// the icon with its ring under its bar, and the number of each tick. Each status has its own colour, shape and icon so they read at a glance.
+use ecs::Entity
+use effects
+use effects::{Burst, Shine}
+use math::Vec3
+use nameplate
+
+enum Status {
+    Poison,
+    Bleed,
+    Stun,
+    Slow,
+    Marked,
+    Brand,
+    Burn,
+}
+
+fn colour(status: Status) -> Vec3 {
+    match status {
+        Status::Poison => { Vec3::new(0.45, 0.85, 0.2) }
+        Status::Bleed => { Vec3::new(0.85, 0.1, 0.12) }
+        Status::Stun => { Vec3::new(1.0, 0.85, 0.3) }
+        Status::Slow => { Vec3::new(0.4, 0.6, 1.0) }
+        Status::Marked => { Vec3::new(1.0, 0.35, 0.25) }
+        Status::Brand => { Vec3::new(0.62, 0.35, 0.95) }
+        Status::Burn => { Vec3::new(1.0, 0.55, 0.15) }
+    }
+}
+
+fn icon(status: Status) -> string {
+    match status {
+        Status::Poison => { "packages/prism_status/ico/st_poison.png" }
+        Status::Bleed => { "packages/prism_status/ico/st_bleed.png" }
+        Status::Stun => { "packages/prism_status/ico/st_stun.png" }
+        Status::Slow => { "packages/prism_status/ico/st_slow.png" }
+        Status::Marked => { "packages/prism_status/ico/st_marked.png" }
+        Status::Brand => { "packages/prism_status/ico/st_brand.png" }
+        Status::Burn => { "packages/prism_status/ico/st_burn.png" }
+    }
+}
+
+/// The word that rises when the status begins.
+fn word(status: Status) -> string {
+    match status {
+        Status::Poison => { "poisoned" }
+        Status::Bleed => { "bleeding" }
+        Status::Stun => { "stunned" }
+        Status::Slow => { "slowed" }
+        Status::Marked => { "marked" }
+        Status::Brand => { "branded" }
+        Status::Burn => { "burning" }
+    }
+}
+
+/// The longest a status has lasted since it began: the ring under the bar is drawn against it.
+fn longest(total: float, left: float) -> float {
+    return if left > total { left } else { total }
+}
+
+/// The icon under the bar, with the ring that shows how much of the time is left.
+fn icon_ring(creature: Entity, status: Status, left: float, total: float) {
+    let fraction = math::min(left / math::max(total, 0.1), 1.0)
+    nameplate::status(creature, icon(status), fraction, colour(status))
+}
+
+/// The word over the head when a status begins.
+fn begins(here: Vec3, head: float, status: Status) {
+    nameplate::popup(here + Vec3::new(0.0, head + 0.35, 0.0), word(status), colour(status), 20.0)
+}
+
+/// The number of a tick of damage over time, in the colour of its status.
+fn tick(here: Vec3, head: float, status: Status, amount: float) {
+    let text = if amount >= 1.0 { "{amount:.0}" } else { "{amount:.1}" }
+    nameplate::popup(here + Vec3::new(0.0, head, 0.0), text, colour(status), 26.0)
+}
+
+/// What flies off the body while the status lasts. Call it a few times a second.
+fn emit(status: Status, here: Vec3) {
+    let waist = here + Vec3::new(0.0, 0.2, 0.0)
+    match status {
+        Status::Poison => {
+            effects::burst(Burst::Bubbles, waist, Vec3::zero(), 1.0)
+            effects::burst(Burst::Bubbles, waist + Vec3::new(0.0, 0.3, 0.0), Vec3::zero(), 1.0)
+        }
+        Status::Bleed => {
+            effects::burst(Burst::Drops, here + Vec3::new(0.0, 0.7, 0.0), Vec3::zero(), 1.0)
+            effects::burst(Burst::Drops, here + Vec3::new(0.0, 0.45, 0.0), Vec3::zero(), 1.0)
+        }
+        Status::Stun => {}
+        Status::Slow => { effects::burst(Burst::Mire, waist, Vec3::zero(), 1.0) }
+        Status::Marked => { effects::burst(Burst::Weak, waist, Vec3::zero(), 1.0) }
+        Status::Brand => {}
+        Status::Burn => {}
+    }
+}
+
+/// The light a status throws on the ground under the creature, lasting a little longer than the time between two calls.
+fn ground(creature: Entity, status: Status) {
+    match status {
+        Status::Poison => { effects::mark_on(Shine::Dome, creature, 0.9, 1.3, colour(status) * 0.7) }
+        Status::Stun => {}
+        Status::Slow => { effects::mark_on(Shine::Ring, creature, 0.95, 1.3, colour(status) * 0.7) }
+        Status::Bleed => { effects::mark_on(Shine::Ring, creature, 0.7, 1.3, colour(status) * 0.6) }
+        Status::Marked => { effects::mark_on(Shine::Ring, creature, 0.8, 1.3, colour(status) * 0.7) }
+        Status::Brand => {}
+        Status::Burn => { effects::mark_on(Shine::Ring, creature, 0.9, 1.3, colour(status) * 0.7) }
+    }
+}
+
+/// Stars that circle the head: call it about fifteen times a second with the angle growing.
+fn stars(here: Vec3, head: float, angle: float) {
+    effects::burst(Burst::Stars, here + Vec3::new(0.0, head, 0.0), Vec3::new(math::cos(angle), 0.0, math::sin(angle)), 1.0)
+}
+
+/// Drops that stay on the ground: the trail a bleeding creature leaves.
+fn trail(here: Vec3) {
+    effects::burst(Burst::Drops, here, Vec3::zero(), 1.7)
+}
