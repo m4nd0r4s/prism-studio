@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.1
+- A plate is drawn whole inside the screen: a creature at the edge of the screen no longer has its plate half out of it (the plate is pushed in by its own size). A plate pushed in that lands under a `keep_clear` rectangle waits.
+- Popups (damage numbers, gains, the word of a status) keep inside the screen and out of the `keep_clear` rectangles: a number that would rise over a panel of the HUD is put beside it, by the nearest side that is not the edge of the screen. Positions are in the layout pixels of the interface (read from the root node, so a pixel-art game whose world camera draws a smaller picture is placed right).
 ## 1.2.0
 - The plate is a card: the ink of the HUD (`#0b1a1ee8`) with a teal edge and rounded corners, so the name reads over any ground. Name and grade are 16 px (they were 13 and 12), the bar is 10 px, the gem 7 px, the plate is 112 px wide at least. The text shadow is gone (the card is the edge).
 ## 1.1.0

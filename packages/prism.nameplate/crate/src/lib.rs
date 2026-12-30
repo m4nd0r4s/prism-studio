@@ -221,6 +221,7 @@ fn place(
     clear: Res<NameplateClear>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut owners: Query<(&mut Nameplate, Option<&NameplateTag>, Option<&NameplateName>, Option<&NameplateStatuses>, &GlobalTransform, &mut Plate, &PlateRoot)>,
+    sizes: Query<(&ComputedNode, &ComputedUiRenderTargetInfo)>,
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
     mut colours: Query<&mut TextColor>,
@@ -243,18 +244,28 @@ fn place(
         let wanted = np.shown && (np.fraction < 0.999 || np.awake > 0.0 || near || statuses.is_some_and(|s| !s.0.is_empty()));
         let ndc = camera.world_to_ndc(camera_at, anchor).filter(|n| n.x.abs() <= 1.05 && n.y.abs() <= 1.05 && n.z > 0.0);
         let Ok(mut visible) = visibility.get_mut(root.0) else { continue };
-        let under_hud = ndc.is_some_and(|n| {
-            let (x, y) = (n.x * 0.5 + 0.5, 0.5 - n.y * 0.5);
-            clear.0.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
-        });
+        let in_hud = |x: f32, y: f32| clear.0.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]);
+        let under_hud = ndc.is_some_and(|n| in_hud(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5));
         let Some(ndc) = ndc.filter(|_| wanted && !under_hud) else {
             visible.set_if_neq(Visibility::Hidden);
             continue;
         };
+        // the bottom middle of the plate stands at the anchor; a creature at the edge of the screen has its plate drawn whole, inside it, not half out of it
+        let Ok((computed, target)) = sizes.get(root.0) else { continue };
+        let vp = layout_size(target, computed);
+        let (half, height) = if computed.size().x > 1.0 { (computed.size().x * computed.inverse_scale_factor() * 0.5, computed.size().y * computed.inverse_scale_factor()) } else { (MIN_WIDTH * 0.5, 60.0) };
+        let anchor = Vec2::new((ndc.x * 0.5 + 0.5) * vp.x, (0.5 - ndc.y * 0.5) * vp.y);
+        let middle = keep_out(Vec2::new(anchor.x, anchor.y - height * 0.5), Vec2::new(half, height * 0.5), vp, &[]);
+        let bottom = Vec2::new(middle.x, middle.y + height * 0.5);
+        // pushed in, it may lie under the HUD now: then it waits
+        if in_hud(bottom.x / vp.x, bottom.y / vp.y) {
+            visible.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         visible.set_if_neq(Visibility::Inherited);
         if let Ok(mut node) = nodes.get_mut(root.0) {
-            node.left = Val::Percent(ndc.x * 50.0 + 50.0);
-            node.top = Val::Percent(50.0 - ndc.y * 50.0);
+            node.left = Val::Px(bottom.x);
+            node.top = Val::Px(bottom.y);
         }
         let colour = Color::srgb(np.colour.x, np.colour.y, np.colour.z);
         if let Ok(mut t) = texts.get_mut(plate.level) {
@@ -371,6 +382,76 @@ fn ring_of(colour: Vec3, fraction: f32, alpha: f32) -> ConicGradient {
     ConicGradient::new(UiPosition::CENTER, vec![AngularColorStop::new(on, 0.0), AngularColorStop::new(on, end), AngularColorStop::new(off, end), AngularColorStop::new(off, std::f32::consts::TAU)])
 }
 
+/// The size of the screen the interface is laid out on, in the pixels `Node` values are given in (read from a root node of it: the camera of a pixel-art game draws the world into a smaller picture, and the interface may
+/// be drawn on a target of its own, so neither the window nor the camera says it).
+fn layout_size(target: &ComputedUiRenderTargetInfo, node: &ComputedNode) -> Vec2 {
+    let size = target.physical_size().as_vec2() * node.inverse_scale_factor();
+    if size.x < 1.0 || size.y < 1.0 { Vec2::new(1280.0, 720.0) } else { size }
+}
+
+/// Margin (layout pixels) a plate or a popup keeps from the edge of the screen.
+const EDGE: f32 = 6.0;
+
+/// Moves a thing that stands at `p` (logical pixels, y down) and reaches `reach` each way, so that it lies inside the screen `vp` and clear of the rectangles `clear` (fractions of the screen: left,
+/// top, right, bottom): out of one it goes by the nearest side that is not the edge of the screen. A thing that fits nowhere stays where it was put.
+fn keep_out(mut p: Vec2, reach: Vec2, vp: Vec2, clear: &[[f32; 4]]) -> Vec2 {
+    let inside = |p: Vec2| Vec2::new(p.x.clamp(reach.x + EDGE, (vp.x - reach.x - EDGE).max(reach.x + EDGE)), p.y.clamp(reach.y + EDGE, (vp.y - reach.y - EDGE).max(reach.y + EDGE)));
+    p = inside(p);
+    for _ in 0..4 {
+        let Some(r) = clear.iter().map(|r| [r[0] * vp.x - reach.x, r[1] * vp.y - reach.y, r[2] * vp.x + reach.x, r[3] * vp.y + reach.y]).find(|r| p.x > r[0] && p.x < r[2] && p.y > r[1] && p.y < r[3]) else {
+            return p;
+        };
+        // the sides of the rectangle (grown by what the thing reaches) that are on the screen, and how far each is
+        let mut ways: Vec<(f32, Vec2)> = Vec::new();
+        for (d, to) in [(p.x - r[0], Vec2::new(r[0], p.y)), (r[2] - p.x, Vec2::new(r[2], p.y)), (p.y - r[1], Vec2::new(p.x, r[1])), (r[3] - p.y, Vec2::new(p.x, r[3]))] {
+            if (inside(to) - to).length() < 0.5 {
+                ways.push((d, to));
+            }
+        }
+        match ways.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)) {
+            Some((_, to)) => p = to,
+            None => return p,
+        }
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VP: Vec2 = Vec2::new(1280.0, 720.0);
+    /// The game's HUD: the slot bar below, the stats at the top left, the map and quest at the right.
+    const HUD: [[f32; 4]; 3] = [[0.27, 0.86, 0.73, 1.0], [0.0, 0.0, 0.34, 0.34], [0.76, 0.0, 1.0, 0.66]];
+
+    #[test]
+    fn a_thing_in_the_open_stays_where_it_is() {
+        let p = Vec2::new(640.0, 360.0);
+        assert_eq!(keep_out(p, Vec2::new(50.0, 20.0), VP, &HUD), p);
+    }
+
+    #[test]
+    fn a_thing_at_the_edge_of_the_screen_comes_in() {
+        let p = keep_out(Vec2::new(1290.0, 700.0), Vec2::new(60.0, 30.0), VP, &HUD);
+        assert!(p.x <= VP.x - 60.0 - EDGE + 0.01 && p.y <= VP.y - 30.0 - EDGE + 0.01, "{p:?}");
+        let p = keep_out(Vec2::new(-30.0, 100.0), Vec2::new(60.0, 30.0), VP, &[]);
+        assert!(p.x >= 60.0 + EDGE - 0.01 && p.y >= 30.0 + EDGE - 0.01, "{p:?}");
+    }
+
+    #[test]
+    fn a_thing_on_the_hud_is_put_beside_it_not_off_the_screen() {
+        let reach = Vec2::new(40.0, 14.0);
+        for p in [Vec2::new(200.0, 100.0), Vec2::new(1100.0, 300.0), Vec2::new(640.0, 680.0), Vec2::new(400.0, 200.0)] {
+            let q = keep_out(p, reach, VP, &HUD);
+            for r in HUD {
+                let inside = q.x > r[0] * VP.x - reach.x && q.x < r[2] * VP.x + reach.x && q.y > r[1] * VP.y - reach.y && q.y < r[3] * VP.y + reach.y;
+                assert!(!inside, "{p:?} went to {q:?}, which is in {r:?}");
+            }
+            assert!(q.x >= reach.x && q.x <= VP.x - reach.x && q.y >= reach.y && q.y <= VP.y - reach.y, "{p:?} went off the screen to {q:?}");
+        }
+    }
+}
+
 /// A line of text that rises from a point in the world and fades.
 #[derive(Component)]
 struct Popup {
@@ -378,16 +459,27 @@ struct Popup {
     age: f32,
     life: f32,
     colour: Color,
+    /// How many characters it has, for how wide it is.
+    chars: usize,
+}
+
+impl Popup {
+    /// About how wide the line is (logical pixels): a character is a little over half as wide as the type is tall.
+    fn text_width(&self, size: f32) -> f32 {
+        (self.chars as f32 * size * 0.6).min(160.0)
+    }
 }
 
 fn popups(
     mut commands: Commands,
     time: Res<Time<Real>>,
+    clear: Res<NameplateClear>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    mut popups: Query<(Entity, &mut Popup, &mut Node, &mut TextColor, &mut Visibility)>,
+    mut popups: Query<(Entity, &mut Popup, &mut Node, &ComputedNode, &ComputedUiRenderTargetInfo, &TextFont, &mut TextColor, &mut Visibility)>,
 ) {
     let Some((camera, camera_at)) = camera.iter().find(|(c, _)| c.is_active) else { return };
-    for (entity, mut popup, mut node, mut colour, mut visibility) in &mut popups {
+    for (entity, mut popup, mut node, computed, target, font, mut colour, mut visibility) in &mut popups {
+        let vp = layout_size(target, computed);
         popup.age += time.delta_secs();
         let k = popup.age / popup.life;
         if k >= 1.0 {
@@ -399,10 +491,17 @@ fn popups(
             continue;
         };
         visibility.set_if_neq(Visibility::Inherited);
-        node.left = Val::Percent(ndc.x * 50.0 + 50.0);
         let rise = 40.0 * (1.0 - (1.0 - k).powi(2));
-        node.top = Val::Percent(50.0 - ndc.y * 50.0);
-        node.margin.top = Val::Px(-rise - 12.0);
+        let size = match font.font_size {
+            FontSize::Px(px) => px,
+            _ => 24.0,
+        };
+        // the middle of the line, kept inside the screen and out of the HUD's panels (a damage number must not be read as a figure of the HUD, nor hide one)
+        let middle = Vec2::new((ndc.x * 0.5 + 0.5) * vp.x, (0.5 - ndc.y * 0.5) * vp.y - rise - 12.0 + size * 0.5);
+        let at = keep_out(middle, Vec2::new(popup.text_width(size) * 0.5, size * 0.6), vp, &clear.0);
+        node.left = Val::Px(at.x);
+        node.top = Val::Px(at.y - size * 0.5);
+        node.margin.top = Val::Px(0.0);
         colour.0 = popup.colour.with_alpha(1.0 - k.powi(4));
     }
 }
@@ -491,7 +590,7 @@ impl NameplateApi {
         let colour = v3(&colour);
         let colour = Color::srgb(colour.x, colour.y, colour.z);
         ctx.world().spawn((
-            Popup { at: v3(&at), age: 0.0, life: 1.0, colour },
+            Popup { at: v3(&at), age: 0.0, life: 1.0, colour, chars: text.chars().count() },
             Name::new("Popup"),
             Text::new(text),
             TextFont { font_size: FontSize::Px(size as f32), ..default() },
