@@ -1,0 +1,63 @@
+// The interface of prism.trama (made by `cargo test` in crate/): the trama module.
+module trama
+/// The people of the book.
+fn people() -> [string]
+/// How far a witness sees, and how far talk carries, in metres.
+fn reach() -> float
+fn earshot() -> float
+/// The chance a telling changes the version (the book's, or a test's).
+fn error_rate() -> float
+/// A test makes the telling always wrong (1) or never (0); a number below 0 gives the book's own back.
+fn set_error(rate: float)
+/// The id of the person a word names (the id, the name or its first word), or empty.
+fn find(text: string) -> string
+fn name(id: string) -> string
+/// The trade whose name a belief of theirs moves (empty: none).
+fn trade_of(id: string) -> string
+fn voice_of(id: string) -> string
+/// A fact. `spec` is `kind|actor|what|place|cause|note|trade`: the kind, who did it (`hero` or a person), what it was done to, where (a place of the game), the cause in words, a note about it and the
+/// trade it touches (a field may be empty). Then how many, the day and hour, and who saw it. Returns its id (0 when the kind is not in the book).
+fn record(spec: string, count: int, day: int, hour: float, witnesses: [string]) -> int
+/// The news of what nobody saw reaches the heralds who are in the world (`present`): a line a telling, `fact:person`.
+fn report(day: int, present: [string]) -> [string]
+/// One hour of talk. `around` has a line a person in the world, outdoors: `id|place|x|z`. Returns a line a telling.
+fn spread(day: int, hour: float, around: [string]) -> [string]
+/// One person tells another (a test).
+fn tell(from: string, to: string, day: int, hour: float) -> string
+fn fact_count() -> int
+/// How many tellings were made since the beginning.
+fn told_count() -> int
+/// How many facts a person believes.
+fn belief_count(person: string) -> int
+/// A person's beliefs, a line each: `#fact kind: count, owner, note (how, trust)`, with DIFFERS when the version is not the true one.
+fn belief_lines(person: string) -> [string]
+/// What they think of what the player did, a line each (`thinks`), the true version of each (`truth_lines`) and whether it differs (`differs_lines`: `1` or `0`).
+fn thinks(person: string) -> [string]
+fn truth_lines(person: string) -> [string]
+fn differs_lines(person: string) -> [string]
+/// What a person thinks of the player as a number: good deeds they believe against bad ones.
+fn opinion(person: string) -> int
+/// What the person says to the player of what they know (empty when nothing); they do not say the same twice in a row.
+fn says(person: string, day: int) -> string
+/// Does the person believe something that is not the truth?
+fn is_wrong(person: string) -> bool
+/// The true version of what a person believes (the one they have wrong when there is one), in their voice.
+fn truth(person: string) -> string
+/// The facts as the world keeps them, a line each.
+fn archive_lines() -> [string]
+/// What the beliefs ask the game to do, once each: `name|trade|by|person|fact`.
+fn take_effects() -> [string]
+/// Looks for the story of the day (at most one a day): the line `person|pattern|text`, or empty.
+fn chronicle(day: int) -> string
+/// The story chosen and not yet told: who brings it, which pattern, and what they say (empty when none).
+fn approach_person() -> string
+fn approach_text() -> string
+fn approach_pattern() -> string
+/// The person has told the story.
+fn approach_done()
+/// The sign a place shows at the level of a number: its id, what the game does (`tags`), and its lines.
+fn sign(level: float) -> string
+fn sign_tags(level: float) -> [string]
+fn sign_lines(level: float) -> [string]
+/// Forgets all the Trama keeps (a test).
+fn forget()

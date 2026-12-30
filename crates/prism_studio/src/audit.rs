@@ -84,6 +84,7 @@ pub fn classify(c: &StudioCommand) -> Undo {
         C::Economy(c) => economy_table(c),
         C::Secrets(c) => secrets_table(c),
         C::Residents(c) => residents_table(c),
+        C::Trama(c) => trama_table(c),
         C::Debug(c) => debug_table(c),
         C::Live(c) => live_table(c),
         C::Market(c) => market_table(c),
@@ -115,6 +116,7 @@ use crate::scene_model::SceneCmd;
 use crate::economy_ui::EconomyCmd;
 use crate::secrets_ui::SecretsCmd;
 use crate::residents_ui::ResidentsCmd;
+use crate::trama_ui::TramaCmd;
 use crate::sound_editor::SoundCmd;
 use crate::ui_editor::model::UiCmd;
 use crate::viewport::model::ViewportCmd;
@@ -176,6 +178,7 @@ table!(studio_table, STUDIO, crate::commands::StudioCommand, {
     StudioCommand::Economy(..) => Undo::Delegates,
     StudioCommand::Secrets(..) => Undo::Delegates,
     StudioCommand::Residents(..) => Undo::Delegates,
+    StudioCommand::Trama(..) => Undo::Delegates,
     StudioCommand::Debug(..) => Undo::Delegates,
     StudioCommand::Live(..) => Undo::Delegates,
     StudioCommand::History(..) => Undo::Delegates,
@@ -474,6 +477,15 @@ table!(residents_table, RESIDENTS, crate::residents_ui::ResidentsCmd, {
     ResidentsCmd::State(..) => Undo::Not(SANDBOX),
 });
 
+table!(trama_table, TRAMA, crate::trama_ui::TramaCmd, {
+    TramaCmd::Reload => Undo::Not(SANDBOX),
+    TramaCmd::Reset => Undo::Not(SANDBOX),
+    TramaCmd::Deed(..) => Undo::Not(SANDBOX),
+    TramaCmd::Talk(..) => Undo::Not(SANDBOX),
+    TramaCmd::Error(..) => Undo::Not(SANDBOX),
+    TramaCmd::Signs(..) => Undo::Not(SANDBOX),
+});
+
 table!(sound_table, SOUND, crate::sound_editor::SoundCmd, {
     SoundCmd::Tab(..) => Undo::Not(VIEW),
     SoundCmd::Section(..) => Undo::Not(VIEW),
@@ -598,6 +610,7 @@ pub const TABLES: &[(&str, &[(&str, Undo)])] = &[
     ("EconomyCmd", ECONOMY),
     ("SecretsCmd", SECRETS),
     ("ResidentsCmd", RESIDENTS),
+    ("TramaCmd", TRAMA),
     ("DebugCmd", DEBUG),
     ("HistoryCmd", HISTORY),
     ("RecoverCmd", RECOVER),

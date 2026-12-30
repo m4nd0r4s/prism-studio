@@ -5753,6 +5753,7 @@ dependencies = [
  "prism_sound",
  "prism_studio_core",
  "prism_test",
+ "prism_trama",
  "rfd",
  "ron",
  "serde",
@@ -5821,6 +5822,17 @@ dependencies = [
  "prism_shader",
  "prism_std",
  "prism_vfx",
+]
+
+[[package]]
+name = "prism_trama"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_gobo",
+ "gobo",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

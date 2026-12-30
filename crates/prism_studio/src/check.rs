@@ -106,6 +106,7 @@ mod perf;
 mod market;
 mod secrets;
 mod residents;
+mod trama;
 mod walkmap;
 mod codex;
 mod pkgassets;
@@ -1911,6 +1912,13 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=residents: the Moradores panel and the rules of prism.residents (Pavio V3), on the fixture project.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("residents") {
         residents::run(&mut p, &shots, &root);
+        p.act(8, "done", |_, _| {});
+        return p.0;
+    }
+
+    // PRISM_STUDIO_CHECK_ONLY=trama: the Trama panel and the rules of prism.trama (Pavio V7), on the fixture project.
+    if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("trama") {
+        trama::run(&mut p, &shots, &root);
         p.act(8, "done", |_, _| {});
         return p.0;
     }

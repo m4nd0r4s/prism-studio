@@ -399,6 +399,7 @@ pub fn panel_info(id: &str) -> (String, Icon) {
         "studio.economy" => s("Mercado", Icon::Cube),
         "studio.secrets" => s("Segredos", Icon::Search),
         "studio.residents" => s("Moradores", Icon::Timer),
+        "studio.trama" => s("Trama", Icon::Activity),
         "studio.debugger" => s("Debugger", Icon::Bug),
         "studio.repl" => s("REPL", Icon::Terminal),
         "studio.tests" => s("Tests", Icon::Check),

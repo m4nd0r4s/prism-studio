@@ -151,6 +151,7 @@ pub enum StudioCommand {
     Secrets(crate::secrets_ui::SecretsCmd),
     /// Something on the Moradores panel (Pavio V3).
     Residents(crate::residents_ui::ResidentsCmd),
+    Trama(crate::trama_ui::TramaCmd),
     /// Something on the debugger, the REPL or the test runner (S12).
     Debug(crate::debug_ui::DebugCmd),
     /// Something in play mode: the running world's tree, Details' live values (S7, PM1).
@@ -395,6 +396,7 @@ impl Studio {
             C::Economy(c) => self.run_economy(&c),
             C::Secrets(c) => self.run_secrets(&c),
             C::Residents(c) => self.run_residents(&c),
+            C::Trama(c) => self.run_trama(&c),
             C::Debug(c) => self.run_debug(c, fx),
             C::Live(l) => self.run_live(l, fx),
             C::History(h) => self.run_history(h, fx),

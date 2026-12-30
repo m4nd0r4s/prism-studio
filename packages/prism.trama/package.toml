@@ -1,0 +1,17 @@
+[package]
+id = "prism.trama"
+version = "0.1.0"
+name = "Trama"
+description = "Facts with a cause, what each person believes of them, how a belief spreads and changes when people are together, what a person says of what they believe, what the belief does to a name, a chronicler that finds a story to bring to the player, and signs a place shows of a pressure."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["npc", "rumour", "story", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

@@ -436,6 +436,7 @@ fn base_tree(recents: &[(String, PathBuf)]) -> Vec<Menu> {
                 panel("window.economy", "Mercado", "studio.economy"),
                 panel("window.secrets", "Segredos", "studio.secrets"),
                 panel("window.residents", "Moradores", "studio.residents"),
+                panel("window.trama", "Trama", "studio.trama"),
                 panel("window.debugger", "Debugger", "studio.debugger"),
                 panel("window.repl", "REPL", "studio.repl"),
                 panel("window.tests", "Tests", "studio.tests"),
