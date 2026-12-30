@@ -1,0 +1,31 @@
+// prism.siege: what the siege tells a game. The package keeps the rules (`siege::`); a game decides who attacks and who defends, and listens to these events.
+use ecs::{@event}
+
+/// The bell: an attack begins (`why` is "first" for the sure night, "cornered" for a zone held full).
+@event
+struct Bell {
+    day: int,
+    cornered: bool,
+}
+
+/// A wave comes out: its number (0 first), and how many attackers.
+@event
+struct WaveCame {
+    wave: int,
+    count: int,
+}
+
+/// An attacker is at the gate and takes `taken` points off it.
+@event
+struct GateStruck {
+    taken: float,
+    points: float,
+}
+
+/// The raid is over: the gate ends with `points` of `max`.
+@event
+struct RaidOver {
+    points: float,
+    max: float,
+    helped: bool,
+}

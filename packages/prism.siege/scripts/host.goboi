@@ -1,0 +1,51 @@
+// The interface of prism.siege (made by `cargo test` in crate/): the siege module.
+module siege
+/// The schedule: the night of the first attack (the town's day number), the hour it comes, the hour of the day before the sign goes up, how full a zone must be to count as cornered (0 to 1), the hours it must be held and the days the town rests between two attacks.
+fn schedule(first_night: int, hour: float, eve_from: float, cornered: float, held: float, rest: int)
+/// The plan of the waves: how many waves, the seconds between them, the base size, what each phase of the zone adds, the levels of the hero for one more, the most alive at once, the level under which a wave is small and how small.
+fn plan(waves: int, gap: float, base: int, per_phase: int, level_div: int, cap: int, min_level: int, small: int)
+/// How many attackers a wave has for the phase of the zone (0 calm to 3 deepest) and the level of the hero.
+fn count(phase: int, level: int) -> int
+/// Looks at the clock (the day, the hour) and at how full the fullest zone is (0 to 1): "" (nothing), "sign" (put the sign up) or "attack" (it begins; call `begin`). `why` says which.
+fn observe(day: int, hour: float, worst: float) -> string
+/// Why the last call was made: "first" (the sure night) or "cornered".
+fn why() -> string
+/// The attack starts on this day: it is counted, the sign comes down, a raid of the plan begins and the gate is whole.
+fn begin(day: int)
+/// Is the sign up (an attack is coming)?
+fn signed() -> bool
+/// How many attacks the town has had, and the day of the last.
+fn attacks() -> int
+fn last_day() -> int
+/// Takes back what a save kept: the attacks and the day of the last.
+fn restore(attacks: int, last_day: int)
+/// Is a raid going on?
+fn active() -> bool
+/// Advances the raid by `dt` seconds. The index of a wave that is due now (0, 1, 2), or -1.
+fn tick(dt: float) -> int
+/// Seconds since the raid began, and the waves released.
+fn time() -> float
+fn released() -> int
+/// `count` more attackers must come.
+fn queue(count: int)
+/// How many may come out now, with `alive` already there (they leave the line).
+fn take(alive: int) -> int
+/// How many are waiting for room.
+fn waiting() -> int
+/// Every wave is out and nobody waits.
+fn exhausted() -> bool
+/// The raid is over.
+fn end()
+/// A gate of `max` points that never goes below `floor`, whole.
+fn gate(max: float, floor: float)
+fn gate_points() -> float
+fn gate_max() -> float
+/// 0 to 1.
+fn gate_fraction() -> float
+/// "whole", "scratched" or "broken".
+fn gate_state() -> string
+/// Takes points off the gate (never under the floor). What was really taken.
+fn gate_hurt(amount: float) -> float
+fn gate_mend(amount: float)
+/// Puts the points as they were (a save).
+fn gate_set(points: float)

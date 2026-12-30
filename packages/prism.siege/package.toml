@@ -1,0 +1,17 @@
+[package]
+id = "prism.siege"
+version = "0.1.0"
+name = "Siege"
+description = "A night attack on a town gate, as rules: when it comes (a first night that always has one, later only when a zone has been cornered for a night and a day, with a sign the day before), the waves (how many come, at what times, never more than a few alive), and a gate that has points, loses them to whoever is at it and never falls to zero."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["world", "combat", "city", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
