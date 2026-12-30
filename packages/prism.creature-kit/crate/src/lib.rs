@@ -499,10 +499,80 @@ impl Default for Appetite {
     }
 }
 
+/// How a grade shows on the body, from the grade `from` up (until a look of a higher grade takes over): the body grows by `scale`, and the `marks` are put on its bones (the game draws them).
+/// A mark with a `part` is a piece of the body that can break: it goes when a blow lands on the weak point `point`.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Look {
+    /// The grade it starts at ("Gold").
+    pub from: String,
+    /// How much bigger the whole body is (1.6 to 2 for Gold).
+    pub scale: f32,
+    pub marks: Vec<LookMark>,
+}
+
+/// A piece added to a body: a `shape` ("cone", "ball", "block") on the bone named `bone` of the prefab, `at` (in the bone's space), turned by `tilt` (radians about x, y, z) and stretched to `size`;
+/// `lit` makes it glow by itself.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(default)]
+pub struct LookMark {
+    pub id: String,
+    pub bone: String,
+    pub shape: String,
+    pub at: [f32; 3],
+    pub tilt: [f32; 3],
+    pub size: [f32; 3],
+    pub colour: [f32; 3],
+    pub lit: bool,
+    /// The name of the piece of the body this is, when it can break ("tusk"), and the id of the weak point of the `anatomy` that breaks it ("head").
+    pub part: String,
+    pub point: String,
+}
+
+impl Default for LookMark {
+    fn default() -> Self {
+        LookMark { id: String::new(), bone: "Body".into(), shape: "cone".into(), at: [0.0; 3], tilt: [0.0; 3], size: [0.1; 3], colour: [1.0; 3], lit: false, part: String::new(), point: String::new() }
+    }
+}
+
+/// The grades of a game's table, first to last (a `Look` starts at one of them).
+const GRADES: [&str; 8] = ["Copper", "Iron", "Bronze", "Silver", "Gold", "Diamond", "Emerald", "Platinum"];
+
+fn check_looks(looks: &[Look]) -> Result<(), String> {
+    for (i, look) in looks.iter().enumerate() {
+        if !GRADES.contains(&look.from.as_str()) {
+            return Err(format!("look {i}: `from` is `{}`, not one of {}", look.from, GRADES.join(", ")));
+        }
+        if looks.iter().take(i).any(|other| other.from == look.from) {
+            return Err(format!("two looks start at `{}`", look.from));
+        }
+        if look.scale <= 0.0 {
+            return Err(format!("the look from `{}` needs a `scale` above 0 (1 is the size it has)", look.from));
+        }
+        for (k, m) in look.marks.iter().enumerate() {
+            if m.id.is_empty() || m.bone.is_empty() {
+                return Err(format!("mark {k} of the look from `{}` needs an `id` and a `bone`", look.from));
+            }
+            if look.marks.iter().take(k).any(|other| other.id == m.id) {
+                return Err(format!("two marks of the look from `{}` are called `{}`", look.from, m.id));
+            }
+            if !matches!(m.shape.as_str(), "cone" | "ball" | "block") {
+                return Err(format!("mark `{}`: `shape` is cone, ball or block, not `{}`", m.id, m.shape));
+            }
+            if m.part.is_empty() != m.point.is_empty() {
+                return Err(format!("mark `{}`: `part` and `point` go together (a piece that breaks names the weak point that breaks it)", m.id));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The `kit` section of a creature asset.
 #[derive(Asset, TypePath, Deserialize, Serialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Kit {
+    /// How its grades show on the body (see `Look`), from the lowest `from` to the highest.
+    pub look: Vec<Look>,
     pub stats: Stats,
     pub body: Body,
     pub senses: Senses,
@@ -578,6 +648,7 @@ pub fn read(text: &str) -> Result<Kit, String> {
         }
     }
     check_states(&kit.appetite)?;
+    check_looks(&kit.look)?;
     kit.json = serde_json::to_value(&kit).map_err(|e| e.to_string())?;
     Ok(kit)
 }

@@ -114,3 +114,15 @@ fn cleverness_asks_for_what_its_level_promises() {
     assert_eq!((kit.appetite.clever_from.as_str(), kit.appetite.life_factor, kit.appetite.clever_life_factor), ("Iron", 1.5, 1.3));
     assert!(with("appetite: ( greed: 1.0, cleverness: \"clever\", states: ( hungry: ( pace: 1.4 ) ) ),").is_err());
 }
+
+#[test]
+fn a_look_is_checked() {
+    let with = |look: &str| read(&BOAR.replace("values: ( kit: (", &format!("values: ( kit: ( look: [ {look} ],")));
+    let mark = |extra: &str| format!("( from: \"Gold\", scale: 1.8, marks: [ ( id: \"a\", bone: \"Head\", shape: \"cone\", at: (0.0, 0.0, 0.0), tilt: (0.0, 0.0, 0.0), size: (0.1, 0.1, 0.1), colour: (1.0, 1.0, 1.0) {extra} ) ] )");
+    assert!(with(&mark("")).is_ok());
+    assert!(with(&mark(", part: \"tusk\", point: \"head\"")).is_ok());
+    assert!(with(&mark(", part: \"tusk\"")).is_err(), "a part and its point go together");
+    assert!(with(&mark("").replace("cone", "pyramid")).is_err(), "unknown shape");
+    assert!(with(&mark("").replace("Gold", "Shiny")).is_err(), "unknown grade");
+    assert!(with(&format!("{}, {}", mark(""), mark(""))).is_err(), "one entry per grade");
+}

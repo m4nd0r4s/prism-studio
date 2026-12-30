@@ -44,6 +44,7 @@ The `kit` section of a creature asset (`type: "Creature"`):
 * `stats`: `health`, `damage`, `level`, `rank` (the game reads it), `return_after` (seconds a fallen creature lies before it stands up at home; **negative: never**, for creatures that `prism.spawns` makes and removes), `return_unseen`, `burn_rate`.
 * `body`, `senses`, `roam`: the numbers of the pieces.
 * `reacts`: what kinds of damage do besides hurting (`fire`: `burn`, `flee`, `opens`, `withers`).
+* `look`: what a body of a given grade looks like (a list, one entry per grade name, `from: "Gold"` and up: the entry stands for that grade until a later entry takes over): `scale` (a factor on the body) and `marks`, pieces put on a bone of the rig (`id`, `bone`, `shape` cone/ball/block, `at`, `tilt`, `size`, `colour`, `lit`). A mark with a `part` and a `point` is a piece that breaks off when a blow lands on that weak point. The kit only reads and checks this data; the game draws the marks (Pavio: the host module `beastlook` and `scripts/creatures/kit/look.gobo`).
 * `moves`: each has an `id`, a `kind` (`Charge`, `Slam`, `Swipe`), a `warn` (`Lane`, `Circle`, `Cone` and its seconds), `windup` beats (wait, face, pose, cues, `opens` a weak point), `run` (for a charge), `strike` (`reach`, `ahead`, `damage` as a factor, `push`, `push_away`, `knocks_down`, `slow`, `stamina`), `after_hit`, `after_block`, `recover`. Play one with `moves::run(entity, "id")`.
 
 The file is checked when it loads (`creaturekit::attach`); `cargo test` in `crate/` reads the samples.
