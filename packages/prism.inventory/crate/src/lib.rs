@@ -549,6 +549,30 @@ impl InventoryApi {
             }
         });
     }
+    /// The tier of a piece, 0 Copper to 7 Platinum (what a Grade ember raises), its name and its colour for a frame ("#ff7333"). -1 and empty when there is no such piece.
+    pub fn tier(ctx: &mut HostCtx, uid: i64) -> i64 {
+        with(ctx, |b| b.find(uid as u32).map_or(-1, |i| i64::from(b.tier_of(i))))
+    }
+    pub fn tier_name(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).map(|i| rules::tier_name(b.tier_of(i)).to_string()).unwrap_or_default())
+    }
+    pub fn tier_colour(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).map(|i| rules::tier_colour(b.tier_of(i)).to_string()).unwrap_or_default())
+    }
+    /// How many Grade embers the hero carries, and whether the piece can take one (empty when it can, else why not).
+    pub fn ember_count(ctx: &mut HostCtx) -> i64 {
+        with(ctx, |b| i64::from(b.count(rules::EMBER)))
+    }
+    pub fn why_not_raise(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| b.find(uid as u32).map_or("Nothing there".into(), |i| b.why_not_raise(i)))
+    }
+    /// Works a Grade ember into the piece: the ember is used up and the piece goes up one tier. Empty when it was done, else why not.
+    pub fn raise(ctx: &mut HostCtx, uid: i64) -> String {
+        with(ctx, |b| match b.find(uid as u32) {
+            Some(i) => b.raise(i).err().unwrap_or_default(),
+            None => "Nothing there".into(),
+        })
+    }
     /// What the whetstone can do for this piece now: "Sharpen", "Polish" or empty. Whether the hero carries a whetstone.
     pub fn whet_action(ctx: &mut HostCtx, uid: i64) -> String {
         with(ctx, |b| b.find(uid as u32).and_then(|i| b.whet_action(i)).map(|a| a.label().to_string()).unwrap_or_default())

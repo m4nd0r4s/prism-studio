@@ -137,6 +137,8 @@ pub struct Meta {
     pub place: String,
     /// How well: "Crude", "Plain", "Fine", "Masterwork"...
     pub grade: String,
+    /// The tier of the piece, the grade of the creatures it stands with: 0 Copper (every piece starts there) up to 7 Platinum. A Grade ember raises it one step (`Inventory::raise`).
+    pub tier: u8,
     /// A name the maker or the owner gave it.
     pub title: String,
     /// The seal engraved in it, for the enchanting to come (the Hours' Magic).
@@ -170,6 +172,32 @@ fn same_stamp(a: &Option<Meta>, b: &Option<Meta>) -> bool {
     }
 }
 
+/// The tiers of a piece of gear, the eight grades of the creatures from the weakest. A piece starts in Copper; a Grade ember raises it one tier (vault: Técnicas que crescem).
+pub const TIER_NAMES: [&str; 8] = ["Copper", "Iron", "Bronze", "Silver", "Gold", "Diamond", "Emerald", "Platinum"];
+/// The colour of each tier (the glow of the creature of that grade).
+pub const TIER_COLOURS: [&str; 8] = ["#ff7333", "#b3bfd1", "#d99940", "#e6edff", "#ffd133", "#8ce6ff", "#40e673", "#d9ccff"];
+/// What one tier multiplies: the blow of a weapon, the share of a blow that armour keeps off (before the cap), and the points of wear a piece takes before it breaks. Provisional: the balance is for a bot and the owner.
+pub const TIER_POWER: f32 = 1.6;
+pub const TIER_DEFENSE: f32 = 1.3;
+pub const TIER_DURABILITY: f32 = 1.5;
+/// The rare item that raises a tier of a piece (or the grade of a technique in the notebook): it has to be carried, like the whetstone.
+pub const EMBER: &str = "Grade ember";
+/// How many seconds the raising takes at the bag (the ember is worked in).
+pub const RAISE_SECONDS: f32 = 4.0;
+
+pub fn tier_name(tier: u8) -> &'static str {
+    TIER_NAMES[usize::from(tier).min(TIER_NAMES.len() - 1)]
+}
+
+pub fn tier_colour(tier: u8) -> &'static str {
+    TIER_COLOURS[usize::from(tier).min(TIER_COLOURS.len() - 1)]
+}
+
+/// What a tier multiplies by `per` (a step of the table above): `per` to the power of the tier.
+pub fn tier_mul(per: f32, tier: u8) -> f32 {
+    per.powi(i32::from(tier))
+}
+
 impl Meta {
     /// Is this only a stamp: who gave it, when, where and how well, and nothing that tells one piece from another of the same stamp? Pieces with the same stamp stack
     /// (three loaves from the same baker on the same day are one pile that still says who made them).
@@ -177,13 +205,14 @@ impl Meta {
         !self.maker.is_empty() && *self == Meta { maker: self.maker.clone(), when: self.when.clone(), place: self.place.clone(), grade: self.grade.clone(), ..Meta::default() }
     }
 
-    /// Sets a field by name: maker, when, place, grade, title, seal, durability, charges, material ("hide@moss boar you hunted"), part ("blade=iron"), measure ("length=0.9") and note (one more line of history).
+    /// Sets a field by name: maker, when, place, grade, tier, title, seal, durability, charges, material ("hide@moss boar you hunted"), part ("blade=iron"), measure ("length=0.9") and note (one more line of history).
     pub fn set(&mut self, key: &str, value: &str) -> bool {
         match key {
             "maker" => self.maker = value.into(),
             "when" => self.when = value.into(),
             "place" => self.place = value.into(),
             "grade" => self.grade = value.into(),
+            "tier" => self.tier = value.parse::<u8>().unwrap_or(0).min(TIER_NAMES.len() as u8 - 1),
             "title" => self.title = value.into(),
             "seal" => self.seal = value.into(),
             "places" => self.places = value.into(),
@@ -262,6 +291,7 @@ impl Meta {
             "when" => self.when.clone(),
             "place" => self.place.clone(),
             "grade" => self.grade.clone(),
+            "tier" => self.tier.to_string(),
             "title" => self.title.clone(),
             "seal" => self.seal.clone(),
             "places" => self.places.clone(),
@@ -293,6 +323,9 @@ impl Meta {
             if !v.is_empty() {
                 out.push(format!("{key}={}", escape(&v)));
             }
+        }
+        if self.tier > 0 {
+            out.push(format!("tier={}", self.tier));
         }
         if self.durability > 0.0 {
             out.push(format!("durability={}", self.durability));
@@ -425,6 +458,8 @@ pub enum Action {
     Sharpen,
     /// Bring the finish of metal back on the whetstone.
     Polish,
+    /// Work a Grade ember into the piece: it goes up one tier.
+    Raise,
 }
 
 impl Action {
@@ -445,6 +480,7 @@ impl Action {
             Action::Sheathe => "Sheathe",
             Action::Sharpen => "Sharpen",
             Action::Polish => "Polish",
+            Action::Raise => "Raise grade",
         }
     }
     /// Does the script do it (it takes time and has an effect), instead of the bag moving the piece.
@@ -1111,6 +1147,9 @@ impl Inventory {
             {
                 out.push(whet);
             }
+            if let Some(raise) = self.raise_action(idx) {
+                out.push(raise);
+            }
             let wearable = Worn::parse(&def.wear).is_some();
             let wieldable = def.has("weapon") || def.has("offhand");
             if worn || in_hands {
@@ -1315,15 +1354,81 @@ impl Inventory {
 
     /// The share of a blow the worn armour keeps off (0 to 0.75).
     pub fn defense(&self) -> f32 {
-        self.pieces.iter().filter(|p| matches!(p.place, Place::Worn(_)) && !p.broken).map(|p| self.def(&p.name).defense).sum::<f32>().clamp(0.0, 0.75)
+        self.pieces.iter().filter(|p| matches!(p.place, Place::Worn(_)) && !p.broken).map(|p| self.def(&p.name).defense * tier_mul(TIER_DEFENSE, p.meta.as_ref().map_or(0, |m| m.tier))).sum::<f32>().clamp(0.0, 0.75)
     }
 
     /// Points of wear a piece can take before it breaks, and what is left of them. None when it does not wear by points.
     pub fn condition(&self, idx: usize) -> Option<(f32, f32)> {
         let p = &self.pieces[idx];
-        let max = p.meta.as_ref().map_or(0.0, |m| m.durability);
-        let max = if max > 0.0 { max } else { self.def(&p.name).durability };
+        let max = self.base_points(idx) * tier_mul(TIER_DURABILITY, self.tier_of(idx));
         if max > 0.0 { Some((((1.0 - p.wear.clamp(0.0, 1.0)) * max).ceil(), max)) } else { None }
+    }
+
+    /// The points of wear a piece has of its own (a made piece) or of its kind, before its tier counts.
+    fn base_points(&self, idx: usize) -> f32 {
+        let p = &self.pieces[idx];
+        let own = p.meta.as_ref().map_or(0.0, |m| m.durability);
+        if own > 0.0 { own } else { self.def(&p.name).durability }
+    }
+
+    /// The tier of a piece, 0 Copper to 7 Platinum.
+    pub fn tier_of(&self, idx: usize) -> u8 {
+        self.pieces[idx].meta.as_ref().map_or(0, |m| m.tier)
+    }
+
+    /// Whether this kind of piece has numbers a tier can lift: a weapon, a shield, armour, clothing that keeps off a blow, a tool.
+    pub fn can_tier(&self, idx: usize) -> bool {
+        let def = self.def(&self.pieces[idx].name);
+        def.has("weapon") || def.has("offhand") || def.has("armour") || def.has("tool") || def.defense > 0.0
+    }
+
+    /// The Grade ember the hero carries (reachable, not broken): its index.
+    pub fn ember(&self) -> Option<usize> {
+        (0..self.pieces.len()).find(|&i| self.pieces[i].name == EMBER && !self.pieces[i].broken && self.carried(i))
+    }
+
+    /// Why a piece cannot have its tier raised now, empty when it can (the ember has to be carried).
+    pub fn why_not_raise(&self, idx: usize) -> String {
+        let p = &self.pieces[idx];
+        if p.name == EMBER || !self.can_tier(idx) {
+            return "Nothing in it takes a higher grade".into();
+        }
+        if p.count > 1 {
+            return "Take one out of the pile first".into();
+        }
+        if usize::from(self.tier_of(idx)) + 1 >= TIER_NAMES.len() {
+            return "It is Platinum, the highest grade".into();
+        }
+        if p.broken {
+            return "Mend it first: a broken piece cannot take the ember".into();
+        }
+        if self.ember().is_none() {
+            return format!("It needs a {EMBER} in the pack");
+        }
+        String::new()
+    }
+
+    /// What the ember can do for this piece from the bag: Raise when it can, None otherwise (nothing is offered without an ember in reach).
+    pub fn raise_action(&self, idx: usize) -> Option<Action> {
+        (self.why_not_raise(idx).is_empty() && self.reachable(idx)).then_some(Action::Raise)
+    }
+
+    /// Works a Grade ember into the piece: the ember is used up and the piece goes up one tier (its numbers grow by the tier table). The new tier, or why not.
+    pub fn raise(&mut self, idx: usize) -> Result<u8, String> {
+        let why = self.why_not_raise(idx);
+        if !why.is_empty() {
+            return Err(why);
+        }
+        let uid = self.pieces[idx].uid;
+        let ember = self.ember().ok_or_else(|| format!("It needs a {EMBER} in the pack"))?;
+        self.consume(ember);
+        let idx = self.find(uid).ok_or("It was lost")?;
+        let meta = self.pieces[idx].meta.get_or_insert_with(Meta::default);
+        meta.tier += 1;
+        let tier = meta.tier;
+        meta.history.push(format!("Raised to {} grade", tier_name(tier)));
+        self.touch();
+        Ok(tier)
     }
 
     /// The id of the material that counts most for a piece: its head or blade if it was made with one, else the material of its item. Empty when the table does not know it.
@@ -1418,7 +1523,9 @@ impl Inventory {
         if self.whet_action(idx).is_none() {
             return Err("It needs nothing of the stone");
         }
-        let (_, max) = self.condition(idx).ok_or("It does not wear")?;
+        self.condition(idx).ok_or("It does not wear")?;
+        // the points are kept without the tier, which counts again when they are read
+        let max = self.base_points(idx);
         let kept = (max * (1.0 - wear::GRIND_LOSS)).max(1.0);
         let left = 1.0 - self.pieces[idx].wear;
         let meta = self.pieces[idx].meta.get_or_insert_with(Meta::default);
@@ -1553,6 +1660,9 @@ impl Inventory {
         let meta = p.meta.clone().unwrap_or_default();
         out.push(if meta.title.is_empty() { p.name.clone() } else { format!("\"{}\" ({})", meta.title, p.name) });
         let mut line = String::new();
+        if meta.tier > 0 {
+            line.push_str(&format!("{} grade, ", tier_name(meta.tier)));
+        }
         if !meta.grade.is_empty() {
             line.push_str(&format!("{} ", meta.grade));
         }
@@ -1613,7 +1723,18 @@ impl Inventory {
             out.push(format!("Left: {} of {}", meta.charges, def.charges.max(meta.charges)));
         }
         if def.defense > 0.0 {
-            out.push(format!("Keeps off {}% of a blow", (def.defense * 100.0).round() as i32));
+            out.push(format!("Keeps off {}% of a blow", (def.defense * tier_mul(TIER_DEFENSE, meta.tier) * 100.0).round() as i32));
+        }
+        if meta.tier > 0 {
+            let mut said = vec![];
+            if def.has("weapon") || def.has("offhand") {
+                said.push(format!("blows x{:.2}", tier_mul(TIER_POWER, meta.tier)));
+            }
+            if def.defense > 0.0 {
+                said.push(format!("keeps off x{:.2}", tier_mul(TIER_DEFENSE, meta.tier)));
+            }
+            said.push(format!("lasts x{:.2}", tier_mul(TIER_DURABILITY, meta.tier)));
+            out.push(format!("{} grade: {}", tier_name(meta.tier), said.join(", ")));
         }
         if def.belt_slots > 0 {
             out.push(format!("{} quick slots on the belt", def.belt_slots.clamp(1, 3)));

@@ -34,6 +34,10 @@ An instance can carry metadata (`Meta`: custom name, maker, when, place, grade, 
 
 Every piece that breaks has Integrity (points; zero breaks it, only a repair brings it back) and Edge or Finish (0 to 1; dull is not broken, a whetstone restores it, `Sharpen` for edged pieces and `Polish` for metal and glass). `wear_by(Cost)` takes from both (`prism_materials::wear` has the numbers: a blow, a block, a worn armour). A made piece carries the factors of its durability (`Meta.factors`) and the inspect card tells the maker, the bars and the factors. `Inventory.wet` (0 to 1, from the `Wetness` resource of prism.materials) makes the open rust by the corrosion of the material; the pack protects, the ground exposes. A carried item named "Whetstone" turns on the whet actions; `whet` takes `GRIND_LOSS` of the maximum each time.
 
+## Item grade
+
+`Meta.tier` (0 Copper to 7 Platinum) is a second axis next to quality: each tier multiplies blows by 1.6, armour by 1.3 and integrity by 1.5. A carried "Grade ember" is spent by the `Raise` action to lift a piece one tier (4 s). The tier is saved with the piece, so tiered pieces never stack.
+
 ## Gobo module `inventory`
 
 `add`, `take`, `count`, `has`, `total`, `weight`, `speed`, `access`, `wear_use`, `kind`, `text`, `ready`, `changed`, `dump`, `restore`, `give_list`, `clear`. See `scripts/host.goboi`.

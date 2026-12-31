@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.10.0
+- Item grade (tier): `Meta.tier` 0..7 (Copper, Iron, Bronze, Silver, Gold, Diamond, Emerald, Platinum), saved with the piece, never stacks. It multiplies the blows (x1.6 per tier), the armour (x1.3, the 75% cap stays) and the integrity (x1.5). `tier_name`, `tier_colour`, `tier_mul`, `TIER_POWER/TIER_DEFENSE/TIER_DURABILITY`. The inspect card names the grade and the three multipliers.
+- Action `Raise` ("Raise grade", `RAISE_SECONDS` 4 s): a carried "Grade ember" (`EMBER`) is spent to lift the piece one grade up to Platinum. `ember()`, `can_tier`, `why_not_raise`, `raise_action`, `raise(idx)`; Gobo `tier`, `tier_name`, `tier_colour`, `ember_count`, `why_not_raise`, `raise`. The whetstone no longer counts the tier twice.
 - The field `places` (`set_field(uid, "places", ...)`, `field(uid, "places")`): the places a map lists, kept in the save. Until now the key was refused, so no map carried its places.
 - `uids_of(item)`: the numbers of every reachable piece with that name (written by another session).
 

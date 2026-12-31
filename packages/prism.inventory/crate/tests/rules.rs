@@ -14,6 +14,7 @@ fn bag() -> Inventory {
         def("name: \"Knife\", kind: \"weapon\", shape: \"XX\", weight: 0.3, flags: [\"cuts\", \"bare\"]"),
         def("name: \"Glass vial\", shape: \"X\", weight: 0.1, flags: [\"fragile\"]"),
         def("name: \"Whetstone\", kind: \"tool\", shape: \"X\", weight: 0.3, material: \"whetstone\""),
+        def("name: \"Grade ember\", kind: \"material\", shape: \"X\", weight: 0.1, stack: 5"),
         def("name: \"Iron Sword\", kind: \"weapon\", shape: \"XXXX\", weight: 1.0, belt: 2, back: 2, hands: 1, material: \"iron\", durability: 80.0, flags: [\"cuts\", \"bare\"]"),
         def("name: \"Iron Mace\", kind: \"weapon\", shape: \"XXX\", weight: 2.0, belt: 2, back: 2, hands: 1, material: \"iron\", durability: 80.0, flags: [\"hard\", \"bare\"]"),
         def("name: \"Bronze Helm\", kind: \"armour\", shape: \"XX\", weight: 1.0, wear: \"head\", material: \"bronze\", durability: 60.0, defense: 0.1"),
@@ -892,4 +893,97 @@ fn the_load_tires_from_twelve_kilos_to_thirty_four() {
     assert!(share > 0.7 && share < 1.0, "{share}");
     // a strong back feels less
     assert!(c.load_share(0.8) < share);
+}
+
+fn wielded_sword(b: &mut Inventory) -> usize {
+    let i = wield(b, "Iron Sword");
+    b.pieces.iter().position(|p| p.name == "Iron Sword").unwrap_or(i)
+}
+
+#[test]
+fn an_ember_raises_a_piece_one_tier_and_is_used_up() {
+    let mut b = bag();
+    b.add("Iron Sword");
+    let i = b.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    assert_eq!(b.tier_of(i), 0);
+    assert!(b.why_not_raise(i).contains("Grade ember"), "no ember, no raising");
+    assert!(!b.actions(i).contains(&Action::Raise));
+    b.add("Grade ember");
+    b.add("Grade ember");
+    let i = b.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    assert!(b.actions(i).contains(&Action::Raise));
+    assert_eq!(b.condition(i).unwrap().1, 80.0);
+    assert_eq!(b.raise(i), Ok(1));
+    let i = b.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    assert_eq!(b.tier_of(i), 1);
+    assert_eq!(b.count("Grade ember"), 1, "one ember went into the piece");
+    // wear lasts longer: the points it can take go up by the tier
+    assert!((b.condition(i).unwrap().1 - 80.0 * rules_tier(1)).abs() < 0.01);
+    assert_eq!(b.raise(i), Ok(2));
+    assert_eq!(b.count("Grade ember"), 0);
+    assert!(b.raise(i).is_err());
+    assert!(b.inspect(i).iter().any(|l| l.starts_with("Bronze grade")), "the card says the tier: {:?}", b.inspect(i));
+    assert!(b.pieces[i].meta.as_ref().unwrap().history.last().unwrap().contains("Bronze"));
+}
+
+fn rules_tier(t: u8) -> f32 {
+    prism_inventory::rules::tier_mul(prism_inventory::rules::TIER_DURABILITY, t)
+}
+
+#[test]
+fn armour_keeps_off_more_by_tier_up_to_the_cap_and_a_pile_or_a_broken_piece_is_refused() {
+    let mut b = bag();
+    b.add("Bronze Helm");
+    b.add("Grade ember");
+    let i = b.pieces.iter().position(|p| p.name == "Bronze Helm").unwrap();
+    b.equip(i).unwrap();
+    let i = b.pieces.iter().position(|p| p.name == "Bronze Helm").unwrap();
+    assert!((b.defense() - 0.1).abs() < 1e-5);
+    assert_eq!(b.raise(i), Ok(1));
+    assert!((b.defense() - 0.1 * prism_inventory::rules::TIER_DEFENSE).abs() < 1e-5);
+    // the cap of 0.75 holds whatever the tier
+    let i = b.pieces.iter().position(|p| p.name == "Bronze Helm").unwrap();
+    b.pieces[i].meta.as_mut().unwrap().tier = 7;
+    assert!(b.defense() <= 0.75);
+    // no seventh raising past Platinum, and nothing that is not gear takes one
+    b.add("Grade ember");
+    let i = b.pieces.iter().position(|p| p.name == "Bronze Helm").unwrap();
+    assert!(b.why_not_raise(i).contains("Platinum"));
+    b.add("Salt");
+    let salt = b.pieces.iter().position(|p| p.name == "Salt").unwrap();
+    assert!(!b.why_not_raise(salt).is_empty());
+    let ember = b.pieces.iter().position(|p| p.name == "Grade ember").unwrap();
+    assert!(!b.why_not_raise(ember).is_empty(), "the ember is not raised by itself");
+}
+
+#[test]
+fn the_tier_is_saved_with_the_piece_and_a_tiered_piece_never_stacks() {
+    let mut b = bag();
+    b.add("Iron Sword");
+    b.add("Grade ember");
+    let i = b.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    b.raise(i).unwrap();
+    let text = b.dump();
+    let mut again = bag();
+    again.restore(&text);
+    let i = again.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    assert_eq!(again.tier_of(i), 1);
+    assert_eq!(again.pieces[i].meta.as_ref().unwrap().history.len(), 1);
+    let meta = Meta { tier: 3, ..Meta::default() };
+    assert_eq!(Meta::decode(&meta.encode()).tier, 3);
+    assert!(!Meta { maker: "Pedoa".into(), tier: 1, ..Meta::default() }.is_stamp(), "a raised piece is one of a kind");
+    assert_eq!(Meta::decode("tier=99").tier, 7, "a tier past Platinum is Platinum");
+    // a made piece that is whetted keeps its points: the tier counts once, not twice
+    let mut c = bag();
+    c.add("Whetstone");
+    let i = wielded_sword(&mut c);
+    c.add("Grade ember");
+    let i2 = c.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    assert_eq!(i, i2);
+    c.raise(i2).unwrap();
+    let i = c.pieces.iter().position(|p| p.name == "Iron Sword").unwrap();
+    c.pieces[i].edge = 0.2;
+    c.whet(i).unwrap();
+    let (_, max) = c.condition(i).unwrap();
+    assert!(max > 80.0 * rules_tier(1) * 0.97 && max < 80.0 * rules_tier(1), "whetting takes a little, once: {max}");
 }
