@@ -47,6 +47,10 @@ pub struct NameplateTag(pub String);
 #[derive(Resource, Default)]
 pub struct NameplateClear(Vec<[f32; 4]>);
 
+/// While it is on, no plate is drawn (a whole screen or a translucent sheet is up over the world: a far plate must not show through it).
+#[derive(Resource, Default)]
+pub struct NameplateMute(bool);
+
 #[derive(Resource, Default)]
 pub struct NameplateFocus {
     pub at: Option<Vec3>,
@@ -229,6 +233,7 @@ fn place(
     mut visibility: Query<&mut Visibility>,
     plates: Query<(Entity, &PlateOf)>,
     alive: Query<(), With<Nameplate>>,
+    mute: Res<NameplateMute>,
 ) {
     let dt = time.delta_secs();
     for (root, of) in &plates {
@@ -241,7 +246,7 @@ fn place(
         np.awake = (np.awake - dt).max(0.0);
         let anchor = at.translation() + Vec3::Y * np.height;
         let near = focus.at.is_some_and(|f| f.distance(at.translation()) <= np.within);
-        let wanted = np.shown && (np.fraction < 0.999 || np.awake > 0.0 || near || statuses.is_some_and(|s| !s.0.is_empty()));
+        let wanted = np.shown && !mute.0 && (np.fraction < 0.999 || np.awake > 0.0 || near || statuses.is_some_and(|s| !s.0.is_empty()));
         let ndc = camera.world_to_ndc(camera_at, anchor).filter(|n| n.x.abs() <= 1.05 && n.y.abs() <= 1.05 && n.z > 0.0);
         let Ok(mut visible) = visibility.get_mut(root.0) else { continue };
         let in_hud = |x: f32, y: f32| clear.0.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]);
@@ -606,6 +611,10 @@ impl NameplateApi {
     pub fn keep_clear(ctx: &mut HostCtx, left: f64, top: f64, right: f64, bottom: f64) {
         ctx.world().resource_mut::<NameplateClear>().0.push([left as f32, top as f32, right as f32, bottom as f32]);
     }
+    /// Hides every plate while it is true (a sheet over the world is up). Call it when the sheet opens and closes, or once a frame.
+    pub fn mute(ctx: &mut HostCtx, on: bool) {
+        ctx.world().resource_mut::<NameplateMute>().0 = on;
+    }
     /// Where the player is. Call it once a frame.
     #[gobo(values, sig = "(at: Vec3)")]
     pub fn focus(ctx: &mut HostCtx, at: Value) {
@@ -627,6 +636,7 @@ impl Plugin for PrismPackagePlugin {
         app.register_gobo_reflected::<Nameplate>()
             .init_resource::<NameplateFocus>()
             .init_resource::<NameplateClear>()
+            .init_resource::<NameplateMute>()
             .add_systems(Update, spawn)
             .add_systems(PostUpdate, (place, statuses, popups).after(TransformSystems::Propagate));
     }

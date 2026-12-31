@@ -29,5 +29,7 @@ fn clear_statuses(e: Entity)
 fn popup(at: Vec3, text: string, colour: Vec3, size: float)
 /// Plates keep out of this part of the screen (fractions 0 to 1 from the top left): the slot bar, the quest text. Call it once at the start.
 fn keep_clear(left: float, top: float, right: float, bottom: float)
+/// Hides every plate while it is true (a sheet over the world is up). Call it when the sheet opens and closes, or once a frame.
+fn mute(on: bool)
 /// Where the player is. Call it once a frame.
 fn focus(at: Vec3)
