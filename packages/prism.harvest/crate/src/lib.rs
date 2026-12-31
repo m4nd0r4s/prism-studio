@@ -172,7 +172,14 @@ impl Body {
 }
 
 fn label(state: &State, part: &Part) -> String {
-    if state.word.is_empty() { part.item.clone() } else { format!("{} {}", state.word, part.item) }
+    if state.word.is_empty() {
+        part.item.clone()
+    } else {
+        // sentence case: "Burnt moss boar hide", not "Burnt Moss boar hide"
+        let mut chars = part.item.chars();
+        let rest = chars.next().map(|c| c.to_lowercase().chain(chars).collect::<String>()).unwrap_or_default();
+        format!("{} {}", state.word, rest)
+    }
 }
 
 fn entity_of(id: EntityId) -> Entity {
