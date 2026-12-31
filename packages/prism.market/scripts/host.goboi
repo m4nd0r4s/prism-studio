@@ -40,6 +40,16 @@ fn mark(trade: string) -> string
 /// How old the news of a town is, in days (0 when one stands in it): the peddler's prices are the ones he saw when he left.
 fn news_age(town: string) -> int
 fn set_news_age(town: string, days: int)
+/// Holds back units of a good at a counter for this many days, today the first (the hurt lie in the tavern's beds): they are not for sale and the restock does not fill them.
+fn hold_back(counter: string, good: string, units: int, days: int)
+/// The units held back now.
+fn held_back(counter: string, good: string) -> int
+fn release(counter: string, good: string)
+/// Shuts a buyer or a counter for this many days, today the first, with the reason it gives (`why_not`): it neither buys nor sells until `reopen` or the days are over.
+fn shut(who: string, days: int, reason: string)
+fn reopen(who: string)
+/// Why the buyer or counter is shut today (empty when it is open).
+fn shut_reason(who: string) -> string
 /// What the buyer would pay (before the tax) for a unit worth `clean` days with this quality (0 to 1; -1 when the craft has none). 0 when he will not. Nothing changes.
 fn quote(buyer: string, good: string, clean: float, quality: float) -> float
 /// Sells one unit: the days the seller keeps (after the tax), 0 when the buyer will not (`why_not` says why). The game puts the days in the life.

@@ -15,6 +15,8 @@ fn name(id: string) -> string
 /// The trade whose name a belief of theirs moves (empty: none).
 fn trade_of(id: string) -> string
 fn voice_of(id: string) -> string
+/// What the book calls a thing of the game (a species: `moss_boar` is "boar", "boars" in the plural): the word of `words`, or the id with spaces.
+fn word(id: string, plural: bool) -> string
 /// A fact. `spec` is `kind|actor|what|place|cause|note|trade`: the kind, who did it (`hero` or a person), what it was done to, where (a place of the game), the cause in words, a note about it and the
 /// trade it touches (a field may be empty). Then how many, the day and hour, and who saw it. Returns its id (0 when the kind is not in the book).
 fn record(spec: string, count: int, day: int, hour: float, witnesses: [string]) -> int

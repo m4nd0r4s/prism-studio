@@ -1011,6 +1011,10 @@ impl TramaApi {
     pub fn voice_of(ctx: &mut HostCtx, id: String) -> String {
         read(ctx, |b| b.voice_of(&id))
     }
+    /// What the book calls a thing of the game (a species: `moss_boar` is "boar", "boars" in the plural): the word of `words`, or the id with spaces.
+    pub fn word(ctx: &mut HostCtx, id: String, plural: bool) -> String {
+        read(ctx, |b| b.name_of(&id, plural))
+    }
 
     // ---- what happens
     /// A fact. `spec` is `kind|actor|what|place|cause|note|trade`: the kind, who did it (`hero` or a person), what it was done to, where (a place of the game), the cause in words, a note about it and the

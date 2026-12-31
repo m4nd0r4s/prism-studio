@@ -411,3 +411,51 @@ fn a_need_can_move_with_the_value_of_a_fact() {
     assert!(near(top.price, 2.0 * 1.3), "the cap holds at x1.3, got {}", top.price);
     assert!(top.why().contains("it shows 3 places"), "{}", top.why());
 }
+
+#[test]
+fn a_shut_buyer_does_not_buy_and_a_shut_counter_does_not_sell_until_the_days_are_over() {
+    let m = market();
+    let mut s = store(5);
+    assert!(m.quote_sell(&s, "scale", "stew", 1.0, -1.0).ok());
+    Market::shut(&mut s, "scale", 2, "the gate is broken");
+    let q = m.quote_sell(&s, "scale", "stew", 1.0, -1.0);
+    assert!(!q.ok());
+    assert_eq!(q.refusal, "the gate is broken");
+    // the others are not shut
+    assert!(m.quote_sell(&s, "bram", "stew", 1.0, -1.0).ok());
+    Market::shut(&mut s, "bakery", 1, "no flour comes in");
+    assert_eq!(m.ask(&s, "bakery", "bread", 0.0, 1.0).refusal, "no flour comes in");
+    assert!(!m.sell(&mut s, "scale", "stew", 1.0, -1.0).ok());
+    // today is the first day: day 6 is the second, day 7 is open
+    m.advance(&mut s, 6);
+    assert!(Market::shut_reason(&s, "scale").is_some());
+    assert!(Market::shut_reason(&s, "bakery").is_none(), "one day only");
+    m.advance(&mut s, 7);
+    assert!(m.quote_sell(&s, "scale", "stew", 1.0, -1.0).ok());
+    Market::shut(&mut s, "scale", 3, "again");
+    Market::reopen(&mut s, "scale");
+    assert!(m.quote_sell(&s, "scale", "stew", 1.0, -1.0).ok());
+}
+
+#[test]
+fn held_units_are_not_for_sale_and_the_restock_does_not_fill_them() {
+    let m = market();
+    let mut s = store(5);
+    assert_eq!(m.stock(&s, "smithy", "repair"), 3);
+    Market::hold_back(&mut s, "smithy", "repair", 2, 2);
+    assert_eq!(m.stock(&s, "smithy", "repair"), 1);
+    assert_eq!(Market::held_back(&s, "smithy", "repair"), 2);
+    m.take(&mut s, "smithy", "repair", 1.0, 3.0);
+    assert_eq!(m.stock(&s, "smithy", "repair"), 0);
+    assert!(!m.ask(&s, "smithy", "repair", 0.0, 1.0).ok(), "the rest is held");
+    // the next day the shelf is full again, but two are still held: one is for sale
+    m.advance(&mut s, 6);
+    assert_eq!(m.stock(&s, "smithy", "repair"), 1);
+    // the days are over
+    m.advance(&mut s, 7);
+    assert_eq!(Market::held_back(&s, "smithy", "repair"), 0);
+    assert_eq!(m.stock(&s, "smithy", "repair"), 3);
+    Market::hold_back(&mut s, "smithy", "repair", 3, 5);
+    Market::release(&mut s, "smithy", "repair");
+    assert_eq!(m.stock(&s, "smithy", "repair"), 3);
+}

@@ -275,6 +275,12 @@ fn k_spent(buyer: &str) -> String {
 fn k_stock(counter: &str, good: &str) -> String {
     format!("mkt.stock.{counter}.{good}")
 }
+fn k_shut(who: &str) -> String {
+    format!("mkt.shut.{who}")
+}
+fn k_hold(counter: &str, good: &str) -> String {
+    format!("mkt.hold.{counter}.{good}")
+}
 fn k_fact(name: &str) -> String {
     format!("mkt.fact.{name}")
 }
@@ -623,6 +629,10 @@ impl Market {
         };
         q.who = b.name.clone();
         q.good = g.name.clone();
+        if let Some(why) = Self::shut_reason(s, buyer) {
+            q.refusal = why;
+            return q;
+        }
         let want = b.wants.iter().find(|w| w.good == g.id);
         let scale = b.any_basic && g.class == Class::Basic;
         if want.is_none() && !scale {
@@ -720,6 +730,10 @@ impl Market {
         };
         q.who = c.name.clone();
         q.good = g.name.clone();
+        if let Some(why) = Self::shut_reason(s, counter) {
+            q.refusal = why;
+            return q;
+        }
         let Some(st) = c.goods.iter().find(|x| x.good == g.id) else {
             q.refusal = format!("{} does not sell {}.", c.name, g.name.to_lowercase());
             return q;
@@ -732,7 +746,7 @@ impl Market {
         q.price = unit * units.max(0.0);
         q.left = -1.0;
         if st.cap > 0 {
-            let have = self.stock_raw(s, st, &k_stock(&c.id, &g.id));
+            let have = self.stock_free(s, st, &c.id);
             q.left = have as f32;
             if (have as f32) < units.ceil() {
                 q.refusal = if st.out.is_empty() { format!("{} is out of {} for today. Come back tomorrow.", c.name, g.name.to_lowercase()) } else { st.out.clone() };
@@ -749,7 +763,49 @@ impl Market {
     /// Units on the shelf now (-1 where there is no limit or no such good).
     pub fn stock(&self, s: &dyn Store, counter: &str, good: &str) -> i64 {
         let Some(st) = self.counter(counter).and_then(|c| c.goods.iter().find(|x| x.good == good)) else { return -1 };
-        if st.cap == 0 { -1 } else { self.stock_raw(s, st, &k_stock(counter, good)) }
+        if st.cap == 0 { -1 } else { self.stock_free(s, st, counter) }
+    }
+
+    /// What is on the shelf and not held back (the units a game reserved: the beds the hurt are lying in).
+    fn stock_free(&self, s: &dyn Store, st: &Stock, counter: &str) -> i64 {
+        (self.stock_raw(s, st, &k_stock(counter, &st.good)) - Self::held_back(s, counter, &st.good)).max(0)
+    }
+
+    /// Holds back `units` of a good at a counter for this many days (today counts as the first): they are not for sale and the shelf does not fill them, whatever the restock. A second call replaces the first.
+    pub fn hold_back(s: &mut dyn Store, counter: &str, good: &str, units: i64, days: i64) {
+        let until = Self::today(s) + days.max(1);
+        s.set_text(&k_hold(counter, good), &format!("{}|{until}", units.max(0)));
+    }
+
+    /// The units held back now (0 once the days are over).
+    pub fn held_back(s: &dyn Store, counter: &str, good: &str) -> i64 {
+        let raw = s.text(&k_hold(counter, good));
+        match raw.split_once('|') {
+            Some((units, until)) if Self::today(s) < until.parse().unwrap_or(0) => units.parse().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    pub fn release(s: &mut dyn Store, counter: &str, good: &str) {
+        s.set_text(&k_hold(counter, good), "");
+    }
+
+    /// Shuts a buyer or a counter for this many days (today counts as the first), with the reason it gives: nobody sells to it or buys from it. A second call replaces the first.
+    pub fn shut(s: &mut dyn Store, who: &str, days: i64, reason: &str) {
+        let until = Self::today(s) + days.max(1);
+        s.set_text(&k_shut(who), &format!("{until}|{}", reason.replace('|', " ")));
+    }
+
+    /// Opens it again.
+    pub fn reopen(s: &mut dyn Store, who: &str) {
+        s.set_text(&k_shut(who), "");
+    }
+
+    /// Why a buyer or a counter is shut today, or none when it is open.
+    pub fn shut_reason(s: &dyn Store, who: &str) -> Option<String> {
+        let raw = s.text(&k_shut(who));
+        let (until, why) = raw.split_once('|')?;
+        (Self::today(s) < until.parse().unwrap_or(0)).then(|| why.to_string())
     }
 
     /// The units are bought and paid (the game took the days): the shelf has less, the price is seen.
@@ -974,6 +1030,30 @@ impl MarketApi {
     }
     pub fn set_news_age(ctx: &mut HostCtx, town: String, days: i64) {
         book(ctx, |_, s| Market::set_news_age(s, &town, days));
+    }
+
+    // ---- holds and closings
+    /// Holds back units of a good at a counter for this many days, today the first (the hurt lie in the tavern's beds): they are not for sale and the restock does not fill them.
+    pub fn hold_back(ctx: &mut HostCtx, counter: String, good: String, units: i64, days: i64) {
+        book(ctx, |_, s| Market::hold_back(s, &counter, &good, units, days));
+    }
+    /// The units held back now.
+    pub fn held_back(ctx: &mut HostCtx, counter: String, good: String) -> i64 {
+        read(ctx, |_, s| Market::held_back(s, &counter, &good))
+    }
+    pub fn release(ctx: &mut HostCtx, counter: String, good: String) {
+        book(ctx, |_, s| Market::release(s, &counter, &good));
+    }
+    /// Shuts a buyer or a counter for this many days, today the first, with the reason it gives (`why_not`): it neither buys nor sells until `reopen` or the days are over.
+    pub fn shut(ctx: &mut HostCtx, who: String, days: i64, reason: String) {
+        book(ctx, |_, s| Market::shut(s, &who, days, &reason));
+    }
+    pub fn reopen(ctx: &mut HostCtx, who: String) {
+        book(ctx, |_, s| Market::reopen(s, &who));
+    }
+    /// Why the buyer or counter is shut today (empty when it is open).
+    pub fn shut_reason(ctx: &mut HostCtx, who: String) -> String {
+        read(ctx, |_, s| Market::shut_reason(s, &who).unwrap_or_default())
     }
 
     // ---- selling
