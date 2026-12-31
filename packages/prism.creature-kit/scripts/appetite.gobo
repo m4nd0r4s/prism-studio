@@ -63,8 +63,6 @@ struct Appetite {
     xp: float = 0.0,
     /// It has had a notable meal.
     fed: bool = false,
-    /// Levels it has gained here.
-    grown: int = 0,
     /// Tiers it has crossed since it was made (the game may set the tier it was born in): each makes a level dearer, the stomach bigger and digestion faster.
     tier: int = 0,
     state: CreatureState = CreatureState::Normal,
@@ -84,6 +82,9 @@ struct Appetite {
     mended: bool = false,
     /// Its first state has been settled.
     settled: bool = false,
+    /// The game's word on the next crossing (it sets it every frame): below 0, it is HELD at the top of its tier (it has not done what the next tier asks): the level stays at `max_level` with the
+    /// experience full, it does not cross and it does not hide to digest; 0, as usual; above 0, that many extra tiers are gained when it crosses (a creature may skip a grade). Crossing spends it.
+    rise: int = 0,
     /// What did not fit of the last meal, in days (the game leaves it on the ground), and whether the last look at itself (`feel`) changed its state.
     left: float = 0.0,
     changed: bool = false,
@@ -217,7 +218,7 @@ fn fullness(creature: Entity, stomach: float) -> float {
 /// Does it hold enough to pass the last level of this tier?
 fn crossing(creature: Entity, own: Appetite, level: int) -> bool {
     let greed = creaturekit::number(creature, "appetite.greed")
-    level >= top_level(creature) and own.xp + own.stomach * greed >= cost_of(creature, level, own.tier)
+    own.rise >= 0 and level >= top_level(creature) and own.xp + own.stomach * greed >= cost_of(creature, level, own.tier)
 }
 
 /// Does the trigger of a substate hold now?
@@ -328,21 +329,25 @@ fn digest(dt: float) {
         own.xp += moved * greed
         // one level at most each frame
         let need = cost_of(entity, creature.level, own.tier)
-        if need > 0.0 and own.xp >= need {
+        if own.rise < 0 and creature.level >= top_level(entity) {
+            // held at the top of the tier: the experience waits, full
+            own.xp = math::min(own.xp, need)
+        } else if need > 0.0 and own.xp >= need {
             own.xp -= need
             let crossed = creature.level >= top_level(entity)
+            var steps = 1.0
             if crossed {
+                steps = 4.0 * (1 + own.rise) as float
                 creature.level = 1
-                own.tier += 1
+                own.tier += 1 + own.rise
+                own.rise = 0
             } else {
                 creature.level += 1
             }
-            let steps = if crossed { 4.0 } else { 1.0 }
             let more = 1.0 + creaturekit::number(entity, "appetite.stronger") * steps
             creature.health = creature.health * more
             creature.health_left = math::min(creature.health_left + creature.health * (more - 1.0), creature.health)
             creature.damage = creature.damage * more
-            own.grown += 1
             entity.trigger(Grew { level: creature.level, crossed: crossed })
         }
         own.feel(entity, creature.level, creature.fraction())
