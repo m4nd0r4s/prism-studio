@@ -523,6 +523,15 @@ static SCHEMA: Known = Known::Table(&[
             ("include", Known::Leaf),
             ("exclude", Known::Leaf),
             ("oversize_mb", Known::Leaf),
+            ("author", Known::Leaf),
+            ("copyright", Known::Leaf),
+            ("description", Known::Leaf),
+            ("min_macos", Known::Leaf),
+            ("strip", Known::Leaf),
+            ("zip", Known::Leaf),
+            ("prune", Known::Leaf),
+            ("auto_bump", Known::Leaf),
+            ("out", Known::Leaf),
         ]),
     ),
     ("packages", Known::Named(&Known::Leaf)),
@@ -793,5 +802,18 @@ tolerance = { max_pixels = 0.0005, max_level = 1 }
             ]
         );
         assert!(doc(SAMPLE).unknown_keys().is_empty());
+    }
+
+    /// Every key of `[export]` that the struct reads is a known key: the schema walked by `prism check` follows `ExportSection` (pavio-jogo-nir: `prune` was documented and read, yet reported as unknown).
+    #[test]
+    fn every_export_key_the_struct_reads_is_known() {
+        let text = "[project]\nname = \"x\"\nprism = \"0.9\"\nbevy = \"0.20\"\nstartup_scene = \"s.scene.ron\"\n[export]\ntitle = \"T\"\nidentifier = \"a.b\"\nversion = \"1.0.0\"\nbuild = 1\nicon = \"i.png\"\ncategory = \"c\"\ntarget = \"release\"\ninclude = [\"**/*\"]\nexclude = []\noversize_mb = 8.0\nauthor = \"a\"\ncopyright = \"c\"\ndescription = \"d\"\nmin_macos = \"12.0\"\nstrip = true\nzip = false\nprune = true\nauto_bump = false\nout = \"dist\"\n";
+        let d = doc(text);
+        assert!(d.unknown_keys().is_empty(), "{:?}", d.unknown_keys());
+        // and the struct really reads all of them (a key added to one side only is caught here)
+        let m = parse_manifest(Path::new("Prism.toml"), text).unwrap();
+        let e = m.export;
+        assert_eq!((e.prune, e.strip, e.zip, e.auto_bump), (Some(true), Some(true), Some(false), Some(false)));
+        assert_eq!((e.author.as_deref(), e.min_macos.as_deref(), e.out.as_deref()), (Some("a"), Some("12.0"), Some("dist")));
     }
 }

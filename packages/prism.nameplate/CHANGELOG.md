@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.3.1
+- A creature whose anchor (the point above its head) is past the edge of the screen but whose feet are on it still has a plate: it is kept inside the screen like any plate at the edge (it used to vanish as soon as the anchor left the screen).
 ## 1.2.1
 - A plate is drawn whole inside the screen: a creature at the edge of the screen no longer has its plate half out of it (the plate is pushed in by its own size). A plate pushed in that lands under a `keep_clear` rectangle waits.
 - Popups (damage numbers, gains, the word of a status) keep inside the screen and out of the `keep_clear` rectangles: a number that would rise over a panel of the HUD is put beside it, by the nearest side that is not the edge of the screen. Positions are in the layout pixels of the interface (read from the root node, so a pixel-art game whose world camera draws a smaller picture is placed right).

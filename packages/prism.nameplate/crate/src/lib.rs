@@ -247,7 +247,9 @@ fn place(
         let anchor = at.translation() + Vec3::Y * np.height;
         let near = focus.at.is_some_and(|f| f.distance(at.translation()) <= np.within);
         let wanted = np.shown && !mute.0 && (np.fraction < 0.999 || np.awake > 0.0 || near || statuses.is_some_and(|s| !s.0.is_empty()));
-        let ndc = camera.world_to_ndc(camera_at, anchor).filter(|n| n.x.abs() <= 1.05 && n.y.abs() <= 1.05 && n.z > 0.0);
+        // the plate follows the creature, not its anchor: a creature on the screen whose anchor (above its head) lies past the edge still has its plate, kept inside the screen below
+        let feet = camera.world_to_ndc(camera_at, at.translation());
+        let ndc = camera.world_to_ndc(camera_at, anchor).filter(|n| on_screen(*n, feet));
         let Ok(mut visible) = visibility.get_mut(root.0) else { continue };
         let in_hud = |x: f32, y: f32| clear.0.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]);
         let under_hud = ndc.is_some_and(|n| in_hud(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5));
@@ -394,6 +396,14 @@ fn layout_size(target: &ComputedUiRenderTargetInfo, node: &ComputedNode) -> Vec2
     if size.x < 1.0 || size.y < 1.0 { Vec2::new(1280.0, 720.0) } else { size }
 }
 
+/// Has a thing with its anchor at `anchor` (normalised device coordinates) a plate to show? It has when the anchor is in front of the camera and either on the screen or the thing itself (`feet`) is: a tall creature at the top of the
+/// screen has its anchor above the edge, and its plate comes in. A thing whose feet are off the screen too, or behind the camera, has none.
+fn on_screen(anchor: Vec3, feet: Option<Vec3>) -> bool {
+    const WITHIN: f32 = 1.05;
+    let inside = |n: Vec3| n.x.abs() <= WITHIN && n.y.abs() <= WITHIN && n.z > 0.0;
+    anchor.z > 0.0 && (inside(anchor) || feet.is_some_and(inside))
+}
+
 /// Margin (layout pixels) a plate or a popup keeps from the edge of the screen.
 const EDGE: f32 = 6.0;
 
@@ -433,6 +443,19 @@ mod tests {
     fn a_thing_in_the_open_stays_where_it_is() {
         let p = Vec2::new(640.0, 360.0);
         assert_eq!(keep_out(p, Vec2::new(50.0, 20.0), VP, &HUD), p);
+    }
+
+    #[test]
+    fn a_creature_whose_anchor_is_past_the_edge_but_whose_feet_are_not_has_a_plate() {
+        // pavio-jogo-ckp: the anchor above the head is past the top edge (y 1.3), the feet are on the screen
+        assert!(on_screen(Vec3::new(0.2, 1.3, 0.5), Some(Vec3::new(0.2, 0.9, 0.5))));
+        // the anchor on the screen is as before
+        assert!(on_screen(Vec3::new(0.2, 0.3, 0.5), None));
+        // both past the edge, or behind the camera: no plate
+        assert!(!on_screen(Vec3::new(0.2, 1.6, 0.5), Some(Vec3::new(0.2, 1.2, 0.5))));
+        assert!(!on_screen(Vec3::new(0.2, 0.3, -0.5), Some(Vec3::new(0.2, 0.2, 0.5))));
+        // and one beside the screen with its feet on it
+        assert!(on_screen(Vec3::new(1.2, 0.0, 0.5), Some(Vec3::new(0.9, -0.2, 0.5))));
     }
 
     #[test]
