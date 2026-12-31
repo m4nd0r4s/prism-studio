@@ -10,7 +10,7 @@ use math
 use math::Vec3
 use pkg::prism_creature_kit::appetite
 use pkg::prism_creature_kit::appetite::Appetite
-use pkg::prism_creature_kit::core::{Afflictions, Ailed, Attacked, Bitten, Blow, Drained, Errand, ErrandKind, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, quarry_entity, quarry_lead, quarry_position, tempo_of}
+use pkg::prism_creature_kit::core::{Afflictions, Hampered, Ailed, Attacked, Bitten, Blow, Drained, Errand, ErrandKind, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, is_silenced, quarry_entity, quarry_lead, quarry_position, strength_of, tempo_of}
 use pkg::prism_creature_kit::patches
 use rand
 use time::wait
@@ -149,12 +149,24 @@ fn warn(creature: Entity, id: string, lead: float) {
     creature.trigger(Warned { shape: shape, at: place, heading: wanted, length: creaturekit::number(creature, "{at}.length"), width: creaturekit::number(creature, "{at}.width"), radius: creaturekit::number(creature, "{at}.radius"), seconds: creaturekit::number(creature, "{at}.seconds") + lead })
 }
 
+/// What its damage is multiplied by (a withered creature hits for less).
+fn might(creature: Entity) -> float {
+    if let Some(hampered) = creature.get<Hampered>() { return strength_of(hampered) }
+    return 1.0
+}
+
+/// Is it silenced (it cannot play a move of the kind `Call`)?
+fn silent(creature: Entity) -> bool {
+    if let Some(hampered) = creature.get<Hampered>() { return is_silenced(hampered) }
+    return false
+}
+
 /// The creatures that fight for the quarry (`Mood::Ally`) take the blow of a move too (and its ailment) when it lands within reach of them: an ally can fall.
 fn strike_allies(creature: Entity, id: string, centre: Vec3) {
     let at = "moves.{id}.strike"
     let reach = creaturekit::number(creature, "{at}.reach")
     var damage = 0.0
-    if let Some(core) = creature.get<Creature>() { damage = core.damage }
+    if let Some(core) = creature.get<Creature>() { damage = core.damage * might(creature) }
     let ailment = creaturekit::text(creature, "{at}.ailment")
     for (ally, core, place) in query<Entity, Creature, Transform>() {
         if core.mood != Mood::Ally or ally == creature { continue }
@@ -174,7 +186,7 @@ fn deliver(creature: Entity, id: string, centre: Vec3) -> bool {
     let at = "moves.{id}.strike"
     if flat_distance(centre, quarry_position()) >= creaturekit::number(creature, "{at}.reach") { return false }
     var damage = 0.0
-    if let Some(core) = creature.get<Creature>() { damage = core.damage }
+    if let Some(core) = creature.get<Creature>() { damage = core.damage * might(creature) }
     // a thief of life does not hurt: it drinks
     let drink = creaturekit::number(creature, "{at}.drain")
     if drink > 0.0 {
@@ -368,8 +380,20 @@ coro cling(creature: Entity, id: string) {
     release(creature)
 }
 
+/// What a silenced creature shows when it tries: a puff of nothing, and the head shakes.
+fn play_silenced(creature: Entity) {
+    creature.trigger(Cue { kind: CueKind::Puff, at: here(creature) + Vec3::new(0.0, 1.0, 0.0), towards: Vec3::zero(), scale: 0.3 })
+}
+
 /// Does the whole move: the warning, the blow (or the charge, or the hold), the recovery.
 coro run(creature: Entity, id: string) {
+    // silenced: what it does with its voice and its glands (a move of the kind `Call`) does not come out; it stands a moment with its mouth shut
+    if silent(creature) and creaturekit::text(creature, "moves.{id}.kind") == "Call" {
+        print("FX silenced: {id} does not come out")
+        play_silenced(creature)
+        wait(0.7 * tempo(creature))
+        return
+    }
     let pace = tempo(creature)
     print("FX attack {id} tempo={pace:.2}")
     play(creature, id, "windup")

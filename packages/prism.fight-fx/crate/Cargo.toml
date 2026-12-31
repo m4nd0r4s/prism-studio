@@ -12,4 +12,6 @@ description = "prism.fight-fx: fight particles (forty-nine kinds of burst), draw
 bevy = { version = "0.20", default-features = false, features = ["3d"] }
 bevy_prism = "0.0"
 bevy_gobo = "0.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 gobo = "0.0"

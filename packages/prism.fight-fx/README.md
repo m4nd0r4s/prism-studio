@@ -22,6 +22,26 @@ The kinds of `Burst` are in `crate/src/lib.rs` (`NAMES`, `COUNTS`) in the order 
 
 From Rust: `ResMut<Fx>`, then `fx.burst_named("Spark", at, towards, amount, small)` or `fx.burst(kind, ...)`. `small` draws for a small scene (the forge's stage): a tenth of the size, slower.
 
+## Recipes: a look as data
+
+A technique's look can be a line of data and not a line of code. The game gives a JSON file to `Recipes::load_json` (in a plugin's `build`: `app.world_mut().init_resource::<Recipes>()` then `resource_mut::<Recipes>().load_json(include_str!("recipes.json"))`; a bad layer is refused with the recipe it is in) and a script plays a recipe by name:
+
+```gobo
+effects::recipe("earthsplitter", at, towards, 1.0, 0.0)             // at a place; `towards` is a direction (or a point, for a `line`); the size is multiplied by `scale`
+effects::recipe_on("silence", body, at, Vec3::zero(), 1.2, 6.0)     // on a body: its marks follow it, its washes and blinks wear it; `seconds` is how long a layer that asks for `"length": true` lasts
+if effects::has_recipe("earthsplitter") { ... }
+```
+
+```json
+{ "recipes": { "earthsplitter": { "layers": [
+    { "burst": "Dust", "up": 0.1, "amount": 1.6 },
+    { "mark": "Ring", "radius": 3.0, "seconds": 0.5, "colour": [0.8, 0.6, 0.3] },
+    { "mark": "Sigil", "radius": 2.0, "length": true, "colour": [0.6, 0.5, 0.3] } ],
+  "shake": 0.2, "hit_stop": 0.06 } } }
+```
+
+A layer does one thing: `burst` (a kind of `Burst`), `conjure` (a tinted kind with `colour`, `size`, `picture`), `mark` (a `Shine`), `line` (a row of bursts to the point `towards`), `wash` or `blink` (on a body). `up` lifts it, `forward` moves it along `towards`. From Rust: `fx.play(&recipes, &mut shake, id, at, towards, body, scale, seconds)`. Pavio's recipes are `assets/data/fx_recipes.json`.
+
 ## What the game gives
 
 * `FightSurfaces.body`: a `DynamicSurfaceMaterial` with a float parameter `flash` and a vec4 `wash` (rgb and strength). A body (an entity with `DynamicMaterial3d`) that blinks or is washed wears a copy of it with that parameter up, and gets its own material back when it is over. Without it nothing blinks or washes.
@@ -33,4 +53,4 @@ From Rust: `ResMut<Fx>`, then `fx.burst_named("Spark", at, towards, amount, smal
 The particle shader is installed with the package at `assets/packages/prism_fight_fx/vfx/fight.wesl`.
 
 ## Testing
-`cargo test` in `crate/`: the interface (`scripts/host.goboi`, `UPDATE_GOBOI=1` to rewrite it), the order of the kinds and the amounts, the shapes of the atlas.
+`cargo test` in `crate/`: the recipes (a recipe plays its layers scaled; a bad one is refused with its place), the interface (`scripts/host.goboi`, `UPDATE_GOBOI=1` to rewrite it), the order of the kinds and the amounts, the shapes of the atlas.

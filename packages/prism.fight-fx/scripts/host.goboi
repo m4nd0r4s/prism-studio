@@ -24,11 +24,23 @@ fn warn_circle(side: Side, at: Vec3, radius: float, seconds: float)
 fn warn_lane(side: Side, at: Vec3, heading: float, length: float, width: float, seconds: float)
 /// Takes the warning of a side off the ground.
 fn clear_warning(side: Side)
+/// Seconds until the warning of a side lands: 0 when there is none on the ground (a bot that dodges reads it).
+fn warning_left(side: Side) -> float
+/// The way (a unit direction along the ground) that leaves the warning of a side by the shortest road from `point`, with `margin` metres to spare:
+/// zero when `point` is outside it (margin included) or no warning is up.
+fn warning_escape(side: Side, point: Vec3, margin: float) -> Vec3
 /// Shakes the screen by about this many metres, fading at once.
 fn shake(metres: float)
 /// A white blink on a body (an entity with the material of the people), lasting this many seconds.
 fn blink(body: Entity, seconds: float)
 /// Washes a body with a colour (it pulses a little) for this many seconds: the sign of poison, a bleed, a stun. Ask again to keep it.
 fn wash(body: Entity, colour: Vec3, seconds: float)
+/// Plays a recipe of the game's data (`Recipes`, see `recipes.rs`) at a point: `towards` is the way it faces (a direction, or the far end of a cord), `scale` multiplies its sizes and `seconds` is how long
+/// its layers that last do (a stance, a status). Nothing happens, and a line is written, when there is no such recipe.
+fn recipe(id: string, at: Vec3, towards: Vec3, scale: float, seconds: float)
+/// The same, on a body: its drawings of light follow it (at its feet) and a layer can wash or blink it.
+fn recipe_on(id: string, body: Entity, at: Vec3, towards: Vec3, scale: float, seconds: float)
+/// Is there a recipe of this id?
+fn has_recipe(id: string) -> bool
 /// The game almost stops for a moment, so that a blow is felt.
 fn hit_stop(seconds: float)

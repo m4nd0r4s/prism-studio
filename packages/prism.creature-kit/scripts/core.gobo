@@ -189,9 +189,27 @@ struct Afflictions {
     failing: float = 0.0,
 }
 
+/// What a creature has lost for a while: its voice (`silenced`, seconds left: a move of the kind `Call`, a cry, a mist, a pool, is refused) and a share of its damage (`weak`, its blows count for `1 - weak`).
+/// No behaviour requires it (it would crowd their handlers): whoever lays it on a creature adds it.
+@component
+struct Hampered {
+    silenced: float = 0.0,
+    weak: float = 0.0,
+}
+
 /// How many times slower it does everything it does to the quarry.
 fn tempo_of(afflictions: Afflictions) -> float {
     return if afflictions.slowed > 0.0 { 1.0 / afflictions.pace_kept } else { 1.0 }
+}
+
+/// Is it silenced: a move of the kind `Call` is refused while it lasts.
+fn is_silenced(hampered: Hampered) -> bool {
+    return hampered.silenced > 0.0
+}
+
+/// What the damage it deals is multiplied by.
+fn strength_of(hampered: Hampered) -> float {
+    return 1.0 - math::clamp(hampered.weak, 0.0, 0.95)
 }
 
 /// What the damage it takes is multiplied by.

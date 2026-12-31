@@ -16,6 +16,7 @@ Components, added through `@behaviour(requires: [...])`:
 | `Senses` | territory, crowding, who the creature sees: `Quarry` (put it on whatever creatures hunt) |
 | `Roam` | wandering around home, and giving up the chase |
 | `Afflictions` | slowed, provoked, marked: `tempo_of` says how fast its moves go |
+| `Hampered` | silenced (no `Call` move) and weakened (less damage), laid on a creature by the game when needed |
 
 Scripts: `core` (the pieces, events, helpers), `systems` (steer, sense, place, suffer), `moves` (play a move from data, plus `close_in`, `circle_around`, `rest`, `graze`, `flee`, `fall`...), `brain` (the trait `Brain` and the loop that drives it).
 

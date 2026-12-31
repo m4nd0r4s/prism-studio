@@ -11,7 +11,10 @@
 //! From Rust, `ResMut<Fx>` offers a burst by its name (`Fx::burst_named`) or its number (`Fx::burst`).
 //! The particle shader is `vfx/fight.wesl` of the package (installed at `assets/packages/prism_fight_fx/vfx/fight.wesl`); `NAMES` and `COUNTS` are in the order of the kinds there.
 mod marks;
+mod recipes;
 mod shapes;
+
+pub use recipes::{Layer, Recipe, Recipes, SHINES};
 
 use bevy::prelude::*;
 use bevy_gobo::{GoboRuntime, HostCtx};
@@ -103,6 +106,32 @@ pub struct Warning {
     pub half_width: f32,
     pub seconds: f32,
     pub age: f32,
+}
+
+impl Warning {
+    /// The unit direction along the ground that leaves the shape by the shortest road from `point` (with `margin` metres to spare); zero when `point` is outside it.
+    pub fn escape(&self, point: Vec3, margin: f32) -> Vec3 {
+        let r = Vec2::new(point.x - self.at.x, point.z - self.at.z);
+        if self.half_width <= 0.0 {
+            // a circle
+            if r.length() >= self.reach + margin {
+                return Vec3::ZERO;
+            }
+            let way = if r.length() < 0.01 { Vec2::X } else { r.normalize() };
+            return Vec3::new(way.x, 0.0, way.y);
+        }
+        // a lane: `along` is the distance from its start along the heading, `across` the distance from its middle line
+        let along_way = Vec2::new(self.heading.sin(), self.heading.cos());
+        let side_way = Vec2::new(along_way.y, -along_way.x);
+        let (along, across) = (r.dot(along_way), r.dot(side_way));
+        if along <= -margin || along >= self.reach + margin || across.abs() >= self.half_width + margin {
+            return Vec3::ZERO;
+        }
+        let to_side = self.half_width + margin - across.abs();
+        let sign = if across < 0.0 { -1.0 } else { 1.0 };
+        let way = if to_side <= along + margin && to_side <= self.reach + margin - along { side_way * sign } else if along < self.reach * 0.5 { -along_way } else { along_way };
+        Vec3::new(way.x, 0.0, way.y)
+    }
 }
 
 /// When the last long hit-stop began (real seconds): a critical hit. For hands-free shots.
@@ -204,6 +233,10 @@ pub fn vec3(value: &Value) -> Vec3 {
     }
 }
 
+fn out(v: Vec3) -> Value {
+    Value::Vec(v.to_array().map(f64::from).to_vec())
+}
+
 /// The number of an enum argument among `names`.
 pub fn index(value: &Value, names: &[&str]) -> usize {
     match value {
@@ -278,6 +311,20 @@ impl EffectsApi {
     pub fn clear_warning(ctx: &mut HostCtx, side: Value) {
         ctx.world().resource_mut::<Fx>().warnings[index(&side, &["Enemy", "Mine"])] = Warning::default();
     }
+    /// Seconds until the warning of a side lands: 0 when there is none on the ground (a bot that dodges reads it).
+    #[gobo(values, sig = "(side: Side) -> float")]
+    pub fn warning_left(ctx: &mut HostCtx, side: Value) -> f64 {
+        let w = ctx.world().resource::<Fx>().warnings[index(&side, &["Enemy", "Mine"])];
+        if w.seconds > 0.0 { (w.seconds - w.age).max(0.0) as f64 } else { 0.0 }
+    }
+    /// The way (a unit direction along the ground) that leaves the warning of a side by the shortest road from `point`, with `margin` metres to spare:
+    /// zero when `point` is outside it (margin included) or no warning is up.
+    #[gobo(values, sig = "(side: Side, point: Vec3, margin: float) -> Vec3")]
+    pub fn warning_escape(ctx: &mut HostCtx, side: Value, point: Value, margin: f64) -> Value {
+        let w = ctx.world().resource::<Fx>().warnings[index(&side, &["Enemy", "Mine"])];
+        let way = if w.seconds > 0.0 { w.escape(vec3(&point), margin as f32) } else { Vec3::ZERO };
+        out(way)
+    }
     /// Shakes the screen by about this many metres, fading at once.
     pub fn shake(ctx: &mut HostCtx, metres: f64) {
         let mut shake = ctx.world().resource_mut::<Shake>();
@@ -292,6 +339,21 @@ impl EffectsApi {
     pub fn wash(ctx: &mut HostCtx, body: gobo::EntityId, colour: Value, seconds: f64) {
         ctx.world().resource_mut::<Fx>().washes.push((Entity::from_bits(body.0), vec3(&colour), seconds as f32));
     }
+    /// Plays a recipe of the game's data (`Recipes`, see `recipes.rs`) at a point: `towards` is the way it faces (a direction, or the far end of a cord), `scale` multiplies its sizes and `seconds` is how long
+    /// its layers that last do (a stance, a status). Nothing happens, and a line is written, when there is no such recipe.
+    #[gobo(values, sig = "(id: string, at: Vec3, towards: Vec3, scale: float, seconds: float)")]
+    pub fn recipe(ctx: &mut HostCtx, id: String, at: Value, towards: Value, scale: f64, seconds: f64) {
+        play(ctx, &id, vec3(&at), vec3(&towards), None, scale as f32, seconds as f32);
+    }
+    /// The same, on a body: its drawings of light follow it (at its feet) and a layer can wash or blink it.
+    #[gobo(values, sig = "(id: string, body: Entity, at: Vec3, towards: Vec3, scale: float, seconds: float)")]
+    pub fn recipe_on(ctx: &mut HostCtx, id: String, body: gobo::EntityId, at: Value, towards: Value, scale: f64, seconds: f64) {
+        play(ctx, &id, vec3(&at), vec3(&towards), Some(Entity::from_bits(body.0)), scale as f32, seconds as f32);
+    }
+    /// Is there a recipe of this id?
+    pub fn has_recipe(ctx: &mut HostCtx, id: String) -> bool {
+        ctx.world().resource::<Recipes>().get(&id).is_some()
+    }
     /// The game almost stops for a moment, so that a blow is felt.
     pub fn hit_stop(ctx: &mut HostCtx, seconds: f64) {
         if seconds >= 0.12 {
@@ -301,6 +363,19 @@ impl EffectsApi {
         let mut fx = ctx.world().resource_mut::<Fx>();
         fx.stop = fx.stop.max(seconds as f32);
     }
+}
+
+/// Plays a recipe from a script (`effects::recipe`).
+fn play(ctx: &mut HostCtx, id: &str, at: Vec3, towards: Vec3, body: Option<Entity>, scale: f32, seconds: f32) {
+    let world = ctx.world();
+    world.resource_scope(|world, recipes: Mut<Recipes>| {
+        world.resource_scope(|world, mut shake: Mut<Shake>| {
+            let mut fx = world.resource_mut::<Fx>();
+            if !fx.play(&recipes, &mut shake, id, at, towards, body, scale, seconds) {
+                warn!("prism.fight-fx: no recipe `{id}`");
+            }
+        });
+    });
 }
 
 fn setup(mut modules: ResMut<Assets<FightFx>>, mut types: ResMut<ParticleTypes>, mut materials: ResMut<Assets<StdParticleMaterial>>, mut images: ResMut<Assets<Image>>) {
@@ -487,6 +562,7 @@ impl Plugin for PrismPackagePlugin {
             .init_resource::<FightSurfaces>()
             .init_resource::<FightView>()
             .init_resource::<Shake>()
+            .init_resource::<Recipes>()
             .add_vfx_module::<FightFx>()
             .add_systems(Startup, (setup, marks::mark_setup))
             .add_systems(First, hit_stop)

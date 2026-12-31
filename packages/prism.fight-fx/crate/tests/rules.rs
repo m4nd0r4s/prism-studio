@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use bevy::math::Vec3;
-use prism_fight_fx::{COUNTS, EMBER, Fx, NAMES, Shake, index, interface};
+use prism_fight_fx::{COUNTS, EMBER, Fx, NAMES, Recipes, Shake, index, interface};
 
 /// `const HIT = 0u;` lines of the shader up to the first shape (`S_DOT`): the name and the number of each kind.
 fn shader_kinds() -> Vec<(String, u32)> {
@@ -46,7 +46,7 @@ fn the_interface_lists_every_kind_and_every_call() {
     for name in NAMES {
         assert!(text.contains(name), "{name} is not in the interface");
     }
-    for call in ["burst", "line", "conjure", "mark", "mark_on", "warn_circle", "warn_lane", "clear_warning", "shake", "blink", "wash", "hit_stop"] {
+    for call in ["burst", "line", "conjure", "mark", "mark_on", "warn_circle", "warn_lane", "clear_warning", "shake", "blink", "wash", "recipe", "recipe_on", "has_recipe", "hit_stop"] {
         assert!(text.contains(&format!("fn {call}(")), "{call} is not in the interface");
     }
 }
@@ -79,4 +79,37 @@ fn an_enum_argument_is_read_by_name_or_number() {
     assert_eq!(index(&Value::Enum { variant: "Wave".into(), fields: vec![], named: false }, &names), 1);
     assert_eq!(index(&Value::Int(5), &names), 1, "a number is held to the last kind");
     assert_eq!(index(&Value::Bool(true), &names), 0);
+}
+
+const RECIPES: &str = r#"{ "recipes": {
+    "ring_up": { "layers": [
+        { "burst": "Dust", "up": 0.1, "amount": 1.5 },
+        { "mark": "Ring", "radius": 2.0, "seconds": 0.5, "colour": [0.8, 0.6, 0.3] },
+        { "mark": "Sigil", "radius": 1.0, "length": true },
+        { "line": "Tether", "up": 1.2 },
+        { "conjure": "Mote", "size": 2.0, "colour": [0.4, 1.0, 0.6] } ], "shake": 0.3, "hit_stop": 0.05 } } }"#;
+
+#[test]
+fn a_recipe_plays_its_layers_scaled_and_for_the_time_asked() {
+    let mut recipes = Recipes::default();
+    assert_eq!(recipes.load_json(RECIPES), Ok(1));
+    let mut fx = Fx::default();
+    let mut shake = Shake::default();
+    assert!(!fx.play(&recipes, &mut shake, "nonesuch", Vec3::ZERO, Vec3::X, None, 1.0, 1.0));
+    assert!(fx.play(&recipes, &mut shake, "ring_up", Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0), None, 2.0, 7.0));
+    // a burst, a cord of bursts (from 1.2 m up to the point 4 m away: 4.18 m, nine steps, ten bursts), and a tinted one
+    assert_eq!(fx.queued(), 1 + 10 + 1);
+    assert!((shake.0 - 0.6).abs() < 1e-5, "the shake is the recipe's times the scale");
+}
+
+#[test]
+fn a_recipe_with_a_wrong_name_or_two_things_in_a_layer_is_refused_with_its_place() {
+    let mut recipes = Recipes::default();
+    let bad_burst = recipes.load_json(r#"{ "recipes": { "x": { "layers": [ { "burst": "Nonesuch" } ] } } }"#).unwrap_err();
+    assert!(bad_burst.contains("x, layer 0") && bad_burst.contains("Nonesuch"), "{bad_burst}");
+    let bad_mark = recipes.load_json(r#"{ "recipes": { "y": { "layers": [ { "burst": "Dust" }, { "mark": "Square" } ] } } }"#).unwrap_err();
+    assert!(bad_mark.contains("y, layer 1"), "{bad_mark}");
+    let two = recipes.load_json(r#"{ "recipes": { "z": { "layers": [ { "burst": "Dust", "mark": "Ring" } ] } } }"#).unwrap_err();
+    assert!(two.contains("does one thing"), "{two}");
+    assert!(recipes.is_empty(), "a refused file adds nothing");
 }
