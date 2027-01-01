@@ -11,7 +11,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
 
 use super::native::native_packages;
 use crate::build::{Artifact, BuildRunner, BuildState, CargoOptions, Diagnostic, Outcome};
@@ -107,6 +108,26 @@ pub fn rebuild(project: &Project, target_dir: Option<PathBuf>) -> io::Result<Reb
 /// The game's component types as Details reads them (`prism_scene::game_types`), in the schema folder.
 pub const GAME_TYPES_FILE: &str = "types.ron";
 
+/// The most a schema dump may take. It is a moment; a game that does not know `PRISM_DUMP_SCHEMA` (no
+/// `StudioLink`) plays instead, and would stay open beside the real one.
+const DUMP_LIMIT: Duration = Duration::from_secs(60);
+
+/// Waits for `child` to end, and kills it after `limit`. Whether it ended by itself, with success.
+fn ended_well(mut child: Child, limit: Duration) -> bool {
+    let t = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if t.elapsed() < limit => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
 /// Runs the game with `PRISM_DUMP_SCHEMA` (no window, a moment): the type registry as BRP's
 /// `registry.schema`, to `file`. The number of types, or `None` if it failed.
 pub fn dump_schema(root: &Path, file: &Path, exe: &Path) -> Option<usize> {
@@ -119,8 +140,8 @@ pub fn dump_schema(root: &Path, file: &Path, exe: &Path) -> Option<usize> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+        .spawn()
+        .is_ok_and(|child| ended_well(child, DUMP_LIMIT));
     if !ok {
         let _ = std::fs::remove_file(&tmp);
         return None;
@@ -136,4 +157,27 @@ pub fn dump_schema(root: &Path, file: &Path, exe: &Path) -> Option<usize> {
         let _ = std::fs::remove_file(&game_types);
     }
     types
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_that_never_ends_its_dump_is_killed() {
+        let run = |cmd: &str| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", cmd])
+                .spawn()
+                .unwrap()
+        };
+        assert!(ended_well(run("exit 0"), Duration::from_secs(10)));
+        assert!(!ended_well(run("exit 3"), Duration::from_secs(10)));
+        let t = Instant::now();
+        assert!(!ended_well(
+            run("exec sleep 30"),
+            Duration::from_millis(200)
+        ));
+        assert!(t.elapsed() < Duration::from_secs(5));
+    }
 }

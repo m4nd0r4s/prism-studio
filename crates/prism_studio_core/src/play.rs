@@ -1271,14 +1271,12 @@ impl Play {
         }
     }
 
-    /// Kills the game at once and waits for the threads (the Studio is closing).
+    /// Kills the game at once and waits a moment for the threads (the Studio is closing).
     pub fn shutdown(&mut self) {
         if let Some(run) = self.run.take() {
             run.control.kill.store(2, Ordering::SeqCst);
             run.control.stop_link.store(true, Ordering::SeqCst);
-            for t in run.threads {
-                let _ = t.join();
-            }
+            join_within(run.threads, Duration::from_secs(2));
         }
     }
 
@@ -1697,9 +1695,7 @@ impl Play {
         self.embed.end();
         if let Some(run) = run {
             run.control.stop_link.store(true, Ordering::SeqCst);
-            for t in run.threads {
-                let _ = t.join();
-            }
+            join_within(run.threads, Duration::from_millis(250));
         }
         // what the link kept for the last moments: the structured events that did not arrive yet
         // are lost with the stream; the raw lines were all read before this message
@@ -1769,6 +1765,19 @@ impl Play {
 impl Drop for Play {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Waits for a run's threads, but no longer than `limit`; the ones still going are left to end by
+/// themselves. A thread that reads the game's output ends when **every** process that holds it is gone,
+/// and the game may have left one behind: the Studio must not freeze until then.
+fn join_within(threads: Vec<JoinHandle<()>>, limit: Duration) {
+    let t = Instant::now();
+    while threads.iter().any(|h| !h.is_finished()) && t.elapsed() < limit {
+        thread::sleep(Duration::from_millis(5));
+    }
+    for h in threads.into_iter().filter(JoinHandle::is_finished) {
+        let _ = h.join();
     }
 }
 

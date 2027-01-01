@@ -518,3 +518,40 @@ fn run_standalone_launches_without_the_studio_variables_and_play_with_them() {
         until(&mut p, 10, |p| !p.state().is_active(), &mut changes);
     }
 }
+
+/// A process the game leaves behind keeps the game's output open: Stop must not wait for it (the Studio
+/// froze until it ended).
+#[cfg(unix)]
+#[test]
+fn stop_does_not_wait_for_a_process_the_game_left_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("game.sh");
+    // `set -m`: the job has its own process group, so the Studio's signal does not reach it
+    std::fs::write(
+        &exe,
+        "#!/bin/sh\nset -m\nsleep 15 &\necho ready\nexec sleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut p = play(dir.path());
+    let mut o = options(dir.path(), false);
+    o.exe = exe;
+    p.launch(o).unwrap();
+    let mut each = Vec::new();
+    until(
+        &mut p,
+        10,
+        |p| {
+            p.console()
+                .tail_text(20)
+                .iter()
+                .any(|l| l.contains("ready"))
+        },
+        &mut each,
+    );
+    let t = std::time::Instant::now();
+    p.stop();
+    until(&mut p, 10, |p| !p.state().is_active(), &mut each);
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}
