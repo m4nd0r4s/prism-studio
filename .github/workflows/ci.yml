@@ -1,0 +1,62 @@
+name: ci
+
+# The gate (scripts/gate.sh) and the tests of every package, on the platform the Studio supports:
+# macOS on Apple silicon. prism and gobo are cloned beside the Studio at the commits of ci/siblings.txt.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md", ".beads/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: macos-15
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: gate, run: scripts/gate.sh, workspace: prism-studio }
+          - { name: packages, run: scripts/package-tests.sh, workspace: prism-studio/target/package-tests }
+    defaults:
+      run:
+        shell: bash
+        working-directory: prism-studio
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: prism-studio
+
+      - name: Sibling repos
+        run: ci/siblings.sh
+
+      - name: Rust
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.99.0
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.workspace }}
+          key: ${{ matrix.name }}-${{ hashFiles('prism-studio/ci/siblings.txt') }}
+
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.run }}
+
+      - name: Disk
+        if: always()
+        run: df -h /
