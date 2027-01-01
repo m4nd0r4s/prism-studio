@@ -17,6 +17,10 @@ use prism_studio_core::script::{ScriptDiag, Sev, TokenClass};
 use super::*;
 use crate::commands::StudioCommand;
 
+/// A view whose layers were drawn once.
+#[derive(Component)]
+struct Drawn;
+
 /// What a layer was built from (a hash), kept on the layer.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Built(pub u64);
@@ -68,12 +72,22 @@ fn sync_one(world: &mut World, rel: &str) {
     let Some(view) = find_entity::<CodeView>(world, |v| v.rel == rel) else {
         return;
     };
-    let size = world
+    let laid_out = world
         .get::<ComputedNode>(view)
         .map(|n| n.size() * n.inverse_scale_factor())
-        .unwrap_or(Vec2::ZERO);
-    if size.x < 8.0 || size.y < 8.0 {
+        .filter(|s| s.x >= 8.0 && s.y >= 8.0);
+    // a view built again (a save, a stop of the debugger) has no size in its first frame: it is
+    // drawn at the size of the one it replaces, or the text would be gone for that frame
+    let first = !world.entity(view).contains::<Drawn>();
+    let last = world.resource::<Editors>().view_size;
+    let Some(size) = laid_out.or(last.filter(|_| first)) else {
         return;
+    };
+    if first {
+        world.entity_mut(view).insert(Drawn);
+    }
+    if last != Some(size) {
+        world.resource_mut::<Editors>().view_size = Some(size);
     }
     // the analysis: diagnostics, tokens, the status line
     take_analysis(world, rel);

@@ -520,6 +520,8 @@ pub struct Editors {
     pub popup: popups::Popup,
     /// The editor view had the focus last frame (a rebuilt view takes it back).
     pub had_focus: Option<String>,
+    /// The size the last drawn view had: a view built again is drawn at it in its first frame.
+    pub view_size: Option<Vec2>,
 }
 
 /// Something the user did, queued by an observer.
