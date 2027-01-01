@@ -3,7 +3,7 @@
 // darkens at the border of every face (the uv of a primitive's face runs 0..1) and where the surface turns
 // away from the eye. Lit (Bevy PBR), fully rough: light and shadow stay real, the paint is only the albedo.
 import bevy_prism::surface::{SurfaceInput, Surface, default_surface};
-import prism_generated::watercolour::params;
+import prism_generated::watercolour;
 
 fn hash(p: vec3<f32>) -> f32 {
     var q = fract(p * 0.3183099 + vec3<f32>(0.1, 0.2, 0.3));
@@ -32,16 +32,16 @@ fn surface(in: SurfaceInput) -> Surface {
     let n = normalize(in.world_normal);
     let v = normalize(in.view_dir);
     // pigment density: a slow wash plus a second, finer one that stretches along the wash
-    let wash = fbm(wp * params.scale);
-    let density = mix(1.0 + params.variation, 1.0 - params.variation, wash);
+    let wash = fbm(wp * watercolour::params.scale);
+    let density = mix(1.0 + watercolour::params.variation, 1.0 - watercolour::params.variation, wash);
     // granulation: pigment settling in the paper's valleys
-    let grain = vnoise(wp * params.scale * 24.0) - 0.5;
-    var c = params.color.rgb * density * (1.0 + grain * params.granulation);
+    let grain = vnoise(wp * watercolour::params.scale * 24.0) - 0.5;
+    var c = watercolour::params.color.rgb * density * (1.0 + grain * watercolour::params.granulation);
     // edge pooling at the border of the face (primitives have uv 0..1 per face)
     let e = min(min(in.uv.x, in.uv.y), min(1.0 - in.uv.x, 1.0 - in.uv.y));
-    let pool = 1.0 - params.edge * (1.0 - smoothstep(0.0, params.edge_width, e));
+    let pool = 1.0 - watercolour::params.edge * (1.0 - smoothstep(0.0, watercolour::params.edge_width, e));
     // and where the surface turns away
-    let rim = 1.0 - params.edge * 0.6 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0);
+    let rim = 1.0 - watercolour::params.edge * 0.6 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0);
     c = c * pool * rim;
     // watercolour is a transparent glaze: shift darker pigment towards the cold side
     c = mix(c, c * vec3<f32>(0.88, 0.92, 1.05), clamp(1.0 - density, 0.0, 1.0));

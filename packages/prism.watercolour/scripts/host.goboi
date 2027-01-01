@@ -1,0 +1,23 @@
+// The interface of prism.watercolour (made by `cargo test` in crate/): its components and the wash module.
+@component @module("prism_watercolour") struct WashAnchor {
+    radius: float,
+}
+module wash
+/// 0 is the watercolour of the day, 1 the charcoal of the night, between them the dusk.
+fn set_night(night: float)
+/// The `night` of the painted camera (0 without one).
+fn night() -> float
+/// How far the `WashBeam` of `light` goes: to what it falls on.
+fn set_beam_length(light: Entity, length: float)
+/// How wide the `WashBeam` of `light` opens, in radians from the middle to the edge: a lamp that is focused. The `SpotLight`
+/// beside it, if there is one, opens as much.
+fn set_beam_spread(light: Entity, spread: float)
+/// The colour of the `WashBeam` of `light` (0 to 1 each), and of the `SpotLight` beside it; `air` is how much of the beam shows
+/// in the air.
+fn set_beam_color(light: Entity, red: float, green: float, blue: float, air: float)
+/// How far soot comes in from the border of the sheet, 0 to 1: the eyes narrow with fear, or a scene ends.
+fn set_closing(closing: float)
+/// The lines are drawn again this many times a second (0: they keep still): an unsteady hand.
+fn set_boil(times: float)
+/// How much of the effect is on, 0 to 1.
+fn set_strength(strength: float)

@@ -1,16 +1,22 @@
 [package]
 id = "prism.watercolour"
-version = "1.1.0"
+version = "2.0.0"
 name = "Watercolour"
-description = "Halflight's painted look: a watercolour surface shader with three variants, and the painterly, edge and paper post-process shaders."
+description = "A game that looks painted: `Wash` on the camera turns the picture into watercolour on paper by day and into charcoal and soot by night, with oil paint where a lamp falls. Also Halflight's painted surface shader and its painterly, edge and paper effects."
 authors = ["Prism"]
 license = "MIT OR Apache-2.0"
-tags = ["watercolour", "painterly", "stylised", "post", "materials"]
-kinds = ["material-pack"]
+tags = ["watercolour", "charcoal", "painterly", "stylised", "post", "materials", "rust"]
+kinds = ["runtime", "material-pack"]
 thumbnail = "preview.png"
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
 depends = {  }
 provides = []
 permissions = []
 
 [contents]
 assets = "assets/"
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Painted look"

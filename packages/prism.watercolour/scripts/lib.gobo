@@ -1,0 +1,10 @@
+// prism.watercolour in plain script form. A project writes
+//     use pkg::prism_watercolour::lib
+use math
+use wash
+
+/// The night of a clock: `hour` 0 to 24, dusk starts at `dusk`, dawn at `dawn`, each lasts `length` hours.
+fn night_at(hour: float, dusk: float, dawn: float, length: float) -> float {
+    if hour >= dusk { return math::clamp((hour - dusk) / length, 0.0, 1.0) }
+    return 1.0 - math::clamp((hour - dawn) / length, 0.0, 1.0)
+}
