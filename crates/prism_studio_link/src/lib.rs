@@ -32,7 +32,7 @@
 //! * answers `prism.world.snapshot` and `prism.world.entity` on the main thread, in the `Last`
 //!   schedule;
 //! * samples the frame time (only while a Studio watches);
-//! * reports `AssetEvent::Modified` of the watched asset types (`Image`, `Mesh` and `Shader`,
+//! * reports the second and later loads of a file of the watched asset types (`Image`, `Mesh` and `Shader`,
 //!   plus [`StudioLinkExt::studio_watch_asset`] for the game's own) as hot-reload confirmations;
 //! * ends the process when the Studio is gone;
 //! * with `PRISM_DUMP_SCHEMA=<file>`: writes the type registry as BRP's `registry.schema` and
@@ -53,6 +53,7 @@ use bevy::log::tracing::field::{Field, Visit};
 use bevy::log::tracing::{Event, Level as TLevel, Subscriber};
 use bevy::log::tracing_subscriber::Layer;
 use bevy::log::tracing_subscriber::layer::Context;
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::RemotePlugin;
@@ -244,7 +245,7 @@ impl Plugin for StudioLink {
 
 /// Reports reloads of asset type `A` to the Studio.
 pub trait StudioLinkExt {
-    /// `AssetEvent::Modified` of `A` becomes a hot-reload confirmation (`prism.asset` event).
+    /// A file of `A` that is loaded again becomes a hot-reload confirmation (`prism.asset` event).
     fn studio_watch_asset<A: Asset>(&mut self) -> &mut Self;
 }
 
@@ -257,14 +258,41 @@ impl StudioLinkExt for App {
     }
 }
 
+/// Which file-backed assets of a type have been loaded once, so that only a second load counts.
+///
+/// `AssetEvent::Modified` is not it: the event also comes when the game or a plugin touches an asset after
+/// its first load (opening a big project told of thousands of "reloads").
+struct Loaded<A: Asset>(HashSet<AssetId<A>>);
+
+impl<A: Asset> Default for Loaded<A> {
+    fn default() -> Self {
+        Self(HashSet::default())
+    }
+}
+
+impl<A: Asset> Loaded<A> {
+    /// The asset `e` says was loaded again, if it does.
+    fn reloaded(&mut self, e: &AssetEvent<A>) -> Option<AssetId<A>> {
+        match e {
+            AssetEvent::LoadedWithDependencies { id } => (!self.0.insert(*id)).then_some(*id),
+            AssetEvent::Removed { id } | AssetEvent::Unused { id } => {
+                self.0.remove(id);
+                None
+            }
+            AssetEvent::Added { .. } | AssetEvent::Modified { .. } => None,
+        }
+    }
+}
+
 /// (`If`: an app that never added the asset type has no events for it, and that is not an error)
 fn report_reloads<A: Asset>(
     mut events: If<MessageReader<AssetEvent<A>>>,
+    mut loaded: Local<Loaded<A>>,
     server: Res<AssetServer>,
 ) {
     for e in events.read() {
-        if let AssetEvent::Modified { id } = e
-            && let Some(path) = server.get_path(*id)
+        if let Some(id) = loaded.reloaded(e)
+            && let Some(path) = server.get_path(id)
         {
             hub().asset_reloaded(AssetReloaded {
                 ts_ms: unix_ms(),
@@ -744,6 +772,99 @@ mod tests {
     #[reflect(Component)]
     struct SpawnedScene {
         rel: String,
+    }
+
+    /// A file loads, the game touches it, the file changes on disk: one reload.
+    #[test]
+    fn only_a_second_load_is_a_reload() {
+        use bevy::asset::io::Reader;
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+        use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
+        use bevy::asset::{AssetLoader, LoadContext};
+
+        #[derive(Asset, TypePath)]
+        struct Note(#[allow(dead_code)] String);
+        #[derive(Default, TypePath)]
+        struct NoteLoader;
+        impl AssetLoader for NoteLoader {
+            type Asset = Note;
+            type Settings = ();
+            type Error = std::io::Error;
+            async fn load(
+                &self,
+                reader: &mut dyn Reader,
+                _: &(),
+                _: &mut LoadContext<'_>,
+            ) -> Result<Note, std::io::Error> {
+                let mut b = Vec::new();
+                reader.read_to_end(&mut b).await?;
+                Ok(Note(String::from_utf8_lossy(&b).into_owned()))
+            }
+            fn extensions(&self) -> &[&str] {
+                &["note"]
+            }
+        }
+        #[derive(Resource, Default)]
+        struct Seen(usize);
+
+        let dir = Dir::default();
+        dir.insert_asset_text(std::path::Path::new("a.note"), "one");
+        let files = dir.clone();
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || {
+                Box::new(MemoryAssetReader {
+                    root: files.clone(),
+                })
+            }),
+        )
+        .add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Note>()
+        .init_asset_loader::<NoteLoader>()
+        .init_resource::<Seen>()
+        .add_systems(
+            Last,
+            |mut events: MessageReader<AssetEvent<Note>>,
+             mut loaded: Local<Loaded<Note>>,
+             mut seen: ResMut<Seen>| {
+                seen.0 += events.read().filter_map(|e| loaded.reloaded(e)).count();
+            },
+        );
+        fn run(app: &mut App, until: impl Fn(&App) -> bool) {
+            for _ in 0..2000 {
+                app.update();
+                if until(app) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            for _ in 0..5 {
+                app.update();
+            }
+        }
+        let note: Handle<Note> = app.world().resource::<AssetServer>().load("a.note");
+        let text = |app: &App| {
+            app.world()
+                .resource::<Assets<Note>>()
+                .get(&note)
+                .map(|n| n.0.clone())
+        };
+        run(&mut app, |a| text(a).is_some());
+        assert_eq!(text(&app).as_deref(), Some("one"));
+        app.world_mut()
+            .resource_mut::<Assets<Note>>()
+            .get_mut(&note)
+            .unwrap()
+            .0 = "touched".into();
+        run(&mut app, |_| true);
+        assert_eq!(app.world().resource::<Seen>().0, 0, "a touch is no reload");
+
+        dir.insert_asset_text(std::path::Path::new("a.note"), "two");
+        app.world().resource::<AssetServer>().reload("a.note");
+        run(&mut app, |a| text(a).as_deref() == Some("two"));
+        assert_eq!(text(&app).as_deref(), Some("two"));
+        assert_eq!(app.world().resource::<Seen>().0, 1);
     }
 
     #[test]
