@@ -55,9 +55,9 @@ fn how_it_died_decides_the_parts() {
 fn a_bad_cut_damages_the_part_and_a_part_is_taken_once() {
     let c = read(BOAR).unwrap();
     let mut body = dead(&c, &[], "");
-    assert_eq!(body.cut(&c, 0, false), "Damaged Boar hide");
+    assert_eq!(body.cut(&c, 0, false), "Damaged boar hide");
     assert_eq!(body.cut(&c, 0, true), "");
     assert_eq!(body.cut(&c, 1, true), "Boar tusk");
     let mut burnt = dead(&c, &[("fire", 1)], "");
-    assert_eq!(burnt.cut(&c, 0, false), "Burnt Boar hide", "a part already worse than damaged does not get better");
+    assert_eq!(burnt.cut(&c, 0, false), "Burnt boar hide", "a part already worse than damaged does not get better");
 }

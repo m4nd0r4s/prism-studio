@@ -1,5 +1,12 @@
 // The interface of prism.sprites (made by `cargo test` in crate/): its components and the sprite module.
-// Flipbook (string fields) is not a script component: use the sprite module.
+// Flipbook's `sheet` and `clip` are `Str` (bevy_gobo's interned host string): `str::get(f.clip)`, `f.clip = str::of("walk")`.
+@component @module("prism_sprites") struct Flipbook {
+    sheet: Str,
+    clip: Str,
+    speed: float,
+    flip_x: bool,
+    paused: bool,
+}
 @component @module("prism_sprites") struct PixelCamera {
     width: float,
     height: float,
