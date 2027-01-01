@@ -1,0 +1,6 @@
+// The interface of prism.playtest (made by `cargo test` in crate/): the playtest module.
+module playtest
+/// Whether this run is played from outside.
+fn on() -> bool
+/// What the game says about itself: every answer has it (`name=text`), and `until name text` waits for it.
+fn note(name: string, text: string)

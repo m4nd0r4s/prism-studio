@@ -1,0 +1,17 @@
+[package]
+id = "prism.playtest"
+version = "0.3.0"
+name = "Playtest"
+description = "Play a game from outside, turn by turn, with real keys and mouse: a folder takes commands (hold W 3, tap F, look 200 0, click, wheel, shot name), time stands still between them, and every command answers with what the game says about itself. Nothing of the game is bypassed: the keys go through the same input map a player uses. For playtests by scripts, CI or an agent; does nothing in a normal run."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["test", "playtest", "input", "automation", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {}
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

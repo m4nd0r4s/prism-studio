@@ -1,0 +1,13 @@
+[package]
+name = "prism_screen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "prism.screen: the screen Gobo module (full screen, render scale, shadows, vertical sync)"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its
+# copies with `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["3d", "ui"] }
+bevy_gobo = "0.0"
+gobo = "0.0"

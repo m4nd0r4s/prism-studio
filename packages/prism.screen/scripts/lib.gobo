@@ -1,0 +1,1 @@
+// prism.screen has no Gobo code of its own: `screen::` is a host module (crate/).

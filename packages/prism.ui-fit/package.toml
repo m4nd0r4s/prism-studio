@@ -1,0 +1,20 @@
+[package]
+id = "prism.ui-fit"
+version = "0.1.0"
+name = "UI fit"
+description = "An interface drawn for one window size fits every window: the pixels of the UI grow and shrink with the window, and the player can ask for bigger text."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["ui", "scale", "window", "resolution", "accessibility", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "UI fit"

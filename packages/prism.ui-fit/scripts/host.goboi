@@ -1,0 +1,11 @@
+// The interface of prism.ui-fit (made by `cargo test` in crate/): the ui_fit module.
+module ui_fit
+/// The size of the window, in pixels, that the sizes of the interface were meant for. From now on the interface keeps that proportion in every window.
+fn design(width: float, height: float)
+/// How small and how big a pixel of the interface may get (0.4 to 4 at the start).
+fn limits(least: float, most: float)
+/// What the player asked for, on top of the fit: 1.2 is a fifth bigger.
+fn set_zoom(times: float)
+fn zoom() -> float
+/// How big one pixel of the interface is now, in pixels of the window.
+fn scale() -> float

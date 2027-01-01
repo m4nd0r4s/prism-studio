@@ -1,0 +1,20 @@
+[package]
+id = "prism.look"
+version = "0.1.1"
+name = "Look"
+description = "Mouse look: holds the pointer in the window, gives how far the mouse went, lets go when the window loses the focus, and zooms the lens of the camera."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["mouse", "cursor", "camera", "look", "fov", "zoom", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Look"

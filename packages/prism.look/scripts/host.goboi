@@ -1,0 +1,16 @@
+// The interface of prism.look (made by `cargo test` in crate/): the look module.
+module look
+/// Holds the pointer in the window and hides it (from the end of this frame, while the window has the focus).
+fn grab()
+/// Gives the pointer back, for a menu.
+fn release()
+/// Whether the pointer is held now.
+fn held() -> bool
+/// How far the mouse went this frame in pixels (x right, y down); zero while the pointer is free.
+fn delta() -> Vec2
+/// The size of the window in the pixels of `input::mouse_position` and of the UI.
+fn window() -> Vec2
+/// The vertical field of view of the 3D cameras, in degrees (kept within 1 to 170).
+fn set_fov(degrees: float)
+/// The vertical field of view of the 3D camera, in degrees (0 without a perspective camera).
+fn fov() -> float

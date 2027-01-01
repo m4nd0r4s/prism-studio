@@ -1,0 +1,24 @@
+// The interface of prism.screen (made by `cargo test` in crate/): the screen module.
+module screen
+/// The game on the whole screen, without a border, or in its window.
+fn set_full(on: bool)
+/// Is the game on the whole screen?
+fn is_full() -> bool
+/// How much of the width and of the height of the window the 3D cameras draw, 0.25 to 1: less is faster and softer. The interface stays sharp.
+fn set_sharp(part: float)
+fn sharp() -> float
+/// The most pixels the 3D cameras draw, in millions, whatever the size of the window (0: no limit). A picture that is 60 a second in a small window stays so on a screen with four times the pixels.
+fn set_limit(millions: float)
+fn limit() -> float
+/// The side of the shadow map of the sun, in texels (512 to 8192; Bevy begins with 2048).
+fn set_shadows(size: int)
+fn shadows() -> int
+/// Wait for the screen before the next picture (no tearing), or draw as fast as it goes.
+fn set_sync(on: bool)
+fn is_sync() -> bool
+/// Has the player this window in front? (The system slows a hidden one down: its `rate` says nothing.)
+fn is_front() -> bool
+/// Pictures a second, over the last second or so.
+fn rate() -> float
+/// How many pixels the 3D cameras draw now: width and height.
+fn pixels() -> Vec2
