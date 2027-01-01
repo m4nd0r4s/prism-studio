@@ -1,0 +1,10 @@
+// The interface of prism.babble (made by `cargo test` in crate/): the babble module.
+module babble
+/// Begins to speak a text, and ends whoever was speaking. `place` is "radio" or "room"; `pitch` 1 is a man, 1.5 a woman, 1.9 a child; `pace` is syllables per second (6 is calm); `loud` 0 to 1. Returns the seconds it takes.
+fn say(text: string, place: string, pitch: float, pace: float, loud: float) -> float
+/// Cuts the voice off.
+fn stop()
+/// How many seconds are left of what is being said (0: nobody speaks).
+fn left() -> float
+/// How many seconds a text takes at this pace.
+fn length(text: string, pace: float) -> float

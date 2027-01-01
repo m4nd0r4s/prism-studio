@@ -1,0 +1,21 @@
+[package]
+id = "prism.babble"
+version = "0.1.0"
+name = "Babble"
+description = "A voice without words: reads a text and speaks it in made-up syllables, on a radio or in a room, with its pauses and its questions. Nothing to record, nothing to license."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["audio", "voice", "dialogue", "radio", "text", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+assets = "assets/"
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Babble"

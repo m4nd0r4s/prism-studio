@@ -1,0 +1,13 @@
+[package]
+name = "prism_babble"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "prism.babble: the babble Gobo module (a voice without words, from a text)"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its
+# copies with `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["3d"] }
+bevy_gobo = "0.0"
+gobo = "0.0"

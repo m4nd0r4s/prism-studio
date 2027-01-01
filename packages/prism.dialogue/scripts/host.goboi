@@ -1,0 +1,34 @@
+// The interface of prism.dialogue (made by `cargo test` in crate/): the dialogue module.
+module dialogue
+/// Loads a `.talk` file, by its path under the asset root. The facts stay.
+fn open(path: string)
+/// Is the file there? Until then no topic has anything to say.
+fn ready() -> bool
+/// Has this topic something to say now?
+fn can(topic: string) -> bool
+/// Begins the first entry of the topic whose conditions hold. False when there is none.
+fn start(topic: string) -> bool
+/// Is a line on, or something to choose?
+fn active() -> bool
+/// Who speaks.
+fn who() -> string
+/// What is said.
+fn text() -> string
+/// What the player can answer; empty when there is nothing to choose.
+fn choices() -> [string]
+/// Goes on to the next line. It waits while there is something to choose. False when it is over.
+fn next() -> bool
+/// Takes an answer: 0 is the first. False when it is over.
+fn choose(i: int) -> bool
+/// Ends the conversation where it is (the player walked away).
+fn stop()
+/// The next word a conversation told the game (`- tell word`), once each; "" when there is none.
+fn told() -> string
+/// A fact: 0 when nobody set it.
+fn fact(name: string) -> int
+/// Sets a fact, for the conditions of the file and for the save.
+fn set_fact(name: string, value: int)
+/// Every fact in one string, to save.
+fn saved() -> string
+/// Takes back what `saved` gave; "" forgets everything.
+fn restore(saved: string)
