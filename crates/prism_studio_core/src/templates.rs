@@ -81,6 +81,16 @@ const ALL: &[Template] = &[
         tags: &["UI", "menu", "settings", "save"],
         title: "UI menu",
     },
+    Template {
+        id: "2d-pixel",
+        name: "2D pixel",
+        tagline: "A pixel camera, a sprite sheet and a hero that walks: the start of a 2D game.",
+        description: "A Camera2d with a PixelCamera (always shows at least 320 x 180 pixels of the art), the prism.sprites package, \
+                      a sample sheet (clips idle and walk) and a Gobo behaviour that moves the hero with the keys and plays the clips.",
+        packages: &["prism.sprites"],
+        tags: &["2D", "sprites", "pixel-art", "sprites-package"],
+        title: "2D pixel",
+    },
 ];
 
 /// Every template, in the order the New project page shows them.
@@ -145,7 +155,7 @@ impl Paths {
         let studio = studio.canonicalize().ok()?;
         let sibling = |name: &str| studio.parent().map(|p| p.join(name));
         let prism = std::env::var_os("PRISM_STUDIO_PRISM_PATH")
-            .map(PathBuf::from)
+            .map(|p| versions::bevy_prism_crate(&PathBuf::from(p)))
             .or_else(|| sibling("prism").map(|p| p.join("crates/bevy_prism")))?;
         let gobo = std::env::var_os("PRISM_STUDIO_GOBO_PATH")
             .map(PathBuf::from)
@@ -176,8 +186,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-# `wav`: the sounds of a game are WAV files
-bevy = {{ version = "{bevy}", features = ["wav"] }}
+# no default features: Bevy's own audio would clash with Gobo's (versions::BEVY_FEATURES)
+bevy = {{ version = "{bevy}", {bevy_features} }}
 bevy_prism = {{ path = {prism}, features = ["inspector"] }}
 bevy_gobo = {{ path = {bevy_gobo} }}
 bevy_gobo_scene = {{ path = {bevy_gobo_scene} }}
@@ -200,12 +210,14 @@ opt-level = 2
 opt-level = 3
 codegen-units = 16
 
-# The runtime packages' crates name `bevy_gobo` and `gobo` by version; this points them at the copy above.
+# The runtime packages' crates name `bevy_gobo`, `gobo` and `bevy_prism` by version; this points them at the copies above.
 [patch.crates-io]
+bevy_prism = {{ path = {prism} }}
 bevy_gobo = {{ path = {bevy_gobo} }}
 gobo = {{ path = {gobo_core} }}
 "#,
         bevy = versions::BEVY_DEPENDENCY,
+        bevy_features = versions::BEVY_FEATURES,
         prism = toml_path(&paths.prism),
         bevy_gobo = gobo("bevy/bevy_gobo"),
         bevy_gobo_scene = gobo("bevy/bevy_gobo_scene"),
@@ -232,6 +244,11 @@ use bevy_prism::prelude::PrismPlugins;
 /// when it holds `assets/`; otherwise the project (`cargo run`). A shipped game does not watch the
 /// scripts and does not write the editor's interface file.
 fn project_root() -> (PathBuf, bool) {
+    // a web build (`prism export --target web`): the page's folder serves `assets/`, and the
+    // scripts and text files come from the pack the binary embeds
+    if cfg!(target_arch = "wasm32") {
+        return (PathBuf::new(), true);
+    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -263,6 +280,12 @@ fn main() -> AppExit {
             .set(AssetPlugin {
                 // so that the game finds assets/ from any directory
                 file_path: root.join("assets").to_string_lossy().into_owned(),
+                // the web has no `.meta` files: asking for each one is a 404
+                meta_check: if cfg!(target_arch = "wasm32") {
+                    bevy::asset::AssetMetaCheck::Never
+                } else {
+                    bevy::asset::AssetMetaCheck::Always
+                },
                 ..default()
             })
             .set(log_plugin())
@@ -459,7 +482,7 @@ mod tests {
                 t.id
             );
         }
-        assert_eq!(all().len(), 4);
+        assert_eq!(all().len(), 5);
         assert!(get("empty-3d").is_some() && get("nope").is_none());
     }
 

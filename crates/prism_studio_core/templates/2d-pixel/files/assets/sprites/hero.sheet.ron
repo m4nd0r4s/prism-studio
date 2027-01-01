@@ -1,0 +1,9 @@
+// A sample sprite sheet (prism.sprites): 16 x 16 cells, one strip per clip, the feet at the bottom of the cell.
+(
+    cell: (16, 16),
+    pivot: (8, 14),
+    clips: [
+        (name: "idle", image: "/sprites/hero_idle.png", fps: 4),
+        (name: "walk", image: "/sprites/hero_walk.png", fps: 10),
+    ],
+)

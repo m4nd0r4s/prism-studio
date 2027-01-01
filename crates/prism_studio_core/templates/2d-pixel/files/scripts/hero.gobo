@@ -1,0 +1,25 @@
+// A behaviour: logic that belongs to one entity. The scene puts `"hero::Hero": (speed: 60.0)` on the hero;
+// the `export` field shows in Details (and in the scene file). The look is the sheet (assets/sprites/hero.sheet.ron).
+use input::Action
+use sprite
+use ecs::{@behaviour, @on, Entity}
+use bevy::Transform
+use editor::{@range, @unit}
+
+@behaviour(requires: [Transform])
+struct Hero {
+    /// Pixels of the art per second (the camera shows 320 x 180 of them).
+    export @range(0, 200) @unit("px/s") speed: float = 60.0
+}
+
+impl Hero {
+    @on(update)
+    fn update(var self, dt: float, e: Entity, var t: Transform) {
+        let dir = input::vec2(Action::Move)
+        t.translation.x += dir.x * self.speed * dt
+        t.translation.y += dir.y * self.speed * dt
+        if dir.x < -0.1 { sprite::set_flip(e, true) }
+        if dir.x > 0.1 { sprite::set_flip(e, false) }
+        if dir.x * dir.x + dir.y * dir.y > 0.01 { sprite::play(e, "walk") } else { sprite::play(e, "idle") }
+    }
+}

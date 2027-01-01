@@ -1,0 +1,24 @@
+// The main scene: what the game loads at start (scripts/main.gobo). A 2D pixel scene: the camera shows at least
+// 320 x 180 pixels of the art (PixelCamera, prism.sprites), sprites are drawn with nearest filtering.
+(
+    version: 1,
+    role: Level,
+    name: "Main",
+    entities: [
+        ( id: "camera", name: "Camera", components: {
+            "Camera2d": (),
+            "PixelCamera": ( width: 320.0, height: 180.0 ),
+            "Camera": ( clear_color: Custom(Srgba((red: 0.1, green: 0.12, blue: 0.2, alpha: 1.0))) ),
+            "Transform": ( translation: (0.0, 0.0, 0.0) ),
+        } ),
+        ( id: "ground", name: "Ground", components: {
+            "Transform": ( translation: (0.0, -60.0, -1.0) ),
+            "Sprite": ( color: Srgba((red: 0.22, green: 0.3, blue: 0.26, alpha: 1.0)), custom_size: Some((320.0, 60.0)) ),
+        } ),
+        ( id: "hero", name: "Hero", components: {
+            "Transform": ( translation: (0.0, -20.0, 0.0), scale: (3.0, 3.0, 1.0) ),
+            "Flipbook": ( sheet: "sprites/hero.sheet.ron", clip: "idle", speed: 1.0, flip_x: false, paused: false ),
+            "hero::Hero": ( speed: 60.0 ),
+        } ),
+    ],
+)
