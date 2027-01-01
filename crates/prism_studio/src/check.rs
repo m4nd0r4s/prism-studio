@@ -242,6 +242,7 @@ impl Check {
     /// Adds the check's program to the app. The loop runs every frame while it does.
     pub fn install(self, app: &mut App) {
         watchdog();
+        float_window();
         data::register(app);
         let program = if self.budget {
             viewport::budget(&self.root)
@@ -343,6 +344,50 @@ fn watchdog() {
             }
         });
 }
+
+/// Takes the check's own window out of a tiling window manager (AeroSpace), which would give it the
+/// size of a tile instead of the one the steps ask for. The user's other windows are left alone.
+#[cfg(target_os = "macos")]
+fn float_window() {
+    let _ = std::thread::Builder::new()
+        .name("check-float".into())
+        .spawn(|| {
+            let aerospace = |args: &[&str]| {
+                std::process::Command::new("aerospace")
+                    .args(args)
+                    .stderr(std::process::Stdio::null())
+                    .output()
+            };
+            let pid = std::process::id().to_string();
+            for _ in 0..240 {
+                // not installed: nothing tiles the window
+                let Ok(out) = aerospace(&[
+                    "list-windows",
+                    "--monitor",
+                    "all",
+                    "--pid",
+                    &pid,
+                    "--format",
+                    "%{window-id}",
+                ]) else {
+                    return;
+                };
+                let ids = String::from_utf8_lossy(&out.stdout).to_string();
+                if let Some(id) = ids.lines().map(str::trim).find(|l| !l.is_empty()) {
+                    let done = aerospace(&["layout", "--window-id", id, "floating"]);
+                    eprintln!(
+                        "check: the window floats in AeroSpace ({})",
+                        done.is_ok_and(|o| o.status.success())
+                    );
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn float_window() {}
 
 fn run(world: &mut World) {
     FRAMES.fetch_add(1, Ordering::Relaxed);
