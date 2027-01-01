@@ -167,7 +167,8 @@ pub fn on_volley(p: &mut Prog) {
 
 /// The most a keystroke may take in the frame that handles it (the main schedule, `First` to
 /// `Last`), milliseconds, at the 95th percentile. The user's bar is one frame at 60 Hz.
-const KEYSTROKE_P95_MS: f64 = 16.0;
+/// A build without optimizations is not what ships: it takes two to three times as long.
+pub(super) const KEYSTROKE_P95_MS: f64 = if cfg!(debug_assertions) { 48.0 } else { 16.0 };
 
 /// Whether a toast shows (or waits) for any error of Prism's log.
 fn error_toast_shows(w: &World) -> bool {
@@ -417,7 +418,7 @@ fn slow_analysis(p: &mut Prog, rel: &'static str) {
 /// The budget for a keystroke frame while the analysis is slow: the same two frames at 60 Hz that
 /// the main thread has for anything. (The analysis is 500 ms; if it ran on the main thread, every
 /// key would take that.)
-const SLOW_P95_MS: f64 = 30.0;
+const SLOW_P95_MS: f64 = if cfg!(debug_assertions) { 60.0 } else { 30.0 };
 
 /// The frame that handled a key draws it: the text field, the document and the glyph layer all
 /// hold the same text (a window that waits for input has no second frame to catch up in).

@@ -438,10 +438,7 @@ fn ship_line() -> u32 {
 }
 
 fn exe() -> Option<PathBuf> {
-    let p = std::env::var_os("PRISM_STUDIO_VOLLEY_EXE")
-        .map(PathBuf::from)
-        .or_else(|| find().map(|d| d.join("target/debug/volley")))?;
-    p.is_file().then_some(p)
+    super::volley_exe()
 }
 
 /// The stage's and the picture's rectangle, logical px, and the picture's pixel size.

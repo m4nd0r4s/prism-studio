@@ -51,7 +51,7 @@ use prism_doc::Path as DocPath;
 use prism_studio_core::build::Outcome;
 use prism_studio_core::config::Recents;
 use prism_studio_core::document::External;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::Options;
 use crate::browser::{AssetCmd, Confirm, Mode, NameAction};
@@ -345,6 +345,43 @@ fn watchdog() {
         });
 }
 
+/// Volley's binary, built with its `studio` feature (`PRISM_STUDIO_VOLLEY_EXE`, or `target/debug/volley`
+/// of the checkout): a copy of it as it was when first asked for. K3 builds a changed copy of Volley into
+/// the same target folder, and the scenarios after it play the real one.
+fn volley_exe() -> Option<PathBuf> {
+    static EXE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| {
+        let built = std::env::var_os("PRISM_STUDIO_VOLLEY_EXE")
+            .map(PathBuf::from)
+            .or_else(|| volley::find().map(|d| d.join("target/debug/volley")))
+            .filter(|p| p.is_file())?;
+        let dir = std::env::temp_dir()
+            .join(format!("prism_studio_check_{}", std::process::id()))
+            .join("volley-exe");
+        fs::create_dir_all(&dir).ok()?;
+        let copy = dir.join("volley");
+        fs::copy(&built, &copy).ok()?;
+        Some(copy)
+    })
+    .clone()
+}
+
+/// The window was a tile for a moment and has the size of one: [`restore_size`] gives it its own back.
+static FLOATED: AtomicBool = AtomicBool::new(false);
+
+/// Once the window floats, asks for the size the Studio opens with.
+fn restore_size(world: &mut World) {
+    if !FLOATED.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+    if let Ok(mut win) = q.single_mut(world) {
+        let now = (win.width(), win.height());
+        win.resolution.set(1440.0, 900.0);
+        eprintln!("check: the window was {now:?}, back to 1440 x 900");
+    }
+}
+
 /// Takes the check's own window out of a tiling window manager (AeroSpace), which would give it the
 /// size of a tile instead of the one the steps ask for. The user's other windows are left alone.
 #[cfg(target_os = "macos")]
@@ -375,10 +412,9 @@ fn float_window() {
                 let ids = String::from_utf8_lossy(&out.stdout).to_string();
                 if let Some(id) = ids.lines().map(str::trim).find(|l| !l.is_empty()) {
                     let done = aerospace(&["layout", "--window-id", id, "floating"]);
-                    eprintln!(
-                        "check: the window floats in AeroSpace ({})",
-                        done.is_ok_and(|o| o.status.success())
-                    );
+                    let ok = done.is_ok_and(|o| o.status.success());
+                    eprintln!("check: the window floats in AeroSpace ({ok})");
+                    FLOATED.store(ok, Ordering::Relaxed);
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(250));
@@ -391,6 +427,7 @@ fn float_window() {}
 
 fn run(world: &mut World) {
     FRAMES.fetch_add(1, Ordering::Relaxed);
+    restore_size(world);
     let Some(mut r) = world.remove_resource::<Runner>() else {
         return;
     };
@@ -1517,8 +1554,8 @@ fn s4(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let labels: Vec<String> = w.query::<&Text>().iter(w).map(|t| t.0.clone()).collect();
         let at = |n: &str| labels.iter().position(|l| l == n);
         r.ok(
-            at("color") < at("intensity") && at("intensity") < at("range"),
-            "the fields come in declaration order, with Bevy's own names",
+            at("Color").is_some() && at("Color") < at("Intensity") && at("Intensity") < at("Range"),
+            "the fields come in declaration order, with the names people read",
         );
     });
     p.shot(shots, "hierarchy_details");

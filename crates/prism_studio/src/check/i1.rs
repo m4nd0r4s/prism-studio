@@ -63,10 +63,7 @@ fn texts_of(w: &mut World, text: &str) -> Vec<Entity> {
 }
 
 fn exe() -> Option<PathBuf> {
-    let p = std::env::var_os("PRISM_STUDIO_VOLLEY_EXE")
-        .map(PathBuf::from)
-        .or_else(|| find().map(|d| d.join("target/debug/volley")))?;
-    p.is_file().then_some(p)
+    super::volley_exe()
 }
 
 pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
@@ -278,13 +275,17 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             crate::details_ui::component_choice(w, "ship::Ship", "remove");
         });
         p.until("removed", 20, |w| !scene_text(w).contains("ship::Ship"));
+        // the script took the centre, and the Hierarchy comes back with the prefab
+        p.until("the prefab's row in the Hierarchy", 20, |w| {
+            page_ready(w, crate::pages::HIERARCHY) && crate::scene_ui::cell_of(w, "ship").is_some()
+        });
         p.act(
             4,
             "item 5: drag ship.gobo onto the Hierarchy row",
             |w, _| {
                 w.resource_mut::<Studio>().browser.drag = Some(vec!["scripts/ship.gobo".into()]);
-                let rows = texts_of(w, "Ship");
-                drop_on(w, rows);
+                let row = crate::scene_ui::cell_of(w, "ship");
+                drop_on(w, row.into_iter().collect());
                 w.resource_mut::<Studio>().browser.drag = None;
             },
         );
@@ -435,7 +436,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             "the header counts the rows the list shows",
         );
         r.ok(
-            crate::play_ui::support::text_on_screen(w, &header),
+            // a narrow panel shortens the text on screen; the whole of it is in `full`
+            w.query::<&bevy_prism::inspector::widgets::kit::ellipsis::Ellipsis>()
+                .iter(w)
+                .any(|e| e.full.contains(&header)),
             format!("the header says '{header}' (not '0 entities')"),
         );
         let s = studio(w);
@@ -526,7 +530,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         w.write_message(StudioCommand::Live(LiveCmd::ToggleInternal));
     });
     p.until("hidden again", 10, |w| {
-        studio(w).play_view.live_internal > 0
+        let v = &studio(w).play_view;
+        !v.show_internal
+            && v.live_internal > 0
+            && !v.live_rows.iter().any(|e| e.name.starts_with("material:"))
     });
     // the list is virtual: it draws the rows that fit the panel (12 here), so the row is scrolled to
     p.act(2, "item 3: scroll the Enemy row into view", |w, _| {
@@ -545,6 +552,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
             "the origin tag is on screen next to the name",
         );
     });
+    p.shot(shots, "i1_live_row");
     p.act(6, "item 3: click the Enemy row", |w, r| {
         let primary = w
             .query_filtered::<Entity, With<PrimaryWindow>>()
@@ -556,10 +564,15 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 .unwrap(),
         );
         let texts: Vec<Entity> = w
-            .query::<(Entity, &Text)>()
+            .query::<(
+                Entity,
+                &Text,
+                Option<&bevy_prism::inspector::widgets::kit::ellipsis::Ellipsis>,
+            )>()
             .iter(w)
-            .filter(|(_, t)| t.0 == "Enemy 1.1")
-            .map(|(e, _)| e)
+            // (a narrow panel shortens the name on screen)
+            .filter(|(_, t, full)| full.map_or(&t.0, |f| &f.full) == "Enemy 1.1")
+            .map(|(e, ..)| e)
             .collect();
         let idx = studio(w)
             .play_view

@@ -341,7 +341,7 @@ pub fn s7(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             "Details names the entity's origin and carries the LIVE pill",
         );
         r.ok(
-            support::text_on_screen(w, "translation"),
+            support::text_on_screen(w, "Translation"),
             "the live Transform is drawn with the document's controls",
         );
         r.ok(

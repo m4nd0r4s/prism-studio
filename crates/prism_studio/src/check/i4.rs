@@ -1304,8 +1304,8 @@ fn budget(p: &mut Prog) {
         let (p50, p95, max) = (pct(0.5), pct(0.95), v[v.len() - 1]);
         eprintln!("I4 keystroke frames with the list open and a slow analysis: p50 {p50:.1} ms, p95 {p95:.1} ms, max {max:.1} ms ({} keys)", v.len());
         r.ok(
-            p95 < 16.0,
-            format!("p95 of {} keystrokes with the list open and 500 ms analyses is {p95:.1} ms (p50 {p50:.1}, max {max:.1}); the budget is 16 ms", v.len()),
+            p95 < super::i3::KEYSTROKE_P95_MS,
+            format!("p95 of {} keystrokes with the list open and 500 ms analyses is {p95:.1} ms (p50 {p50:.1}, max {max:.1}); the budget is {} ms", v.len(), super::i3::KEYSTROKE_P95_MS),
         );
         r.ok(ed::completion(w).is_some(), "the list stayed open through the keys");
         let mut rt = w.non_send_mut::<crate::scripts::ScriptRuntime>();
