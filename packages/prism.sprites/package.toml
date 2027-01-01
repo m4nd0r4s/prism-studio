@@ -1,0 +1,33 @@
+[package]
+id = "prism.sprites"
+version = "0.1.0"
+name = "Sprites 2D"
+description = "2D sprites: .sheet.ron clips from strip or grid images with frame events, the Flipbook, PixelCamera, Pixelated and Parallax components, and the sprite:: Gobo module (play, restart, fired, finished, flip, tint, flash)."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["2d", "sprites", "animation", "pixel-art", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Sprites 2D"
+
+# The `.sheet.ron` asset this package's loader reads: the Studio's browser and Details recognise
+# it, link it to its clip images and show the first frame of the first clip as its thumbnail.
+[[asset_kinds]]
+id = "SpriteSheet"
+ext = ".sheet.ron"
+name = "Sprite sheet"
+label = "Sprite sheets"
+icon = "grid"
+refs = "relative"
+refs_base = "dir"
+preview = "first-image"
+preview_cell = "cell"

@@ -1,0 +1,14 @@
+// The interface of prism.game-feel (made by `cargo test` in crate/): the feel module.
+module feel
+/// Hitstop: game time runs at `speed` (0 stops it, 0.05 is a crawl) for `seconds` of real time, then goes on. The longer of two stops wins, and the slower speed. Pausing (`time::pause`) is separate and still works.
+fn hitstop(seconds: float, speed: float)
+/// Is a hitstop under way?
+fn in_hitstop() -> bool
+/// A number (or a short word) that jumps up from the world point (`x`, `y`, `z`), in the colour `r`, `g`, `b` (0 to 1), and fades: damage, a heal, "+3".
+fn number(x: float, y: float, z: float, text: string, r: float, g: float, b: float)
+/// The font of the numbers (a path under the asset root, like a UI style's font) and their size in world units.
+fn set_font(path: string, size: float)
+/// How long a number lives (seconds) and how fast it jumps up (world units per second).
+fn set_number_motion(life: float, rise: float)
+/// A puff: `count` little squares of the colour `r`, `g`, `b` burst out of (`x`, `y`, `z`) at up to `speed` world units per second, `size` units wide, and fade (a death, dust, sparks).
+fn puff(x: float, y: float, z: float, r: float, g: float, b: float, count: int, speed: float, size: float)

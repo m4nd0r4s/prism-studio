@@ -1,0 +1,40 @@
+// The interface of prism.sprites (made by `cargo test` in crate/): its components and the sprite module.
+// Flipbook (string fields) is not a script component: use the sprite module.
+@component @module("prism_sprites") struct PixelCamera {
+    width: float,
+    height: float,
+}
+@component @module("prism_sprites") struct Pixelated {
+    nearest: bool,
+}
+@component @module("prism_sprites") struct Parallax {
+    factor: float,
+}
+module sprite
+/// Play `clip` of the entity's sheet; nothing changes if it is already playing (use `restart` to start it again).
+fn play(e: Entity, clip: string)
+/// Play `clip` from its first frame, even if it is playing.
+fn restart(e: Entity, clip: string)
+/// The clip playing ("" without a Flipbook).
+fn clip(e: Entity) -> string
+/// The frame of the clip shown (0-based).
+fn frame(e: Entity) -> int
+/// A one-shot clip has reached its last frame (false for a looping clip, or right after `play`/`restart`).
+fn finished(e: Entity) -> bool
+/// The frame event `name` (from the sheet's `events`) was raised on the last frame.
+fn fired(e: Entity, name: string) -> bool
+/// Mirror the sprite left-right.
+fn set_flip(e: Entity, flip: bool)
+/// Is the sprite mirrored?
+fn flipped(e: Entity) -> bool
+/// Play faster (2) or slower (0.5); 1 is the sheet's speed.
+fn set_speed(e: Entity, speed: float)
+/// Hold the current frame (true) or go on (false).
+fn set_paused(e: Entity, paused: bool)
+/// Use another `.sheet.ron` (the clip keeps its name).
+fn set_sheet(e: Entity, sheet: string)
+/// Multiply the sprite by a colour (1, 1, 1, 1 = as drawn): a variant of a character, a ghost (alpha), …
+/// On a plain `Sprite` (no `Flipbook`: a building, a prop) it sets the sprite's colour.
+fn tint(e: Entity, r: float, g: float, b: float, a: float)
+/// Turn the sprite toward a colour and fade back over `seconds` (a hit). Components above 1 are allowed: `flash(e, 4.0, 4.0, 4.0, 0.12)` burns the sprite out to white.
+fn flash(e: Entity, r: float, g: float, b: float, seconds: float)

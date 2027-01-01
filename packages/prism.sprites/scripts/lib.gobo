@@ -1,0 +1,22 @@
+// prism.sprites: helpers in plain Gobo. A project writes
+//     use pkg::prism_sprites::lib
+// and calls `lib::face(e, -1.0)`.
+use ecs::Entity
+use sprite
+
+/// Face along `dir` (above 0: as drawn in the sheet, below 0: mirrored; 0 keeps the facing).
+fn face(e: Entity, dir: float) {
+    if dir > 0.0 { sprite::set_flip(e, false) }
+    if dir < 0.0 { sprite::set_flip(e, true) }
+}
+
+/// A hit: a short red flash.
+fn hit_flash(e: Entity) {
+    sprite::flash(e, 1.0, 0.25, 0.25, 0.18)
+}
+
+/// A hit: a short white flash. A sprite's colour multiplies its pixels, and a colour above 1 is allowed: the
+/// pixels burn out to white (the dark outline stays darker), with no extra material.
+fn white_flash(e: Entity) {
+    sprite::flash(e, 4.0, 4.0, 4.0, 0.12)
+}

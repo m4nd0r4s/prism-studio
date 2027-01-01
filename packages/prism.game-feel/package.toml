@@ -1,0 +1,17 @@
+[package]
+id = "prism.game-feel"
+version = "0.1.0"
+name = "Game feel"
+description = "Game feel for any game: hitstop (game time almost stops for a few milliseconds of real time), floating numbers that jump up from a point of the world and fade (damage, heals), and puffs of little squares (deaths, dust, sparks); the feel:: Gobo module. Pairs with camera::shake and sprite::flash."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["juice", "2d", "effects", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"

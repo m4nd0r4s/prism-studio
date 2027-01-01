@@ -1,0 +1,26 @@
+// prism.game-feel: helpers in plain Gobo over the `feel` module. A project writes
+//     use pkg::prism_game_feel::effects
+// and calls `effects::damage_at(e, 12, 16.0)` where a blow lands.
+use ecs::Entity
+use bevy::Transform
+use feel
+
+/// A damage number over `e` (`height` world units above its origin), in a warm white.
+fn damage_at(e: Entity, amount: int, height: float) {
+    if let Some(t) = e.get<Transform>() {
+        feel::number(t.translation.x, t.translation.y + height, t.translation.z + 1.0, "{amount}", 1.0, 0.95, 0.8)
+    }
+}
+
+/// A puff of `count` squares of a colour where `e` stands (a death).
+fn puff_at(e: Entity, r: float, g: float, b: float, count: int) {
+    if let Some(t) = e.get<Transform>() {
+        feel::puff(t.translation.x, t.translation.y, t.translation.z + 0.5, r, g, b, count, 40.0, 2.0)
+    }
+}
+
+/// The usual stop of a blow: 60 ms almost frozen.
+fn hit_stop() { feel::hitstop(0.06, 0.05) }
+
+/// The stop of a big blow (a kill, a boss's swing): 120 ms.
+fn big_stop() { feel::hitstop(0.12, 0.02) }
