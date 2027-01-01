@@ -330,6 +330,8 @@ pub(crate) fn setup(mut commands: Commands) {
     commands.spawn((
         Camera2d,
         bevy::ui::IsDefaultUiCamera,
+        // not layer 0: the edit world's sprites must not draw in window space over the panels
+        bevy::camera::visibility::RenderLayers::layer(crate::viewport::LAYER_CHROME),
         Name::new("studio camera"),
     ));
     let root = commands

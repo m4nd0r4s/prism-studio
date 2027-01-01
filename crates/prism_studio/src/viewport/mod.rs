@@ -33,6 +33,7 @@ pub mod gizmo;
 pub mod model;
 pub mod pick;
 pub mod ui;
+pub mod view2d;
 
 use std::collections::HashMap;
 
@@ -79,6 +80,10 @@ pub const LAYER_EDITOR: usize = 1;
 pub const LAYER_PICK: usize = 2;
 /// Gizmo handles and icons, drawn over everything.
 pub const LAYER_OVERLAY: usize = 3;
+/// The Studio's own 2D cameras (the window's UI camera, the UI editor's canvas). Nothing of a
+/// scene is on it, so a scene's `Sprite`s (layer 0) are never drawn across the editor's panels;
+/// UI is not filtered by render layers, so the chrome still draws.
+pub const LAYER_CHROME: usize = 4;
 
 /// The grid and the axes (depth tested, layer 1).
 #[derive(GizmoConfigGroup, Default, Reflect)]
@@ -249,6 +254,8 @@ pub struct Rt {
     ext_drag: bool,
     /// Frames the viewport state was kept (for the budget).
     pub frames: u64,
+    /// 2D or 3D, from the scene's camera.
+    pub mode: view2d::EditMode,
 }
 
 impl Rt {
@@ -300,6 +307,7 @@ pub fn plugin(app: &mut App) {
         (
             ui::responsive_bar,
             ui::update_axis,
+            ui::sync_mode_chrome,
             ui::sync_texts,
             ui::dismiss_popover,
             sync_show,
@@ -321,6 +329,7 @@ pub fn plugin(app: &mut App) {
             apply_cameras,
             pick::sync_outline,
             draw,
+            view2d::draw_sprite_outlines,
             ext_draw::draw,
             keep_running,
         )
@@ -383,6 +392,23 @@ fn setup(
             brightness: 400.0,
             ..default()
         },
+    ));
+    // The 2D edit camera: on instead of the 3D one when the scene's camera is a `Camera2d`
+    // (sprites are drawn by the 2D render graph only).
+    commands.spawn((
+        EditorOwned,
+        view2d::EditCamera2d,
+        Name::new("viewport 2d edit camera"),
+        Camera2d,
+        Camera {
+            order: -4,
+            is_active: false,
+            clear_color: ClearColorConfig::Custom(LEVEL_CLEAR),
+            ..default()
+        },
+        target(),
+        RenderLayers::from_layers(&[0, LAYER_EDITOR]),
+        Msaa::Sample4,
     ));
     // The overlay camera draws over its image: no clear, no second tone map, the same MSAA.
     commands.spawn((
@@ -454,6 +480,7 @@ fn setup(
         redraw: false,
         ext_drag: false,
         frames: 0,
+        mode: view2d::EditMode::ThreeD,
     });
 }
 
@@ -622,6 +649,19 @@ fn frame_state(world: &mut World) {
         rt.cam.fov_y = fov.to_radians();
         rt.cam.fly_speed = speed;
     }
+    // 2D or 3D, from the camera of the scene spawned now.
+    let mode = view2d::scene_mode(world);
+    {
+        let mut rt = world.resource_mut::<Rt>();
+        if rt.mode != mode {
+            rt.mode = mode;
+            rt.nav = None;
+            rt.redraw = true;
+        }
+        if mode == view2d::EditMode::TwoD {
+            view2d::pose(&mut rt.cam);
+        }
+    }
     // New entities spawn where the camera looks: the Studio is told without being marked changed.
     let focus = world.resource::<Rt>().cam.focus;
     if world.resource::<Studio>().viewport.focus != focus {
@@ -646,15 +686,30 @@ fn frame_state(world: &mut World) {
         let rt = world.resource::<Rt>();
         rt.surface && rt.shown.is_some()
     };
-    let cams: Vec<Entity> = world
-        .query_filtered::<Entity, Or<(With<EditCamera>, With<OverlayCamera>)>>()
+    let two_d = mode == view2d::EditMode::TwoD;
+    let cams: Vec<(Entity, bool)> = world
+        .query_filtered::<(Entity, Has<EditCamera>, Has<view2d::EditCamera2d>), Or<(
+            With<EditCamera>,
+            With<OverlayCamera>,
+            With<view2d::EditCamera2d>,
+        )>>()
         .iter(world)
+        .map(|(e, three, two)| {
+            let on = if three {
+                active && !two_d
+            } else if two {
+                active && two_d
+            } else {
+                active
+            };
+            (e, on)
+        })
         .collect();
-    for c in cams {
+    for (c, on) in cams {
         if let Some(mut cam) = world.get_mut::<Camera>(c)
-            && cam.is_active != active
+            && cam.is_active != on
         {
-            cam.is_active = active;
+            cam.is_active = on;
         }
     }
 }
@@ -688,7 +743,11 @@ fn apply_cameras(world: &mut World) {
     let t = cam.transform();
     let pick_cam = world.resource::<Rt>().pick_cam;
     let ids: Vec<Entity> = world
-        .query_filtered::<Entity, Or<(With<EditCamera>, With<OverlayCamera>)>>()
+        .query_filtered::<Entity, Or<(
+            With<EditCamera>,
+            With<OverlayCamera>,
+            With<view2d::EditCamera2d>,
+        )>>()
         .iter(world)
         .chain([pick_cam])
         .collect();
@@ -712,9 +771,14 @@ fn gizmo_setup(world: &World, rt: &Rt) -> Option<(Frame, Targets3)> {
     if studio.viewport.tool == Tool::Select || !rt.surface {
         return None;
     }
-    let movable: Vec<(String, Entity)> = studio
-        .scene
-        .selection
+    targets_of(world, rt, &studio.scene.selection)
+}
+
+/// The gizmo frame and the targets for moving these scene entities (the locked ones and the
+/// children of others in the list left out).
+fn targets_of(world: &World, rt: &Rt, ids: &[String]) -> Option<(Frame, Targets3)> {
+    let studio = world.resource::<Studio>();
+    let movable: Vec<(String, Entity)> = ids
         .iter()
         .filter_map(|id| rt.by_id.get(id).map(|e| (id.clone(), *e)))
         .filter(|(_, e)| world.get::<EditorLocked>(*e).is_none())
@@ -919,7 +983,9 @@ fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
             if typing {
                 world.resource_mut::<InputFocus>().clear();
             }
+            let two_d = rt.mode == view2d::EditMode::TwoD;
             match button {
+                PointerButton::Primary if mods.alt && two_d => rt.nav = Some(Nav::Pan),
                 PointerButton::Primary if mods.alt => rt.nav = Some(Nav::Orbit),
                 PointerButton::Primary => {
                     let tool = world.resource::<Studio>().viewport.tool;
@@ -938,9 +1004,11 @@ fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
                     });
                     match started {
                         Some(g) => rt.gizmo = Some(g),
+                        None if two_d => press_2d(world, rt, pos, mods),
                         None => rt.pick.ask(pos, mods.ctrl || mods.shift),
                     }
                 }
+                PointerButton::Secondary if two_d => rt.nav = Some(Nav::Pan),
                 PointerButton::Secondary => rt.nav = Some(Nav::Look),
                 PointerButton::Middle => rt.nav = Some(Nav::Pan),
             }
@@ -986,6 +1054,9 @@ fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
         ViewportInput::Scroll { pos, amount } => {
             if rt.nav == Some(Nav::Look) {
                 rt.cam.fly_speed = (rt.cam.fly_speed * 1.2f32.powf(amount)).clamp(0.2, 400.0);
+            } else if rt.mode == view2d::EditMode::TwoD {
+                let size = rt.size.as_vec2();
+                view2d::zoom_at(&mut rt.cam, amount, pos, size);
             } else {
                 let ray = rt.view().ray(pos).1;
                 rt.cam.zoom(amount, Some(ray));
@@ -993,6 +1064,44 @@ fn handle(world: &mut World, rt: &mut Rt, m: ViewportInput) {
             rt.redraw = true;
         }
     }
+}
+
+/// A left press in the 2D mode, off the gizmo: the sprite under it is selected (through
+/// `SceneCmd::Select`, like a pick) and the press starts a drag that moves it (or the selection it
+/// is part of) in XY; a press on no sprite falls back to the pick pass (meshes, markers).
+fn press_2d(world: &mut World, rt: &mut Rt, pos: Vec2, mods: Mods) {
+    let view = rt.view();
+    let extend = mods.ctrl || mods.shift;
+    let Some((id, _)) = view2d::pick_sprite(world, &view, pos) else {
+        rt.pick.ask(pos, extend);
+        return;
+    };
+    let selection = world.resource::<Studio>().scene.selection.clone();
+    let ids = if selection.contains(&id) && !extend {
+        selection
+    } else {
+        world.write_message(StudioCommand::Scene(SceneCmd::Select {
+            id: id.clone(),
+            extend,
+            range: false,
+        }));
+        if extend {
+            return;
+        }
+        vec![id]
+    };
+    let started = targets_of(world, rt, &ids).and_then(|(frame, targets)| {
+        let drag = gizmo::begin(Tool::Translate, GHandle::Plane(2), frame, &view, pos)?;
+        Some(ActiveGizmo {
+            drag,
+            targets,
+            pivot: frame.origin,
+            basis: frame.basis,
+            delta: None,
+            spawned: world.resource::<Studio>().scene.spawn_gen,
+        })
+    });
+    rt.gizmo = started;
 }
 
 /// Writes a finished drag to the document: one undo step for the whole selection.
@@ -1447,13 +1556,13 @@ fn pixel_gate(
 
 // ---- drawing ------------------------------------------------------------------------------------
 
-const AXIS_COLORS: [Color; 3] = [
+pub(crate) const AXIS_COLORS: [Color; 3] = [
     Color::srgb(0.95, 0.27, 0.27),
     Color::srgb(0.38, 0.85, 0.32),
     Color::srgb(0.3, 0.52, 1.0),
 ];
 const HOT: Color = Color::srgb(1.0, 0.92, 0.25);
-const SELECTED: Color = Color::srgb(1.0, 0.62, 0.12);
+pub(crate) const SELECTED: Color = Color::srgb(1.0, 0.62, 0.12);
 
 /// The grid's spacing for a camera `distance` from the focus, and how far the finer level has
 /// faded in (0 is just the coarse level, 1 is both fully drawn).
@@ -1495,7 +1604,11 @@ fn draw(
     let cam = &rt.cam;
     let s = &studio.viewport;
     if s.shows(ShowItem::Grid) {
-        draw_grid(&mut grid, cam);
+        if rt.mode == view2d::EditMode::TwoD {
+            view2d::draw_grid(&mut grid, cam);
+        } else {
+            draw_grid(&mut grid, cam);
+        }
     }
     // Icons for what has no mesh: lights, cameras, empties.
     let selected: std::collections::HashSet<&str> =

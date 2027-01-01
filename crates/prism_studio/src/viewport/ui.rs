@@ -80,6 +80,25 @@ pub enum BarFit {
     Narrow,
 }
 
+/// Viewport chrome that only means something in the 3D edit mode (the axis-view gizmo, the
+/// Persp/Ortho menu): hidden while the scene is edited in 2D.
+#[derive(Component)]
+pub struct ThreeDOnly;
+
+/// Hides the [`ThreeDOnly`] chrome in the 2D edit mode and shows it again in 3D.
+pub fn sync_mode_chrome(rt: Res<Rt>, mut nodes: Query<&mut Node, With<ThreeDOnly>>) {
+    let want = if rt.mode == super::view2d::EditMode::TwoD {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut n in &mut nodes {
+        if n.display != want {
+            n.display = want;
+        }
+    }
+}
+
 /// A ball of the axis gizmo.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct AxisBall(pub ViewDir);
@@ -621,6 +640,7 @@ fn build_axis(c: &mut Commands, theme: &PrismTheme, stage: Entity, s: &ViewportS
             },
             BackgroundColor(theme.color(token::SURFACE_RAISED).with_alpha(0.55)),
             tid("studio.viewport.axis.disc"),
+            ThreeDOnly,
             ChildOf(cluster),
         ))
         .id();
@@ -679,7 +699,7 @@ fn build_axis(c: &mut Commands, theme: &PrismTheme, stage: Entity, s: &ViewportS
             ChildOf(cluster),
         ))
         .id();
-    menu_button(
+    let camera_menu = menu_button(
         c,
         theme,
         row,
@@ -688,6 +708,7 @@ fn build_axis(c: &mut Commands, theme: &PrismTheme, stage: Entity, s: &ViewportS
         if s.orthographic { "Ortho" } else { "Persp" },
         Tooltip::new("Camera").body("Perspective or orthographic, field of view, fly speed."),
     );
+    c.entity(camera_menu).insert(ThreeDOnly);
     icon_button(
         c,
         theme,

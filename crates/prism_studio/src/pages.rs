@@ -255,9 +255,9 @@ fn body(world: &mut World, body: Entity, p: Panel) {
         SOUND => crate::sound_editor::build_page(world, body),
         ECONOMY => crate::economy_ui::build_page(world, body),
         SECRETS => crate::secrets_ui::build_page(world, body),
-        DEBUGGER => crate::debug_ui::build_debugger(world, body),
         RESIDENTS => crate::residents_ui::build_page(world, body),
         TRAMA => crate::trama_ui::build_page(world, body),
+        DEBUGGER => crate::debug_ui::build_debugger(world, body),
         REPL => crate::debug_ui::build_repl(world, body),
         TESTS => crate::debug_ui::build_tests(world, body),
         _ => {}

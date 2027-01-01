@@ -122,6 +122,8 @@ mod sh3;
 mod sound;
 mod templates_check;
 mod ui;
+mod ux2a;
+mod edit2d;
 mod viewport;
 mod volley;
 mod vpbar;
@@ -1868,8 +1870,6 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
     // PRISM_STUDIO_CHECK_ONLY=market: the Mercado panel (Pavio M5 A), on the fixture project.
     if std::env::var("PRISM_STUDIO_CHECK_ONLY").as_deref() == Ok("market") {
         market::run(&mut p, &shots, &root);
-        p.act(8, "done", |_, _| {});
-        return p.0;
         p.act(8, "done", |_, _| {});
         return p.0;
     }

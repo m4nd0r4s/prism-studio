@@ -107,6 +107,7 @@ pub fn sync(world: &mut World) {
                 CanvasCamera,
                 Name::new("ui canvas camera"),
                 Camera2d,
+                bevy::camera::visibility::RenderLayers::layer(crate::viewport::LAYER_CHROME),
                 Camera {
                     order: -6,
                     is_active: false,
