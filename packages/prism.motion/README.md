@@ -35,10 +35,22 @@ fn struck(var self, event: MotionMark) {
 | `tell_steps(body, on)` | also sends `StepLeft` and `StepRight` |
 | `length(clip)` | seconds |
 
+## From a scene
+
+```ron
+( id: "body", name: "Body", components: { "Transform": "()", "Humanoid": "( idle: \"Idle\" )" } ),
+( id: "coat", name: "Coat", parent: "body", components: { "Transform": "()", "Mesh3d": "models/coat.glb#Mesh0/Primitive0", "HumanoidSkin": "()" } ),
+( id: "lantern", name: "Lantern", parent: "body", components: { "BoneSocket": "( bone: \"handR\", offset: (0.0, -0.1, 0.0), upright: true )" } ),
+```
+
+The meshes are skinned (`JOINTS_0`, `WEIGHTS_0`) to the 29 names of `bone::NAMES`, in that order; the body faces +Z. `joints` gives its own proportions.
+
+`grip(body, left, right)` / `let_go(body)` put the wrists on two entities that may move; `look(body, yaw, pitch)` turns the face.
+
 ## From Rust
 
 Give the entity a mesh skinned to `prism_motion::bone::NAMES` in its rest pose, and a `Motion::new(Arc::new(Rig::new(joints, holds, library())))`.
-The package adds the bones and places them in `MotionSet` (`PostUpdate`). The entity must not hang from a parent that moves.
+The package adds the bones and places them in `MotionSet` (`PostUpdate`).
 
 ## Animals and the rest
 

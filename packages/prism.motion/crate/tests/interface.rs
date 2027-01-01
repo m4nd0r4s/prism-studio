@@ -102,3 +102,13 @@ fn the_swing_comes_before_the_hit_at_any_speed_and_the_gap_scales() {
         assert!(((hit - swing) - want).abs() < 0.02, "speed {speed}: swing {swing:.3}, hit {hit:.3}, a gap of {:.3} (want {want:.3})", hit - swing);
     }
 }
+
+#[test]
+fn who_sits_stays_seated_while_the_arms_talk() {
+    let mut motion = body();
+    motion.set_idle(clip("Sitting_Idle_Loop"), 0.0);
+    let hips = |m: &mut Motion| (0..60).map(|_| m.step(1.0 / 60.0, 0.0, 1.0, |_, _| ()).hips.y).last().unwrap();
+    let down = hips(&mut motion);
+    motion.play(clip("Idle_Talking_Loop"), Layer::UpperBody, 1.0);
+    assert!(down < -0.3 && (hips(&mut motion) - down).abs() < 0.05);
+}

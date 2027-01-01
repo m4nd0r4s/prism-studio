@@ -2,6 +2,7 @@
 use crate::bone;
 use crate::library::{Clip, Frame, Mark, clip, library};
 use crate::rig::Rig;
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 use std::sync::{Arc, OnceLock};
 
@@ -10,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 pub enum Layer {
     #[default]
     Full,
-    /// The trunk, the arms and the head. The legs go on walking, and join in when the body stands still.
+    /// The trunk, the arms and the head. The legs go on walking, and join in when the body stands still; one that sits stays seated.
     UpperBody,
 }
 
@@ -78,10 +79,16 @@ pub struct Motion {
     pub face: Vec2,
     /// Who the face follows, instead of `face`.
     pub look_at: Option<Entity>,
+    /// What the left and the right hand hold on to (its wrist goes there).
+    pub reach: [Option<Entity>; 2],
+    pub(crate) grip: [(Vec3, f32); 2],
+    pub(crate) placed: Option<[Affine3A; bone::COUNT]>,
     idle: usize,
     idle_phase: f32,
     /// How much faster than recorded the idle clip plays.
     pub idle_rate: f32,
+    /// Where in a clip it begins when it comes to rest (0 to 1): bodies with another phase do not breathe together.
+    pub phase: f32,
     rounds: u32,
     melt: Melt,
     /// Where in the stride, in cycles.
@@ -125,9 +132,13 @@ impl Motion {
             steps: false,
             face: Vec2::ZERO,
             look_at: None,
+            reach: [None; 2],
+            grip: [(Vec3::ZERO, 0.0); 2],
+            placed: None,
             idle: clip("Idle_Loop"),
             idle_phase: 0.0,
             idle_rate: 1.0,
+            phase: 0.0,
             rounds: 0,
             melt: Melt::default(),
             stride: 0.0,
@@ -141,6 +152,12 @@ impl Motion {
 
     pub fn rig(&self) -> &Arc<Rig> {
         &self.rig
+    }
+
+    /// Where a point `offset` from a joint is now and how its bone has turned since the rest, in the space of the body.
+    pub fn bone(&self, bone: usize, offset: Vec3) -> Option<(Vec3, Quat)> {
+        let skin = self.placed.as_ref()?.get(bone)?;
+        Some((skin.transform_point3(self.rig.rest(bone) + offset), Quat::from_mat3a(&skin.matrix3)))
     }
 
     /// The same movement on another body.
@@ -308,7 +325,8 @@ impl Motion {
         let weight = smooth(action.weight);
         let legs = match action.layer {
             Layer::Full => weight,
-            Layer::UpperBody => weight * (1.0 - moving),
+            // who sits or kneels stays down
+            Layer::UpperBody => weight * (1.0 - moving) * (1.0 - ((-frame.hips.y - 0.2) / 0.2).clamp(0.0, 1.0)),
         };
         frame.mix_by(&pose, |b| match b {
             bone::HIPS => legs,

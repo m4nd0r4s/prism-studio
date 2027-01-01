@@ -18,7 +18,7 @@ fn host_goboi_is_current() {
 }
 
 #[test]
-fn the_plugin_registers_the_module_the_types_and_the_layer_enum() {
+fn without_a_layers_file_the_types_come_without_a_layer_enum() {
     use bevy::prelude::*;
     let mut app = App::new();
     app.add_plugins((
@@ -32,14 +32,16 @@ fn the_plugin_registers_the_module_the_types_and_the_layer_enum() {
     for needle in [
         "struct Hit",
         "struct Filter",
-        "enum Layer",
         "struct EnterSensor",
+        "groups: [int]",
     ] {
         assert!(
             text.contains(needle),
             "the interface has `{needle}`:\n{text}"
         );
     }
+    // its name stays free for another package (prism.motion has a `Layer`)
+    assert!(!text.contains("enum Layer"), "{text}");
 }
 
 #[test]

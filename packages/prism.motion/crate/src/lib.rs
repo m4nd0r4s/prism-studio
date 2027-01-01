@@ -1,6 +1,7 @@
 //! `prism.motion`: a runtime package. It adds
 //!
 //! * the component [`Motion`], which moves a skinned humanoid with recorded clips,
+//! * [`Humanoid`], [`HumanoidSkin`] and [`BoneSocket`], which make such a body from a scene,
 //! * [`ChildBones`], which skins a mesh to entities of the scene that scripts move (animals, plants, machines),
 //! * the Gobo host module `motion` with the event `MotionMark`, and
 //! * [`PrismPackagePlugin`], the plugin the generated `prism_packages` crate adds.
@@ -9,12 +10,14 @@
 mod api;
 pub mod bone;
 mod child_bones;
+mod humanoid;
 mod library;
 mod motion;
 mod rig;
 mod skeleton;
 
 pub use child_bones::ChildBones;
+pub use humanoid::{BoneSocket, Humanoid, HumanoidSkin, adult};
 pub use library::{Clip, Frame, Library, Mark, clip, library, SWING_LEAD};
 pub use motion::{Layer, Motion, face_towards};
 pub use rig::{Hold, Rig};
@@ -39,13 +42,13 @@ impl Plugin for PrismPackagePlugin {
         };
         scripts.add_interface(&api::types());
         scripts.add_module(api::MotionApi::module());
-        app.register_type::<ChildBones>();
+        app.register_type::<ChildBones>().register_type::<Humanoid>().register_type::<HumanoidSkin>().register_type::<BoneSocket>();
         app.init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
             .init_resource::<skeleton::RestPose>()
             .add_message::<MotionMark>()
             .add_systems(
                 PostUpdate,
-                (child_bones::bind, skeleton::add_bones, skeleton::pose, api::tell_scripts)
+                (child_bones::bind, humanoid::make, skeleton::add_bones, humanoid::dress, skeleton::pose, humanoid::place_sockets, api::tell_scripts)
                     .chain()
                     .in_set(MotionSet)
                     .before(TransformSystems::Propagate),

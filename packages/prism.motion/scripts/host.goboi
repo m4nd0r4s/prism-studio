@@ -26,5 +26,11 @@ fn length(clip: Clip) -> float
 fn look_at(body: Entity, target: Entity)
 /// The face looks ahead again.
 fn look_ahead(body: Entity)
+/// The face turns `yaw` to its left and `pitch` down (radians), as far as a neck does.
+fn look(body: Entity, yaw: float, pitch: float)
+/// The left and the right hand hold on to these two (a wheel, a rope, a rail), wherever they go.
+fn grip(body: Entity, left: Entity, right: Entity)
+/// Both hands let go.
+fn let_go(body: Entity)
 /// Also sends `MotionMark` with `StepLeft` and `StepRight`, for footsteps.
 fn tell_steps(body: Entity, on: bool)

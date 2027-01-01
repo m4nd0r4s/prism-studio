@@ -53,8 +53,14 @@ impl Plugin for PrismPackagePlugin {
         {
             let mut rt = app.world_mut().resource_mut::<GoboRuntime>();
             rt.add_module(RapierApi::module());
-            rt.add_interface(&layers.goboi());
-            rt.add_interface(TYPES);
+            if layers.is_empty() {
+                // no layers file: no `Layer` type either, so that a project without layers can also
+                // use a package that has a `Layer` of its own (prism.motion)
+                rt.add_interface(&TYPES.replace("[Layer]", "[int]"));
+            } else {
+                rt.add_interface(&layers.goboi());
+                rt.add_interface(TYPES);
+            }
         }
         app.insert_resource(layers);
         let caster = api::Caster::new(app.world_mut());

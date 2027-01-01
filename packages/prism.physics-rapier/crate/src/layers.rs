@@ -145,6 +145,11 @@ impl RapierLayers {
         mask
     }
 
+    /// Has the project no layers?
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
     /// The name of the layer a bit index stands for.
     pub fn name(&self, index: usize) -> Option<&str> {
         self.names.get(index).map(String::as_str)

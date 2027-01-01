@@ -56,6 +56,17 @@ impl Rig {
 
     /// Skin matrices: where each bone takes the vertices of the rest mesh.
     pub fn skin(&self, frame: &Frame) -> [Affine3A; COUNT] {
+        self.skin_reaching(frame, [None; 2])
+    }
+
+    /// Where a joint is at rest.
+    pub fn rest(&self, bone: usize) -> Vec3 {
+        self.rest[bone].into()
+    }
+
+    /// The same, with the wrists taken to places in the space of the body: the left and the right one, each with how much of the way
+    /// it goes (0 to 1). The elbows bend where the clip has them.
+    pub fn skin_reaching(&self, frame: &Frame, reach: [Option<(Vec3, f32)>; 2]) -> [Affine3A; COUNT] {
         let hip = self.rest[bone::HIPS].y;
         let mut turn = [Quat::IDENTITY; COUNT];
         let mut at = [Vec3A::ZERO; COUNT];
@@ -82,10 +93,44 @@ impl Rig {
             .map(|&b| at[b].y - self.rest[b].y)
             .fold(f32::MAX, f32::min);
         let up = Vec3A::Y * (frame.clear * hip - low);
+        for (first, goal) in [bone::ARM_L, bone::ARM_R].into_iter().zip(reach) {
+            if let Some((goal, k)) = goal {
+                let wrist = at[first + 2].lerp(Vec3A::from(goal) - up, k.clamp(0.0, 1.0));
+                self.bend(first, wrist, &mut at, &mut turn);
+            }
+        }
         std::array::from_fn(|i| {
             let matrix3 = Mat3A::from_quat(turn[i]);
             Affine3A { matrix3, translation: at[i] + up - matrix3 * self.rest[i] }
         })
+    }
+
+    /// Bends one arm so that its wrist comes to `goal`, or as near as the arm is long.
+    fn bend(&self, first: usize, goal: Vec3A, at: &mut [Vec3A; COUNT], turn: &mut [Quat; COUNT]) {
+        let (shoulder, elbow, wrist) = (at[first], at[first + 1], at[first + 2]);
+        let (upper, fore) = ((elbow - shoulder).length(), (wrist - elbow).length());
+        let way = goal - shoulder;
+        let far = way.length().clamp((upper - fore).abs() + 0.01, upper + fore - 0.004);
+        let Some(to) = way.try_normalize() else { return };
+        // the elbow stays on the side where it is, a little lower
+        let side = elbow - shoulder - Vec3A::Y * 0.1;
+        let Some(side) = (side - to * side.dot(to)).try_normalize() else { return };
+        let along = (upper * upper + far * far - fore * fore) / (2.0 * far);
+        let out = (upper * upper - along * along).max(0.0).sqrt();
+        let (new_elbow, new_wrist) = (shoulder + to * along + side * out, shoulder + to * far);
+        let arc = |a: Vec3A, b: Vec3A| Quat::from_rotation_arc(a.normalize().into(), b.normalize().into());
+        let swing = arc(elbow - shoulder, new_elbow - shoulder);
+        let fold = arc(wrist - elbow, new_wrist - new_elbow);
+        turn[first] = swing * turn[first];
+        at[first + 1] = new_elbow;
+        let item = if first == bone::ARM_L { MOVED } else { MOVED + 1 };
+        for i in (first + 1..first + 7).chain([item]) {
+            turn[i] = fold * turn[i];
+            if i != first + 1 {
+                let p = bone::PARENT[i].unwrap();
+                at[i] = at[p] + turn[p] * (self.rest[i] - self.rest[p]);
+            }
+        }
     }
 }
 
@@ -96,24 +141,7 @@ mod tests {
 
     /// A plain adult, 1.75 m, arms half down.
     pub fn adult() -> Rig {
-        let mut joints = [Vec3::ZERO; COUNT];
-        for (i, y) in [(0, 0.95), (1, 1.05), (2, 1.25), (3, 1.48), (4, 1.58)] {
-            joints[i].y = y;
-        }
-        for (first, side) in [(5, 1.0), (16, -1.0)] {
-            for (k, (x, y, z)) in [
-                (0.18, 1.42, 0.0), (0.36, 1.22, 0.0), (0.54, 1.02, 0.0), (0.6, 0.95, 0.0), (0.63, 0.91, 0.0), (0.57, 1.0, 0.04), (0.59, 0.97, 0.06),
-                (0.1, 0.9, 0.0), (0.1, 0.5, 0.0), (0.1, 0.08, 0.0), (0.1, 0.02, 0.14),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                joints[first + k] = Vec3::new(x * side, y, z);
-            }
-        }
-        joints[27] = joints[8];
-        joints[28] = joints[19];
-        Rig::new(joints, [Hold::Hand(Quat::IDENTITY); 2], library())
+        Rig::new(crate::adult(), [Hold::Hand(Quat::IDENTITY); 2], library())
     }
 
     #[test]
@@ -132,5 +160,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_wrist_comes_to_what_it_reaches_for_and_the_arm_keeps_its_length() {
+        let (library, rig) = (library(), adult());
+        let frame = library.sample(library::clip("Idle_Loop"), 0.3);
+        let goal = Vec3::new(0.2, 1.2, 0.35);
+        let skin = rig.skin_reaching(&frame, [Some((goal, 1.0)), None]);
+        let at = |b: usize| Vec3::from(skin[b].transform_point3a(rig.rest[b]));
+        assert!(at(bone::HAND_L).distance(goal) < 1e-3, "{}", at(bone::HAND_L));
+        for b in [bone::ARM_L, bone::ARM_L + 1] {
+            assert!((at(b).distance(at(b + 1)) - rig.rest(b).distance(rig.rest(b + 1))).abs() < 1e-3);
+        }
+        // too far away: it points there
+        let skin = rig.skin_reaching(&frame, [Some((Vec3::new(0.2, 1.4, 9.0), 1.0)), None]);
+        assert!(skin.iter().all(|m| m.is_finite()) && skin[bone::HAND_L].transform_point3a(rig.rest[bone::HAND_L]).z > 0.4);
     }
 }

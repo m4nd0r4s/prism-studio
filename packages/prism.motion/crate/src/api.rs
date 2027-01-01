@@ -39,7 +39,7 @@ impl MotionApi {
     /// What the body does when it neither walks nor acts.
     #[gobo(sig = "(body: Entity, clip: Clip)")]
     pub fn idle(ctx: &mut HostCtx, body: EntityId, clip: i64) {
-        with(ctx, body, |m| m.set_idle(clip as usize, 0.0));
+        with(ctx, body, |m| m.set_idle(clip as usize, m.phase));
     }
     /// Does an action once, over what the body is doing. `speed` 1 is as recorded.
     #[gobo(sig = "(body: Entity, clip: Clip, layer: Layer, speed: float)")]
@@ -71,6 +71,18 @@ impl MotionApi {
     /// The face looks ahead again.
     pub fn look_ahead(ctx: &mut HostCtx, body: EntityId) {
         with(ctx, body, |m| (m.look_at, m.face) = (None, Vec2::ZERO));
+    }
+    /// The face turns `yaw` to its left and `pitch` down (radians), as far as a neck does.
+    pub fn look(ctx: &mut HostCtx, body: EntityId, yaw: f64, pitch: f64) {
+        with(ctx, body, |m| (m.look_at, m.face) = (None, Vec2::new((yaw as f32).clamp(-1.1, 1.1), (pitch as f32).clamp(-0.6, 0.6))));
+    }
+    /// The left and the right hand hold on to these two (a wheel, a rope, a rail), wherever they go.
+    pub fn grip(ctx: &mut HostCtx, body: EntityId, left: EntityId, right: EntityId) {
+        with(ctx, body, |m| m.reach = [Some(Entity::from_bits(left.0)), Some(Entity::from_bits(right.0))]);
+    }
+    /// Both hands let go.
+    pub fn let_go(ctx: &mut HostCtx, body: EntityId) {
+        with(ctx, body, |m| m.reach = [None; 2]);
     }
     /// Also sends `MotionMark` with `StepLeft` and `StepRight`, for footsteps.
     pub fn tell_steps(ctx: &mut HostCtx, body: EntityId, on: bool) {

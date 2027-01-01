@@ -38,26 +38,43 @@ pub struct MotionMark {
 
 pub(crate) fn pose(
     time: Res<Time>,
-    mut bodies: Query<(Entity, &mut Motion, &SkinnedMesh, &Transform)>,
-    places: Query<&Transform>,
+    mut bodies: Query<(Entity, &mut Motion, &SkinnedMesh)>,
+    places: TransformHelper,
     mut joints: Query<&mut GlobalTransform, With<Joint>>,
     mut marks: MessageWriter<MotionMark>,
 ) {
     let dt = time.delta_secs().min(0.1);
-    for (entity, mut motion, skin, at) in &mut bodies {
+    for (entity, mut motion, skin) in &mut bodies {
+        // from the transforms of this frame: what carries the body may just have moved
+        let Ok(world) = places.compute_global_transform(entity) else { continue };
+        let (at, world) = (world.compute_transform(), world.affine());
         let front = at.rotation * Vec3::Z;
         let heading = front.x.atan2(front.z);
         if let Some(target) = motion.look_at {
-            motion.face = match places.get(target) {
-                Ok(there) => face_towards(heading, (there.translation - at.translation).xz()),
+            motion.face = match places.compute_global_transform(target) {
+                Ok(there) => face_towards(heading, (there.translation() - at.translation).xz()),
                 Err(_) => Vec2::ZERO,
             };
         }
         let frame = motion.step(dt, heading, at.scale.y, |clip, mark| {
             marks.write(MotionMark { entity, clip, mark });
         });
-        let world = at.compute_affine();
-        for (joint, matrix) in skin.joints.iter().zip(motion.rig().skin(&frame)) {
+        let inside = world.inverse();
+        let mut reach = [None; 2];
+        for (side, to) in reach.iter_mut().enumerate() {
+            let goal = motion.reach[side].and_then(|e| places.compute_global_transform(e).ok());
+            let (last, k) = motion.grip[side];
+            // a hand that lets go comes back from where it was
+            let place = goal.map_or(last, |g| inside.transform_point3(g.translation()));
+            let k = (k + if goal.is_some() { dt } else { -dt } / 0.3).clamp(0.0, 1.0);
+            motion.grip[side] = (place, k);
+            if k > 0.0 && place.is_finite() {
+                *to = Some((place, k * k * (3.0 - 2.0 * k)));
+            }
+        }
+        let pose = motion.rig().skin_reaching(&frame, reach);
+        motion.placed = Some(pose);
+        for (joint, matrix) in skin.joints.iter().zip(pose) {
             if let Ok(mut place) = joints.get_mut(*joint) {
                 *place = GlobalTransform::from(world * matrix);
             }
