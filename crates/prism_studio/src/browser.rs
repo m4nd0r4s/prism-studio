@@ -481,6 +481,48 @@ impl Browser {
     }
 }
 
+/// The words and icon of a kind a package declared (`[[asset_kinds]]`): `(name, label, icon)`.
+/// Kept for the life of the process (a handful of short strings), so the functions below stay
+/// `&'static str` for built-in and declared kinds alike.
+type Declared = std::collections::HashMap<String, (&'static str, &'static str, Icon)>;
+static DECLARED: std::sync::RwLock<Option<Declared>> = std::sync::RwLock::new(None);
+
+/// Learns the words and icons of the kinds packages declared in `registry`.
+pub fn learn_kinds(registry: &KindRegistry) {
+    let mut map = DECLARED.write().unwrap_or_else(|e| e.into_inner());
+    let map = map.get_or_insert_with(Default::default);
+    for spec in registry.iter() {
+        let m = &spec.meta;
+        let (Some(name), Some(label)) = (&m.name, &m.label) else {
+            continue;
+        };
+        let icon = m.icon.as_deref().and_then(icon_by_name).unwrap_or(Icon::File);
+        let known = map
+            .get(spec.id.as_str())
+            .is_some_and(|(n, l, i)| n == name && l == label && *i == icon);
+        if !known {
+            let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+            map.insert(spec.id.as_str().to_string(), (leak(name), leak(label), icon));
+        }
+    }
+}
+
+/// A Studio icon by name: its own (`Grid`, `grid`) or its Lucide name (`grid-3x3`).
+pub fn icon_by_name(name: &str) -> Option<Icon> {
+    Icon::ALL.into_iter().find(|i| {
+        format!("{i:?}").eq_ignore_ascii_case(name) || i.lucide_name().eq_ignore_ascii_case(name)
+    })
+}
+
+fn declared(k: &KindId) -> Option<(&'static str, &'static str, Icon)> {
+    DECLARED
+        .read()
+        .ok()?
+        .as_ref()?
+        .get(k.as_str())
+        .copied()
+}
+
 /// What a kind is called on a chip and in the list.
 pub fn kind_label(k: &KindId) -> &'static str {
     match k.as_str() {
@@ -503,7 +545,7 @@ pub fn kind_label(k: &KindId) -> &'static str {
         "Pipelines" => "Pipelines",
         "Ui" => "UI",
         "Style" => "Styles",
-        _ => "Other",
+        _ => declared(k).map_or("Other", |d| d.1),
     }
 }
 
@@ -529,7 +571,7 @@ pub fn kind_name(k: &KindId) -> &'static str {
         "Pipelines" => "Pipelines",
         "Ui" => "UI document",
         "Style" => "Style sheet",
-        _ => "Asset",
+        _ => declared(k).map_or("Asset", |d| d.0),
     }
 }
 
@@ -555,7 +597,7 @@ pub fn kind_icon(k: &KindId) -> Icon {
         "Style" => Icon::Sliders,
         "InputMap" => Icon::Keyboard,
         "Localization" => Icon::Book,
-        _ => Icon::File,
+        _ => declared(k).map_or(Icon::File, |d| d.2),
     }
 }
 
@@ -664,6 +706,7 @@ impl Browser {
         }
         let started = std::time::Instant::now();
         if lib_changed {
+            learn_kinds(registry);
             self.hay_paths = lib.files().keys().cloned().collect();
             self.hays = self
                 .hay_paths

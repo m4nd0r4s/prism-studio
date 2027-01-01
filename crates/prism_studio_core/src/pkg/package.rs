@@ -204,6 +204,82 @@ pub struct PackageManifest {
     pub contents: Contents,
     /// `[rust]`: how the runtime crate is plugged in.
     pub rust: RustSpec,
+    /// `[[asset_kinds]]`: the kinds of asset file the package gives a project (a runtime package's
+    /// loader reads them), so the Studio's browser and Details recognise them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asset_kinds: Vec<AssetKindDecl>,
+}
+
+/// One `[[asset_kinds]]` entry of a `package.toml`:
+///
+/// ```toml
+/// [[asset_kinds]]
+/// id = "SpriteSheet"          # the kind's id (as the catalog and `prism check` name it)
+/// ext = ".sheet.ron"          # the file name ending (or a whole file name, without a dot)
+/// name = "Sprite sheet"       # singular, for Details; default the id
+/// label = "Sprite sheets"     # plural, for the browser's Type chips; default name + "s"
+/// icon = "film"               # a Studio icon, by its name (`grid`, `frame`, `layers`…)
+/// refs = "relative"           # "none" (default), "paths" (asset paths) or "relative" (to the file)
+/// refs_base = "dir"           # with "relative": a field whose value is a folder prefixed to each path
+/// preview = "first-image"     # the browser thumbnail: the first image the file references
+/// preview_cell = "cell"       # crop it to the `(w, h)` this field holds (the first frame)
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssetKindDecl {
+    pub id: String,
+    pub ext: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs_base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_cell: Option<String>,
+}
+
+impl AssetKindDecl {
+    /// The values `refs` takes.
+    pub const REFS: [&'static str; 3] = ["none", "paths", "relative"];
+    /// The values `preview` takes.
+    pub const PREVIEWS: [&'static str; 1] = ["first-image"];
+
+    /// The problems of this entry (empty: it is valid).
+    pub fn problems(&self) -> Vec<String> {
+        let mut p = Vec::new();
+        let at = format!("asset_kinds `{}`", self.id);
+        if self.id.is_empty() || !self.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            p.push(format!("{at}: `id` must be a name of letters, digits and `_`"));
+        }
+        let e = &self.ext;
+        if e.len() < 2 || e.contains('/') || e.chars().any(char::is_whitespace) {
+            p.push(format!("{at}: `ext` must be a file name ending such as `.sheet.ron`"));
+        }
+        if let Some(r) = &self.refs
+            && !Self::REFS.contains(&r.as_str())
+        {
+            p.push(format!("{at}: `refs` is one of {}", Self::REFS.join(", ")));
+        }
+        if self.refs_base.is_some() && self.refs.as_deref() != Some("relative") {
+            p.push(format!("{at}: `refs_base` needs `refs = \"relative\"`"));
+        }
+        if let Some(v) = &self.preview
+            && !Self::PREVIEWS.contains(&v.as_str())
+        {
+            p.push(format!("{at}: `preview` is one of {}", Self::PREVIEWS.join(", ")));
+        }
+        if self.preview_cell.is_some() && self.preview.is_none() {
+            p.push(format!("{at}: `preview_cell` needs `preview`"));
+        }
+        p
+    }
 }
 
 #[derive(Deserialize)]
@@ -214,6 +290,8 @@ struct RawFile {
     contents: Contents,
     #[serde(default)]
     rust: RustSpec,
+    #[serde(default)]
+    asset_kinds: Vec<AssetKindDecl>,
 }
 
 /// The `[rust]` table of a runtime package: what the generated `prism_packages` crate adds.
@@ -473,6 +551,12 @@ impl PackageManifest {
         {
             problems.push(format!("rust.plugin: `{p}` is not a Rust type name"));
         }
+        for (i, k) in raw.asset_kinds.iter().enumerate() {
+            problems.extend(k.problems());
+            if raw.asset_kinds[..i].iter().any(|o| o.id == k.id || o.ext == k.ext) {
+                problems.push(format!("asset_kinds `{}`: its id or ext is declared twice", k.id));
+            }
+        }
         if !problems.is_empty() {
             return Err(PkgError::Invalid {
                 file: file.to_path_buf(),
@@ -499,6 +583,7 @@ impl PackageManifest {
             gallery: r.gallery,
             contents: raw.contents,
             rust: raw.rust,
+            asset_kinds: raw.asset_kinds,
         })
     }
 
@@ -603,6 +688,23 @@ impl PackageManifest {
             }
             if let Some(c) = &self.rust.category {
                 s += &format!("category = {}\n", q(c));
+            }
+        }
+        for k in &self.asset_kinds {
+            s += "\n[[asset_kinds]]\n";
+            s += &format!("id = {}\next = {}\n", q(&k.id), q(&k.ext));
+            for (key, v) in [
+                ("name", &k.name),
+                ("label", &k.label),
+                ("icon", &k.icon),
+                ("refs", &k.refs),
+                ("refs_base", &k.refs_base),
+                ("preview", &k.preview),
+                ("preview_cell", &k.preview_cell),
+            ] {
+                if let Some(v) = v {
+                    s += &format!("{key} = {}\n", q(v));
+                }
             }
         }
         s

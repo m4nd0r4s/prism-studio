@@ -137,6 +137,32 @@ pub struct KindSpec {
     /// pattern matches the whole file name (`pipelines.ron`). The longest match wins.
     pub patterns: Vec<String>,
     pub refs: Refs,
+    /// How the Studio shows a kind it has no built-in words for (a package's kind).
+    pub meta: KindMeta,
+}
+
+/// What a declared kind is called and how it looks (built-in kinds leave it empty: the Studio
+/// knows them).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KindMeta {
+    /// Singular (`Sprite sheet`).
+    pub name: Option<String>,
+    /// Plural, for a Type chip (`Sprite sheets`).
+    pub label: Option<String>,
+    /// A Studio icon, by name (`film`, `grid`).
+    pub icon: Option<String>,
+    /// The browser thumbnail.
+    pub preview: Option<KindPreview>,
+    /// The package that declared it.
+    pub package: Option<String>,
+}
+
+/// How a declared kind is previewed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KindPreview {
+    /// The first image (texture) the file references, cropped from its top left to the `(w, h)`
+    /// held by the field `cell` when there is one: a sprite sheet's first frame.
+    FirstImage { cell: Option<String> },
 }
 
 impl KindSpec {
@@ -145,6 +171,36 @@ impl KindSpec {
             id,
             patterns: patterns.iter().map(|p| (*p).to_string()).collect(),
             refs,
+            meta: KindMeta::default(),
+        }
+    }
+
+    /// The kind a package's `[[asset_kinds]]` entry declares.
+    pub fn from_decl(package: &str, d: &crate::pkg::package::AssetKindDecl) -> Self {
+        let refs = match d.refs.as_deref() {
+            Some("paths") => Refs::Reader(Arc::new(RonPathReader)),
+            Some("relative") => Refs::Reader(Arc::new(RelativePathReader {
+                base_field: d.refs_base.clone(),
+            })),
+            _ => Refs::Leaf,
+        };
+        let name = d.name.clone().unwrap_or_else(|| d.id.clone());
+        Self {
+            id: KindId::new(d.id.clone()),
+            patterns: vec![d.ext.clone()],
+            refs,
+            meta: KindMeta {
+                label: Some(d.label.clone().unwrap_or_else(|| format!("{name}s"))),
+                name: Some(name),
+                icon: d.icon.clone(),
+                preview: match d.preview.as_deref() {
+                    Some("first-image") => Some(KindPreview::FirstImage {
+                        cell: d.preview_cell.clone(),
+                    }),
+                    _ => None,
+                },
+                package: Some(package.to_string()),
+            },
         }
     }
 }
@@ -210,6 +266,27 @@ impl KindRegistry {
             reg.register(spec);
         }
         reg
+    }
+
+    /// Adds the kinds the given packages declare (`[[asset_kinds]]`). A package never replaces one
+    /// of Prism's own kinds: a declaration whose id or file ending is already taken is skipped.
+    pub fn register_package_kinds<'a>(
+        &mut self,
+        packages: impl IntoIterator<Item = &'a crate::pkg::package::PackageManifest>,
+    ) {
+        for m in packages {
+            for d in &m.asset_kinds {
+                let id = KindId::new(d.id.clone());
+                let taken = self.get(&id).is_some_and(|s| s.meta.package.as_deref() != Some(&m.id))
+                    || self
+                        .specs
+                        .iter()
+                        .any(|s| s.id != id && s.patterns.iter().any(|p| p == &d.ext));
+                if !taken {
+                    self.register(KindSpec::from_decl(&m.id, d));
+                }
+            }
+        }
     }
 
     /// Add a kind, replacing one with the same id.
@@ -306,6 +383,78 @@ impl ReferenceReader for RonPathReader {
         }
         Ok(refs)
     }
+}
+
+/// The references of a package kind whose paths are relative to the file's own folder (a sprite
+/// sheet's clip images): every string literal that, joined to the folder (and to the value of the
+/// `base_field` literal when there is one), names a registered asset that exists. A literal that
+/// starts with `/` is from the asset root. They are [`RefClass::Symbol`] links: a move does not
+/// rewrite them (the text is not the asset path), but the dependency index, the previews and the
+/// Details panel see them.
+pub struct RelativePathReader {
+    pub base_field: Option<String>,
+}
+
+impl ReferenceReader for RelativePathReader {
+    fn references(&self, ctx: &ReadContext<'_>) -> Result<Vec<RawRef>, ReadError> {
+        let lits = ron_string_literals(ctx.text)?;
+        let folder = ctx.path.rsplit_once('/').map_or("", |(d, _)| d);
+        let base = self.base_field.as_deref().and_then(|f| {
+            lits.iter().find_map(|l| {
+                let before = ctx.text[..l.start.saturating_sub(1)].trim_end();
+                before
+                    .strip_suffix(':')
+                    .map(str::trim_end)
+                    .filter(|b| b.ends_with(f) && !b[..b.len() - f.len()].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+                    .map(|_| ctx.text[l.clone()].to_string())
+            })
+        });
+        let mut refs = Vec::new();
+        for lit in lits {
+            let value = &ctx.text[lit.clone()];
+            if value.is_empty() || value.contains("://") || value.chars().any(char::is_whitespace) {
+                continue;
+            }
+            let target = if let Some(abs) = value.strip_prefix('/') {
+                abs.to_string()
+            } else {
+                let mut t = String::from(folder);
+                for part in [base.as_deref().unwrap_or(""), value] {
+                    if part.is_empty() {
+                        continue;
+                    }
+                    if !t.is_empty() && !t.ends_with('/') {
+                        t.push('/');
+                    }
+                    t.push_str(part);
+                }
+                normalize_rel(&t)
+            };
+            if ctx.registry.classify(&target).is_some() {
+                refs.push(RawRef {
+                    target,
+                    span: lit,
+                    class: RefClass::Symbol,
+                });
+            }
+        }
+        Ok(refs)
+    }
+}
+
+/// `a/./b/../c` is `a/c`.
+fn normalize_rel(p: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for part in p.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            x => out.push(x),
+        }
+    }
+    out.join("/")
 }
 
 /// The references of a `.scene.ron`: every string literal that names a registered kind of asset,

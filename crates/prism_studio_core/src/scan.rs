@@ -61,6 +61,18 @@ fn hash_file(path: &Path) -> std::io::Result<String> {
     Ok(hex)
 }
 
+/// Folders at the top of an asset root that tools generate (Cargo's `target/`, the engine's
+/// `imported_assets/`): they are never assets, whatever files they hold (`assets/target/prism/wesl`
+/// is the shaders Prism writes). Folders that start with a dot are skipped everywhere.
+pub const GENERATED_DIRS: &[&str] = &["target", "imported_assets"];
+
+/// `rel` (an asset path) is inside a generated folder of its root ([`GENERATED_DIRS`]).
+pub fn is_generated(rel: &str) -> bool {
+    rel.split('/')
+        .next()
+        .is_some_and(|top| rel.contains('/') && GENERATED_DIRS.contains(&top))
+}
+
 impl Scan {
     /// Walk every asset root. With `prev`, a file whose size and modification time are unchanged
     /// keeps its previous hash (no re-read).
@@ -92,6 +104,9 @@ impl Scan {
                     };
                     if file_type.is_dir() {
                         if let Some(rel) = root.rel_of(&entry.path()) {
+                            if GENERATED_DIRS.contains(&rel.as_str()) && root.only.is_none() {
+                                continue;
+                            }
                             scan.dirs.insert(rel);
                         }
                         stack.push(entry.path());
@@ -141,6 +156,7 @@ impl Scan {
                 .find(|(_, p)| p.is_file());
             let kind = registry.kind_of(rel);
             let skip = ignore.is_ignored(rel)
+                || is_generated(rel)
                 || (rel == "catalog.ron" && found.as_ref().is_some_and(|(i, _)| *i == 0));
             match (found, kind) {
                 (Some((root, path)), Some(kind)) if !skip => {

@@ -160,6 +160,21 @@ fn package_mounts(project: &Project) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+/// Prism's own asset kinds, then those the installed packages declare (`[[asset_kinds]]` in their
+/// `package.toml`), then those the editor extensions registered.
+pub fn kind_registry(project: &Project, extension_kinds: &[(String, String)]) -> KindRegistry {
+    let mut reg = KindRegistry::builtin();
+    reg.register_package_kinds(project.packages().iter().filter_map(|m| m.manifest.as_ref()));
+    for (id, pattern) in extension_kinds {
+        reg.register(crate::kind::KindSpec::new(
+            crate::kind::KindId::new(id.clone()),
+            &[pattern.as_str()],
+            crate::kind::Refs::Leaf,
+        ));
+    }
+    reg
+}
+
 /// A note for the log without a logging dependency (the core has none): stderr.
 fn tracing_note(msg: &str) {
     eprintln!("prism: {msg}");
@@ -250,7 +265,7 @@ impl Session {
                 studio: m.studio.clone(),
             });
         }
-        let registry = Arc::new(KindRegistry::builtin());
+        let registry = Arc::new(kind_registry(&project, &[]));
         let mut docs = Documents::new(project.root(), registry.clone());
         docs.set_mounts(package_mounts(&project));
         let watcher = ProjectWatcher::start(
@@ -409,20 +424,18 @@ impl Session {
             return false;
         }
         self.extra_kinds = kinds.to_vec();
-        let mut reg = KindRegistry::builtin();
-        for (id, pattern) in kinds {
-            reg.register(crate::kind::KindSpec::new(
-                crate::kind::KindId::new(id.clone()),
-                &[pattern.as_str()],
-                crate::kind::Refs::Leaf,
-            ));
-        }
-        let reg = Arc::new(reg);
-        self.registry = reg.clone();
-        self.docs.set_registry(reg);
+        self.rebuild_registry();
         self.refresh_library();
         self.assets_revision += 1;
         true
+    }
+
+    /// Builds the kinds again (Prism's, the packages', the extensions') and gives them to the
+    /// documents.
+    fn rebuild_registry(&mut self) {
+        let reg = Arc::new(kind_registry(&self.project, &self.extra_kinds));
+        self.registry = reg.clone();
+        self.docs.set_registry(reg);
     }
 
     /// The asset kinds.
@@ -1072,7 +1085,10 @@ impl Session {
         let LibraryCell::Ready(lib) = &mut *cell else {
             return None;
         };
-        let r = lib.refresh(&self.project, &self.registry).ok()?;
+        let mut r = lib.refresh(&self.project, &self.registry).ok()?;
+        if !r.changed.is_empty() && lib.auto_import(&self.project, &r.changed) > 0 {
+            r.catalog_changed = true;
+        }
         if !r.is_empty() {
             self.assets_revision += 1;
         }
@@ -1143,6 +1159,8 @@ impl Session {
             tracing_note(&format!("package scripts not linked: {e}"));
         }
         self.docs.set_mounts(package_mounts(&self.project));
+        // the packages may declare asset kinds (`[[asset_kinds]]`)
+        self.rebuild_registry();
         // a restarted watcher sees the linked folders that are mounted now
         if let Ok(w) = ProjectWatcher::start(
             &self.project,
@@ -1560,7 +1578,8 @@ impl Session {
     /// How an asset is previewed and under which key (the key follows its content and what it
     /// depends on).
     pub fn preview_plan(&self, path: &str) -> Option<crate::previews::Plan> {
-        self.with_library(|l| crate::previews::plan(l, path))
+        let reg = self.registry.clone();
+        self.with_library(|l| crate::previews::plan_with(l, Some(&reg), path))
             .flatten()
     }
 

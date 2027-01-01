@@ -120,6 +120,7 @@ fn how_name(h: &How) -> &'static str {
         How::Scene => "Scene",
         How::Model => "Model",
         How::Ui => "Ui",
+        How::Frame { .. } => "Frame",
         How::Icon(_) => "Icon",
     }
 }

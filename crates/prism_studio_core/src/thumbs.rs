@@ -81,6 +81,9 @@ pub enum Make {
     Graph,
     /// The waveform over the spectrogram of a `.wav` or `.ogg`.
     Wave,
+    /// A package kind's picture: the image (the source), cropped from its top left to the
+    /// `(w, h)` of the field `cell` of the file `of` (a sprite sheet's first frame).
+    Frame { of: PathBuf, cell: Option<String> },
     /// Only what the cache has (a picture the Studio rendered before); [`MISS`] otherwise.
     Cached,
     /// Writes a picture the Studio rendered into the cache (nothing is reported back).
@@ -229,6 +232,32 @@ fn make(
         Make::Store(t) => {
             store(cache_dir, key.strip_prefix("store:").unwrap_or(key), t);
             Ok((None, false))
+        }
+        Make::Frame { of, cell } => {
+            if let Some(t) = cached(cache_dir, key) {
+                return Ok((Some(Preview::Image(t)), true));
+            }
+            let crop = match cell {
+                Some(f) => std::fs::read_to_string(of)
+                    .ok()
+                    .and_then(|t| crate::previews::ron_pair(&t, f)),
+                None => None,
+            };
+            let mut img = image::open(src).map_err(|e| format!("cannot decode the image: {e}"))?;
+            if let Some((w, h)) = crop
+                && w > 0
+                && h > 0
+            {
+                img = img.crop_imm(0, 0, w.min(img.width()), h.min(img.height()));
+            }
+            let small = if img.width() <= SIZE && img.height() <= SIZE {
+                img.into_rgba8()
+            } else {
+                img.thumbnail(SIZE, SIZE).into_rgba8()
+            };
+            let t = from_rgba(small);
+            store(cache_dir, key, &t);
+            Ok((Some(Preview::Image(t)), false))
         }
         Make::Data => card(&crate::previews::data_card),
         Make::Input => card(&crate::previews::input_card),

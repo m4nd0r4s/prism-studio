@@ -40,6 +40,7 @@ pub fn new_package(
         gallery: Vec::new(),
         contents: Default::default(),
         rust: Default::default(),
+        asset_kinds: Vec::new(),
     };
     let mut files: Vec<(String, String)> = Vec::new();
     if kinds

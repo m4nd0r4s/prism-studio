@@ -69,6 +69,9 @@ pub struct Children {
     pub files: Vec<String>,
 }
 
+/// A refresh that finds at least this many new untracked files imports them (a dropped folder).
+pub const AUTO_IMPORT_MIN: usize = 5;
+
 /// The project's assets in memory.
 #[derive(Clone, Debug)]
 pub struct Library {
@@ -132,6 +135,42 @@ impl Library {
             self.revision += 1;
         }
         Ok(out)
+    }
+
+    /// Adds the new files nothing in the catalog knows to the catalog (a folder dropped into
+    /// `assets/` is imported as it is, with no warning per file). Does nothing while the catalog is
+    /// missing (that is its own problem) or while a catalog entry's file is gone: that may be a
+    /// move, and `prism check --fix` or the repair dialog decides. A batch smaller than
+    /// [`AUTO_IMPORT_MIN`] is left alone. Returns how many were added.
+    pub fn auto_import(&mut self, project: &Project, changed: &[String]) -> usize {
+        if self.catalog_text.is_none() {
+            return 0;
+        }
+        let rec = crate::repair::reconcile(&self.catalog, &self.scan);
+        // only what just appeared, and only a batch: one new file is an operation of the Studio
+        // (it tracks it itself, as one undoable step), a dropped folder is not
+        let new: Vec<String> = rec
+            .untracked
+            .iter()
+            .filter(|p| changed.contains(p))
+            .cloned()
+            .collect();
+        if !rec.vanished.is_empty() || new.len() < AUTO_IMPORT_MIN {
+            return 0;
+        }
+        let mut catalog = self.catalog.clone();
+        let added = crate::repair::track(&mut catalog, &self.scan, &new);
+        if added == 0 {
+            return 0;
+        }
+        let path = project.catalog_path();
+        if catalog.save(&path).is_err() {
+            return 0;
+        }
+        self.catalog = catalog;
+        self.catalog_text = std::fs::read_to_string(&path).ok();
+        self.revision += 1;
+        added
     }
 
     /// Grows with every change: a view rebuilds on it.
@@ -365,6 +404,31 @@ pub(crate) mod tests {
         assert_eq!(used[1].lines.len(), 2);
         assert!(lib.is_referenced("textures/moss.png"));
         assert!(!lib.is_referenced("materials/mossy.mat.ron"));
+    }
+
+    #[test]
+    fn a_dropped_folder_is_imported_into_the_catalog() {
+        let (_g, project, mut lib) = lib_of(&[("a.mat.ron", "()")]);
+        let reg = KindRegistry::builtin();
+        crate::repair::fix_all(&project, &reg).unwrap();
+        let r = lib.refresh(&project, &reg).unwrap();
+        assert_eq!(lib.auto_import(&project, &r.changed), 0, "nothing new");
+        put(&project, "one.mat.ron", "()");
+        let r = lib.refresh(&project, &reg).unwrap();
+        assert_eq!(lib.auto_import(&project, &r.changed), 0, "one file is not a drop");
+        for i in 0..5 {
+            put(&project, &format!("pack/t{i}.mat.ron"), "()");
+        }
+        let r = lib.refresh(&project, &reg).unwrap();
+        assert_eq!(lib.auto_import(&project, &r.changed), 5);
+        assert!(lib.catalog().by_path("pack/t1.mat.ron").is_some());
+        assert!(lib.catalog().by_path("one.mat.ron").is_none(), "what was there before stays");
+        assert_eq!(lib.catalog().len(), 6);
+        // a vanished entry may be a move: nothing is imported until it is decided
+        fs::remove_file(project.root().join("assets/a.mat.ron")).unwrap();
+        put(&project, "z.mat.ron", "()");
+        let r = lib.refresh(&project, &reg).unwrap();
+        assert_eq!(lib.auto_import(&project, &r.changed), 0);
     }
 
     #[test]

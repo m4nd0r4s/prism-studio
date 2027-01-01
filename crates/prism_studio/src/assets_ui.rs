@@ -2207,7 +2207,14 @@ pub(crate) fn request_plan(studio: &mut Studio, cache: &mut ThumbCache, plan: &P
     let Some(abs) = s.asset_abs(&plan.render) else {
         return;
     };
-    let make = match plan.how {
+    let make = match &plan.how {
+        How::Frame { of, cell } => match s.asset_abs(of) {
+            Some(of) => Make::Frame {
+                of,
+                cell: cell.clone(),
+            },
+            None => return,
+        },
         How::Image => Make::Image,
         How::Data => Make::Data,
         How::Script => Make::Script,

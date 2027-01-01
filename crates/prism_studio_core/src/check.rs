@@ -687,18 +687,46 @@ fn check_catalog(
             .at(shown.clone(), None, None),
         );
     }
-    for path in &rec.untracked {
+    if rec.untracked.len() <= UNTRACKED_LISTED {
+        for path in &rec.untracked {
+            report.problems.push(
+                Problem::new(
+                    Severity::Warning,
+                    "catalog/untracked",
+                    format!("`{path}` is not in the catalog (`prism check --fix` adds it)"),
+                )
+                .at(shown.clone(), None, None),
+            );
+        }
+    } else {
+        // a dropped folder of a thousand files is one warning, not a thousand
+        let mut folders: std::collections::BTreeMap<&str, usize> = Default::default();
+        for path in &rec.untracked {
+            let top = path.split_once('/').map_or("(the root)", |(top, _)| top);
+            *folders.entry(top).or_default() += 1;
+        }
+        let list = folders
+            .iter()
+            .map(|(f, n)| format!("`{f}` ({n})"))
+            .collect::<Vec<_>>()
+            .join(", ");
         report.problems.push(
             Problem::new(
                 Severity::Warning,
                 "catalog/untracked",
-                format!("`{path}` is not in the catalog (`prism check --fix` adds it)"),
+                format!(
+                    "{} assets are not in the catalog, in {list} (`prism check --fix` adds them)",
+                    rec.untracked.len()
+                ),
             )
             .at(shown.clone(), None, None),
         );
     }
     Some(rec)
 }
+
+/// More untracked files than this are reported as one summary warning.
+const UNTRACKED_LISTED: usize = 20;
 
 /// The data assets (S9): each must read, its chain must hold (a parent that is there, no loop, one
 /// type) and it must say a type. What the type's schema says about the values needs the game's
@@ -1013,6 +1041,31 @@ mod tests {
         repair::fix_all(&project, &KindRegistry::builtin()).unwrap();
         let report = run(&project);
         assert!(report.problems.is_empty(), "{:#?}", report.problems);
+    }
+
+    #[test]
+    fn a_dropped_folder_is_one_summary_warning() {
+        let (_g, project) = temp_project();
+        for i in 0..30 {
+            put(&project, &format!("pack/tex{i}.png"), "a");
+        }
+        let report = run(&project);
+        assert_eq!(codes(&report), ["catalog/untracked"]);
+        assert!(report.problems[0].message.contains("`pack` (30)"), "{:?}", report.problems);
+        assert_eq!(report.stats.untracked, 30);
+    }
+
+    #[test]
+    fn generated_folders_are_not_assets() {
+        let (_g, project) = temp_project();
+        put(&project, "target/prism/wesl/a.wesl", "x");
+        put(&project, "imported_assets/b.png", "x");
+        put(&project, "tex/c.png", "x");
+        repair::fix_all(&project, &KindRegistry::builtin()).unwrap();
+        let catalog = crate::catalog::Catalog::load(&project.catalog_path()).unwrap();
+        let paths: Vec<_> = catalog.iter().map(|(_, e)| e.path.clone()).collect();
+        assert_eq!(paths, ["tex/c.png"]);
+        assert!(run(&project).problems.is_empty());
     }
 
     #[test]

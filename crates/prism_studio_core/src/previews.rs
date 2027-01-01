@@ -19,7 +19,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::kind::{KindId, kinds};
+use crate::kind::{KindId, KindPreview, KindRegistry, kinds};
 use crate::library::Library;
 use crate::thumbs::{self, Thumb};
 
@@ -51,6 +51,14 @@ pub enum How {
     Model,
     /// A UI document at a small resolution (the Studio renders it).
     Ui,
+    /// A package kind's picture: the first image the file references (`render`), cropped from the
+    /// top left to the `(w, h)` of the file's field `cell` when set (a sprite sheet's first
+    /// frame). A worker makes it.
+    Frame {
+        /// The asset that declares the crop (the sheet).
+        of: String,
+        cell: Option<String>,
+    },
     /// Nothing to draw: the kind's icon, and why.
     Icon(String),
 }
@@ -78,6 +86,7 @@ impl How {
             How::Scene => "scene",
             How::Model => "model",
             How::Ui => "ui",
+            How::Frame { .. } => "frame",
             How::Icon(_) => "icon",
         }
     }
@@ -98,9 +107,39 @@ pub struct Plan {
 /// The way and the key of the preview of `path`, from the library (its kinds, content hashes and
 /// dependency index). `None` for a path the library does not have.
 pub fn plan(lib: &Library, path: &str) -> Option<Plan> {
+    plan_with(lib, None, path)
+}
+
+/// [`plan`], knowing the kinds packages declared (their `preview`).
+pub fn plan_with(lib: &Library, registry: Option<&KindRegistry>, path: &str) -> Option<Plan> {
     let info = lib.get(path)?;
     let mut render = path.to_string();
+    let declared = registry
+        .and_then(|r| r.get(&info.kind))
+        .and_then(|s| s.meta.preview.clone());
+    let mut key_from: Option<String> = None;
     let how = match &info.kind {
+        _ if declared.is_some() => {
+            let Some(KindPreview::FirstImage { cell }) = declared else {
+                unreachable!()
+            };
+            let image = lib.index().dependencies_of(path).iter().find(|r| {
+                r.resolved
+                    && thumbs::supported(&r.target)
+                    && lib.get(&r.target).is_some_and(|f| f.kind == kinds::TEXTURE)
+            });
+            match image {
+                Some(r) => {
+                    render = r.target.clone();
+                    key_from = Some(path.to_string());
+                    How::Frame {
+                        of: path.to_string(),
+                        cell,
+                    }
+                }
+                None => How::Icon("it names no image that exists".into()),
+            }
+        }
         k if *k == kinds::TEXTURE => {
             if thumbs::supported(path) {
                 How::Image
@@ -162,7 +201,7 @@ pub fn plan(lib: &Library, path: &str) -> Option<Plan> {
             render,
         });
     }
-    let key = key_of(lib, &render, &how);
+    let key = key_of(lib, key_from.as_deref().unwrap_or(&render), &how);
     Some(Plan { key, how, render })
 }
 
@@ -193,6 +232,29 @@ fn key_of(lib: &Library, render: &str, how: &How) -> String {
     }
     let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
     hex[..24].to_string()
+}
+
+/// The `(w, h)` a RON file's field holds (`cell: (100, 100)`), if it does.
+pub fn ron_pair(text: &str, field: &str) -> Option<(u32, u32)> {
+    let mut rest = text;
+    while let Some(i) = rest.find(field) {
+        let before_ok = rest[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        let after = rest[i + field.len()..].trim_start();
+        if before_ok && let Some(v) = after.strip_prefix(':') {
+            let v = v.trim_start().strip_prefix('(')?;
+            let inner = &v[..v.find(')')?];
+            let mut it = inner.split(',').map(|n| n.trim().trim_end_matches(".0").parse::<u32>());
+            if let (Some(Ok(w)), Some(Ok(h))) = (it.next(), it.next()) {
+                return Some((w, h));
+            }
+            return None;
+        }
+        rest = &rest[i + field.len()..];
+    }
+    None
 }
 
 // ---- cards ---------------------------------------------------------------------------------------

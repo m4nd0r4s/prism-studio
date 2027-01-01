@@ -26,7 +26,8 @@ machine-specific absolute paths. It is regenerated on install, remove, update an
 [dependencies]
 prism_packages = { path = ".prism/gen/prism_packages" }
 
-[patch.crates-io]   # package crates name bevy_gobo / gobo by version
+[patch.crates-io]   # package crates name bevy_gobo / gobo / bevy_prism by version
+bevy_prism = { path = "<prism>/crates/bevy_prism" }   # for packages that ship materials or post effects
 bevy_gobo = { path = "<gobo>/bevy/bevy_gobo" }
 gobo = { path = "<gobo>/crates/gobo" }
 ```
