@@ -14,6 +14,17 @@ cargo run --release -p prism_studio                  # the hub
 cargo run --release -p prism_studio -- ~/dev/halflight   # open a project at start
 ```
 
+### The `prism` command line on your PATH
+
+The CLI (`prism new`, `check`, `pkg`, `export`, `templates`) is built with the workspace as `target/debug/prism`. To have it as a plain `prism` command, install it into Cargo's bin folder:
+
+```sh
+scripts/install-cli.sh                       # = cargo install --path crates/prism_cli --locked --force
+cargo install --path crates/prism_cli --locked   # the same, by hand
+```
+
+`~/.cargo/bin` must be on your `PATH` (rustup normally does that). The script never edits your shell profile: when the folder is not on the `PATH` it says so and prints the line to add. Run it again after updating the repository to refresh the command.
+
 | Variable | Effect |
 |---|---|
 | `PRISM_STUDIO_CONFIG_DIR` | where per-user state lives (default `~/.config/prism-studio`): `recents.ron`, and `ui.ron` (the shell's layout) |
