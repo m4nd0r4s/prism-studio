@@ -260,9 +260,11 @@ mechanism applies to **every** package with `[contents] assets`.
   the project history (the files, the catalog and `Prism.toml` / `prism.lock` together).
 - **`[contents] project`** (K5) is still there for a package that needs files at exact project
   paths; `assets` is the normal key. Material packs, UI kits and asset packs use `assets`.
-- **Linked dev packages** are copied on link and again on `prism pkg update <id>` (the Marketplace's
-  Update); there is no hot reload of the copy. A file deleted by hand is brought back by the next
-  update (a linked package keeps no memory of what you deleted).
+- **Linked dev packages** are copied on link; while the Studio is open a change in the package's folder
+  reaches the copy by itself (so the game reloads it), and `prism pkg update <id>` (the Marketplace's
+  Update) does the same. An edited copy is kept and a file you deleted is not brought back:
+  `.prism/linked/<package>.json` (local) says what the package had at the last copy. Undo of the link
+  takes the live copies back too.
 - **What `pkg://` is left for.** Editor-extension code, which never ships in the game
   (`pkg://<id>/editor/…` in an extension's errors and its own file reads), and the read-only
   Assets view of a script library's Gobo modules (`pkg://<id>/scripts/…`). A game never reads a

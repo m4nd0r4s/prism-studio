@@ -82,6 +82,9 @@ pub enum FileClass {
     AssetMeta { asset_path: String },
     /// A Gobo file of the Studio's extensions directory.
     Extension,
+    /// A file a **linked** dev package copies into the project (its `[contents] assets` and `project`):
+    /// the project's copy follows it.
+    LinkedSource,
     /// Anything else that is not ignored.
     Other,
 }
@@ -152,6 +155,7 @@ pub struct Classifier {
     ignore_dirs: Vec<String>,
     asset_roots: Vec<crate::project::AssetRoot>,
     extension_roots: Vec<PathBuf>,
+    linked_sources: Vec<PathBuf>,
     ignore: IgnoreMatcher,
     registry: Arc<KindRegistry>,
 }
@@ -159,7 +163,18 @@ pub struct Classifier {
 /// Directories (first path component) that are never reported.
 const IGNORED_TOP: [&str; 3] = ["target", ".git", "imported_assets"];
 /// Generated parts of `.prism/`.
-const IGNORED_PRISM: [&str; 3] = ["cache", "index", "history"];
+const IGNORED_PRISM: [&str; 4] = ["cache", "index", "history", "linked"];
+
+/// The folders of linked packages whose files are copied into the project.
+fn linked_sources(project: &Project) -> Vec<PathBuf> {
+    project
+        .packages()
+        .iter()
+        .filter(|m| m.linked)
+        .flat_map(crate::pkg::install::copied_dirs)
+        .map(|d| normalize(&d))
+        .collect()
+}
 
 impl Classifier {
     pub fn new(project: &Project, registry: Arc<KindRegistry>, config: &WatchConfig) -> Self {
@@ -168,6 +183,7 @@ impl Classifier {
             ignore_dirs: config.ignore_dirs.clone(),
             asset_roots: project.asset_roots(),
             extension_roots: project.layout().extension_roots,
+            linked_sources: linked_sources(project),
             ignore: project.ignore_matcher(),
             registry,
         }
@@ -178,6 +194,14 @@ impl Classifier {
         let abs = normalize(abs);
         if let Some(found) = self.classify_package(&abs) {
             return found;
+        }
+        if let Some(dir) = self.linked_sources.iter().find(|d| abs.starts_with(d)) {
+            let hidden = abs.strip_prefix(dir).is_ok_and(|r| {
+                slash(r)
+                    .split('/')
+                    .any(|n| n.starts_with('.') || n.ends_with('~') || n.ends_with(".prism-tmp"))
+            });
+            return (!hidden).then_some(FileClass::LinkedSource);
         }
         let rel_path = abs.strip_prefix(&self.root).ok()?;
         let rel = slash(rel_path);
@@ -308,6 +332,7 @@ impl Classifier {
             .filter(|r| r.package.as_ref().is_none_or(|p| p.linked))
             .map(|r| r.base())
             .chain(self.extension_roots.iter().cloned())
+            .chain(self.linked_sources.iter().cloned())
         {
             visit(&root, true);
         }
@@ -538,6 +563,7 @@ impl ProjectWatcher {
             .collect();
         deep.push(project.root().join("src"));
         deep.extend(project.layout().extension_roots);
+        deep.extend(linked_sources(project));
         // the Gobo scripts' root: a game's scripts reload while it plays, and the Studio says so
         // (S7). Often outside the asset roots (`scripts/` beside `src/`), so it is watched itself.
         let scripts = project.root().join(&project.manifest().scripts.root);

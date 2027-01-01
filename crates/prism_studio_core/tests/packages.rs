@@ -637,6 +637,111 @@ fn a_linked_dev_package_is_copied_on_link_and_again_on_update() {
 }
 
 #[test]
+fn a_linked_package_does_not_bring_back_a_file_that_was_deleted() {
+    let e = env();
+    let dev = mats(&e.root, "0.1.0", "");
+    let mut s = e.open();
+    let plan = s.pkg_plan(&Op::Link { dir: dev.clone() }).unwrap();
+    s.pkg_apply(&plan).unwrap();
+    let tex = e.proj.join("assets/packages/t_mats/textures/grid.png");
+    // deleted in the Studio: the catalog forgets it too
+    s.delete_assets(&["packages/t_mats/textures/grid.png".into()])
+        .unwrap();
+    assert!(!tex.exists());
+    fs::write(dev.join("assets/textures/new.png"), "new").unwrap();
+    let update = Op::Update {
+        id: Some("t.mats".into()),
+    };
+    let plan = s.pkg_plan(&update).unwrap();
+    s.pkg_apply(&plan).unwrap();
+    assert!(!tex.exists(), "the person deleted it");
+    assert!(
+        e.proj
+            .join("assets/packages/t_mats/textures/new.png")
+            .is_file()
+    );
+    assert!(s.pkg_plan(&update).unwrap().is_noop());
+    // removed and linked again: everything is there again
+    let plan = s
+        .pkg_plan(&Op::Remove {
+            id: "t.mats".into(),
+        })
+        .unwrap();
+    s.pkg_apply(&plan).unwrap();
+    assert!(!e.proj.join(".prism/linked/t_mats.json").exists());
+    let plan = s.pkg_plan(&Op::Link { dir: dev }).unwrap();
+    s.pkg_apply(&plan).unwrap();
+    assert!(tex.is_file());
+}
+
+/// Polls the session until `done`, as the Studio does each frame.
+fn poll_until(s: &mut Session, what: &str, done: impl Fn() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+        s.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_change_in_a_linked_package_reaches_the_project_while_the_studio_is_open() {
+    let e = env();
+    let dev = mats(&e.root, "0.1.0", "");
+    e.publish(&make_package(
+        &e.root,
+        "t.other",
+        "1.0.0",
+        "",
+        "",
+        &[("assets/a.png", "a"), ("scripts/a.gobo", "//")],
+    ));
+    let mut s = e.open();
+    install(&mut s, "t.other");
+    let plan = s.pkg_plan(&Op::Link { dir: dev.clone() }).unwrap();
+    s.pkg_apply(&plan).unwrap();
+    let at = |rel: &str| e.proj.join("assets/packages/t_mats").join(rel);
+    let read = |rel: &str| fs::read_to_string(at(rel)).unwrap_or_default();
+    std::thread::sleep(Duration::from_millis(300));
+
+    fs::write(dev.join("assets/textures/grid.png"), "changed").unwrap();
+    fs::create_dir_all(dev.join("assets/fx")).unwrap();
+    fs::write(dev.join("assets/fx/new.png"), "new").unwrap();
+    poll_until(&mut s, "the copies follow", || {
+        read("textures/grid.png") == "changed" && read("fx/new.png") == "new"
+    });
+    // an edit of the copy is kept, a file the package drops goes, other packages are not touched
+    fs::write(at("textures/grid.png"), "mine").unwrap();
+    fs::write(dev.join("assets/textures/grid.png"), "changed again").unwrap();
+    fs::remove_file(dev.join("assets/fx/new.png")).unwrap();
+    poll_until(&mut s, "the dropped file goes", || {
+        !at("fx/new.png").exists()
+    });
+    assert_eq!(read("textures/grid.png"), "mine");
+    assert!(e.proj.join("assets/packages/t_other/a.png").is_file());
+}
+
+#[test]
+fn undo_of_a_link_takes_the_live_copies_back_too() {
+    let e = env();
+    let dev = mats(&e.root, "0.1.0", "");
+    let mut s = e.open();
+    let plan = s.pkg_plan(&Op::Link { dir: dev.clone() }).unwrap();
+    s.pkg_apply(&plan).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    fs::write(dev.join("assets/textures/grid.png"), "changed").unwrap();
+    fs::write(dev.join("assets/textures/new.png"), "new").unwrap();
+    let dir = e.proj.join("assets/packages/t_mats/textures");
+    poll_until(&mut s, "the copies follow", || {
+        fs::read_to_string(dir.join("grid.png")).unwrap_or_default() == "changed"
+            && dir.join("new.png").is_file()
+    });
+    s.undo_assets().unwrap();
+    assert!(!e.proj.join("assets/packages").exists());
+    assert!(s.project().packages().is_empty());
+}
+
+#[test]
 fn a_fresh_checkout_restores_the_cache_from_the_lock() {
     let e = env();
     e.publish(&mats(&e.root, "1.0.0", ""));

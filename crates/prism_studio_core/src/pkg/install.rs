@@ -521,13 +521,32 @@ pub fn plan(project: &Project, reg: &Registry, op: &Op) -> Result<PkgPlan, PkgEr
             .into_iter()
             .filter(|m| !m.linked)
             .collect();
-        let v = vendor_edits(
-            &root,
-            &catalog,
-            &source_files(&old_mounts)?,
-            &source_files(&new_mounts)?,
-        );
+        let mut old = source_files(&old_mounts)?;
+        let new = source_files(&new_mounts)?;
+        // a linked folder has no older version to compare with: what it had last time is written down
+        let mut copied = BTreeSet::new();
+        for p in old_lock.packages.iter().filter(|p| p.path.is_some()) {
+            if let Some(last) = read_linked_record(project.root(), &p.id, &p.version) {
+                copied.insert(p.id.clone());
+                old.extend(last);
+            }
+        }
+        let v = vendor_edits(&root, &catalog, &copied, &old, &new);
         files.extend(v.edits);
+        let linked = |id: &str| new_mounts.iter().any(|m| m.id == id && m.linked);
+        let ids: BTreeSet<&str> = old_lock
+            .packages
+            .iter()
+            .map(|p| p.id.as_str())
+            .chain(new_mounts.iter().map(|m| m.id.as_str()))
+            .collect();
+        for id in ids {
+            files.extend(linked_record_edit(
+                project.root(),
+                id,
+                linked(id).then_some(&new),
+            ));
+        }
         notes = v.notes;
         dirs_made = v.dirs_made;
         dirs_removed = v.dirs_removed;
@@ -629,6 +648,134 @@ fn source_files(mounts: &[super::lock::PkgMount]) -> Result<BTreeMap<String, Src
     }
 }
 
+/// Where the files a linked package had at the last copy are written down (path to hash). It tells a
+/// file the person deleted from one the package just got, as the cache does for an installed package.
+/// Local to this machine, as the link is.
+fn linked_record(root: &Path, id: &str) -> PathBuf {
+    root.join(".prism/linked")
+        .join(format!("{}.json", script_module(id)))
+}
+
+fn read_linked_record(root: &Path, id: &str, version: &Version) -> Option<BTreeMap<String, Src>> {
+    let text = fs::read(linked_record(root, id)).ok()?;
+    let files: BTreeMap<String, String> = serde_json::from_slice(&text).ok()?;
+    Some(
+        files
+            .into_iter()
+            .map(|(rel, hash)| {
+                let src = Src {
+                    id: id.to_string(),
+                    version: version.clone(),
+                    hash,
+                    bytes: Vec::new(),
+                };
+                (rel, src)
+            })
+            .collect(),
+    )
+}
+
+/// The edit that writes the record of a linked package from `files`; without them (it is not linked)
+/// the one that takes the record away. `None`: the record is right.
+fn linked_record_edit(
+    root: &Path,
+    id: &str,
+    files: Option<&BTreeMap<String, Src>>,
+) -> Option<FileEdit> {
+    let path = linked_record(root, id);
+    let before = fs::read(&path).ok();
+    let after = files.map(|f| {
+        let hashes: BTreeMap<&str, &str> = f
+            .iter()
+            .filter(|(_, s)| s.id == id)
+            .map(|(rel, s)| (rel.as_str(), s.hash.as_str()))
+            .collect();
+        serde_json::to_vec_pretty(&hashes).unwrap_or_default()
+    });
+    (before != after).then_some(FileEdit {
+        path,
+        before,
+        after,
+    })
+}
+
+/// The folders of a linked package whose files are copied into the project.
+pub(crate) fn copied_dirs(m: &super::lock::PkgMount) -> Vec<PathBuf> {
+    let project = m
+        .manifest
+        .as_ref()
+        .and_then(|x| x.contents.project.as_ref())
+        .map(|p| m.dir.join(p.trim_end_matches('/')));
+    m.assets.iter().cloned().chain(project).collect()
+}
+
+/// What brings the project's copies of its **linked** packages to what their folders have now: the
+/// live half of a link (`prism pkg update` does the same with the whole project). Nothing else of the
+/// project changes, and what the person edited or deleted stays so. `None`: nothing to do, or a linked
+/// folder cannot be read right now.
+pub fn sync_linked(project: &Project) -> Result<Option<PkgPlan>, PkgError> {
+    let Some(root) = project.primary_root().map(|r| r.path) else {
+        return Ok(None);
+    };
+    let linked: Vec<_> = project
+        .packages()
+        .iter()
+        .filter(|m| m.linked && m.problem.is_none())
+        // a folder that is away (a checkout under way) is not a package without files
+        .filter(|m| {
+            let declares = m
+                .manifest
+                .as_ref()
+                .is_some_and(|x| x.contents.assets.is_some());
+            declares == m.assets.is_some() && copied_dirs(m).iter().all(|d| d.is_dir())
+        })
+        .cloned()
+        .collect();
+    let mut catalog = Catalog::load_or_empty(&project.catalog_path()).unwrap_or_default();
+    let others: Vec<_> = catalog
+        .iter()
+        .filter(|(_, e)| {
+            e.origin
+                .as_ref()
+                .is_some_and(|o| !linked.iter().any(|m| m.id == o.package))
+        })
+        .map(|(g, _)| g.clone())
+        .collect();
+    for g in others {
+        catalog.take(&g);
+    }
+    let new = source_files(&linked)?;
+    let mut old = BTreeMap::new();
+    let mut copied = BTreeSet::new();
+    for m in &linked {
+        if let Some(last) = read_linked_record(project.root(), &m.id, &m.version) {
+            copied.insert(m.id.clone());
+            old.extend(last);
+        }
+    }
+    let v = vendor_edits(&root, &catalog, &copied, &old, &new);
+    let mut files = v.edits;
+    for m in &linked {
+        files.extend(linked_record_edit(project.root(), &m.id, Some(&new)));
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PkgPlan {
+        label: "Copy the linked packages' changes".into(),
+        changes: Vec::new(),
+        files,
+        subject: None,
+        native: Vec::new(),
+        rebuild: false,
+        notes: v.notes,
+        dirs_made: v.dirs_made,
+        dirs_removed: v.dirs_removed,
+        vendored: v.owned,
+        released: v.released,
+    }))
+}
+
 /// What moving the project's copied files from the old packages to the new ones does.
 struct VendorEdits {
     edits: Vec<FileEdit>,
@@ -645,20 +792,22 @@ struct VendorEdits {
 ///
 /// What is **ours** (a package's copy) comes from the catalog: an entry with an `origin` names the
 /// package and the hash the file had when it was copied, so an edit is a different hash. `old` (the
-/// previous versions in the cache) adds one thing: a package whose files the catalog tracks has
+/// previous versions in the cache, and for a linked package what its folder had at the last copy,
+/// with its id in `copied`) adds one thing: a package whose files the catalog tracks has
 /// all of `old`'s files, so one that is missing now was **deleted by the person** and is not
 /// brought back. A package the project never copied (an older Studio mounted it) has none of
 /// them, and all its files are written.
 fn vendor_edits(
     root: &Path,
     catalog: &Catalog,
+    copied: &BTreeSet<String>,
     old: &BTreeMap<String, Src>,
     new: &BTreeMap<String, Src>,
 ) -> VendorEdits {
     use crate::scan::hash_bytes;
     // path -> (package, hash when copied), from the catalog
     let mut origin: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
-    let mut vendored_ids: BTreeSet<&str> = BTreeSet::new();
+    let mut vendored_ids: BTreeSet<&str> = copied.iter().map(String::as_str).collect();
     for (_, e) in catalog.iter() {
         if let Some(o) = &e.origin {
             origin.insert(e.path.as_str(), (o.package.as_str(), o.source.as_str()));

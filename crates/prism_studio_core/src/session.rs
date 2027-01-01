@@ -936,6 +936,16 @@ impl Session {
                     .into_iter()
                     .map(SessionEvent::Doc),
             );
+            // a linked package's file changed: its copy in the project follows, and the game sees that one
+            if (batch.rescan
+                || batch
+                    .changes
+                    .iter()
+                    .any(|c| c.class == FileClass::LinkedSource))
+                && self.sync_linked()
+            {
+                self.assets_revision += 1;
+            }
             let mut files = false;
             let mut assets = batch.rescan;
             for c in &batch.changes {
@@ -1300,6 +1310,43 @@ impl Session {
         let _ = self.project.reload_manifest();
         self.on_packages_changed();
         Ok(())
+    }
+
+    /// Brings the project's copies of its linked packages to what their folders have now. It is no step
+    /// of its own in the history: the step that linked the package takes these copies back too.
+    fn sync_linked(&mut self) -> bool {
+        use crate::ops::Change;
+        let plan = match crate::pkg::install::sync_linked(&self.project) {
+            Ok(Some(p)) => p,
+            Ok(None) => return false,
+            Err(e) => {
+                tracing_note(&format!("linked packages: not copied: {e}"));
+                return false;
+            }
+        };
+        let mut changes: Vec<Change> = plan
+            .dirs_made
+            .iter()
+            .map(|d| Change::MakeDir(d.clone()))
+            .collect();
+        changes.extend(plan.files.iter().map(|f| Change::Write {
+            path: f.path.clone(),
+            before: f.before.clone(),
+            after: f.after.clone(),
+        }));
+        changes.extend(crate::pkg::install::catalog_change(
+            &self.project,
+            &self.registry,
+            &plan,
+        ));
+        if let Err(e) = crate::ops::run(&changes) {
+            tracing_note(&format!("linked packages: not copied: {e}"));
+            return false;
+        }
+        self.project_undo
+            .amend(&self.project.root().join(".prism/linked"), changes);
+        self.refresh_library();
+        true
     }
 
     /// **Make local copy**: copies package files into the project (see

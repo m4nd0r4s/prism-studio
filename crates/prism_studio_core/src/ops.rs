@@ -324,6 +324,32 @@ pub struct ProjectUndo {
 }
 
 impl ProjectUndo {
+    /// Folds changes that already happened into the steps they belong to, so that Undo finds the files as
+    /// it left them: a file goes into the last step that wrote it, a new one into the last step that
+    /// wrote something under `owner`. With no such step they are not in the history.
+    pub(crate) fn amend(&mut self, owner: &Path, changes: Vec<Change>) {
+        let done = &mut self.groups[..self.applied];
+        let home = done.iter().rposition(|g| {
+            g.changes
+                .iter()
+                .any(|c| matches!(c, Change::Write { path, .. } if path.starts_with(owner)))
+        });
+        for c in changes {
+            if let Change::Write { path, after, .. } = &c
+                && let Some(slot) = done.iter_mut().rev().find_map(|g| {
+                    g.changes.iter_mut().rev().find_map(|x| match x {
+                        Change::Write { path: p, after, .. } if p == path => Some(after),
+                        _ => None,
+                    })
+                })
+            {
+                slot.clone_from(after);
+            } else if let Some(h) = home {
+                done[h].changes.push(c);
+            }
+        }
+    }
+
     pub(crate) fn record(&mut self, mut group: Group) {
         let dropped = self.groups.len() - self.applied;
         if dropped > 0 {
