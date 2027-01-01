@@ -1117,6 +1117,7 @@ dependencies = [
  "bevy",
  "bevy_seedling",
  "firewheel",
+ "getrandom",
  "gobo",
  "gobo-core",
  "gobo-dap",
@@ -2425,6 +2426,8 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
+ "serde",
+ "termcolor",
  "unicode-width",
 ]
 
@@ -5657,9 +5660,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prism_scene"
-version = "0.0.0"
-[[package]]
 name = "prism_residents"
 version = "0.1.0"
 dependencies = [
@@ -5670,6 +5670,9 @@ dependencies = [
  "serde_json",
 ]
 
+[[package]]
+name = "prism_scene"
+version = "0.0.0"
 dependencies = [
  "bevy",
  "prism_doc",
@@ -5746,18 +5749,18 @@ dependencies = [
  "prism_market",
  "prism_nodes",
  "prism_profiler",
+ "prism_residents",
  "prism_scene",
  "prism_secrets",
  "prism_slp",
- "prism_residents",
  "prism_sound",
  "prism_studio_core",
  "prism_test",
  "prism_trama",
+ "prism_walkmap",
  "rfd",
  "ron",
  "serde",
- "prism_walkmap",
  "serde_json",
  "tempfile",
 ]
@@ -5853,9 +5856,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "proc-macro-crate"
-version = "3.5.0"
-[[package]]
 name = "prism_walkmap"
 version = "0.1.0"
 dependencies = [
@@ -5864,6 +5864,9 @@ dependencies = [
  "gobo",
 ]
 
+[[package]]
+name = "proc-macro-crate"
+version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
 dependencies = [
@@ -6858,6 +6861,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "termcolor"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
+dependencies = [
+ "winapi-util",
+]
+
+[[package]]
 name = "termtree"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7581,12 +7593,14 @@ dependencies = [
  "hashbrown 0.17.2",
  "js-sys",
  "log",
+ "naga",
  "portable-atomic",
  "profiling",
  "raw-window-handle",
  "smallvec",
  "static_assertions",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "wgpu-core",
  "wgpu-hal",

@@ -144,13 +144,15 @@ fn cargo_text(new: &NewProject) -> String {
     let prism_dep = match &new.prism_path {
         Some(path) => format!(
             "bevy_prism = {{ path = {} }}",
-            toml_edit::Value::from(path.to_string_lossy().as_ref())
+            toml_edit::Value::from(versions::bevy_prism_crate(path).to_string_lossy().as_ref())
         ),
         None => format!("bevy_prism = \"{}\"", versions::PRISM_MINOR),
     };
     let patch = match &new.gobo_path {
         Some(g) => format!(
-            "\n# Runtime packages name `bevy_gobo` and `gobo` by version; they are this copy.\n[patch.crates-io]\nbevy_gobo = {{ path = {} }}\ngobo = {{ path = {} }}\n",
+            "\n# Runtime packages name `bevy_gobo`, `gobo` and `bevy_prism` by version; they are this copy.\n[patch.crates-io]\n{}bevy_gobo = {{ path = {} }}\ngobo = {{ path = {} }}\n",
+            // a package that ships a shader depends on `bevy_prism` too
+            new.prism_path.as_ref().map_or(String::new(), |_| format!("{prism_dep}\n")),
             toml_edit::Value::from(g.join("bevy/bevy_gobo").to_string_lossy().as_ref()),
             toml_edit::Value::from(g.join("crates/gobo").to_string_lossy().as_ref()),
         ),
@@ -163,13 +165,14 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = "{bevy}"
+bevy = {{ version = "{bevy}", {bevy_features} }}
 {prism_dep}
 # The runtime packages of prism.lock, plugged in (made by Prism Studio, git-ignored; docs/runtime-packages.md)
 prism_packages = {{ path = "{gen_dir}" }}
 {patch}"#,
         name = new.name,
         bevy = versions::BEVY_DEPENDENCY,
+        bevy_features = versions::BEVY_FEATURES,
         gen_dir = crate::pkg::native::GEN_DIR,
     )
 }
@@ -183,6 +186,10 @@ use prism_packages::PrismPackagesPlugin;
 /// Where the game's files are: `Resources/` of a macOS `.app` (Prism Studio's export puts `assets/`
 /// there), or the folder of the executable when it holds `assets/`; otherwise the project (`cargo run`).
 fn project_root() -> PathBuf {
+    // a web build: the page's folder serves `assets/`
+    if cfg!(target_arch = "wasm32") {
+        return PathBuf::new();
+    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -201,6 +208,12 @@ fn main() {
         .add_plugins((
             DefaultPlugins.set(AssetPlugin {
                 file_path: project_root().join("assets").to_string_lossy().into_owned(),
+                // the web has no `.meta` files: asking for each one is a 404
+                meta_check: if cfg!(target_arch = "wasm32") {
+                    bevy::asset::AssetMetaCheck::Never
+                } else {
+                    bevy::asset::AssetMetaCheck::Always
+                },
                 ..default()
             }),
             PrismPlugins,
@@ -301,7 +314,7 @@ mod tests {
         assert!(project.compatibility().is_ok());
         assert!(project.manifest_doc().unknown_keys().is_empty());
         let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-        assert!(cargo.contains("bevy = \"0.20.1\""), "{cargo}");
+        assert!(cargo.contains("bevy = { version = \"0.20.1\", default-features = false"), "{cargo}");
         assert!(cargo.contains("bevy_prism = \"0.9\""), "{cargo}");
         assert!(
             cargo.contains("prism_packages = { path = \".prism/gen/prism_packages\" }"),
@@ -347,6 +360,25 @@ mod tests {
         );
         // the generated Cargo.toml is valid TOML
         cargo.parse::<toml_edit::DocumentMut>().unwrap();
+    }
+
+    #[test]
+    fn the_prism_workspace_resolves_to_its_bevy_prism_crate_and_bevy_has_no_default_features() {
+        // `--prism-path ../prism` names the workspace (a virtual manifest): cargo needs the crate
+        let ws = tempfile::tempdir().unwrap();
+        let krate = ws.path().join("crates/bevy_prism");
+        fs::create_dir_all(&krate).unwrap();
+        fs::write(krate.join("Cargo.toml"), "[package]\nname = \"bevy_prism\"\n").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut new = NewProject::new("g");
+        new.prism_path = Some(ws.path().to_path_buf());
+        create_project(dir.path(), &new).unwrap();
+        let cargo = fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+        let doc = cargo.parse::<toml_edit::DocumentMut>().unwrap();
+        let prism = doc["dependencies"]["bevy_prism"]["path"].as_str().unwrap();
+        assert!(prism.ends_with("crates/bevy_prism"), "{cargo}");
+        // Bevy's default audio clashes with Gobo's: no default features
+        assert_eq!(doc["dependencies"]["bevy"]["default-features"].as_bool(), Some(false), "{cargo}");
     }
 
     #[test]

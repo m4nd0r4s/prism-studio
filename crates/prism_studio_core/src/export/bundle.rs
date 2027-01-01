@@ -259,6 +259,7 @@ pub fn app_dir(out: &Path, title: &str) -> PathBuf {
 pub fn bundle_dir(out: &Path, title: &str, os: super::Os) -> PathBuf {
     match os {
         super::Os::Mac => app_dir(out, title),
+        super::Os::Web => out.join(format!("{title}-web")),
         _ => out.join(title),
     }
 }

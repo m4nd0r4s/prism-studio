@@ -141,6 +141,31 @@ cross build can be packaged with `--binary`.
 | `windows-x86_64` | built on Windows: folder (checked in GitHub Actions) |
 | `macos-x86_64` | `rustup target add x86_64-apple-darwin`, then the same pipeline; a universal binary needs `lipo` |
 
+## The web (`--platform web`)
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version <the wasm-bindgen version in the game's Cargo.lock> --locked
+brew install binaryen          # optional: wasm-opt -Oz shrinks the binary
+prism export --platform web --zip
+```
+
+`Title-web/` holds `index.html`, `<bin>.js` and `<bin>_bg.wasm` (wasm-bindgen `--target web`) and
+`assets/`; `--zip` zips the folder's contents (index.html at the root), which is what itch.io takes
+for an HTML game. Serve the folder over HTTP to try it (`python3 -m http.server -d "Title-web"`).
+If the CLI is elsewhere, `WASM_BINDGEN=/path/to/wasm-bindgen`. The export checks the CLI's
+version against `Cargo.lock` before it compiles.
+
+- A browser has no disk: the scripts and the text files the Gobo plugins read (scenes, UI style
+  sheets, the input map, fonts) are packed into the binary (`GOBO_PACK`, `gobo_core::vfs`). Images,
+  sounds and models stay files, fetched over HTTP. The template's `project_root()` is `""` on wasm
+  and `AssetMetaCheck::Never` there (no `.meta` 404s).
+- Rendering is WebGPU (`bevy_gobo` turns on Bevy's `webgpu` on wasm): Prism needs compute shaders;
+  WebGL 2 is not supported. Chrome, Edge and Safari 26 have WebGPU; Firefox has it behind a flag.
+- Audio is `bevy_gobo`'s engine on Web Audio (`cpal`); the page resumes it on the first click or key.
+- The save lives in memory for the page's life (no `localStorage` yet).
+- The inspector's renderer-buffer overlay (`bevy_dev_tools`) is left out on the web.
+
 ## In the Studio
 
 The Export panel is a settings form in the style of Properties, in sections:

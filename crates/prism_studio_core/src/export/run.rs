@@ -492,10 +492,11 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     let platform = o.platform.clone().unwrap_or_else(super::host_platform);
     let Some(os) = super::Os::of(&platform) else {
         return ExportOutcome::Failed(format!(
-            "unknown platform `{platform}` (windows-x86_64, linux-x86_64, macos-aarch64)"
+            "unknown platform `{platform}` (windows-x86_64, linux-x86_64, macos-aarch64, web)"
         ));
     };
-    if platform != super::host_platform() && o.prebuilt.is_none() {
+    // the web is built from any host (wasm32 is a Rust target like any other)
+    if os != super::Os::Web && platform != super::host_platform() && o.prebuilt.is_none() {
         let why = super::NOT_YET
             .iter()
             .find(|(n, _)| *n == platform)
@@ -504,6 +505,13 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
             "{platform} is not supported yet from here: it {why}; this machine builds {}",
             super::host_platform()
         ));
+    }
+    // the web needs wasm-bindgen (of the game's version): say so before a long compile
+    if os == super::Os::Web && o.prebuilt.is_none() && !o.dry_run {
+        let lock = fs::read_to_string(project.root().join("Cargo.lock")).unwrap_or_default();
+        if let Err(e) = super::web::find_bindgen(super::web::locked_bindgen_version(&lock).as_deref()) {
+            return ExportOutcome::Failed(e);
+        }
     }
     let registry = KindRegistry::builtin();
     ctx.info(format!("checking the project for `{}`…", o.target));
@@ -595,6 +603,27 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         cleanup(&tmp);
         return e;
     }
+    // the web: the text files the Gobo plugins read go into the binary (`GOBO_PACK`)
+    let mut o = o.clone();
+    if os == super::Os::Web {
+        let pack_file = out.join(format!(".{}.gobo.pack", settings.title));
+        match super::web::pack(&tmp).and_then(|(blob, n)| {
+            fs::write(&pack_file, blob).map(|()| n)
+        }) {
+            Ok(n) => ctx.info(format!("web: {n} text files packed into the binary")),
+            Err(e) => {
+                cleanup(&tmp);
+                return ExportOutcome::Failed(format!("the web pack: {e}"));
+            }
+        }
+        // the scripts are in the pack; the page does not serve them
+        let _ = fs::remove_dir_all(tmp.join("scripts"));
+        o.env.push((
+            "GOBO_PACK".into(),
+            pack_file.to_string_lossy().into_owned(),
+        ));
+    }
+    let o = &o;
     timer.lap("cook");
 
     // ---- 3 Compile
@@ -631,9 +660,13 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         }
     }
     report.binary_bytes = fs::metadata(&binary).map_or(0, |m| m.len());
-    let result = package(
+    let result = if os == super::Os::Web {
+        package_web(project, &tmp, &binary, &settings, &v, &report, ctx)
+    } else {
+        package(
         &tmp, &macos, &resources, &binary, &settings, &v, &report, os, ctx,
-    );
+    )
+    };
     match result {
         Err(e) => {
             cleanup(&tmp);
@@ -664,7 +697,11 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     }
     report.bundle_bytes = bundle::dir_bytes(&app);
     // what is in the bundle now (stripped, and signed)
-    let exe_name = os.exe_name(&settings.bin);
+    let exe_name = if os == super::Os::Web {
+        format!("{}_bg.wasm", settings.bin)
+    } else {
+        os.exe_name(&settings.bin)
+    };
     report.binary_bytes = fs::metadata(bundle::binary_dir(&app, os).join(&exe_name))
         .map_or(report.binary_bytes, |m| m.len());
     if report.stripped {
@@ -686,7 +723,12 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         );
         let path = out.join(name);
         ctx.info(format!("zipping to {}", path.display()));
-        match bundle::zip(&app, &path) {
+        let zipped = if os == super::Os::Web {
+            super::web::zip_contents(&app, &path)
+        } else {
+            bundle::zip(&app, &path)
+        };
+        match zipped {
             Ok(()) => {
                 report.zip_bytes = fs::metadata(&path).ok().map(|m| m.len());
                 zip = Some(path);
@@ -813,6 +855,9 @@ fn compile(
     opts.target_dir = o.target_dir.clone();
     opts.cargo = o.cargo.clone();
     opts.env = o.env.clone();
+    if os == super::Os::Web {
+        opts.extra_args.extend(["--target".to_string(), super::web::TARGET.to_string()]);
+    }
     // the `studio` feature never ships, even when the game makes it a default
     let mut features = profile.features.clone();
     if cargo
@@ -879,6 +924,48 @@ fn compile(
         .find(|p| p.file_name().is_some_and(|n| *n == *os.exe_name(bin)))
         .map(Path::to_path_buf);
     bin_path.ok_or_else(|| ExportOutcome::Failed(format!("cargo built no binary named `{bin}`")))
+}
+
+/// Stage 4 for the web: wasm-bindgen's output and `index.html` beside the staged `assets/`.
+fn package_web(
+    project: &Project,
+    dir: &Path,
+    wasm: &Path,
+    s: &super::Settings,
+    v: &Validation,
+    report: &ExportReport,
+    ctx: &Ctx,
+) -> Result<bool, ExportOutcome> {
+    let fail =
+        |what: &str, e: &dyn std::fmt::Display| ExportOutcome::Failed(format!("{what}: {e}"));
+    fs::create_dir_all(dir).map_err(|e| fail("the web folder", &e))?;
+    ctx.info("web: wasm-bindgen --target web");
+    let lock = fs::read_to_string(project.root().join("Cargo.lock")).unwrap_or_default();
+    let want = super::web::locked_bindgen_version(&lock);
+    let notes =
+        super::web::bindgen(wasm, dir, &s.bin, want.as_deref()).map_err(ExportOutcome::Failed)?;
+    for n in notes {
+        ctx.log(LogLevel::Warn, n);
+    }
+    fs::write(dir.join("index.html"), super::web::index_html(&s.title, &s.bin))
+        .map_err(|e| fail("index.html", &e))?;
+    let manifest = serde_json::json!({
+        "title": s.title,
+        "version": s.version,
+        "build": s.build,
+        "target": report.target,
+        "platform": report.platform,
+        "author": s.author,
+        "description": s.description,
+        "assets": v.plan.kept.len(),
+        "dropped": v.plan.dropped.len(),
+    });
+    fs::write(
+        dir.join("prism-export.json"),
+        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+    )
+    .map_err(|e| fail("prism-export.json", &e))?;
+    Ok(false)
 }
 
 #[allow(clippy::too_many_arguments)]

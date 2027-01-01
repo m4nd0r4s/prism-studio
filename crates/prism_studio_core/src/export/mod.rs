@@ -15,12 +15,16 @@
 //!
 //! Target: the host (macOS `.app`; on Windows and Linux a folder), built natively. Another platform
 //! is only packaged from a binary built elsewhere (`--binary`); see [`NOT_YET`] and `docs/export.md`.
+//! `--platform web` builds for the browser on any host ([`web`]): `wasm32-unknown-unknown`, then
+//! `wasm-bindgen --target web`, an `index.html`, `assets/`, and the game's text files packed into
+//! the binary (`GOBO_PACK`, read through `gobo_core::vfs`); `--zip` makes the itch.io upload.
 
 pub mod builds;
 pub mod bundle;
 pub mod fields;
 pub mod plan;
 mod run;
+pub mod web;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -65,6 +69,8 @@ pub enum Os {
     Mac,
     Linux,
     Windows,
+    /// The browser (`--platform web`): wasm32 + wasm-bindgen, an `index.html` beside `assets/`.
+    Web,
 }
 
 impl Os {
@@ -73,6 +79,7 @@ impl Os {
             "macos" => Some(Os::Mac),
             "linux" => Some(Os::Linux),
             "windows" => Some(Os::Windows),
+            "web" | "wasm32" => Some(Os::Web),
             _ => None,
         }
     }
@@ -81,6 +88,7 @@ impl Os {
     pub fn exe_name(self, bin: &str) -> String {
         match self {
             Os::Windows => format!("{bin}.exe"),
+            Os::Web => format!("{bin}.wasm"),
             _ => bin.to_string(),
         }
     }

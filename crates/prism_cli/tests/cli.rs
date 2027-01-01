@@ -46,7 +46,7 @@ fn new_writes_a_minimal_project() {
     }
     let cargo = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("name = \"halflight\""));
-    assert!(cargo.contains("bevy = \"0.20.1\""));
+    assert!(cargo.contains("bevy = { version = \"0.20.1\", default-features = false"));
     assert!(cargo.contains("bevy_prism"));
     let manifest = fs::read_to_string(dir.join("Prism.toml")).unwrap();
     assert!(manifest.contains("format = 1"));
