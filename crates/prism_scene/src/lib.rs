@@ -33,6 +33,8 @@ pub mod ui;
 pub mod value;
 
 #[cfg(feature = "bevy")]
+pub mod game_types;
+#[cfg(feature = "bevy")]
 pub mod reflect;
 #[cfg(feature = "bevy")]
 pub mod schema;

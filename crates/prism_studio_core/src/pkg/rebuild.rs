@@ -104,6 +104,9 @@ pub fn rebuild(project: &Project, target_dir: Option<PathBuf>) -> io::Result<Reb
     Ok(out)
 }
 
+/// The game's component types as Details reads them (`prism_scene::game_types`), in the schema folder.
+pub const GAME_TYPES_FILE: &str = "types.ron";
+
 /// Runs the game with `PRISM_DUMP_SCHEMA` (no window, a moment): the type registry as BRP's
 /// `registry.schema`, to `file`. The number of types, or `None` if it failed.
 pub fn dump_schema(root: &Path, file: &Path, exe: &Path) -> Option<usize> {
@@ -127,5 +130,10 @@ pub fn dump_schema(root: &Path, file: &Path, exe: &Path) -> Option<usize> {
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .and_then(|v| v.as_object().map(|o| o.len()));
     std::fs::rename(&tmp, file).ok()?;
+    // the same for Details; a game with an older link writes none, and an old file would lie
+    let game_types = dir.join(GAME_TYPES_FILE);
+    if std::fs::rename(prism_slp::types_file(&tmp), &game_types).is_err() {
+        let _ = std::fs::remove_file(&game_types);
+    }
     types
 }

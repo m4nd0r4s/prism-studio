@@ -8,7 +8,7 @@
 //!
 //! It reads the registry of the process it runs in: the Studio's own types (Bevy's and Prism's) in
 //! the Stock Studio. A game's own types arrive with the schema dump of S7, which is this same
-//! reader run in the game's binary and cached in `.prism/schema/`.
+//! reader run in the game's binary and cached in `.prism/schema/` ([`crate::game_types`]).
 
 use std::any::TypeId;
 use std::ops::RangeInclusive;
@@ -17,6 +17,7 @@ use bevy::ecs::reflect::ReflectComponent;
 use bevy::reflect::enums::VariantInfo;
 use bevy::reflect::std_traits::ReflectDefault;
 use bevy::reflect::{NamedField, TypeInfo, TypeRegistration, TypeRegistry};
+use serde::{Deserialize, Serialize};
 
 use crate::reflect::{FindError, find_type, is_handle, is_option, short};
 
@@ -24,7 +25,7 @@ use crate::reflect::{FindError, find_type, is_handle, is_option, short};
 const MAX_DEPTH: usize = 7;
 
 /// A type, as far as Details needs to know it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Ty {
     /// `bool`.
     Bool,
@@ -101,7 +102,7 @@ pub enum Ty {
 }
 
 /// A field of a struct or of a struct variant.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FieldTy {
     /// Its name.
     pub name: String,
@@ -114,7 +115,7 @@ pub struct FieldTy {
 }
 
 /// A variant of an enum.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VariantTy {
     /// Its name.
     pub name: String,
@@ -125,7 +126,7 @@ pub struct VariantTy {
 }
 
 /// What a variant carries.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum VariantShape {
     /// Nothing.
     Unit,
@@ -136,7 +137,7 @@ pub enum VariantShape {
 }
 
 /// A component type that can be added to an entity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ComponentInfo {
     /// The full type path.
     pub path: String,

@@ -5677,6 +5677,7 @@ dependencies = [
  "bevy",
  "prism_doc",
  "ron",
+ "serde",
  "thiserror 2.0.21",
 ]
 
@@ -5804,6 +5805,7 @@ dependencies = [
  "bevy",
  "objc2-foundation 0.3.2",
  "prism_profiler",
+ "prism_scene",
  "prism_slp",
  "serde_json",
 ]

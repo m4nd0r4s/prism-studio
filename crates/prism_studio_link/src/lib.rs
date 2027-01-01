@@ -35,7 +35,8 @@
 //! * reports the second and later loads of a file of the watched asset types (`Image`, `Mesh` and `Shader`,
 //!   plus [`StudioLinkExt::studio_watch_asset`] for the game's own) as hot-reload confirmations;
 //! * ends the process when the Studio is gone;
-//! * with `PRISM_DUMP_SCHEMA=<file>`: writes the type registry as BRP's `registry.schema` and
+//! * with `PRISM_DUMP_SCHEMA=<file>`: writes the type registry as BRP's `registry.schema`, and beside it
+//!   the game's component types as Details reads them (`prism_scene::game_types`), and
 //!   exits instead of running (the Studio's schema tool is a mode of the game binary).
 
 mod embed;
@@ -736,6 +737,12 @@ fn dump_schema_and_exit(mut app: App, path: std::path::PathBuf) -> AppExit {
         .collect();
     for rc in comps {
         rc.register_component(world);
+    }
+    // and the same types as the Studio's own reader has them (field order, docs, ranges, defaults)
+    let types = prism_scene::game_types::GameTypes::read(&registry.read()).to_text();
+    let beside = prism_slp::types_file(&path);
+    if let Err(e) = types.and_then(|t| std::fs::write(&beside, t).map_err(|e| e.to_string())) {
+        eprintln!("prism link: cannot write {}: {e}", beside.display());
     }
     let started = Instant::now();
     match bevy::remote::builtin_methods::export_registry_types(In(None), world) {

@@ -14,7 +14,9 @@
 //! anything else (lists, maps, tuples, opaque types) its RON text, parsed when it is valid.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use bevy::picking::events::PointerDragDrop;
 use bevy::prelude::*;
@@ -30,6 +32,7 @@ use bevy_prism::inspector::widgets::kit::{
     spawn_toggle_field, spawn_vector_field,
 };
 use prism_scene::Value;
+use prism_scene::game_types::GameTypes;
 use prism_scene::patch::{Address, ROOT};
 use prism_scene::reflect::{FindError, default_value, find_type};
 use prism_scene::resolve::{Layer, Link, Source, below_top, source_of};
@@ -292,6 +295,7 @@ pub fn view(world: &World) -> Option<DetailsView> {
     let e = scene.get(st.primary()?)?;
     let registry = world.resource::<AppTypeRegistry>().read();
     let adapters = adapters();
+    let game = game_schema(studio);
     // An instance, or something inside one: what each link of the chain sets, and the chain.
     let ins = studio.inspect(&e.id);
     let comps = e
@@ -341,7 +345,30 @@ pub fn view(world: &World) -> Option<DetailsView> {
                     others: Vec::new(),
                     script: None,
                 },
-                // A type the game defines (the Studio does not link the game): shown by what its
+                // A type the game defines, with its schema from the last build of the game.
+                Err(FindError::Unknown(_))
+                    if game.as_ref().is_some_and(|g| g.get(&c.ty).is_some()) =>
+                {
+                    let t = game
+                        .as_ref()
+                        .and_then(|g| g.get(&c.ty))
+                        .expect("just found");
+                    CompView {
+                        key: c.ty.clone(),
+                        short: t.info.short.clone(),
+                        docs: t.info.docs.clone(),
+                        ty: Ok(t.ty.clone()),
+                        value: c.value.clone(),
+                        default: t.default_value(),
+                        adapter: false,
+                        layers,
+                        instance,
+                        material,
+                        others: Vec::new(),
+                        script: None,
+                    }
+                }
+                // A type the game defines and no build has described yet: shown by what its
                 // values are, with tags and edits, and no validation (bead `nq1.97`).
                 Err(_) if matches!(find_type(&registry, &c.ty), Err(FindError::Unknown(_))) => {
                     CompView {
@@ -604,6 +631,7 @@ fn live_view(world: &World) -> Option<DetailsView> {
         edits,
     };
     let registry = world.resource::<AppTypeRegistry>().read();
+    let game = game_schema(studio);
     let comps = play
         .entity()
         .filter(|e| e.id == id)
@@ -611,7 +639,10 @@ fn live_view(world: &World) -> Option<DetailsView> {
             e.components
                 .iter()
                 .map(|c| {
-                    let known = component(&registry, &c.path).ok();
+                    let known = component(&registry, &c.path).ok().or_else(|| {
+                        let t = game.as_ref()?.get(&c.path)?;
+                        Some((t.info.clone(), t.ty.clone()))
+                    });
                     // a Gobo behaviour of the entity: a dynamic component of the game, named
                     // `gobo::behaviour::<module>::<Type>`
                     let behaviour = c
@@ -2300,6 +2331,20 @@ pub fn default_for(ty: &Ty) -> Value {
     }
 }
 
+/// [`default_for`] with every field of a struct written: what a type without a `Default` needs.
+fn every_field(ty: &Ty) -> Value {
+    match ty {
+        Ty::Struct { fields, .. } => Value::Struct(
+            None,
+            fields
+                .iter()
+                .map(|f| (f.name.clone(), every_field(&f.ty)))
+                .collect(),
+        ),
+        _ => default_for(ty),
+    }
+}
+
 fn variant_default(v: &VariantTy) -> Value {
     match &v.shape {
         VariantShape::Unit => Value::Ident(v.name.clone()),
@@ -3495,6 +3540,37 @@ pub struct AddEntry {
     pub value: Value,
 }
 
+/// The game's component types as its last build described them (`.prism/schema/types.ron`, see
+/// [`prism_scene::game_types`]); read again when the file changes.
+fn game_schema(studio: &Studio) -> Option<Arc<GameTypes>> {
+    type Read = (PathBuf, SystemTime, Option<Arc<GameTypes>>);
+    static LAST: Mutex<Option<Read>> = Mutex::new(None);
+    let path = studio
+        .session()?
+        .project()
+        .schema_dir()
+        .join(prism_studio_core::pkg::rebuild::GAME_TYPES_FILE);
+    let at = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((p, t, types)) = &*last
+        && *p == path
+        && *t == at
+    {
+        return types.clone();
+    }
+    let types = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| match GameTypes::parse(&t) {
+            Ok(types) => Some(Arc::new(types)),
+            Err(e) => {
+                warn!("{}: {e}", path.display());
+                None
+            }
+        });
+    *last = Some((path, at, types.clone()));
+    types
+}
+
 /// The game's own component types the Studio can name without linking the game: what a scene of
 /// the project keeps as written (a type the registry lacks), and what a schema dump in
 /// `.prism/schema/*.json` (BRP's `registry.schema`, `PRISM_DUMP_SCHEMA`) lists. `(path, crate)`.
@@ -3602,6 +3678,7 @@ pub fn picker_entries(world: &World) -> Vec<AddEntry> {
         })
         .unwrap_or_default();
     let game = game_types(world);
+    let schema = game_schema(world.resource::<Studio>());
     // a component of a package that names its category is written without its path in the scenes
     // that use it (the Studio does not know the type): the schema's entry is the one to list
     let packaged: Vec<String> = game
@@ -3620,14 +3697,21 @@ pub fn picker_entries(world: &World) -> Vec<AddEntry> {
         {
             continue;
         }
+        let known = schema.as_ref().and_then(|g| g.get(&path));
         out.push(AddEntry {
             short: path.rsplit("::").next().unwrap_or(&path).to_string(),
             category: categories
                 .iter()
                 .find(|(c, _)| *c == krate)
                 .map_or_else(|| format!("Game ({krate})"), |(_, c)| c.clone()),
-            doc: None,
-            value: Value::Struct(None, Vec::new()),
+            doc: known
+                .and_then(|t| t.info.docs.as_deref())
+                .and_then(|d| d.lines().next())
+                .map(str::to_string),
+            // a type with no `Default` needs every field in the file
+            value: known
+                .filter(|t| !t.info.has_default)
+                .map_or_else(|| Value::Struct(None, Vec::new()), |t| every_field(&t.ty)),
             path,
         });
     }

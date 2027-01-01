@@ -56,6 +56,13 @@ pub const ENV_PARENT: &str = "PRISM_LINK_PARENT";
 /// Set (to a file) to make the game write its type schema and exit instead of running.
 pub const ENV_DUMP_SCHEMA: &str = "PRISM_DUMP_SCHEMA";
 
+/// Where a schema dump to `file` puts the game's component types (`prism_scene::game_types`): beside it.
+pub fn types_file(file: &std::path::Path) -> std::path::PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".types");
+    name.into()
+}
+
 /// What the Studio passed to the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkEnv {

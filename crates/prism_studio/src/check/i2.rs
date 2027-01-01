@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::dock::{DockCmd, DockState};
+use crate::scene_model::SceneCmd;
 
 /// Every registered Prism page, through its Window ▸ Prism entry and its palette command: a tab
 /// in the right dock (the bottom one for logs and timelines), mounted, closable, saved per project.
@@ -516,6 +517,73 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
                 ),
             );
         }
+    });
+    // and Details has their fields, which the Studio does not link (bead nq1.67)
+    {
+        let dir = dir.clone();
+        p.until("the game's types are written", 600, move |_| {
+            dir.join(".prism/schema")
+                .join(prism_studio_core::pkg::rebuild::GAME_TYPES_FILE)
+                .is_file()
+        });
+    }
+    p.act(2, "I2: open the arena", |w, _| {
+        w.write_message(StudioCommand::OpenDocument {
+            rel: "assets/levels/arena.scene.ron".into(),
+            line: None,
+        });
+    });
+    p.until("the arena is open", 120, |w| {
+        studio(w)
+            .scene
+            .scene
+            .as_ref()
+            .is_some_and(|s| s.get("enemy_0_0").is_some())
+    });
+    p.act(2, "I2: select an enemy", |w, _| {
+        w.write_message(StudioCommand::Scene(SceneCmd::Select {
+            id: "enemy_0_0".into(),
+            extend: false,
+            range: false,
+        }));
+    });
+    p.act(8, "I2: Details knows the game's component", |w, r| {
+        use prism_scene::schema::Ty;
+        let v = crate::details_ui::view(w);
+        let enemy = v
+            .as_ref()
+            .and_then(|v| v.comps.iter().find(|c| c.short == "Enemy"));
+        let fields: Vec<(String, Ty)> = match enemy.map(|c| &c.ty) {
+            Some(Ok(Ty::Struct { fields, .. })) => fields
+                .iter()
+                .map(|f| (f.name.clone(), f.ty.clone()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let int = || Ty::Int { signed: true };
+        // `hp`, `hx` and `hy` are not in the files: only the game's schema has them
+        let want = [
+            ("row", int()),
+            ("col", int()),
+            ("hp", int()),
+            ("hx", Ty::Float),
+            ("hy", Ty::Float),
+        ];
+        r.ok(
+            fields.iter().map(|(n, t)| (n.as_str(), t.clone())).eq(want),
+            format!("`Enemy` has every field, typed, in declaration order ({fields:?})"),
+        );
+        r.ok(
+            enemy.is_some_and(|c| {
+                c.default
+                    .as_ref()
+                    .is_some_and(|d| d.to_ron().contains("hp"))
+            }),
+            format!(
+                "and its default value ({:?})",
+                enemy.and_then(|c| c.default.as_ref()).map(|d| d.to_ron())
+            ),
+        );
     });
     // the breakpoint is set while nothing runs: the debugger sends it when it attaches
     {
