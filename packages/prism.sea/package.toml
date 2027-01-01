@@ -1,0 +1,21 @@
+[package]
+id = "prism.sea"
+version = "0.1.0"
+name = "Sea"
+description = "An open sea to sail on: swell that runs with the wind, foam on the crests and along the shore, a wake, and the same waves on the CPU so that boats float on what is drawn."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["sea", "water", "ocean", "boat", "buoyancy", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+assets = "assets/"
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Sea"

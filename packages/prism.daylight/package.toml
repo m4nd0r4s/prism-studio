@@ -1,0 +1,20 @@
+[package]
+id = "prism.daylight"
+version = "0.1.0"
+name = "Daylight"
+description = "A day that passes: one light is the sun and then the moon, the ambient light follows, lamps come on at dusk, and a script asks what time it is."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["day", "night", "sun", "lamp", "time", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Daylight"

@@ -1,0 +1,33 @@
+// The interface of prism.daylight (made by `cargo test` in crate/): its components and the day module.
+@component @module("prism_daylight") struct DayClock {
+    hour: float,
+    rate: float,
+    dusk: float,
+    dawn: float,
+    twilight: float,
+    noon_from: float,
+    noon_height: float,
+    moon_from: float,
+    moon_height: float,
+    sun: float,
+    moon: float,
+    ambient_day: float,
+    ambient_night: float,
+}
+@component @module("prism_daylight") struct NightLamp {
+    intensity: float,
+    flicker: float,
+    from: float,
+}
+@component @module("prism_daylight") struct NightOnly {
+    from: float,
+}
+module day
+/// The hour of the scene's `DayClock`, 0 to 24 (12 without one).
+fn hour() -> float
+/// Sets the clock.
+fn set_hour(hour: float)
+/// Hours that pass in a second; 0 stops the clock.
+fn set_rate(rate: float)
+/// 0 by day, 1 by night, between them at dusk and dawn.
+fn night() -> float

@@ -1,0 +1,8 @@
+// prism.daylight in plain script form. A project writes
+//     use pkg::prism_daylight::lib
+use day
+
+/// Is it dark enough for a lamp?
+fn is_dark() -> bool {
+    day::night() > 0.5
+}

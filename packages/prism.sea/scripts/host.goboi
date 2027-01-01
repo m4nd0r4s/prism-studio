@@ -1,0 +1,21 @@
+// The interface of prism.sea (made by `cargo test` in crate/): its components and the sea module.
+@component @module("prism_sea") struct Floats {
+    length: float,
+    beam: float,
+    draft: float,
+    heading: float,
+    lean: float,
+    lag: float,
+    wake: float,
+}
+module sea
+/// How high the water is at `x`, `z` now (0 without a `Sea`).
+fn height(x: float, z: float) -> float
+/// The height of the waves (the `waves` of the `Sea`).
+fn set_waves(waves: float)
+/// How bright the sky in the water is: 1 by day, near 0 at night.
+fn set_sky_light(light: float)
+/// Turns the wind (degrees). The swell turns with it at once: do it slowly.
+fn set_wind(degrees: float)
+/// Turns a floating body to `heading` (radians, 0 faces -Z) leaning by `lean`.
+fn steer(e: Entity, heading: float, lean: float)

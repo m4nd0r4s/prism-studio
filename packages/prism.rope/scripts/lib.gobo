@@ -1,0 +1,1 @@
+// prism.rope has no scripts of its own: `use rope` is the host module of its crate (see host.goboi).

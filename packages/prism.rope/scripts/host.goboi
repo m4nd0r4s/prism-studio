@@ -1,0 +1,10 @@
+// The interface of prism.rope (made by `cargo test` in crate/): the rope module.
+module rope
+/// The rope hangs between `a` and `b` from now on, wherever they go.
+fn tie(rope: Entity, a: Entity, b: Entity)
+/// It is tied to nothing, and not drawn.
+fn untie(rope: Entity)
+/// How long it is, in metres: longer than the way between its ends, it sags.
+fn set_length(rope: Entity, metres: float)
+/// Are its ends as far apart as it is long?
+fn is_tight(rope: Entity) -> bool

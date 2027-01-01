@@ -1,0 +1,9 @@
+// prism.sea in plain script form. A project writes
+//     use pkg::prism_sea::lib
+use math::Vec3
+use sea
+
+/// A point of the water: `x`, `z` and how high the sea is there now.
+fn surface_at(x: float, z: float) -> Vec3 {
+    Vec3::new(x, sea::height(x, z), z)
+}
