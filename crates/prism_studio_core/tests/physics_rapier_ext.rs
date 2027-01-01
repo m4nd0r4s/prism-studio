@@ -344,25 +344,33 @@ fn drawing_the_shapes_of_a_big_level_is_one_cheap_call() {
     fs::write(root.join(rel), &text).unwrap();
     s.docs_mut().open(rel).unwrap();
     s.docs_mut().activate(rel);
-    let mut worst = Duration::ZERO;
-    let mut total = Duration::ZERO;
-    for _ in 0..5 {
-        let t0 = std::time::Instant::now();
+    // what one reading of the file costs on this machine
+    let best = |f: &mut dyn FnMut()| {
+        (0..5)
+            .map(|_| {
+                let t0 = std::time::Instant::now();
+                f();
+                t0.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let parse = best(&mut || {
+        prism_scene::format::read(&text).unwrap();
+    });
+    let took = best(&mut || {
         let r = call(&mut h, &mut s, &[], "main::draw_colliders", &[]);
-        let dt = t0.elapsed();
-        worst = worst.max(dt);
-        total += dt;
         // 400 colliders at most, 12 lines a cuboid
         assert_eq!(r.out.gizmos.len(), 400 * 12);
-    }
+    });
     eprintln!(
-        "draw_colliders, 1500 entities / {} KB: worst {worst:?}, mean {:?}",
+        "draw_colliders, 1500 entities / {} KB: {took:?}, one parse {parse:?}",
         text.len() / 1024,
-        total / 5
     );
+    // the scene is parsed once a call, not once an entity (which is hundreds of parses)
     assert!(
-        worst < Duration::from_millis(100),
-        "draw_colliders took {worst:?} on a big level"
+        took < parse * 30,
+        "draw_colliders took {took:?} on a big level; one parse takes {parse:?}"
     );
 }
 

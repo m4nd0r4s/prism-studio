@@ -52,7 +52,8 @@ step() {
 
 step "fmt" cargo fmt --check "${FMT_CRATES[@]}"
 step "clippy" cargo clippy "${scope[@]}" --all-targets -- -D warnings
-step "test" cargo test "${scope[@]}"
+# every failing test shows, not only the first crate's
+step "test" cargo test "${scope[@]}" --no-fail-fast
 
 echo
 echo "=== gate summary (target dir: $CARGO_TARGET_DIR)"
