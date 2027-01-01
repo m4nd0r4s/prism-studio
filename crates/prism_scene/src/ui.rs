@@ -1114,7 +1114,7 @@ pub const PROPS: &[(&str, &str)] = &[
     ("color", "text colour"),
     ("border_color", "a colour"),
     ("font_size", "pixels"),
-    ("font", "a font asset path"),
+    ("font", "a font asset path, or a fallback list [\"pixel.ttf\", \"fallback.ttf\"]"),
     (
         "readable_on_shift",
         "true (default) or false: the text shows in the readable font while Shift is held over it, or always when the player asked",
@@ -1282,8 +1282,22 @@ fn emit(key: &str, v: &Value, out: &mut Vec<Part>) -> Result<(), String> {
             ));
         }
         "font" => {
-            let p = v.as_str().ok_or_else(|| bad("a font path"))?;
-            out.push(("TextFont", "font".into(), crate::value::quote(p)));
+            // Bevy 0.20: `TextFont.font` is a `FontSource`; a file is its `Handle` variant, and a
+            // list `["pixel.ttf", "fallback.ttf"]` is `List([..])`: a glyph the first font lacks
+            // (`ã`, `ç`, `·` in a pixel font) is drawn from the next one that has it
+            let ron = match v {
+                Value::Str(p) => format!("Handle({})", crate::value::quote(p)),
+                Value::List(xs) if !xs.is_empty() => {
+                    let items: Option<Vec<String>> = xs
+                        .iter()
+                        .map(|x| x.as_str().map(|p| format!("Handle({})", crate::value::quote(p))))
+                        .collect();
+                    let items = items.ok_or_else(|| bad("a font path or a list of font paths"))?;
+                    format!("List([{}])", items.join(", "))
+                }
+                _ => return Err(bad("a font path or a list of font paths")),
+            };
+            out.push(("TextFont", "font".into(), ron));
         }
         "readable_on_shift" | "diegetic" => {
             let b = v.as_bool().ok_or_else(|| bad("true or false"))?;
@@ -1303,16 +1317,23 @@ fn emit(key: &str, v: &Value, out: &mut Vec<Part>) -> Result<(), String> {
         }
         "hover" | "pressed" | "disabled" => {
             let Value::Struct(_, fs) = v else {
-                return Err(bad("( background: .., color: .. )"));
+                return Err(bad("( background: .., color: .., border_color: .. )"));
             };
             for (k, x) in fs {
-                if !matches!(k.as_str(), "background" | "color") {
-                    return Err(format!("`{key}` sets `background` and `color`, not `{k}`"));
-                }
+                let part = match k.as_str() {
+                    "background" => "bg",
+                    "color" => "text",
+                    "border_color" => "border",
+                    _ => {
+                        return Err(format!(
+                            "`{key}` sets `background`, `color` and `border_color`, not `{k}`"
+                        ));
+                    }
+                };
                 let c = color_of(x).ok_or_else(|| format!("`{key}.{k}` wants a colour"))?;
                 out.push((
                     "UiStates",
-                    format!("{key}_{}", if k == "color" { "text" } else { "bg" }),
+                    format!("{key}_{part}"),
                     format!("Some({})", color_ron(c)),
                 ));
             }
@@ -1364,9 +1385,21 @@ fn merge(entity: &mut SceneEntity, ty: &str, field: &str, ron: &str) {
 /// kind first (`button`). Returns what could not be applied.
 pub fn apply_styles(scene: &mut Scene, sheets: &[&StyleSheet]) -> Vec<String> {
     let mut problems = Vec::new();
+    // the label a built Button or Toggle carries is drawn with the font and the colour of its widget
+    let mut letters: Vec<(String, Vec<ComponentData>)> = Vec::new();
     for e in &mut scene.entities {
         if e.component(UI_WIDGET).is_none() && e.component("Text").is_none() {
             continue;
+        }
+        if let Some(owner) = e.id.strip_suffix(LABEL)
+            && e.component(UI_WIDGET).is_none()
+            && let Some((_, parts)) = letters.iter().find(|(id, _)| id == owner)
+        {
+            for c in parts {
+                if e.component(&c.ty).is_none() {
+                    e.components.push(c.clone());
+                }
+            }
         }
         let kind = kind_of(e);
         let class = text_field(e, "class");
@@ -1392,9 +1425,19 @@ pub fn apply_styles(scene: &mut Scene, sheets: &[&StyleSheet]) -> Vec<String> {
         for (ty, field, ron) in parts {
             merge(e, ty, &field, &ron);
         }
+        if matches!(kind, WidgetKind::Button | WidgetKind::Toggle) {
+            let of = ["TextFont", "TextColor"]
+                .iter()
+                .filter_map(|ty| e.component(ty).cloned())
+                .collect();
+            letters.push((e.id.clone(), of));
+        }
     }
     problems
 }
+
+/// What the id of a built widget's label ends with.
+const LABEL: &str = ".label";
 
 // ---- the builder --------------------------------------------------------------------------------
 
@@ -1658,7 +1701,7 @@ impl Builder {
         scene.entities.push(e);
         if let Some(text) = label {
             scene.entities.push(SceneEntity {
-                id: format!("{id}.label"),
+                id: format!("{id}{LABEL}"),
                 name: "label".into(),
                 parent: Some(id.clone()),
                 locked: false,
@@ -1684,6 +1727,47 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_built_button_writes_its_label_in_its_own_style() {
+        let sheet = StyleSheet::read(
+            "( version: 1, classes: { \"text\": ( color: \"#111111\", font_size: 10.0 ), \"big\": ( color: \"#ffffff\", font_size: 40.0 ) } )",
+        )
+        .unwrap();
+        let mut b = Builder::new();
+        let h = b.add(WidgetKind::Button, "Go", "id: go; class: big", &[]).unwrap();
+        let mut scene = b.scene(h, "t");
+        assert!(apply_styles(&mut scene, &[&sheet]).is_empty());
+        let of = |id: &str| scene.entities.iter().find(|e| e.id == id).unwrap();
+        for ty in ["TextFont", "TextColor"] {
+            assert_eq!(of("go").component(ty).unwrap().value, of("go.label").component(ty).unwrap().value);
+        }
+    }
+
+    #[test]
+    fn a_style_font_list_is_a_fallback_chain() {
+        let v = Value::List(vec![Value::Str("fonts/m6x11.ttf".into()), Value::Str("fonts/noto.ttf".into())]);
+        let parts = prop_parts("font", &v).unwrap();
+        assert_eq!(parts[0].2, "List([Handle(\"fonts/m6x11.ttf\"), Handle(\"fonts/noto.ttf\")])");
+        assert!(prop_parts("font", &Value::List(vec![Value::Int(3)])).is_err());
+        assert!(prop_parts("font", &Value::List(vec![])).is_err());
+    }
+
+    #[test]
+    fn a_style_hover_sets_the_border_colour() {
+        let v = Value::parse("(border_color: \"#00ff00\", background: \"#000000\")").unwrap();
+        let parts = prop_parts("hover", &v).unwrap();
+        assert!(parts.iter().any(|p| p.0 == "UiStates" && p.1 == "hover_border"), "{parts:?}");
+        let bad = Value::parse("(padding: 3.0)").unwrap();
+        assert!(prop_parts("hover", &bad).is_err());
+    }
+
+    #[test]
+    fn a_style_font_is_a_font_source_handle() {
+        // Bevy 0.20: TextFont.font is a FontSource, so a path must be its Handle variant
+        let parts = prop_parts("font", &Value::Str("fonts/m6x11.ttf".into())).unwrap();
+        assert_eq!(parts, vec![("TextFont".to_string(), "font".to_string(), "Handle(\"fonts/m6x11.ttf\")".to_string())]);
+    }
 
     #[test]
     fn templates_show_values_with_specs() {

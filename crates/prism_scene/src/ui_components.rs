@@ -140,6 +140,12 @@ pub struct UiStates {
     pub pressed_text: Option<Color>,
     /// Text colour while disabled.
     pub disabled_text: Option<Color>,
+    /// Border colour while hovered (the style's `hover: (border_color: ..)`).
+    pub hover_border: Option<Color>,
+    /// Border colour while pressed.
+    pub pressed_border: Option<Color>,
+    /// Border colour while disabled.
+    pub disabled_border: Option<Color>,
 }
 
 /// The full-screen node a UI document is spawned under (what `ui::spawn` returns).

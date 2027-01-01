@@ -757,6 +757,25 @@ mod tests {
     }
 
     #[test]
+    fn a_font_list_builds_a_fallback_chain() {
+        use bevy::text::{FontSource, TextFont};
+        let mut r = registry();
+        r.register::<TextFont>();
+        r.register::<FontSource>();
+        r.register::<Vec<FontSource>>();
+        r.register::<Handle<bevy::text::Font>>();
+        r.register_type_data::<Handle<bevy::text::Font>, ReflectDefault>();
+        let mut w = World::new();
+        let mut e = w.spawn_empty();
+        let v = Value::parse("(font: List([Handle(\"a.ttf\"), Handle(\"b.ttf\")]))").unwrap();
+        insert_component(&mut e, &r, "TextFont", &v, &BuildCtx::default()).expect("builds");
+        match &e.get::<TextFont>().unwrap().font {
+            FontSource::List(l) => assert_eq!(l.len(), 2),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn short_names_resolve_and_ambiguity_is_reported() {
         let r = registry();
         assert!(find_type(&r, "PointLight").is_ok());
