@@ -119,6 +119,8 @@ pub fn caps_of_spec(spec: &str) -> Vec<String> {
             }
             vec![key_name(first(lists[0])), key_name(first(lists[1]))]
         }
+        // what is not a key: `say:Mouse` for a move of the mouse
+        "say" => vec![rest.to_string()],
         _ => vec![],
     }
 }
@@ -180,6 +182,8 @@ pub struct Hintbook {
     hold: f32,
     dirty: bool,
     loaded: bool,
+    /// What a game calls a key instead of its name here (`LMB` in the player's language).
+    names: Vec<(String, String)>,
 }
 
 impl Default for Hintbook {
@@ -198,11 +202,28 @@ impl Default for Hintbook {
             hold: 9.0,
             dirty: false,
             loaded: false,
+            names: vec![],
         }
     }
 }
 
 impl Hintbook {
+    /// Calls the key `from` (`LMB`, `Space`) `to` on every cap and in every text.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        self.names.retain(|(f, _)| f != from);
+        self.names.push((from.to_string(), to.to_string()));
+    }
+
+    /// The caps with the names of the game.
+    fn named(&self, mut caps: Vec<String>) -> Vec<String> {
+        for cap in &mut caps {
+            if let Some((_, to)) = self.names.iter().find(|(f, _)| f == cap) {
+                *cap = to.clone();
+            }
+        }
+        caps
+    }
+
     /// Says what a key does; a row with the same id is replaced.
     pub fn define(&mut self, row: Row) {
         match self.rows.iter_mut().find(|r| r.id == row.id) {
@@ -385,7 +406,7 @@ impl Hintbook {
         for row in &self.rows {
             let token = format!("<{}>", row.id);
             if out.contains(&token) {
-                out = out.replace(&token, &row.caps(pad).join(" "));
+                out = out.replace(&token, &self.named(row.caps(pad)).join(" "));
             }
         }
         out
@@ -484,19 +505,23 @@ impl HintbookApi {
     /// The caps of a row, one for each key to press (`pad`: a gamepad is connected).
     pub fn caps(ctx: &mut HostCtx, id: String, pad: bool) -> Vec<String> {
         let book = ctx.world().resource::<Hintbook>();
-        book.row(&id).map(|r| r.caps(pad)).unwrap_or_default()
+        book.named(book.row(&id).map(|r| r.caps(pad)).unwrap_or_default())
     }
     /// The caps of some bindings (as `input::bindings` gives them), for a text that names a key without a row: `Space`, `LMB`.
     pub fn caps_for(ctx: &mut HostCtx, bindings: Vec<String>, pad: bool) -> Vec<String> {
-        let _ = ctx;
-        Row {
+        let caps = Row {
             id: String::new(),
             topic: String::new(),
             group: String::new(),
             text: String::new(),
             bindings,
         }
-        .caps(pad)
+        .caps(pad);
+        ctx.world().resource::<Hintbook>().named(caps)
+    }
+    /// Calls a key by another name on every cap and in every text (`LMB` in the language of the game).
+    pub fn rename(ctx: &mut HostCtx, from: String, to: String) {
+        ctx.world().resource_mut::<Hintbook>().rename(&from, &to);
     }
     /// Writes the keys of the map into a text: `press <talk>` becomes `press G`.
     pub fn expand(ctx: &mut HostCtx, text: String, pad: bool) -> String {

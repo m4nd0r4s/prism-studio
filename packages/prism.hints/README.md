@@ -33,6 +33,8 @@ hints::draw_card(slot, ["move", "talk", "bag"])   // the keys that matter now, o
 hints::draw_help(slot, "The keys you know")       // everything met, grouped; the rest `???`
 ```
 
+A key can have another name, for a game that is not in English: `hints::rename("LMB", "Botão esquerdo")`. The binding `"say:Mouse"` is a cap with that text, for what is not a key.
+
 Text of the game that names a key says `<bag>` and `hints::expand(text)` writes the key the map has now; `hints::key("bag")` and `hints::keys_of(bindings)` give the keys as text, `hints::first_key(bindings)` a short label for a slot (`LMB`, `1`). `hints::card_on()` and `hints::set_card(bool)` are the player's setting for the card (kept in the profile as `prefs.hints_card`), `hints::set_hold(seconds)` how long a prompt waits (9 by default), `hints::forget()` makes every prompt come again.
 
 ## Look

@@ -42,5 +42,7 @@ fn text(id: string) -> string
 fn caps(id: string, pad: bool) -> [string]
 /// The caps of some bindings (as `input::bindings` gives them), for a text that names a key without a row: `Space`, `LMB`.
 fn caps_for(bindings: [string], pad: bool) -> [string]
+/// Calls a key by another name on every cap and in every text (`LMB` in the language of the game).
+fn rename(from: string, to: string)
 /// Writes the keys of the map into a text: `press <talk>` becomes `press G`.
 fn expand(text: string, pad: bool) -> string

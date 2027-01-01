@@ -51,6 +51,11 @@ fn one(id: string, group: string, text: string, bindings: [string]) {
     hintbook::define(id, id, text, bindings)
 }
 
+/// Calls a key by another name on every cap and in every text: `hints::rename("LMB", "Botão esquerdo")`.
+fn rename(from: string, to: string) {
+    hintbook::rename(from, to)
+}
+
 /// How long a prompt stays when nothing is pressed, in seconds (9 by default; shorter when others wait).
 fn set_hold(seconds: float) {
     hintbook::set_hold(seconds)
