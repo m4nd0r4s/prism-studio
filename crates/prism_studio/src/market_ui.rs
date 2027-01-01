@@ -287,16 +287,16 @@ fn signature(st: &Studio) -> u64 {
     let mut h = st.market.rev;
     let mut mix = |v: u64| h = h.wrapping_mul(1_000_003).wrapping_add(v);
     if let Some(s) = st.session() {
-        mix(s.undo_signature());
+        // the project's own steps (an install, a removal); not the documents', which move with
+        // every key typed in the code editor
+        mix(s.project_undo().generation);
         for p in s.project().packages() {
             for b in p.id.bytes().chain(p.version.to_string().bytes()) {
                 mix(b as u64);
             }
         }
         // a package published from the command line shows up
-        if let Ok(reg) = s.pkg_registry() {
-            mix(reg.versions_count() as u64);
-        }
+        mix(s.pkg_registry_stamp());
     } else {
         mix(u64::MAX);
     }
@@ -1414,6 +1414,10 @@ pub fn sync(world: &mut World) {
         .find(|(e, _)| is_descendant(world, *e, body))
         .map(|(e, m)| (e, *m));
     let studio_open = world.resource::<Studio>().is_open();
+    // behind another tab it stays as it is, and catches up when it shows
+    if content.is_some() && studio_open && !crate::dock::dock_shows(world, pages::MARKETPLACE) {
+        return;
+    }
     let sig = signature(world.resource::<Studio>());
     match content {
         Some((e, built)) if studio_open => {

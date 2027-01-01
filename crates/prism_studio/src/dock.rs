@@ -1126,6 +1126,14 @@ fn body_of(world: &mut World, id: &str) -> Entity {
     e
 }
 
+/// Whether a page is on screen now. A page's redraw asks this first: a built page stays alive
+/// behind another tab, and following the project there costs every keystroke of the code editor.
+pub fn dock_shows(world: &World, page: Panel) -> bool {
+    world
+        .get_resource::<DockState>()
+        .is_none_or(|d| d.shown(page.id()))
+}
+
 /// Builds the body of every panel that shows and has not been built for this project.
 fn build_visible(world: &mut World) {
     let want: Vec<String> = {

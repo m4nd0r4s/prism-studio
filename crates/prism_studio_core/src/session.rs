@@ -1267,6 +1267,13 @@ impl Session {
         }
     }
 
+    /// Changes when something is published to [`Session::pkg_registry`]; cheap enough for every frame.
+    pub fn pkg_registry_stamp(&self) -> u64 {
+        self.project
+            .registry_home()
+            .map_or(0, |home| crate::pkg::Registry::stamp(&home))
+    }
+
     /// What an install, a removal, an update or a link would do. Does not change the project.
     pub fn pkg_plan(
         &self,

@@ -175,6 +175,20 @@ impl Registry {
         })
     }
 
+    /// A number that changes when the index under `home` is written, without reading it: for a view
+    /// that asks every frame whether something was published.
+    pub fn stamp(home: &Path) -> u64 {
+        let Ok(meta) = fs::metadata(home.join("registry/index.json")) else {
+            return 0;
+        };
+        let at = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64);
+        at.wrapping_mul(1_000_003).wrapping_add(meta.len()) | 1
+    }
+
     pub fn home(&self) -> &Path {
         &self.home
     }
@@ -543,7 +557,10 @@ pub(crate) mod tests {
         .unwrap();
         let mut reg = Registry::open(&home).unwrap();
         assert!(reg.index().packages.is_empty());
+        let before = Registry::stamp(&home);
         let e = reg.publish_local(&src).unwrap();
+        assert_ne!(Registry::stamp(&home), before);
+        assert_eq!(Registry::stamp(&home), Registry::stamp(&home));
         assert_eq!(e.changelog, "- first");
         assert!(e.hash.starts_with("sha256:"));
         assert!(

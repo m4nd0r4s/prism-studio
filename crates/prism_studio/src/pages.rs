@@ -233,6 +233,15 @@ pub fn register(app: &mut App) {
 /// Builds the Studio panel `p` into `body` (the dock tree calls it the way the shell called the
 /// page body, and marks `body` with [`HostPageBody`]).
 pub fn build_body(world: &mut World, body: Entity, p: Panel) {
+    // a page that follows the project by itself (the Marketplace, History) may have filled the
+    // body while it was hidden: without this the page would be there twice
+    let kids: Vec<Entity> = world
+        .get::<Children>(body)
+        .map(|c| c.iter().collect())
+        .unwrap_or_default();
+    for k in kids {
+        world.entity_mut(k).despawn();
+    }
     self::body(world, body, p);
 }
 

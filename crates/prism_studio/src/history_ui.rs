@@ -809,6 +809,10 @@ pub fn sync(world: &mut World) {
         .find(|(_, p, _)| p.0 == pages::HISTORY)
         .map(|(e, _, b)| (e, b.copied()));
     let Some((body, built)) = target else { return };
+    // behind another tab it stays as it is, and catches up when it shows
+    if built.is_some() && !crate::dock::dock_shows(world, pages::HISTORY) {
+        return;
+    }
     let sig = signature(world.resource::<Studio>());
     if built == Some(HistBuilt(sig)) {
         return;
