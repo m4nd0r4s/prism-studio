@@ -165,6 +165,7 @@ pub fn fitted_precision(
 
 /// Sets the decimals of every number field from its value and its width, and its tooltip to the
 /// whole value when the display is rounded.
+#[allow(clippy::type_complexity)]
 fn tune_numbers(
     mut commands: Commands,
     mut fields: Query<(
@@ -230,6 +231,7 @@ fn tune_numbers(
 struct RowTuned;
 
 /// Gives every property row the Studio's label column and makes the label elide.
+#[allow(clippy::type_complexity)]
 fn tune_rows(
     mut commands: Commands,
     rows: Query<(Entity, &Children), (With<PropertyRow>, Without<RowTuned>)>,
@@ -355,6 +357,7 @@ pub struct SliderKnob(Entity);
 /// Width of the handle.
 const KNOB: f32 = 12.0;
 
+#[allow(clippy::type_complexity)]
 fn slider_knobs(
     mut commands: Commands,
     theme: Res<PrismTheme>,

@@ -699,15 +699,15 @@ impl Book {
         let keeps = self.people.get(to).map_or(trusting(), |p| p.trust);
         let heard = Belief { fact: fact.id, count: version.count, actor: version.actor.clone(), note: version.note.clone(), from: from.to_string(), trust: (belief.trust * keeps).clamp(0.2, 1.0), day, how: "heard".into() };
         // a belief heard from another trade moves the name of the player there
-        if kind.effect.name != 0 && fact.actor == HERO && version.actor == HERO {
-            if let Some(trade) = self.people.get(to).map(|p| p.trade.clone()).filter(|t| !t.is_empty() && *t != fact.trade) {
-                let mut q = s.text(K_EFFECTS);
-                if !q.is_empty() {
-                    q.push('\n');
-                }
-                q.push_str(&format!("name|{trade}|{}|{to}|{}", kind.effect.name, fact.id));
-                s.set_text(K_EFFECTS, &q);
+        if kind.effect.name != 0 && fact.actor == HERO && version.actor == HERO
+            && let Some(trade) = self.people.get(to).map(|p| p.trade.clone()).filter(|t| !t.is_empty() && *t != fact.trade)
+        {
+            let mut q = s.text(K_EFFECTS);
+            if !q.is_empty() {
+                q.push('\n');
             }
+            q.push_str(&format!("name|{trade}|{}|{to}|{}", kind.effect.name, fact.id));
+            s.set_text(K_EFFECTS, &q);
         }
         self.give(s, to, heard);
         let n = s.text(K_TOLD).parse::<u32>().unwrap_or(0) + 1;

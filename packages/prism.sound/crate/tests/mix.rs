@@ -48,8 +48,7 @@ fn a_caption_is_part_of_the_bank_and_is_checked() {
 fn a_candle_condition_holds_while_the_flame_is_low_enough() {
     let a = read_ambience(r#"(version: 1, type: "Ambience", values: (id: "hero.low", when: (candle_below: Some(0.45)), beds: [(bank: "hero.heartbeat")], own: true))"#).unwrap();
     assert!(a.own);
-    let mut ctx = SoundContext::default();
-    ctx.candle = 0.8;
+    let mut ctx = SoundContext { candle: 0.8, ..Default::default() };
     assert!(!holds(&a.when, &ctx));
     ctx.candle = 0.3;
     assert!(holds(&a.when, &ctx));

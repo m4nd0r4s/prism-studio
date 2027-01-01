@@ -176,11 +176,11 @@ pub fn publish(world: &mut World) {
     let Some(mut live) = world.remove_resource::<SoundLive>() else { return };
     let now = world.get_resource::<Time<Real>>().map_or(0.0, |t| t.elapsed_secs());
     let was_on = world.get_resource::<GoboAudio>().is_some_and(|a| a.loudness_is_on());
-    if let Some(mut audio) = world.get_resource_mut::<GoboAudio>() {
-        if live.wanted != was_on {
-            audio.set_channel_meters(live.wanted);
-            audio.set_loudness(live.wanted);
-        }
+    if let Some(mut audio) = world.get_resource_mut::<GoboAudio>()
+        && live.wanted != was_on
+    {
+        audio.set_channel_meters(live.wanted);
+        audio.set_loudness(live.wanted);
     }
     // the Studio's command, once
     let n: u64 = live.command.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);

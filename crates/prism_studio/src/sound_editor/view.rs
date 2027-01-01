@@ -2132,6 +2132,7 @@ fn on_pad_drag(
 }
 
 /// Writes the live things from the view: meters, the numbers, the pad.
+#[allow(clippy::type_complexity)]
 fn paint(
     studio: Res<Studio>,
     mut bars: Query<(&Bar, &mut Node), Without<PadDot>>,

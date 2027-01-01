@@ -126,7 +126,7 @@ fn each_unit_takes_eight_percent_off_the_next_and_the_purse_ends() {
         prices.push(q.price);
         sold += 1;
     }
-    assert!(sold >= 4 && sold < 8, "sold {sold}");
+    assert!((4..8).contains(&sold), "sold {sold}");
     for pair in prices.windows(2) {
         assert!(near(pair[1] / pair[0], 0.92), "{prices:?}");
     }

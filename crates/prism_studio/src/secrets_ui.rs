@@ -38,6 +38,7 @@ pub enum SecretsCmd {
 }
 
 /// The panel's state (`Studio.secrets`).
+#[derive(Default)]
 pub struct SecretsView {
     /// Moves when the page must be built again.
     pub rev: u64,
@@ -50,20 +51,6 @@ pub struct SecretsView {
     pub error: String,
     /// What the last tries said, newest last.
     pub says: Vec<String>,
-}
-
-impl Default for SecretsView {
-    fn default() -> Self {
-        Self {
-            rev: 0,
-            book: Book::default(),
-            store: MapStore::default(),
-            root: String::new(),
-            loaded: false,
-            error: String::new(),
-            says: vec![],
-        }
-    }
 }
 
 impl SecretsView {

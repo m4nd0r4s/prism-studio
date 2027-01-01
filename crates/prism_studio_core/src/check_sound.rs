@@ -331,7 +331,7 @@ fn check_ambience(
             Err(e) => {
                 report.problems.push(
                     Problem::new(Severity::Error, "sound/unreadable", e.code.to_string()).at(
-                        &shown(f),
+                        shown(f),
                         Some(e.span.start.line),
                         Some(e.span.start.col),
                     ),
@@ -366,7 +366,7 @@ fn check_ambience(
                             "sound/space-twice",
                             format!("the {name} `{what}` is in two spaces: `{other}` and `{id}`"),
                         )
-                        .at(&shown(f), None, None),
+                        .at(shown(f), None, None),
                     );
                 }
             }
@@ -439,7 +439,7 @@ fn check_ambience(
                         "the footwear `{id}`: its `clink` is the bank `{bank}`, which is not there"
                     ),
                 )
-                .at(&shown(f), None, None),
+                .at(shown(f), None, None),
             );
         }
     }
@@ -509,7 +509,7 @@ fn check_music(root: &Path, files: &[PathBuf], report: &mut CheckReport) {
             Err(e) => {
                 report.problems.push(
                     Problem::new(Severity::Error, "sound/unreadable", e.code.to_string()).at(
-                        &shown(f),
+                        shown(f),
                         Some(e.span.start.line),
                         Some(e.span.start.col),
                     ),

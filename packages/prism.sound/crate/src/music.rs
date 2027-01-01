@@ -314,7 +314,7 @@ impl MusicDirector {
             stems.push(DeckStem { id: stem.id.clone(), loop_id, gain });
         }
         let plays = if piece.loops { state.plays } else { 1 };
-        let ends_at = (plays > 0 && piece.length > 0.0).then(|| self.clock + piece.length * plays as f32 - 0.12);
+        let ends_at = (plays > 0 && piece.length > 0.0).then_some(self.clock + piece.length * plays as f32 - 0.12);
         let level = if fade <= 0.0 { 1.0 } else { 0.0 };
         self.decks.push(Deck { state: state.id.clone(), piece: piece.id.clone(), stems, started: self.clock, length: piece.length, level, target: 1.0, fade, ends_at, stopped: false, amp: base });
     }

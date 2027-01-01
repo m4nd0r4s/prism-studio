@@ -670,13 +670,13 @@ impl Market {
             }
         }
         // no price falls under the scale: the scale of the town takes a basic good for a share of its clean value
-        if g.class == Class::Basic && !scale {
-            if let Some(sc) = self.scale(&b.town) {
-                let floor = base * sc.pay * if quality >= 0.0 { quality_factor(quality) } else { 1.0 };
-                if floor > price {
-                    q.reasons.push(Reason { factor: floor / price.max(0.0001), text: format!("the Market scale pays {}% of the clean value: no price goes under it", (sc.pay * 100.0).round()) });
-                    price = floor;
-                }
+        if g.class == Class::Basic && !scale
+            && let Some(sc) = self.scale(&b.town)
+        {
+            let floor = base * sc.pay * if quality >= 0.0 { quality_factor(quality) } else { 1.0 };
+            if floor > price {
+                q.reasons.push(Reason { factor: floor / price.max(0.0001), text: format!("the Market scale pays {}% of the clean value: no price goes under it", (sc.pay * 100.0).round()) });
+                price = floor;
             }
         }
         q.price = price;

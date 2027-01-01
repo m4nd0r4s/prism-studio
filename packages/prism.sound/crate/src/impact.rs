@@ -158,7 +158,7 @@ impl SoundBanks {
                 return Some((class, table.props(id), id.clone()));
             }
             if let Some(m) = table.get(id)
-                && let Some(class) = self.classes.values().find(|c| c.categories.iter().any(|k| *k == m.category))
+                && let Some(class) = self.classes.values().find(|c| c.categories.contains(&m.category))
             {
                 return Some((class, m.props, id.clone()));
             }

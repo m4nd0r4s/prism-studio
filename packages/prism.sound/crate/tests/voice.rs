@@ -22,7 +22,7 @@ fn the_twelve_calls_and_what_the_cap_holds_back() {
         assert!(capped(call), "{call}");
     }
     assert_eq!(CAP, 4);
-    assert!(REACH > 30.0);
+    const { assert!(REACH > 30.0) };
 }
 
 #[test]

@@ -138,7 +138,7 @@ pub fn place_of(banks: &SoundBanks, ctx: &SoundContext) -> String {
     if !ctx.space.is_empty() {
         return ctx.space.clone();
     }
-    banks.spaces.values().find(|s| s.zones.iter().any(|z| *z == ctx.zone)).map(|s| s.id.clone()).unwrap_or_default()
+    banks.spaces.values().find(|s| s.zones.contains(&ctx.zone)).map(|s| s.id.clone()).unwrap_or_default()
 }
 
 #[allow(clippy::too_many_arguments)]

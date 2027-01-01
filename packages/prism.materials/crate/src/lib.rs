@@ -143,6 +143,7 @@ impl MaterialsApi {
         f64::from(ctx.world().resource::<Wetness>().0)
     }
     /// The points of integrity the formula gives: base x material x work x layers x fit x hand x tool.
+    #[allow(clippy::too_many_arguments)]
     pub fn integrity(ctx: &mut HostCtx, base: f64, material: f64, work: f64, layers: f64, fit: f64, hand: f64, tool: f64) -> f64 {
         let _ = ctx;
         let f = Factors { base: base as f32, material: material as f32, work: work as f32, layers: layers as f32, fit: fit as f32, hand: hand as f32, tool: tool as f32 };
