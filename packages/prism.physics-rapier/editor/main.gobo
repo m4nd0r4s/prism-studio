@@ -311,7 +311,8 @@ fn physics_panel() -> Widget {
 
 // ---- the layers editor -------------------------------------------------------------------------
 
-struct Layers { names: [string], matrix: [string] }
+// `type_name`: what scripts call the enum; empty: `Layer`.
+struct Layers { names: [string], matrix: [string], type_name: string }
 
 fn layers_path() -> string {
     let rel = editor::state_text("asset", "")
@@ -329,15 +330,32 @@ fn quoted(text: string) -> [string] {
     out
 }
 
+// The quoted strings of the list after `key`, in order; none when the key is not there.
+fn listed_after(text: string, key: string) -> [string] {
+    let at = text.index_of(key)
+    if at >= 0 {
+        let tail = text.slice(at, text.len())
+        let end = tail.index_of("]")
+        quoted(if end >= 0 { tail.slice(0, end) } else { tail })
+    } else {
+        []
+    }
+}
+
+fn type_name_of(text: string) -> string {
+    let at = text.index_of("type_name:")
+    var name = ""
+    if at >= 0 {
+        let found = quoted(text.slice(at, text.len()))
+        if found.len() > 0 { name = found[0] }
+    }
+    name
+}
+
 // The matrix is kept as a flat list of names: a, b, a, b ...
 fn read_layers() -> Layers {
     let text = editor::read_file(layers_path())
-    let at = text.index_of("matrix")
-    if at >= 0 {
-        Layers { names: quoted(text.slice(0, at)), matrix: quoted(text.slice(at, text.len())) }
-    } else {
-        Layers { names: quoted(text), matrix: [] }
-    }
+    Layers { names: listed_after(text, "layers:"), matrix: listed_after(text, "matrix:"), type_name: type_name_of(text) }
 }
 
 fn pair_on(matrix: [string], a: string, b: string) -> bool {
@@ -379,24 +397,30 @@ fn layers_text(l: Layers) -> string {
         }
         s = s + "    ],\n"
     }
+    if l.type_name != "" { s = s + "    type_name: \"{l.type_name}\",\n" }
     s + ")\n"
 }
 
-// The enum scripts use, `rapier::Layer`, in the project's interface (`scripts/host.goboi`, which the game also
+// The enum scripts use, `rapier::Layer` (or the file's `type_name`), in the project's interface (`scripts/host.goboi`, which the game also
 // rewrites when it starts), so that completion and hover know a new layer at once.
-fn enum_text(names: [string]) -> string {
-    var s = "@module(\"rapier\") enum Layer \{"
-    for n in names { s = s + "\n    {n}," }
+fn enum_head(l: Layers) -> string {
+    let name = if l.type_name == "" { "Layer" } else { l.type_name }
+    "@module(\"rapier\") enum {name} \{"
+}
+
+fn enum_text(l: Layers) -> string {
+    var s = enum_head(l)
+    for n in l.names { s = s + "\n    {n}," }
     s + "\n\}"
 }
 
-fn sync_enum(names: [string]) {
+fn sync_enum(l: Layers) {
     let path = "scripts/host.goboi"
     if editor::file_exists(path) {
         let text = editor::read_file(path)
-        let head = "@module(\"rapier\") enum Layer \{"
+        let head = enum_head(l)
         let start = text.index_of(head)
-        let block = enum_text(names)
+        let block = enum_text(l)
         if start >= 0 {
             let tail = text.slice(start, text.len())
             let close = start + tail.index_of("\}") + 1
@@ -409,7 +433,7 @@ fn sync_enum(names: [string]) {
 
 fn commit(l: Layers) {
     editor::write_file(layers_path(), layers_text(l))
-    sync_enum(l.names)
+    sync_enum(l)
     editor::set_state_int("rev", editor::state_int("rev", 0) + 1)
 }
 
@@ -524,9 +548,7 @@ fn build_layers() -> Widget {
 
 fn inspect_layers(path: string) -> Widget {
     let text = editor::read_file("{editor::asset_root()}/{path}")
-    let at = text.index_of("matrix")
-    var names = quoted(text)
-    if at >= 0 { names = quoted(text.slice(0, at)) }
+    let names = listed_after(text, "layers:")
     let listed = names.join(", ")
     ui::column("gap: 4; padding: 8", [
         ui::text("Collision layers: {listed}", ""),

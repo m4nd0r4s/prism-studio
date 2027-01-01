@@ -9,6 +9,9 @@
 //! collides with the layers the matrix pairs with its `member_of` layers (without a matrix: with
 //! everything).
 //!
+//! `type_name: "CollisionLayer"` gives the enum another name than `Layer`, for a game that also uses a
+//! package with a `Layer` of its own (prism.motion): the types of the host share one namespace.
+//!
 //! The first 32 names are the 32 bits of a collision group. The names become the Gobo enum
 //! `rapier::Layer` (in the interface text, like `input::Action`), the lists of the
 //! `RapierGroups` component name them, and a query's `Filter.groups` takes them.
@@ -22,6 +25,8 @@ pub struct RapierLayers {
     pub names: Vec<String>,
     /// Pairs of layers that collide (either order); empty: no matrix, everything collides.
     pub matrix: Vec<(String, String)>,
+    /// What scripts call the enum; empty: `Layer`.
+    pub type_name: String,
     /// The file they came from, if any.
     pub source: Option<PathBuf>,
 }
@@ -37,6 +42,33 @@ struct LayersFile {
     layers: Vec<String>,
     #[serde(default)]
     matrix: Vec<(String, String)>,
+    #[serde(default)]
+    type_name: String,
+}
+
+/// The name of the enum when the file gives none.
+const TYPE_NAME: &str = "Layer";
+
+/// Parses the text of a `.layers.ron` file.
+pub fn read(text: &str) -> Result<RapierLayers, String> {
+    let (names, matrix) = parse_full(text)?;
+    let f: LayersFile = ron::from_str(text).map_err(|e| format!("not a layers file: {e}"))?;
+    let type_name = f.type_name;
+    let mut ch = type_name.chars();
+    let ok = type_name.is_empty()
+        || (ch.next().is_some_and(|c| c.is_ascii_uppercase())
+            && ch.all(|c| c.is_ascii_alphanumeric()));
+    if !ok {
+        return Err(format!(
+            "type_name `{type_name}`: use letters and digits, starting with a capital"
+        ));
+    }
+    Ok(RapierLayers {
+        names,
+        matrix,
+        type_name,
+        source: None,
+    })
 }
 
 /// Parses the text of a `.layers.ron` file: the names.
@@ -155,14 +187,23 @@ impl RapierLayers {
         self.names.get(index).map(String::as_str)
     }
 
-    /// The `.goboi` text of the enum scripts use: `rapier::Layer`.
+    /// What scripts call the enum of the layers.
+    pub fn type_name(&self) -> &str {
+        if self.type_name.is_empty() {
+            TYPE_NAME
+        } else {
+            &self.type_name
+        }
+    }
+
+    /// The `.goboi` text of the enum scripts use: `rapier::Layer` (or its `type_name`).
     pub fn goboi(&self) -> String {
         if self.names.is_empty() {
             // a project with no layers file: one layer, so that the enum exists and scripts that
             // name `Layer` still compile
             return "@module(\"rapier\") enum Layer {\n    Default,\n}\n".to_string();
         }
-        let mut s = String::from("@module(\"rapier\") enum Layer {\n");
+        let mut s = format!("@module(\"rapier\") enum {} {{\n", self.type_name());
         for n in &self.names {
             s.push_str(&format!("    {n},\n"));
         }
@@ -231,12 +272,11 @@ pub fn load(world: &World) -> RapierLayers {
     };
     match std::fs::read_to_string(&path)
         .map_err(|e| e.to_string())
-        .and_then(|t| parse_full(&t))
+        .and_then(|t| read(&t))
     {
-        Ok((names, matrix)) => RapierLayers {
-            names,
-            matrix,
+        Ok(layers) => RapierLayers {
             source: Some(path),
+            ..layers
         },
         Err(e) => {
             error!("prism.physics-rapier: {}: {e}", path.display());
@@ -286,6 +326,17 @@ mod tests {
         );
         assert!(parse_full("Layers(layers: [\"A\"], matrix: [(\"A\", \"B\")])").is_err());
         assert_eq!(RapierLayers::default().partners(&["X".into()]), u32::MAX);
+    }
+
+    #[test]
+    fn the_enum_can_have_another_name() {
+        let l = read("Layers(layers: [\"Solid\"], type_name: \"CollisionLayer\")").unwrap();
+        assert_eq!(
+            l.goboi(),
+            "@module(\"rapier\") enum CollisionLayer {\n    Solid,\n}\n"
+        );
+        assert_eq!(read("Layers(layers: [\"Solid\"])").unwrap().type_name(), "Layer");
+        assert!(read("Layers(layers: [\"Solid\"], type_name: \"a b\")").is_err());
     }
 
     #[test]

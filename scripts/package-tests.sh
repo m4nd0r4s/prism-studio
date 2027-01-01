@@ -7,6 +7,7 @@
 # repo's Cargo.lock, so both build the same dependency versions.
 #
 # Usage: scripts/package-tests.sh [cargo test arguments]
+#   PACKAGE_TESTS_ONLY     crate names to test, space separated (default: all)
 #   PACKAGE_TESTS_TARGET   the target dir (default: target/package-tests/target)
 
 set -euo pipefail
@@ -32,6 +33,11 @@ crates=()
   printf '\n[profile.dev]\ndebug = 0\n\n[profile.dev.package."*"]\nopt-level = 1\n'
 } > "$dir/Cargo.toml"
 cp Cargo.lock "$dir/Cargo.lock"
+
+if [ -n "${PACKAGE_TESTS_ONLY:-}" ]; then
+  crates=()
+  for name in $PACKAGE_TESTS_ONLY; do crates+=(-p "$name"); done
+fi
 
 echo "package tests: $((${#crates[@]} / 2)) crates"
 export CARGO_TARGET_DIR="${PACKAGE_TESTS_TARGET:-$dir/target}"

@@ -59,7 +59,7 @@ impl Plugin for PrismPackagePlugin {
                 rt.add_interface(&TYPES.replace("[Layer]", "[int]"));
             } else {
                 rt.add_interface(&layers.goboi());
-                rt.add_interface(TYPES);
+                rt.add_interface(&TYPES.replace("[Layer]", &format!("[{}]", layers.type_name())));
             }
         }
         app.insert_resource(layers);

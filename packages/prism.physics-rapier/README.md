@@ -65,6 +65,8 @@ Layers(
 
 * The names are the Gobo enum `rapier::Layer` (generated: the game writes it into `scripts/host.goboi`, and the
   layers editor does as you edit, so completion knows a new layer at once).
+* Another package may have a `Layer` too (`prism.motion`), and the game's types share one namespace: add
+  `type_name: "CollisionLayer"` to the file and scripts write `use rapier::CollisionLayer`.
 * `RapierGroups { member_of: ["PlayerShot"] }` puts a collider on layers. Its `collides_with` lists the layers it
   meets; when it is empty and the file has a matrix, it meets the layers the matrix pairs with its own; without
   a matrix, everything.

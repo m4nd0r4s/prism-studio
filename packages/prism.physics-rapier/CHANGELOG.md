@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `type_name: "CollisionLayer"` in the layers file names the enum, for a game that also uses a package with a `Layer` of its own (`prism.motion`).
 - A project with no `*.layers.ron` gets no `rapier::Layer` enum (and `Filter.groups` stays empty), so it can use `prism.motion`, which has a `Layer` too.
 - The collider overlay draws the colliders an **instance** gets from its prefab (`.prefab.ron`), and works while a prefab is open. The instance's rotation and scale are not applied; a variant's base is not followed.
 

@@ -199,6 +199,40 @@ fn fit_collider_makes_one_undo_step_and_adds_a_missing_collider() {
 }
 
 #[test]
+fn the_layers_editor_keeps_the_name_the_file_gives_the_enum() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("demo");
+    let (mut s, mut h) = setup(&root);
+    let path = root.join("assets/game.layers.ron");
+    fs::write(
+        &path,
+        "Layers(\n    type_name: \"CollisionLayer\",\n    layers: [\"Player\", \"Enemy\"],\n)\n",
+    )
+    .unwrap();
+    h.get_mut(ID)
+        .unwrap()
+        .set_state("asset", Value::Str("game.layers.ron".into()));
+    call(
+        &mut h,
+        &mut s,
+        &[],
+        "main::set_new_name",
+        &[Value::Str("Pickup".into())],
+    );
+    call(&mut h, &mut s, &[], "main::add_layer", &[]);
+    let file = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        file,
+        "Layers(\n    layers: [\n        \"Player\",\n        \"Enemy\",\n        \"Pickup\",\n    ],\n    type_name: \"CollisionLayer\",\n)\n"
+    );
+    let goboi = fs::read_to_string(root.join("scripts/host.goboi")).unwrap();
+    assert!(
+        goboi.contains("enum CollisionLayer {\n    Player,\n    Enemy,\n    Pickup,\n}"),
+        "{goboi}"
+    );
+}
+
+#[test]
 fn the_layers_editor_writes_the_file_and_the_enum() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("demo");
