@@ -123,6 +123,8 @@ pub fn open_volley(p: &mut Prog, tmp: &Path) {
     p.act(2, "I3: copy Volley and open it", move |w, _| {
         // the whole project as the user has it (its `.prism`, its Cargo files and sources), not
         // the build output and not git
+        // (nor what an earlier scenario left in its copy)
+        let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(&dir);
         for e in fs::read_dir(&src).into_iter().flatten().flatten() {
             let name = e.file_name();
@@ -432,7 +434,15 @@ fn editor_shows_the_text(w: &mut World, rel: &str) -> bool {
         .and_then(|l| w.get::<crate::code::TextLayer>(l).map(|t| t.rev))
         .unwrap_or(u64::MAX);
     let rev = session(w).docs().get(rel).map_or(0, |d| d.revision());
-    shown == text(w, rel) && layer == rev
+    let doc = text(w, rel);
+    if shown != doc || layer != rev {
+        eprintln!(
+            "the editor is behind: field {} characters, document {}, glyphs at revision {layer}, document at {rev}",
+            shown.len(),
+            doc.len()
+        );
+    }
+    shown == doc && layer == rev
 }
 
 /// Real input on the script `rel` of the open project: click, type, edit, undo, save.

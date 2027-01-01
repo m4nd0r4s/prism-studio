@@ -3080,9 +3080,9 @@ fn program(root: &Path, shots: Option<PathBuf>) -> Vec<Step> {
         i1::run(&mut p, &shots, &tmp);
         i2::play(&mut p, &shots, &tmp);
         // ---- 13. The Game tab's preview and the Problems panel (UX1c), each on its own copy ------
-        gamepreview::run(&mut p, &shots, &tmp);
+        gamepreview::run(&mut p, &shots, &root);
         to_hub(&mut p);
-        problems::run(&mut p, &shots, &tmp);
+        problems::run(&mut p, &shots, &root);
         to_hub(&mut p);
     }
     p.act(8, "done", |_, _| {});

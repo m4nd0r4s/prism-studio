@@ -181,6 +181,12 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
         let dir = dir.clone();
         move |w, r| {
             let q = studio(w).market.confirm.clone().expect("a question");
+            let asked = w
+                .query::<&crate::ui::StudioButton>()
+                .iter(w)
+                .filter(|b| matches!(b.0, StudioCommand::Market(MarketCmd::Confirm)))
+                .count();
+            r.ok(asked == 1, format!("it asks once ({asked})"));
             let said = q.lines.join("\n");
             r.ok(
                 said.contains("runs native code in your game")

@@ -806,6 +806,34 @@ pub(super) fn real_click(p: &mut Prog, what: &'static str, find: fn(&mut World) 
                     pointer_on(w, e),
                     format!("the pointer is on it ({})", super::i3::hover(w)),
                 );
+                if !pointer_on(w, e) {
+                    use bevy::picking::{hover::HoverMap, pointer::PointerLocation};
+                    let at: Vec<_> = w
+                        .query::<&PointerLocation>()
+                        .iter(w)
+                        .filter_map(|l| l.location().map(|l| l.position))
+                        .collect();
+                    let over: Vec<Entity> = w
+                        .resource::<HoverMap>()
+                        .values()
+                        .flat_map(|h| h.keys().copied())
+                        .collect();
+                    for o in over {
+                        let said = w
+                            .get::<Children>(o)
+                            .and_then(|c| c.iter().find_map(|c| w.get::<Text>(c)))
+                            .map(|t| t.0.clone());
+                        eprintln!(
+                            "  over {o} {said:?} at {:?}, size {:?}",
+                            super::i3::center_of(w, o),
+                            w.get::<ComputedNode>(o).map(|n| n.size())
+                        );
+                    }
+                    eprintln!(
+                        "{what}: {e} is at {:?}, the pointers at {at:?}",
+                        super::i3::center_of(w, e)
+                    );
+                }
             }
             super::i3::mouse(w, ButtonState::Pressed);
         },

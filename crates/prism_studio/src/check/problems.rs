@@ -228,6 +228,12 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.act(4, "UX1c: the panel, before anything is seeded", |w, r| {
         let (e, wn) = probs(w).totals();
         w.insert_resource(Base(e, wn));
+        for i in probs(w).items.iter().filter(|i| i.severity == Sevr::Error) {
+            eprintln!(
+                "  before the seeds: {:?} {:?} {}",
+                i.source, i.file, i.message
+            );
+        }
         r.ok(
             named(w, "studio.problems.search").is_some(),
             "the search field is there",
@@ -344,6 +350,14 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             e == be + 3 && wn == bw + 1,
             format!("three errors and a warning were added ({be}/{bw} -> {e}/{wn})"),
         );
+        if e != be + 3 || wn != bw + 1 {
+            for i in &probs(w).items {
+                eprintln!(
+                    "  listed: {:?} {:?} {:?} {}",
+                    i.severity, i.source, i.file, i.message
+                );
+            }
+        }
         let err_glyph = Icon::Error.glyph().to_string();
         let warn_glyph = Icon::Warning.glyph().to_string();
         match row_texts(w, "not_a_name").or_else(|| row_texts(w, "unknown")) {
