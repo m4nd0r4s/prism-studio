@@ -437,9 +437,11 @@ fn a_game_whose_studio_is_gone_ends_itself() {
         .env(prism_slp::ENV_TOKEN, "token")
         .env(prism_slp::ENV_PARENT, "1")
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    // the Studio read the game's output: with it gone, nobody does, and writing there fails
+    drop(child.stderr.take());
     let t = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait().unwrap() {

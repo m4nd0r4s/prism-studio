@@ -34,6 +34,7 @@ pub mod watch;
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
+use std::io::Write as _;
 use std::net::TcpListener;
 use std::sync::Arc;
 
@@ -139,7 +140,12 @@ pub fn watch_parent(parent: u32) {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     if std::os::unix::process::parent_id() != parent {
-                        eprintln!("prism link: the Studio is gone, ending the game");
+                        // not `eprintln!`: the Studio held the other end of stderr, so the write
+                        // fails, and its panic would end this thread instead of the game
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "prism link: the Studio is gone, ending the game"
+                        );
                         std::process::exit(0);
                     }
                 }

@@ -242,7 +242,8 @@ fn main() {
         prism_slp::start_from_env(hello, handler, None)
     };
     println!("fixture: hello from stdout");
-    eprintln!("fixture: a warning on stderr");
+    // (a game's log does not fail when nobody reads it any more)
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), b"fixture: a warning on stderr\n");
     let hub = hub();
     if hub.enabled() {
         let mut e = LogEvent::new(Level::Info, "fixture", "fixture started");
