@@ -1,0 +1,28 @@
+[package]
+id = "prism.waterline"
+version = "0.2.0"
+name = "Waterline"
+description = "A side view of a lake or a river in pixel art: masks painted by hand-picked palettes of the hour, a sky with clouds, a mirror on the water, mist, rain, a cut that shows what is under it, and a pixel canvas a script draws its sprites on."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["2d", "pixel-art", "water", "reflection", "day-night", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+assets = "assets/"
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Waterline"
+
+[[asset_kinds]]
+id = "HourPalette"
+ext = ".hours.ron"
+name = "Palette of the hours"
+label = "Palettes of the hours"
+icon = "palette"

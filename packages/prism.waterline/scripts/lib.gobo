@@ -1,0 +1,16 @@
+// Small helpers over `lake`.
+use lake
+use math
+
+/// A few rings around `x`: something big came up or fell in.
+fn splash(x: float, y: float, strength: float) {
+    lake::ripple(x, y, strength)
+    lake::ripple(x - 5.0, y + 1.0, strength * 0.6)
+    lake::ripple(x + 6.0, y - 1.0, strength * 0.5)
+}
+
+/// The way from one hour to another through midnight, 0 to 24.
+fn hours_until(from: float, to: float) -> float {
+    let d = to - from
+    if d < 0.0 { d + 24.0 } else { d }
+}

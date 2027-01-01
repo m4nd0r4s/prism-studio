@@ -1,0 +1,16 @@
+[package]
+name = "prism_waterline"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "prism.waterline: a side view of water in pixel art, its palettes of the hour and the lake Gobo module"
+
+# `bevy_gobo`, `gobo` and `bevy_prism` are named by version: the game's Cargo.toml points them at its
+# copies with `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["2d", "png"] }
+bevy_prism = { version = "0.0", features = ["2d"] }
+bevy_gobo = "0.0"
+gobo = "0.0"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
