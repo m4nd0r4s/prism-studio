@@ -470,6 +470,14 @@ pub fn run(p: &mut Prog, root: &Path) {
         let t = &studio(w).debug.tests;
         !t.running && t.cases.len() == 1 && t.cases[0].status == Status::Failed
     });
+    p.act(
+        0,
+        "S12: the debugger's address is the games' again",
+        |w, _| {
+            w.resource_mut::<Studio>().debug.addr =
+                prism_studio_core::debug::Debugger::DEFAULT_ADDR.to_string();
+        },
+    );
 }
 
 /// The scroll area of the Debugger's body.

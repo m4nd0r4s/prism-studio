@@ -1620,10 +1620,14 @@ pub mod support {
 
     /// Whether any text on screen contains `needle`.
     pub fn text_on_screen(world: &mut World, needle: &str) -> bool {
+        // (a text a narrow panel shortened with `…` is on screen: the whole of it is in `full`)
         world
-            .query::<&Text>()
+            .query::<(
+                &Text,
+                Option<&bevy_prism::inspector::widgets::kit::ellipsis::Ellipsis>,
+            )>()
             .iter(world)
-            .any(|t| t.0.contains(needle))
+            .any(|(t, e)| t.0.contains(needle) || e.is_some_and(|e| e.full.contains(needle)))
     }
 
     /// The command of the first clickable row that opens `rel`.

@@ -1580,6 +1580,7 @@ fn file_types(p: &mut Prog, shots: &Option<PathBuf>) {
             ],
         ),
     ] {
+        let first = cases[0].0;
         let name = rel;
         p.act(2, "I4: open a text file", move |w, _| {
             w.write_message(StudioCommand::OpenDocument {
@@ -1588,7 +1589,12 @@ fn file_types(p: &mut Prog, shots: &Option<PathBuf>) {
             });
         });
         p.until("I4: it is in the editor", 30, move |w| {
-            ed::rel(w).as_deref() == Some(name) && !ed::spans(w).is_empty()
+            // (the colours of a big file come a moment after its text)
+            ed::rel(w).as_deref() == Some(name)
+                && !ed::spans(w).is_empty()
+                && doc_text(w, name)
+                    .find(first)
+                    .is_some_and(|at| ed::colour_at(w, at).is_some())
         });
         p.act(6, "I4: it is coloured by role", move |w, r| {
             coloured(w, name, &cases, r);

@@ -444,7 +444,12 @@ fn run(world: &mut World) {
                     false
                 } else {
                     if std::env::var_os("PRISM_STUDIO_CHECK_TRACE").is_some() {
-                        eprintln!("STEP {name}");
+                        // what a frame costs and how much is alive: a session must not get slower
+                        eprintln!(
+                            "STEP {name} [{:.1} ms, {} entities]",
+                            frame_ms(),
+                            world.entities().count_spawned()
+                        );
                     }
                     f(world, &mut r.report);
                     true

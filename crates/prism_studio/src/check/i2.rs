@@ -616,7 +616,20 @@ pub fn play(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
     p.until(
         "the debugger attached by itself and stopped at the breakpoint",
         900,
-        |w| studio(w).debug.dbg.state == DbgState::Stopped && !studio(w).debug.dbg.stack.is_empty(),
+        |w| {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            if N.fetch_add(1, Ordering::Relaxed) % 300 == 299 {
+                let s = studio(w);
+                eprintln!(
+                    "I2: the debugger is {:?} ({:?}), breakpoints {:?}, the game {:?}",
+                    s.debug.dbg.state,
+                    s.debug.dbg.note,
+                    s.debug.dbg.breakpoints,
+                    s.session().map(|x| x.play().state().label()),
+                );
+            }
+            studio(w).debug.dbg.state == DbgState::Stopped && !studio(w).debug.dbg.stack.is_empty()
+        },
     );
     p.act(10, "I2: attached and stopped", |w, r| {
         let paused = crate::play_ui::support::text_on_screen(w, "Paused at");
