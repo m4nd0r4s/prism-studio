@@ -18,7 +18,11 @@ pub const BEVY_FEATURES: &str = r#"default-features = false, features = ["2d", "
 /// `path/crates/bevy_prism` when `path` is the Prism workspace (a virtual manifest).
 pub fn bevy_prism_crate(path: &std::path::Path) -> std::path::PathBuf {
     let inner = path.join("crates/bevy_prism");
-    if inner.join("Cargo.toml").is_file() { inner } else { path.to_path_buf() }
+    if inner.join("Cargo.toml").is_file() {
+        inner
+    } else {
+        path.to_path_buf()
+    }
 }
 /// The Gobo language level this Studio is built with, for `requires.gobo`. (The Gobo workspace is
 /// versioned `0.0.0`; this is the number a package's requirement is checked against, bumped by

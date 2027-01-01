@@ -509,7 +509,9 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     // the web needs wasm-bindgen (of the game's version): say so before a long compile
     if os == super::Os::Web && o.prebuilt.is_none() && !o.dry_run {
         let lock = fs::read_to_string(project.root().join("Cargo.lock")).unwrap_or_default();
-        if let Err(e) = super::web::find_bindgen(super::web::locked_bindgen_version(&lock).as_deref()) {
+        if let Err(e) =
+            super::web::find_bindgen(super::web::locked_bindgen_version(&lock).as_deref())
+        {
             return ExportOutcome::Failed(e);
         }
     }
@@ -607,9 +609,7 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     let mut o = o.clone();
     if os == super::Os::Web {
         let pack_file = out.join(format!(".{}.gobo.pack", settings.title));
-        match super::web::pack(&tmp).and_then(|(blob, n)| {
-            fs::write(&pack_file, blob).map(|()| n)
-        }) {
+        match super::web::pack(&tmp).and_then(|(blob, n)| fs::write(&pack_file, blob).map(|()| n)) {
             Ok(n) => ctx.info(format!("web: {n} text files packed into the binary")),
             Err(e) => {
                 cleanup(&tmp);
@@ -618,10 +618,8 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         }
         // the scripts are in the pack; the page does not serve them
         let _ = fs::remove_dir_all(tmp.join("scripts"));
-        o.env.push((
-            "GOBO_PACK".into(),
-            pack_file.to_string_lossy().into_owned(),
-        ));
+        o.env
+            .push(("GOBO_PACK".into(), pack_file.to_string_lossy().into_owned()));
     }
     let o = &o;
     timer.lap("cook");
@@ -664,8 +662,8 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         package_web(project, &tmp, &binary, &settings, &v, &report, ctx)
     } else {
         package(
-        &tmp, &macos, &resources, &binary, &settings, &v, &report, os, ctx,
-    )
+            &tmp, &macos, &resources, &binary, &settings, &v, &report, os, ctx,
+        )
     };
     match result {
         Err(e) => {
@@ -856,7 +854,8 @@ fn compile(
     opts.cargo = o.cargo.clone();
     opts.env = o.env.clone();
     if os == super::Os::Web {
-        opts.extra_args.extend(["--target".to_string(), super::web::TARGET.to_string()]);
+        opts.extra_args
+            .extend(["--target".to_string(), super::web::TARGET.to_string()]);
     }
     // the `studio` feature never ships, even when the game makes it a default
     let mut features = profile.features.clone();
@@ -947,8 +946,11 @@ fn package_web(
     for n in notes {
         ctx.log(LogLevel::Warn, n);
     }
-    fs::write(dir.join("index.html"), super::web::index_html(&s.title, &s.bin))
-        .map_err(|e| fail("index.html", &e))?;
+    fs::write(
+        dir.join("index.html"),
+        super::web::index_html(&s.title, &s.bin),
+    )
+    .map_err(|e| fail("index.html", &e))?;
     let manifest = serde_json::json!({
         "title": s.title,
         "version": s.version,

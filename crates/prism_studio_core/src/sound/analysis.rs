@@ -26,7 +26,9 @@ impl Decoded {
     /// The channels averaged into one.
     pub fn mono(&self) -> Vec<f32> {
         let n = self.channels.len().max(1) as f32;
-        (0..self.frames()).map(|i| self.channels.iter().map(|c| c[i]).sum::<f32>() / n).collect()
+        (0..self.frames())
+            .map(|i| self.channels.iter().map(|c| c[i]).sum::<f32>() / n)
+            .collect()
     }
 }
 
@@ -34,12 +36,19 @@ const MAX_BYTES: u64 = 96 * 1024 * 1024;
 
 /// A `.wav` or `.ogg` file. PCM 8/16/24/32, float 32 and Vorbis; anything else says so.
 pub fn decode(path: &Path) -> Result<Decoded, String> {
-    let len = std::fs::metadata(path).map_err(|e| format!("cannot read the file: {e}"))?.len();
+    let len = std::fs::metadata(path)
+        .map_err(|e| format!("cannot read the file: {e}"))?
+        .len();
     if len > MAX_BYTES {
         return Err(format!("too large to analyse ({} MB)", len / (1024 * 1024)));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
-    match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("wav") => decode_wav(&bytes),
         Some("ogg") => decode_ogg(&bytes),
         other => Err(format!("no analysis for .{} files", other.unwrap_or("?"))),
@@ -73,11 +82,15 @@ pub fn decode_wav(b: &[u8]) -> Result<Decoded, String> {
         }
         at = at + 8 + len + (len & 1);
     }
-    let (Some((tag, ch, rate, bits)), Some(data)) = (fmt, data) else { return Err("the file has no samples".into()) };
+    let (Some((tag, ch, rate, bits)), Some(data)) = (fmt, data) else {
+        return Err("the file has no samples".into());
+    };
     let bytes = &b[data];
     let width = bits / 8;
     if width == 0 || !(tag == 1 || tag == 3) || (tag == 3 && width != 4) {
-        return Err(format!("format {tag} with {bits} bits is not one the analysis reads"));
+        return Err(format!(
+            "format {tag} with {bits} bits is not one the analysis reads"
+        ));
     }
     let frames = bytes.len() / (width * ch);
     if frames == 0 {
@@ -88,12 +101,20 @@ pub fn decode_wav(b: &[u8]) -> Result<Decoded, String> {
         match (tag, width) {
             (1, 1) => (bytes[o] as f32 - 128.0) / 128.0,
             (1, 2) => i16::from_le_bytes([bytes[o], bytes[o + 1]]) as f32 / 32768.0,
-            (1, 3) => (i32::from_le_bytes([0, bytes[o], bytes[o + 1], bytes[o + 2]]) >> 8) as f32 / 8_388_608.0,
-            (1, 4) => i32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as f32 / 2_147_483_648.0,
+            (1, 3) => {
+                (i32::from_le_bytes([0, bytes[o], bytes[o + 1], bytes[o + 2]]) >> 8) as f32
+                    / 8_388_608.0
+            }
+            (1, 4) => {
+                i32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as f32
+                    / 2_147_483_648.0
+            }
             _ => f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]),
         }
     };
-    let channels = (0..ch).map(|c| (0..frames).map(|f| sample(f * ch + c)).collect()).collect();
+    let channels = (0..ch)
+        .map(|c| (0..frames).map(|f| sample(f * ch + c)).collect())
+        .collect();
     Ok(Decoded { rate, channels })
 }
 
@@ -108,14 +129,25 @@ pub fn decode_ogg(bytes: &[u8]) -> Result<Decoded, String> {
     let stream = MediaSourceStream::new(Box::new(source), MediaSourceStreamOptions::default());
     let mut hint = Hint::new();
     hint.with_extension("ogg");
-    let mut reader = symphonia::default::get_probe().probe(&hint, stream, FormatOptions::default(), MetadataOptions::default()).map_err(|e| e.to_string())?;
-    let track = reader.default_track(TrackType::Audio).ok_or("the file has no audio track")?;
+    let mut reader = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|e| e.to_string())?;
+    let track = reader
+        .default_track(TrackType::Audio)
+        .ok_or("the file has no audio track")?;
     let id = track.id;
     let params = match &track.codec_params {
         Some(symphonia::core::codecs::CodecParameters::Audio(p)) => p.clone(),
         _ => return Err("the file has no audio track".into()),
     };
-    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default()).map_err(|e| e.to_string())?;
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
+        .map_err(|e| e.to_string())?;
     let rate = params.sample_rate.unwrap_or(48_000);
     let mut channels: Vec<Vec<f32>> = Vec::new();
     while let Ok(Some(packet)) = reader.next_packet() {
@@ -139,7 +171,10 @@ pub fn decode_ogg(bytes: &[u8]) -> Result<Decoded, String> {
 
 /// A 16-bit PCM WAV of `channels` interleaved samples at `rate` (what the recorder writes).
 pub fn wav_bytes(interleaved: &[f32], channels: u16, rate: u32) -> Vec<u8> {
-    let data: Vec<u8> = interleaved.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).collect();
+    let data: Vec<u8> = interleaved
+        .iter()
+        .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes())
+        .collect();
     let mut b = b"RIFF".to_vec();
     b.extend((36 + data.len() as u32).to_le_bytes());
     b.extend(b"WAVEfmt ");
@@ -164,7 +199,9 @@ pub fn peaks(samples: &[f32], columns: usize) -> Vec<f32> {
         .map(|c| {
             let from = c * n / cols;
             let to = (((c + 1) * n) / cols).max(from + 1).min(n);
-            samples[from.min(n.saturating_sub(1))..to].iter().fold(0.0f32, |m, s| m.max(s.abs()))
+            samples[from.min(n.saturating_sub(1))..to]
+                .iter()
+                .fold(0.0f32, |m, s| m.max(s.abs()))
         })
         .collect()
 }
@@ -215,7 +252,9 @@ pub fn spectrogram(mono: &[f32], rate: u32, columns: usize, rows: usize) -> Vec<
     let (columns, rows) = (columns.max(1), rows.max(1));
     let nyquist = rate as f32 / 2.0;
     let (lo, hi) = (40.0f32, nyquist.min(16_000.0));
-    let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / N as f32).cos()).collect();
+    let window: Vec<f32> = (0..N)
+        .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / N as f32).cos())
+        .collect();
     let mut out = vec![0.0f32; columns * rows];
     let (mut re, mut im) = (vec![0.0f32; N], vec![0.0f32; N]);
     for c in 0..columns {
@@ -223,7 +262,11 @@ pub fn spectrogram(mono: &[f32], rate: u32, columns: usize, rows: usize) -> Vec<
         let from = centre as isize - (N / 2) as isize;
         for i in 0..N {
             let at = from + i as isize;
-            re[i] = if at >= 0 && (at as usize) < mono.len() { mono[at as usize] * window[i] } else { 0.0 };
+            re[i] = if at >= 0 && (at as usize) < mono.len() {
+                mono[at as usize] * window[i]
+            } else {
+                0.0
+            };
             im[i] = 0.0;
         }
         fft(&mut re, &mut im);
@@ -232,7 +275,9 @@ pub fn spectrogram(mono: &[f32], rate: u32, columns: usize, rows: usize) -> Vec<
             let f1 = lo * (hi / lo).powf((r + 1) as f32 / rows as f32);
             let b0 = ((f0 / nyquist * (N / 2) as f32) as usize).min(N / 2 - 1);
             let b1 = ((f1 / nyquist * (N / 2) as f32).ceil() as usize).clamp(b0 + 1, N / 2);
-            let power = (b0..b1).map(|b| re[b] * re[b] + im[b] * im[b]).fold(0.0f32, f32::max);
+            let power = (b0..b1)
+                .map(|b| re[b] * re[b] + im[b] * im[b])
+                .fold(0.0f32, f32::max);
             // a full-scale sine is N/4 in magnitude with this window
             let db = 10.0 * (power / ((N as f32 / 4.0).powi(2))).max(1e-12).log10();
             out[c * rows + r] = ((db + 80.0) / 80.0).clamp(0.0, 1.0);
@@ -243,7 +288,13 @@ pub fn spectrogram(mono: &[f32], rate: u32, columns: usize, rows: usize) -> Vec<
 
 fn heat(t: f32) -> [u8; 3] {
     // black → blue → magenta → orange → light
-    let stops: [(f32, [f32; 3]); 5] = [(0.0, [8.0, 10.0, 24.0]), (0.3, [40.0, 50.0, 150.0]), (0.55, [160.0, 50.0, 150.0]), (0.8, [250.0, 150.0, 40.0]), (1.0, [255.0, 245.0, 200.0])];
+    let stops: [(f32, [f32; 3]); 5] = [
+        (0.0, [8.0, 10.0, 24.0]),
+        (0.3, [40.0, 50.0, 150.0]),
+        (0.55, [160.0, 50.0, 150.0]),
+        (0.8, [250.0, 150.0, 40.0]),
+        (1.0, [255.0, 245.0, 200.0]),
+    ];
     let t = t.clamp(0.0, 1.0);
     for w in stops.windows(2) {
         if t <= w[1].0 {
@@ -266,7 +317,11 @@ pub fn spectrogram_image(mono: &[f32], rate: u32, w: u32, h: u32) -> Thumb {
             px[o..o + 3].copy_from_slice(&c);
         }
     }
-    Thumb { width: w, height: h, rgba: Arc::new(px) }
+    Thumb {
+        width: w,
+        height: h,
+        rgba: Arc::new(px),
+    }
 }
 
 /// The picture of a sound: its waveform over its spectrogram (`w` × `h`).
@@ -277,7 +332,11 @@ pub fn picture(d: &Decoded, w: u32, h: u32) -> Thumb {
     let spec = spectrogram_image(&mono, d.rate, w, h - wave_h);
     let mut rgba = (*wave.rgba).clone();
     rgba.extend_from_slice(&spec.rgba);
-    Thumb { width: w, height: h, rgba: Arc::new(rgba) }
+    Thumb {
+        width: w,
+        height: h,
+        rgba: Arc::new(rgba),
+    }
 }
 
 // ---- loudness ------------------------------------------------------------------------------------
@@ -294,7 +353,9 @@ impl Biquad {
         x.iter()
             .map(|&s| {
                 let x0 = s;
-                let y0 = self.b[0] * x0 + self.b[1] * x1 + self.b[2] * x2 - self.a[0] * y1 - self.a[1] * y2;
+                let y0 = self.b[0] * x0 + self.b[1] * x1 + self.b[2] * x2
+                    - self.a[0] * y1
+                    - self.a[1] * y2;
                 (x2, x1, y2, y1) = (x1, x0, y1, y0);
                 y0
             })
@@ -305,18 +366,32 @@ impl Biquad {
 /// The two filters of BS.1770 (the head's shelf, then the high-pass), for any sample rate.
 fn k_weighting(rate: f64) -> [Biquad; 2] {
     let shelf = {
-        let (f0, gain, q) = (1681.974450955533f64, 3.999843853973347f64, 0.7071752369554196f64);
+        let (f0, gain, q) = (
+            1681.974450955533f64,
+            3.999843853973347f64,
+            0.7071752369554196f64,
+        );
         let k = (PI as f64 * f0 / rate).tan();
         let vh = 10f64.powf(gain / 20.0);
         let vb = vh.powf(0.499666774155);
         let a0 = 1.0 + k / q + k * k;
-        Biquad { b: [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0], a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0] }
+        Biquad {
+            b: [
+                (vh + vb * k / q + k * k) / a0,
+                2.0 * (k * k - vh) / a0,
+                (vh - vb * k / q + k * k) / a0,
+            ],
+            a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
+        }
     };
     let high = {
         let (f0, q) = (38.13547087602444f64, 0.5003270373238773f64);
         let k = (PI as f64 * f0 / rate).tan();
         let a0 = 1.0 + k / q + k * k;
-        Biquad { b: [1.0, -2.0, 1.0], a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0] }
+        Biquad {
+            b: [1.0, -2.0, 1.0],
+            a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
+        }
     };
     [shelf, high]
 }
@@ -347,7 +422,12 @@ pub fn loudness(d: &Decoded) -> Loudness {
     let frames = d.frames();
     let block = (d.rate as f64 * 0.4) as usize;
     let hop = (block / 4).max(1);
-    let mean_square = |from: usize, len: usize| -> f64 { weighted.iter().map(|c| c[from..from + len].iter().map(|v| v * v).sum::<f64>() / len as f64).sum() };
+    let mean_square = |from: usize, len: usize| -> f64 {
+        weighted
+            .iter()
+            .map(|c| c[from..from + len].iter().map(|v| v * v).sum::<f64>() / len as f64)
+            .sum()
+    };
     let mut blocks: Vec<f64> = Vec::new();
     if frames >= block {
         let mut at = 0;
@@ -359,13 +439,25 @@ pub fn loudness(d: &Decoded) -> Loudness {
         blocks.push(mean_square(0, frames));
     }
     let lufs_of = |ms: f64| -0.691 + db(ms);
-    let absolute: Vec<f64> = blocks.iter().copied().filter(|m| lufs_of(*m) > -70.0).collect();
+    let absolute: Vec<f64> = blocks
+        .iter()
+        .copied()
+        .filter(|m| lufs_of(*m) > -70.0)
+        .collect();
     let lufs = if absolute.is_empty() {
         -70.0
     } else {
         let relative = lufs_of(absolute.iter().sum::<f64>() / absolute.len() as f64) - 10.0;
-        let gated: Vec<f64> = absolute.iter().copied().filter(|m| lufs_of(*m) > relative).collect();
-        if gated.is_empty() { -70.0 } else { lufs_of(gated.iter().sum::<f64>() / gated.len() as f64) }
+        let gated: Vec<f64> = absolute
+            .iter()
+            .copied()
+            .filter(|m| lufs_of(*m) > relative)
+            .collect();
+        if gated.is_empty() {
+            -70.0
+        } else {
+            lufs_of(gated.iter().sum::<f64>() / gated.len() as f64)
+        }
     };
     let window = (d.rate as usize * 3).max(1);
     let short_term_max = if frames > window {
@@ -379,10 +471,24 @@ pub fn loudness(d: &Decoded) -> Loudness {
     } else {
         lufs_of(mean_square(0, frames.max(1)))
     };
-    let peak = d.channels.iter().flat_map(|c| c.iter()).fold(0.0f32, |m, s| m.max(s.abs()));
-    let sum: f64 = d.channels.iter().flat_map(|c| c.iter()).map(|s| (*s as f64) * (*s as f64)).sum();
+    let peak = d
+        .channels
+        .iter()
+        .flat_map(|c| c.iter())
+        .fold(0.0f32, |m, s| m.max(s.abs()));
+    let sum: f64 = d
+        .channels
+        .iter()
+        .flat_map(|c| c.iter())
+        .map(|s| (*s as f64) * (*s as f64))
+        .sum();
     let count = (frames * d.channels.len()).max(1) as f64;
-    Loudness { lufs, short_term_max, peak_db: 20.0 * peak.max(1e-6).log10(), rms_db: db(sum / count) }
+    Loudness {
+        lufs,
+        short_term_max,
+        peak_db: 20.0 * peak.max(1e-6).log10(),
+        rms_db: db(sum / count),
+    }
 }
 
 #[cfg(test)]
@@ -391,7 +497,15 @@ mod tests {
 
     fn sine(rate: u32, hz: f32, seconds: f32, amp: f32) -> Decoded {
         let n = (rate as f32 * seconds) as usize;
-        Decoded { rate, channels: vec![(0..n).map(|i| amp * (2.0 * PI * hz * i as f32 / rate as f32).sin()).collect(); 2] }
+        Decoded {
+            rate,
+            channels: vec![
+                (0..n)
+                    .map(|i| amp * (2.0 * PI * hz * i as f32 / rate as f32).sin())
+                    .collect();
+                2
+            ],
+        }
     }
 
     #[test]
@@ -399,7 +513,10 @@ mod tests {
         // BS.1770: a 0 dBFS 1 kHz sine in one channel is -3.01 LUFS, in both 0 LUFS
         let l = loudness(&sine(48_000, 1000.0, 5.0, 1.0));
         assert!(l.lufs.abs() < 0.1, "{l:?}");
-        let one = Decoded { rate: 48_000, channels: vec![sine(48_000, 1000.0, 5.0, 1.0).channels[0].clone()] };
+        let one = Decoded {
+            rate: 48_000,
+            channels: vec![sine(48_000, 1000.0, 5.0, 1.0).channels[0].clone()],
+        };
         assert!((loudness(&one).lufs - -3.01).abs() < 0.1);
         assert!(l.peak_db.abs() < 0.1);
         let quiet = loudness(&sine(48_000, 1000.0, 5.0, 0.1));
@@ -408,7 +525,10 @@ mod tests {
 
     #[test]
     fn silence_is_the_floor() {
-        let l = loudness(&Decoded { rate: 48_000, channels: vec![vec![0.0; 48_000]] });
+        let l = loudness(&Decoded {
+            rate: 48_000,
+            channels: vec![vec![0.0; 48_000]],
+        });
         assert_eq!(l.lufs, -70.0);
     }
 
@@ -418,7 +538,12 @@ mod tests {
         let (cols, rows) = (8, 64);
         let g = spectrogram(&d.mono(), d.rate, cols, rows);
         let column = &g[3 * rows..4 * rows];
-        let top = column.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+        let top = column
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
         // 1 kHz on a log scale from 40 Hz to 16 kHz: ln(25)/ln(400) = 54 % up
         assert!((top as f32 / rows as f32 - 0.54).abs() < 0.04, "row {top}");
         assert!(column[top] > 0.8);
@@ -427,7 +552,10 @@ mod tests {
     #[test]
     fn a_wav_reads_back() {
         let mut b = b"RIFF".to_vec();
-        let pcm: Vec<u8> = [0i16, 16384, -16384, 32767].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let pcm: Vec<u8> = [0i16, 16384, -16384, 32767]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
         b.extend((36 + pcm.len() as u32).to_le_bytes());
         b.extend(b"WAVEfmt ");
         b.extend(16u32.to_le_bytes());

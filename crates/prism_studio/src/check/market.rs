@@ -62,17 +62,24 @@ fn cmd(w: &mut World, c: EconomyCmd) {
 }
 
 fn text_of(w: &mut World, id: &str) -> String {
-    named(w, id).and_then(|e| w.get::<Text>(e).map(|t| t.0.clone())).unwrap_or_default()
+    named(w, id)
+        .and_then(|e| w.get::<Text>(e).map(|t| t.0.clone()))
+        .unwrap_or_default()
 }
 
 fn count_named(w: &mut World, id: &str) -> usize {
-    w.query::<(&Name, &ComputedNode)>().iter(w).filter(|(n, c)| n.as_str() == id && c.size.x > 0.0).count()
+    w.query::<(&Name, &ComputedNode)>()
+        .iter(w)
+        .filter(|(n, c)| n.as_str() == id && c.size.x > 0.0)
+        .count()
 }
 
 /// What Bram would pay for a fine stew now.
 fn price(w: &World) -> f32 {
     let v = view(w);
-    v.market.quote_sell(&v.store, "bram", "stew", 1.0, v.quality_value()).price
+    v.market
+        .quote_sell(&v.store, "bram", "stew", 1.0, v.quality_value())
+        .price
 }
 
 #[derive(Resource)]
@@ -82,12 +89,18 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     let root = root.to_path_buf();
     {
         let root = root.clone();
-        p.act(2, "M5: write a small market book", move |_, _| write_book(&root));
+        p.act(2, "M5: write a small market book", move |_, _| {
+            write_book(&root)
+        });
     }
     p.act(4, "M5: open the Mercado panel", |w, _| {
-        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open("studio.economy".into())));
+        w.write_message(StudioCommand::Dock(crate::dock::DockCmd::Open(
+            "studio.economy".into(),
+        )));
     });
-    p.until("M5: the book is read", 120, |w| view(w).loaded && named(w, "studio.economy.day").is_some());
+    p.until("M5: the book is read", 120, |w| {
+        view(w).loaded && named(w, "studio.economy.day").is_some()
+    });
     settle(p, 30);
     // the bottom dock is short: the panel is made wide, as a person with a small screen would
     click(p, "Wide", finder("studio.economy.maximise"));
@@ -96,12 +109,33 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     // ---- the ledger ------------------------------------------------------------------------------------
     p.act(2, "M5: the ledger", |w, r| {
         let v = view(w);
-        r.ok(v.market.buyers.len() == 3 && v.market.counters.len() == 1, "three buyers and a counter were read");
-        r.ok(v.today() == 1, format!("the ledger starts on day 1 ({})", v.today()));
-        r.ok(count_named(w, "studio.economy.buyer") == 3, "a row per buyer");
-        r.ok(text_of(w, "studio.economy.purse.bram").contains("5.00 / 5.00"), format!("Bram's purse is full ({})", text_of(w, "studio.economy.purse.bram")));
-        r.ok(count_named(w, "studio.economy.counter") == 1, "a row for the bakery");
-        r.ok(view(w).good == "stew", format!("the calculator starts on the stew ({})", view(w).good));
+        r.ok(
+            v.market.buyers.len() == 3 && v.market.counters.len() == 1,
+            "three buyers and a counter were read",
+        );
+        r.ok(
+            v.today() == 1,
+            format!("the ledger starts on day 1 ({})", v.today()),
+        );
+        r.ok(
+            count_named(w, "studio.economy.buyer") == 3,
+            "a row per buyer",
+        );
+        r.ok(
+            text_of(w, "studio.economy.purse.bram").contains("5.00 / 5.00"),
+            format!(
+                "Bram's purse is full ({})",
+                text_of(w, "studio.economy.purse.bram")
+            ),
+        );
+        r.ok(
+            count_named(w, "studio.economy.counter") == 1,
+            "a row for the bakery",
+        );
+        r.ok(
+            view(w).good == "stew",
+            format!("the calculator starts on the stew ({})", view(w).good),
+        );
     });
     p.act(2, "M5: the calculator says why", |w, r| {
         let reasons = count_named(w, "studio.economy.reason");
@@ -128,16 +162,45 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.act(2, "M5: six sales", |w, r| {
         let before = w.resource::<Before>().0;
         let v = view(w);
-        r.ok(v.says.len() == 6, format!("six sales were said ({})", v.says.len()));
-        r.ok(v.says.first().is_some_and(|s| s.contains("Bram pays")), "the first one was paid");
-        r.ok(v.says.iter().any(|s| s.contains("Come back tomorrow")), format!("the purse ran out and it is written ({:?})", v.says.last()));
-        let now = v.market.quote_sell(&v.store, "bram", "stew", 1.0, v.quality_value());
-        r.ok(!now.ok() || now.price < before * 0.8, format!("the price fell ({before:.2} then {:.2})", now.price));
-        r.ok(v.market.purse_left(&v.store, "bram") < 1.0, format!("the purse is nearly gone ({:.2})", v.market.purse_left(&v.store, "bram")));
+        r.ok(
+            v.says.len() == 6,
+            format!("six sales were said ({})", v.says.len()),
+        );
+        r.ok(
+            v.says.first().is_some_and(|s| s.contains("Bram pays")),
+            "the first one was paid",
+        );
+        r.ok(
+            v.says.iter().any(|s| s.contains("Come back tomorrow")),
+            format!("the purse ran out and it is written ({:?})", v.says.last()),
+        );
+        let now = v
+            .market
+            .quote_sell(&v.store, "bram", "stew", 1.0, v.quality_value());
+        r.ok(
+            !now.ok() || now.price < before * 0.8,
+            format!("the price fell ({before:.2} then {:.2})", now.price),
+        );
+        r.ok(
+            v.market.purse_left(&v.store, "bram") < 1.0,
+            format!(
+                "the purse is nearly gone ({:.2})",
+                v.market.purse_left(&v.store, "bram")
+            ),
+        );
         let held = v.market.held(&v.store, "bram", "stew");
-        r.ok(held >= 3.0, format!("Bram holds what he bought ({held:.1})"));
-        r.ok(count_named(w, "studio.economy.said") == 6, "the sales are listed on the panel");
-        r.ok(text_of(w, "studio.economy.purse.bram").contains("/ 5.00"), "the purse is on screen");
+        r.ok(
+            held >= 3.0,
+            format!("Bram holds what he bought ({held:.1})"),
+        );
+        r.ok(
+            count_named(w, "studio.economy.said") == 6,
+            "the sales are listed on the panel",
+        );
+        r.ok(
+            text_of(w, "studio.economy.purse.bram").contains("/ 5.00"),
+            "the purse is on screen",
+        );
     });
     p.shot(shots, "market_sold");
 
@@ -147,10 +210,19 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.act(2, "M5: the next day", |w, r| {
         let v = view(w);
         r.ok(v.today() == 2, format!("it is day 2 ({})", v.today()));
-        r.ok((v.market.purse_left(&v.store, "bram") - 5.0).abs() < 0.001, "the purse is full again");
+        r.ok(
+            (v.market.purse_left(&v.store, "bram") - 5.0).abs() < 0.001,
+            "the purse is full again",
+        );
         let held = v.market.held(&v.store, "bram", "stew");
-        r.ok(held > 2.0 && held < 4.5, format!("he ate a quarter of what he held ({held:.2})"));
-        r.ok(text_of(w, "studio.economy.day").contains("day 2"), "the day is on screen");
+        r.ok(
+            held > 2.0 && held < 4.5,
+            format!("he ate a quarter of what he held ({held:.2})"),
+        );
+        r.ok(
+            text_of(w, "studio.economy.day").contains("day 2"),
+            "the day is on screen",
+        );
     });
 
     // ---- a fact: rain -----------------------------------------------------------------------------------
@@ -163,22 +235,41 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     p.act(2, "M5: with rain", |w, r| {
         let before = w.resource::<Before>().0;
         let v = view(w);
-        let q = v.market.quote_sell(&v.store, "bram", "stew", 1.0, v.quality_value());
+        let q = v
+            .market
+            .quote_sell(&v.store, "bram", "stew", 1.0, v.quality_value());
         r.ok(v.fact_on("rain"), "rain is on");
-        r.ok(q.price > before * 1.2, format!("the stew is dearer ({before:.2} to {:.2})", q.price));
-        r.ok(q.why().contains("raining"), format!("the reason is written ({})", q.why()));
-        r.ok(count_named(w, "studio.economy.reason") >= 2, "the reason is on the card");
+        r.ok(
+            q.price > before * 1.2,
+            format!("the stew is dearer ({before:.2} to {:.2})", q.price),
+        );
+        r.ok(
+            q.why().contains("raining"),
+            format!("the reason is written ({})", q.why()),
+        );
+        r.ok(
+            count_named(w, "studio.economy.reason") >= 2,
+            "the reason is on the card",
+        );
     });
     p.shot(shots, "market_rain");
 
     // ---- the counter and the scale ------------------------------------------------------------------------
-    p.act(2, "M5: choose the bread", |w, _| cmd(w, EconomyCmd::Good("bread".into())));
+    p.act(2, "M5: choose the bread", |w, _| {
+        cmd(w, EconomyCmd::Good("bread".into()))
+    });
     settle(p, 20);
     p.act(2, "M5: the bread is bought by the scale only", |w, r| {
         let v = view(w);
-        r.ok(v.buyers_of("bread") == vec!["scale".to_string()], format!("only the scale takes bread ({:?})", v.buyers_of("bread")));
+        r.ok(
+            v.buyers_of("bread") == vec!["scale".to_string()],
+            format!("only the scale takes bread ({:?})", v.buyers_of("bread")),
+        );
         let q = v.market.ask(&v.store, "bakery", "bread", 0.0, 1.0);
-        r.ok((q.price - 2.0).abs() < 0.001 && v.market.stock(&v.store, "bakery", "bread") == 12, "the bakery asks 2d and has twelve loaves");
+        r.ok(
+            (q.price - 2.0).abs() < 0.001 && v.market.stock(&v.store, "bakery", "bread") == 12,
+            "the bakery asks 2d and has twelve loaves",
+        );
     });
 
     // ---- a book with a mistake, and a project without a book ---------------------------------------------
@@ -192,8 +283,14 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     settle(p, 20);
     p.act(2, "M5: the mistake is said", |w, r| {
         let v = view(w);
-        r.ok(!v.loaded && v.error.contains("no town"), format!("the panel says what is wrong ({})", v.error));
-        r.ok(named(w, "studio.economy.error").is_some(), "the message is on screen");
+        r.ok(
+            !v.loaded && v.error.contains("no town"),
+            format!("the panel says what is wrong ({})", v.error),
+        );
+        r.ok(
+            named(w, "studio.economy.error").is_some(),
+            "the message is on screen",
+        );
     });
     {
         let root = root.clone();
@@ -205,7 +302,10 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     settle(p, 20);
     p.act(2, "M5: no book", |w, r| {
         let v = view(w);
-        r.ok(!v.loaded && v.error.contains("no market book"), format!("the panel says the project has none ({})", v.error));
+        r.ok(
+            !v.loaded && v.error.contains("no market book"),
+            format!("the panel says the project has none ({})", v.error),
+        );
     });
     p.shot(shots, "market_none");
 }

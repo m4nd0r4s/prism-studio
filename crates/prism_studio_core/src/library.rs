@@ -415,14 +415,21 @@ pub(crate) mod tests {
         assert_eq!(lib.auto_import(&project, &r.changed), 0, "nothing new");
         put(&project, "one.mat.ron", "()");
         let r = lib.refresh(&project, &reg).unwrap();
-        assert_eq!(lib.auto_import(&project, &r.changed), 0, "one file is not a drop");
+        assert_eq!(
+            lib.auto_import(&project, &r.changed),
+            0,
+            "one file is not a drop"
+        );
         for i in 0..5 {
             put(&project, &format!("pack/t{i}.mat.ron"), "()");
         }
         let r = lib.refresh(&project, &reg).unwrap();
         assert_eq!(lib.auto_import(&project, &r.changed), 5);
         assert!(lib.catalog().by_path("pack/t1.mat.ron").is_some());
-        assert!(lib.catalog().by_path("one.mat.ron").is_none(), "what was there before stays");
+        assert!(
+            lib.catalog().by_path("one.mat.ron").is_none(),
+            "what was there before stays"
+        );
         assert_eq!(lib.catalog().len(), 6);
         // a vanished entry may be a move: nothing is imported until it is decided
         fs::remove_file(project.root().join("assets/a.mat.ron")).unwrap();

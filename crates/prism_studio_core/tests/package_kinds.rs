@@ -44,7 +44,8 @@ fn a_package_toml_declares_asset_kinds_and_bad_entries_are_refused() {
     let again = PackageManifest::parse(Path::new("p"), &m.to_toml()).unwrap();
     assert_eq!(again.asset_kinds, m.asset_kinds);
 
-    let bad = manifest("[[asset_kinds]]\nid = \"a b\"\next = \"sheet\"\nrefs = \"maybe\"\n").unwrap_err();
+    let bad =
+        manifest("[[asset_kinds]]\nid = \"a b\"\next = \"sheet\"\nrefs = \"maybe\"\n").unwrap_err();
     assert!(bad.contains("`id` must be"), "{bad}");
     assert!(bad.contains("`refs` is one of"), "{bad}");
     let twice = manifest(&format!("{KIND}{KIND}")).unwrap_err();
@@ -93,8 +94,18 @@ fn package(root: &Path) -> PathBuf {
     )
     .unwrap();
     fs::write(dir.join("assets/sprites/hero.sheet.ron"), SHEET).unwrap();
-    png(&dir.join("assets/sprites/hero/idle.png"), 16, 2, [255, 0, 0, 255]);
-    png(&dir.join("assets/sprites/hero/run.png"), 16, 2, [0, 255, 0, 255]);
+    png(
+        &dir.join("assets/sprites/hero/idle.png"),
+        16,
+        2,
+        [255, 0, 0, 255],
+    );
+    png(
+        &dir.join("assets/sprites/hero/run.png"),
+        16,
+        2,
+        [0, 255, 0, 255],
+    );
     dir
 }
 
@@ -121,9 +132,15 @@ fn an_installed_package_kind_is_classified_linked_and_previewed_as_its_first_fra
     let root = fs::canonicalize(t.path()).unwrap();
     let (proj, home) = (root.join("proj"), root.join("home"));
     project(&proj);
-    Registry::open(&home).unwrap().publish_local(&package(&root)).unwrap();
+    Registry::open(&home)
+        .unwrap()
+        .publish_local(&package(&root))
+        .unwrap();
     let mut s = Session::open_in(&proj, None, Some(home.clone())).unwrap();
-    assert_eq!(s.wait_library(Duration::from_secs(30)), LibraryStatus::Ready);
+    assert_eq!(
+        s.wait_library(Duration::from_secs(30)),
+        LibraryStatus::Ready
+    );
     let plan = s
         .pkg_plan(&Op::Install {
             id: "t.sprites".into(),
@@ -131,7 +148,10 @@ fn an_installed_package_kind_is_classified_linked_and_previewed_as_its_first_fra
         })
         .unwrap();
     s.pkg_apply(&plan).unwrap();
-    assert_eq!(s.wait_library(Duration::from_secs(30)), LibraryStatus::Ready);
+    assert_eq!(
+        s.wait_library(Duration::from_secs(30)),
+        LibraryStatus::Ready
+    );
 
     let sheet = "packages/t_sprites/sprites/hero.sheet.ron";
     let sheet_kind = KindId::new("SpriteSheet");
@@ -163,7 +183,9 @@ fn an_installed_package_kind_is_classified_linked_and_previewed_as_its_first_fra
     // the thumbnail: the first clip's image, cropped to one cell
     let plan = s.preview_plan(sheet).unwrap();
     assert_eq!(plan.render, "packages/t_sprites/sprites/hero/idle.png");
-    assert!(matches!(&plan.how, How::Frame { of, cell } if of == sheet && cell.as_deref() == Some("cell")));
+    assert!(
+        matches!(&plan.how, How::Frame { of, cell } if of == sheet && cell.as_deref() == Some("cell"))
+    );
     let src = s.asset_abs(&plan.render).unwrap();
     let of = s.asset_abs(sheet).unwrap();
     let cache = root.join("thumbs");
@@ -194,9 +216,13 @@ fn an_installed_package_kind_is_classified_linked_and_previewed_as_its_first_fra
 
 #[test]
 fn prism_sprites_declares_the_sheet_kind() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/prism.sprites/package.toml");
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/prism.sprites/package.toml");
     let m = PackageManifest::parse(&dir, &fs::read_to_string(&dir).unwrap()).unwrap();
     let mut reg = KindRegistry::builtin();
     reg.register_package_kinds([&m]);
-    assert_eq!(reg.kind_of("sprites/soldier.sheet.ron"), Some(KindId::new("SpriteSheet")));
+    assert_eq!(
+        reg.kind_of("sprites/soldier.sheet.ron"),
+        Some(KindId::new("SpriteSheet"))
+    );
 }

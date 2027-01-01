@@ -137,7 +137,12 @@ pub fn bindgen(
     let tool = find_bindgen(want)?;
     let out = Command::new(&tool)
         // the function names are half the file; a browser does not need them
-        .args(["--target", "web", "--no-typescript", "--remove-name-section"])
+        .args([
+            "--target",
+            "web",
+            "--no-typescript",
+            "--remove-name-section",
+        ])
         .args(["--remove-producers-section", "--out-name", bin, "--out-dir"])
         .arg(dir)
         .arg(wasm)

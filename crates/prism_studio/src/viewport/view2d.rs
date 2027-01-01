@@ -72,10 +72,7 @@ pub fn sprite_size(
     atlas_cell: Option<Vec2>,
     image: Option<Vec2>,
 ) -> Option<Vec2> {
-    custom
-        .or(rect.map(|r| r.size()))
-        .or(atlas_cell)
-        .or(image)
+    custom.or(rect.map(|r| r.size())).or(atlas_cell).or(image)
 }
 
 /// The sprite's rect in its own space: `size` around the point the anchor puts at the origin
@@ -141,7 +138,12 @@ pub fn rect_corners(world_from_local: Affine3A, rect: Rect) -> [Vec3; 4] {
 pub fn selected_sprites(
     selection: &[String],
     shown: &std::collections::HashMap<String, Entity>,
-    sprites: &Query<(Entity, &Sprite, Option<&Anchor>, Option<&InheritedVisibility>)>,
+    sprites: &Query<(
+        Entity,
+        &Sprite,
+        Option<&Anchor>,
+        Option<&InheritedVisibility>,
+    )>,
     chain: &Query<(&Transform, Option<&ChildOf>, Option<&SceneEntityId>)>,
     images: &Assets<Image>,
     atlases: &Assets<TextureAtlasLayout>,
@@ -161,7 +163,12 @@ pub fn selected_sprites(
         if !mine {
             continue;
         }
-        if let Some(rect) = sprite_rect(s, anchor.map_or(Vec2::ZERO, Anchor::as_vec), images, atlases) {
+        if let Some(rect) = sprite_rect(
+            s,
+            anchor.map_or(Vec2::ZERO, Anchor::as_vec),
+            images,
+            atlases,
+        ) {
             // the transform chain, as `world_affine` reads it (edit time: no propagation needed)
             let mut affine = Affine3A::IDENTITY;
             let mut cur = Some(e);
@@ -198,7 +205,12 @@ pub fn draw_sprite_outlines(
     mut over: Gizmos<super::OverlayGizmos>,
     rt: Res<super::Rt>,
     studio: Res<crate::Studio>,
-    sprites: Query<(Entity, &Sprite, Option<&Anchor>, Option<&InheritedVisibility>)>,
+    sprites: Query<(
+        Entity,
+        &Sprite,
+        Option<&Anchor>,
+        Option<&InheritedVisibility>,
+    )>,
     chain: Query<(&Transform, Option<&ChildOf>, Option<&SceneEntityId>)>,
     images: Res<Assets<Image>>,
     atlases: Res<Assets<TextureAtlasLayout>>,
@@ -225,7 +237,12 @@ pub fn draw_sprite_outlines(
 pub fn pick_sprite(world: &mut World, view: &View, pos: Vec2) -> Option<(String, Entity)> {
     let p = world_at(view, pos);
     let sprites: Vec<(Entity, Sprite, Vec2, bool)> = world
-        .query::<(Entity, &Sprite, Option<&Anchor>, Option<&InheritedVisibility>)>()
+        .query::<(
+            Entity,
+            &Sprite,
+            Option<&Anchor>,
+            Option<&InheritedVisibility>,
+        )>()
         .iter(world)
         .map(|(e, s, a, v)| {
             (
@@ -324,7 +341,11 @@ mod tests {
     #[test]
     fn the_size_is_custom_then_rect_then_atlas_cell_then_image() {
         let r = Rect::new(0.0, 0.0, 8.0, 4.0);
-        let (c, a, i) = (Vec2::splat(3.0), Vec2::new(16.0, 16.0), Vec2::new(64.0, 32.0));
+        let (c, a, i) = (
+            Vec2::splat(3.0),
+            Vec2::new(16.0, 16.0),
+            Vec2::new(64.0, 32.0),
+        );
         assert_eq!(sprite_size(Some(c), Some(r), Some(a), Some(i)), Some(c));
         assert_eq!(sprite_size(None, Some(r), Some(a), Some(i)), Some(r.size()));
         assert_eq!(sprite_size(None, None, Some(a), Some(i)), Some(a));
@@ -337,8 +358,14 @@ mod tests {
         let s = Vec2::new(20.0, 10.0);
         assert_eq!(local_rect(s, Vec2::ZERO), Rect::new(-10.0, -5.0, 10.0, 5.0));
         // bottom left anchor: the sprite is up and to the right of its origin
-        assert_eq!(local_rect(s, Vec2::new(-0.5, -0.5)), Rect::new(0.0, 0.0, 20.0, 10.0));
-        assert_eq!(local_rect(s, Vec2::new(0.0, 0.5)), Rect::new(-10.0, -10.0, 10.0, 0.0));
+        assert_eq!(
+            local_rect(s, Vec2::new(-0.5, -0.5)),
+            Rect::new(0.0, 0.0, 20.0, 10.0)
+        );
+        assert_eq!(
+            local_rect(s, Vec2::new(0.0, 0.5)),
+            Rect::new(-10.0, -10.0, 10.0, 0.0)
+        );
     }
 
     #[test]

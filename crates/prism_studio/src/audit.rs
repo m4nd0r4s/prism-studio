@@ -102,6 +102,7 @@ use crate::build_ui::BuildCmd;
 use crate::data_model::DataCmd;
 use crate::debug_ui::DebugCmd;
 use crate::dock::DockCmd;
+use crate::economy_ui::EconomyCmd;
 use crate::export_ui::ExportCmd;
 use crate::game_view::GameCmd;
 use crate::graph_tab::GraphTabCmd;
@@ -112,12 +113,11 @@ use crate::market_ui::MarketCmd;
 use crate::play_ui::ConsoleCmd;
 use crate::play_ui::LiveCmd;
 use crate::profiler_ui::ProfilerCmd;
-use crate::scene_model::SceneCmd;
-use crate::economy_ui::EconomyCmd;
-use crate::secrets_ui::SecretsCmd;
 use crate::residents_ui::ResidentsCmd;
-use crate::trama_ui::TramaCmd;
+use crate::scene_model::SceneCmd;
+use crate::secrets_ui::SecretsCmd;
 use crate::sound_editor::SoundCmd;
+use crate::trama_ui::TramaCmd;
 use crate::ui_editor::model::UiCmd;
 use crate::viewport::model::ViewportCmd;
 
@@ -442,10 +442,12 @@ table!(profiler_table, PROFILER, crate::profiler_ui::ProfilerCmd, {
 });
 
 /// A take of the sound recorder is a file under `.prism/`, which the project does not track.
-pub const RECORDING: &str = "plays a sound or writes a recording under .prism/recordings, which no document holds";
+pub const RECORDING: &str =
+    "plays a sound or writes a recording under .prism/recordings, which no document holds";
 
 /// The Mercado panel plays on a ledger of its own (a plain map in memory): nothing of the project changes.
-pub const LEDGER: &str = "moves the Mercado panel's own sandbox ledger in memory; no document or file changes";
+pub const LEDGER: &str =
+    "moves the Mercado panel's own sandbox ledger in memory; no document or file changes";
 
 table!(economy_table, ECONOMY, crate::economy_ui::EconomyCmd, {
     EconomyCmd::Reload => Undo::Not(LEDGER),

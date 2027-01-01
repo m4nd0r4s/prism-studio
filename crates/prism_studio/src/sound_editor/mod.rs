@@ -239,7 +239,10 @@ impl SoundView {
 
     /// The problems `prism check` finds in a file (by asset path).
     pub fn problems_of(&self, rel: &str) -> Vec<&Problem> {
-        self.problems.iter().filter(|p| p.file.as_deref() == Some(rel)).collect()
+        self.problems
+            .iter()
+            .filter(|p| p.file.as_deref() == Some(rel))
+            .collect()
     }
 
     /// The params of the bank, the slider's number n and its value.
@@ -305,13 +308,23 @@ fn signature(studio: &Studio) -> u64 {
 }
 
 fn overlay_of(studio: &Studio) -> BTreeMap<String, String> {
-    let Some(s) = studio.session() else { return BTreeMap::new() };
-    s.docs().iter().filter(|d| Kind::of_path(d.rel()).is_some()).map(|d| (d.rel().to_string(), d.text().to_string())).collect()
+    let Some(s) = studio.session() else {
+        return BTreeMap::new();
+    };
+    s.docs()
+        .iter()
+        .filter(|d| Kind::of_path(d.rel()).is_some())
+        .map(|d| (d.rel().to_string(), d.text().to_string()))
+        .collect()
 }
 
 fn image_of(images: &mut Assets<Image>, t: &Thumb) -> Handle<Image> {
     images.add(Image::new(
-        Extent3d { width: t.width, height: t.height, depth_or_array_layers: 1 },
+        Extent3d {
+            width: t.width,
+            height: t.height,
+            depth_or_array_layers: 1,
+        },
         TextureDimension::D2,
         (*t.rgba).clone(),
         TextureFormat::Rgba8UnormSrgb,
@@ -328,18 +341,37 @@ fn spawn_picture(view: &mut SoundView, key: String, path: PathBuf) {
     std::thread::spawn(move || {
         let result = analysis::decode(&path).map(|d| {
             let l = analysis::loudness(&d);
-            (analysis::picture(&d, PICTURE_W, PICTURE_H), [d.rate as f32, d.channels.len() as f32, d.seconds(), l.lufs, l.peak_db])
+            (
+                analysis::picture(&d, PICTURE_W, PICTURE_H),
+                [
+                    d.rate as f32,
+                    d.channels.len() as f32,
+                    d.seconds(),
+                    l.lufs,
+                    l.peak_db,
+                ],
+            )
         });
-        made.lock().unwrap_or_else(|e| e.into_inner()).push((key, result));
+        made.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((key, result));
     });
 }
 
 pub(crate) fn parse_board(v: &serde_json::Value) -> SoundLive {
-    let f = |x: &serde_json::Value, k: &str| x.get(k).and_then(|n| n.as_f64()).unwrap_or(0.0) as f32;
-    let s = |x: &serde_json::Value, k: &str| x.get(k).and_then(|n| n.as_str()).unwrap_or("").to_string();
+    let f =
+        |x: &serde_json::Value, k: &str| x.get(k).and_then(|n| n.as_f64()).unwrap_or(0.0) as f32;
+    let s = |x: &serde_json::Value, k: &str| {
+        x.get(k).and_then(|n| n.as_str()).unwrap_or("").to_string()
+    };
     let b = |x: &serde_json::Value, k: &str| x.get(k).and_then(|n| n.as_bool()).unwrap_or(false);
     let u = |x: &serde_json::Value, k: &str| x.get(k).and_then(|n| n.as_u64()).unwrap_or(0);
-    let list = |k: &str| v.get(k).and_then(|a| a.as_array()).cloned().unwrap_or_default();
+    let list = |k: &str| {
+        v.get(k)
+            .and_then(|a| a.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
     let meter = |x: &serde_json::Value| prism_sound::live::LiveMeter {
         name: s(x, "name"),
         left: f(x, "left"),
@@ -348,7 +380,10 @@ pub(crate) fn parse_board(v: &serde_json::Value) -> SoundLive {
         muted: b(x, "muted"),
         solo: b(x, "solo"),
     };
-    let pair = |x: &serde_json::Value| prism_sound::live::Pair { key: s(x, "key"), value: s(x, "value") };
+    let pair = |x: &serde_json::Value| prism_sound::live::Pair {
+        key: s(x, "key"),
+        value: s(x, "value"),
+    };
     SoundLive {
         wanted: b(v, "wanted"),
         seq: u(v, "seq"),
@@ -362,17 +397,34 @@ pub(crate) fn parse_board(v: &serde_json::Value) -> SoundLive {
         dropped: u(v, "dropped"),
         limited: u(v, "limited"),
         hrtf: b(v, "hrtf"),
-        buses: list("buses").iter().map(|x| prism_sound::live::LiveBus { name: s(x, "name"), volume: f(x, "volume"), muted: b(x, "muted") }).collect(),
+        buses: list("buses")
+            .iter()
+            .map(|x| prism_sound::live::LiveBus {
+                name: s(x, "name"),
+                volume: f(x, "volume"),
+                muted: b(x, "muted"),
+            })
+            .collect(),
         groups: list("groups").iter().map(meter).collect(),
         channels: list("channels").iter().map(meter).collect(),
         voices: list("voices")
             .iter()
-            .map(|x| prism_sound::live::LiveVoice { id: u(x, "id"), bank: s(x, "bank"), channel: s(x, "channel"), priority: f(x, "priority") as i32, distance: f(x, "distance"), audible: f(x, "audible") })
+            .map(|x| prism_sound::live::LiveVoice {
+                id: u(x, "id"),
+                bank: s(x, "bank"),
+                channel: s(x, "channel"),
+                priority: f(x, "priority") as i32,
+                distance: f(x, "distance"),
+                audible: f(x, "audible"),
+            })
             .collect(),
         context: list("context").iter().map(pair).collect(),
         ducks: list("ducks").iter().map(pair).collect(),
         music: s(v, "music"),
-        subtitles: list("subtitles").iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        subtitles: list("subtitles")
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect(),
         command: String::new(),
         done: u(v, "done"),
         reply: s(v, "reply"),
@@ -381,10 +433,16 @@ pub(crate) fn parse_board(v: &serde_json::Value) -> SoundLive {
 
 /// Runs every frame: does what the panel was asked, reads the engine and the game while the panel is on screen, and keeps the meters off when it is not.
 pub fn sync(world: &mut World) {
-    let shown = world.get_resource::<crate::dock::DockState>().is_some_and(|d| d.shown(PANEL));
+    let shown = world
+        .get_resource::<crate::dock::DockState>()
+        .is_some_and(|d| d.shown(PANEL));
     let was_shown = world.resource::<Studio>().sound.shown;
     if shown != was_shown {
-        world.resource_mut::<Studio>().bypass_change_detection().sound.shown = shown;
+        world
+            .resource_mut::<Studio>()
+            .bypass_change_detection()
+            .sound
+            .shown = shown;
         if !shown {
             set_wanted(world, false, false);
         }
@@ -407,7 +465,13 @@ pub fn sync(world: &mut World) {
         }
     }
     // 2. what was asked
-    let queue = std::mem::take(&mut world.resource_mut::<Studio>().bypass_change_detection().sound.queue);
+    let queue = std::mem::take(
+        &mut world
+            .resource_mut::<Studio>()
+            .bypass_change_detection()
+            .sound
+            .queue,
+    );
     for c in queue {
         // a pad drag or a slider is painted in place: the page is not rebuilt under the pointer
         let in_place = matches!(c, SoundCmd::Pad(..) | SoundCmd::Knob(..));
@@ -420,7 +484,11 @@ pub fn sync(world: &mut World) {
     // 4. the mixer
     rev |= boards(world, shown);
     if rev {
-        world.resource_mut::<Studio>().bypass_change_detection().sound.rev += 1;
+        world
+            .resource_mut::<Studio>()
+            .bypass_change_detection()
+            .sound
+            .rev += 1;
     }
 }
 
@@ -438,8 +506,13 @@ fn set_wanted(world: &mut World, local: bool, game: bool) {
 fn rescan(world: &mut World, sig: u64) {
     let (library, overlay_root) = {
         let studio = world.resource::<Studio>();
-        let Some(session) = studio.session() else { return };
-        (Library::of_project(session.project(), &overlay_of(studio)), session.project().root().to_path_buf())
+        let Some(session) = studio.session() else {
+            return;
+        };
+        (
+            Library::of_project(session.project(), &overlay_of(studio)),
+            session.project().root().to_path_buf(),
+        )
     };
     let loaded = audition::load(world, &library.texts);
     let (spaces, states) = audition::names(world);
@@ -453,10 +526,16 @@ fn rescan(world: &mut World, sig: u64) {
         v.engine_errors = loaded.errors;
         v.spaces = spaces;
         v.states = states;
-        if v.selected.as_ref().is_some_and(|d| !v.library.entries.iter().any(|e| e.doc() == *d)) {
+        if v.selected
+            .as_ref()
+            .is_some_and(|d| !v.library.entries.iter().any(|e| e.doc() == *d))
+        {
             v.selected = None;
         }
-        if v.target.as_ref().is_some_and(|t| v.library.bank(t).is_none()) {
+        if v.target
+            .as_ref()
+            .is_some_and(|t| v.library.bank(t).is_none())
+        {
             v.target = None;
             v.params.clear();
         }
@@ -482,25 +561,46 @@ fn collect(world: &mut World) -> bool {
         let v = &world.resource::<Studio>().sound;
         (
             std::mem::take(&mut *v.made.lock().unwrap_or_else(|e| e.into_inner())),
-            v.problems_task.lock().unwrap_or_else(|e| e.into_inner()).take(),
-            v.render_done.lock().unwrap_or_else(|e| e.into_inner()).take(),
+            v.problems_task
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+            v.render_done
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
         )
     };
     for (key, result) in made {
         let slot = match result {
             Ok((thumb, info)) => {
                 let image = image_of(&mut world.resource_mut::<Assets<Image>>(), &thumb);
-                Slot::Ready(Picture { image, rate: info[0] as u32, channels: info[1] as usize, seconds: info[2], lufs: info[3], peak_db: info[4] })
+                Slot::Ready(Picture {
+                    image,
+                    rate: info[0] as u32,
+                    channels: info[1] as usize,
+                    seconds: info[2],
+                    lufs: info[3],
+                    peak_db: info[4],
+                })
             }
             Err(e) => Slot::Failed(e),
         };
-        world.resource_mut::<Studio>().bypass_change_detection().sound.pictures.insert(key, slot);
+        world
+            .resource_mut::<Studio>()
+            .bypass_change_detection()
+            .sound
+            .pictures
+            .insert(key, slot);
         changed = true;
     }
     let mut studio = world.resource_mut::<Studio>();
     let v = &mut studio.bypass_change_detection().sound;
     if let Some(p) = problems {
-        v.problems = p.into_iter().filter(|p| p.code.starts_with("sound/")).collect();
+        v.problems = p
+            .into_iter()
+            .filter(|p| p.code.starts_with("sound/"))
+            .collect();
         v.problems_running = false;
         changed = true;
     }
@@ -524,8 +624,13 @@ fn want_pictures(world: &mut World) {
     let wanted: Vec<(String, PathBuf)> = {
         let studio = world.resource::<Studio>();
         let v = &studio.sound;
-        let Some(session) = studio.session() else { return };
-        let mut files: Vec<String> = v.selected_entry().map(|e| e.files.clone()).unwrap_or_default();
+        let Some(session) = studio.session() else {
+            return;
+        };
+        let mut files: Vec<String> = v
+            .selected_entry()
+            .map(|e| e.files.clone())
+            .unwrap_or_default();
         if v.tab == Tab::Audition
             && let Some(b) = v.target.as_ref().and_then(|t| v.library.bank(t))
         {
@@ -548,12 +653,25 @@ fn want_pictures(world: &mut World) {
         out
     };
     for (key, path) in wanted {
-        spawn_picture(&mut world.resource_mut::<Studio>().bypass_change_detection().sound, key, path);
+        spawn_picture(
+            &mut world
+                .resource_mut::<Studio>()
+                .bypass_change_detection()
+                .sound,
+            key,
+            path,
+        );
     }
 }
 
 fn parameters_of(world: &World, bank: &str) -> Vec<(ParamInfo, f32)> {
-    audition::params_of(world, bank).into_iter().map(|p| { let mid = (p.from + p.to) * 0.5; (p, mid) }).collect()
+    audition::params_of(world, bank)
+        .into_iter()
+        .map(|p| {
+            let mid = (p.from + p.to) * 0.5;
+            (p, mid)
+        })
+        .collect()
 }
 
 fn param_values(v: &SoundView) -> Vec<(String, f32)> {
@@ -587,7 +705,10 @@ fn run(world: &mut World, c: SoundCmd) {
             v.pictures.clear();
         }
         SoundCmd::Edit(doc) => {
-            world.write_message(StudioCommand::OpenDocument { rel: doc, line: None });
+            world.write_message(StudioCommand::OpenDocument {
+                rel: doc,
+                line: None,
+            });
         }
         SoundCmd::Target(id) => {
             audition::prepare(world, &id);
@@ -613,7 +734,12 @@ fn run(world: &mut World, c: SoundCmd) {
                 return;
             };
             // a loop that sounds is stopped by the next Play
-            let before = world.resource_mut::<Studio>().bypass_change_detection().sound.heard.take();
+            let before = world
+                .resource_mut::<Studio>()
+                .bypass_change_detection()
+                .sound
+                .heard
+                .take();
             if let Some(h) = before {
                 audition::stop(world, &h);
             }
@@ -624,14 +750,28 @@ fn run(world: &mut World, c: SoundCmd) {
             v.heard = Some(heard);
         }
         SoundCmd::Stop => {
-            let h = world.resource_mut::<Studio>().bypass_change_detection().sound.heard.take();
+            let h = world
+                .resource_mut::<Studio>()
+                .bypass_change_detection()
+                .sound
+                .heard
+                .take();
             if let Some(h) = h {
                 audition::stop(world, &h);
             }
         }
-        SoundCmd::Walls(on) => world.resource_mut::<Studio>().bypass_change_detection().sound.walls = on,
+        SoundCmd::Walls(on) => {
+            world
+                .resource_mut::<Studio>()
+                .bypass_change_detection()
+                .sound
+                .walls = on
+        }
         SoundCmd::Hrtf(on) => {
-            let said = local_verb(world, &format!("listen hrtf:{}", if on { "on" } else { "off" }));
+            let said = local_verb(
+                world,
+                &format!("listen hrtf:{}", if on { "on" } else { "off" }),
+            );
             let mut studio = world.resource_mut::<Studio>();
             let v = &mut studio.bypass_change_detection().sound;
             v.hrtf = on;
@@ -639,7 +779,11 @@ fn run(world: &mut World, c: SoundCmd) {
         }
         SoundCmd::Space(space) => {
             audition::listen_in(world, &space);
-            world.resource_mut::<Studio>().bypass_change_detection().sound.space = space;
+            world
+                .resource_mut::<Studio>()
+                .bypass_change_detection()
+                .sound
+                .space = space;
         }
         SoundCmd::State(state) => {
             let said = local_verb(world, &format!("snapshot {state}"));
@@ -677,7 +821,11 @@ fn run(world: &mut World, c: SoundCmd) {
             match source {
                 Source::Studio => {
                     let said = local_verb(world, &verb);
-                    world.resource_mut::<Studio>().bypass_change_detection().sound.says = vec![said];
+                    world
+                        .resource_mut::<Studio>()
+                        .bypass_change_detection()
+                        .sound
+                        .says = vec![said];
                 }
                 Source::Game => game_verb(world, &verb),
             }
@@ -692,12 +840,30 @@ fn run(world: &mut World, c: SoundCmd) {
         }
         SoundCmd::StopRecord => finish_recording(world),
         SoundCmd::PlayRecording => {
-            let file = world.resource::<Studio>().sound.rec.last.as_ref().map(|r| r.file.clone());
+            let file = world
+                .resource::<Studio>()
+                .sound
+                .rec
+                .last
+                .as_ref()
+                .map(|r| r.file.clone());
             if let Some(f) = file {
                 // the take lives under `.prism/`, outside the asset roots the engine reads: the system's player plays it
-                let played = if cfg!(target_os = "macos") { std::process::Command::new("afplay").arg(&f).spawn().is_ok() } else { false };
-                let said = if played { format!("playing {f}") } else { format!("no system player here: open {f}") };
-                world.resource_mut::<Studio>().bypass_change_detection().sound.says = vec![said];
+                let played = if cfg!(target_os = "macos") {
+                    std::process::Command::new("afplay").arg(&f).spawn().is_ok()
+                } else {
+                    false
+                };
+                let said = if played {
+                    format!("playing {f}")
+                } else {
+                    format!("no system player here: open {f}")
+                };
+                world
+                    .resource_mut::<Studio>()
+                    .bypass_change_detection()
+                    .sound
+                    .says = vec![said];
             }
         }
         // the rest only moves the page (handled in `run_sound`)
@@ -710,12 +876,27 @@ fn finish_recording(world: &mut World) {
     let (banks, assets, out, done, seconds) = {
         let studio = world.resource::<Studio>();
         let v = &studio.sound;
-        let Some(session) = studio.session() else { return };
+        let Some(session) = studio.session() else {
+            return;
+        };
         let root = session.project().root().to_path_buf();
-        let assets = session.project().primary_root().map(|r| r.path).unwrap_or_else(|| root.join("assets"));
-        let n = std::fs::read_dir(root.join(".prism/recordings")).map(|d| d.count()).unwrap_or(0) + 1;
+        let assets = session
+            .project()
+            .primary_root()
+            .map(|r| r.path)
+            .unwrap_or_else(|| root.join("assets"));
+        let n = std::fs::read_dir(root.join(".prism/recordings"))
+            .map(|d| d.count())
+            .unwrap_or(0)
+            + 1;
         let out = root.join(format!(".prism/recordings/take-{n:02}.wav"));
-        (world.resource::<prism_sound::SoundBanks>().clone(), assets, out, v.render_done.clone(), v.rec.since.map_or(0.0, |t| t.elapsed().as_secs_f32()))
+        (
+            world.resource::<prism_sound::SoundBanks>().clone(),
+            assets,
+            out,
+            v.render_done.clone(),
+            v.rec.since.map_or(0.0, |t| t.elapsed().as_secs_f32()),
+        )
     };
     let mut studio = world.resource_mut::<Studio>();
     let v = &mut studio.bypass_change_detection().sound;
@@ -728,11 +909,18 @@ fn finish_recording(world: &mut World) {
     v.rec.rendering = true;
     v.rec.note = format!("rendering {seconds:.1} s…");
     std::thread::spawn(move || {
-        let result = prism_sound::render::render(&assets, &banks, &prism_sound::render::Setup::default(), &prism_sound::render::Job::Events(events)).and_then(|r| {
+        let result = prism_sound::render::render(
+            &assets,
+            &banks,
+            &prism_sound::render::Setup::default(),
+            &prism_sound::render::Job::Events(events),
+        )
+        .and_then(|r| {
             if let Some(dir) = out.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
-            std::fs::write(&out, analysis::wav_bytes(&r.samples, 2, r.rate)).map_err(|e| e.to_string())?;
+            std::fs::write(&out, analysis::wav_bytes(&r.samples, 2, r.rate))
+                .map_err(|e| e.to_string())?;
             Ok((out.clone(), r.seconds))
         });
         *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
@@ -745,7 +933,10 @@ fn boards(world: &mut World, shown: bool) -> bool {
         let v = &world.resource::<Studio>().sound;
         (shown && v.tab == Tab::Mixer, v.source)
     };
-    let game_ready = world.resource::<Studio>().session().is_some_and(|s| matches!(s.play().state(), PlayState::Running { linked: true }));
+    let game_ready = world
+        .resource::<Studio>()
+        .session()
+        .is_some_and(|s| matches!(s.play().state(), PlayState::Running { linked: true }));
     let mut changed = false;
     {
         let mut studio = world.resource_mut::<Studio>();
@@ -758,15 +949,25 @@ fn boards(world: &mut World, shown: bool) -> bool {
     let local = mixer && source == Source::Studio;
     let game = mixer && source == Source::Game && game_ready;
     set_wanted(world, local, game);
-    let due = world.resource::<Studio>().sound.board_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(100));
+    let due = world
+        .resource::<Studio>()
+        .sound
+        .board_at
+        .is_none_or(|t| t.elapsed() >= Duration::from_millis(100));
     if !due {
         return changed;
     }
     let board = if local {
-        world.get_resource::<SoundLive>().filter(|l| l.seq > 0).cloned()
+        world
+            .get_resource::<SoundLive>()
+            .filter(|l| l.seq > 0)
+            .cloned()
     } else if game {
         let studio = world.resource::<Studio>();
-        studio.session().and_then(|s| s.play().sound_live()).map(parse_board)
+        studio
+            .session()
+            .and_then(|s| s.play().sound_live())
+            .map(parse_board)
     } else {
         None
     };
@@ -777,7 +978,16 @@ fn boards(world: &mut World, shown: bool) -> bool {
         && (b.seq != v.board.seq || b.done != v.board.done || v.game_rev == 0)
     {
         v.game_rev = 1;
-        let layout_changed = b.buses.len() != v.board.buses.len() || b.ducks.iter().map(|d| &d.key).ne(v.board.ducks.iter().map(|d| &d.key)) || b.context != v.board.context || b.state != v.board.state || b.channels.len() != v.board.channels.len() || b.hrtf != v.board.hrtf || b.reply != v.board.reply;
+        let layout_changed = b.buses.len() != v.board.buses.len()
+            || b.ducks
+                .iter()
+                .map(|d| &d.key)
+                .ne(v.board.ducks.iter().map(|d| &d.key))
+            || b.context != v.board.context
+            || b.state != v.board.state
+            || b.channels.len() != v.board.channels.len()
+            || b.hrtf != v.board.hrtf
+            || b.reply != v.board.reply;
         v.board = b;
         v.meter_rev += 1;
         if layout_changed {

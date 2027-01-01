@@ -23,7 +23,12 @@ use crate::ui;
 pub const PANEL: &str = "studio.economy";
 
 /// The qualities the calculator offers: the word and the number the crate reads (0 to 1).
-pub const QUALITIES: [(&str, f32); 4] = [("poor", 0.15), ("fair", 0.5), ("fine", 0.8), ("excellent", 1.0)];
+pub const QUALITIES: [(&str, f32); 4] = [
+    ("poor", 0.15),
+    ("fair", 0.5),
+    ("fine", 0.8),
+    ("excellent", 1.0),
+];
 
 /// What the panel's controls do.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,7 +68,17 @@ pub struct EconomyView {
 
 impl Default for EconomyView {
     fn default() -> Self {
-        Self { rev: 0, market: Market::default(), store: MapStore::default(), root: String::new(), loaded: false, error: String::new(), good: String::new(), quality: 2, says: vec![] }
+        Self {
+            rev: 0,
+            market: Market::default(),
+            store: MapStore::default(),
+            root: String::new(),
+            loaded: false,
+            error: String::new(),
+            good: String::new(),
+            quality: 2,
+            says: vec![],
+        }
     }
 }
 
@@ -75,7 +90,11 @@ impl EconomyView {
         self.says.clear();
         let dir = root.join("assets/data/market");
         let text = |f: &str| std::fs::read_to_string(dir.join(f));
-        let (goods, towns, shops) = match (text("goods.json"), text("towns.json"), text("shops.json")) {
+        let (goods, towns, shops) = match (
+            text("goods.json"),
+            text("towns.json"),
+            text("shops.json"),
+        ) {
             (Ok(g), Ok(t), Ok(s)) => (g, t, s),
             _ => {
                 self.error = "This project has no market book (assets/data/market/goods.json, towns.json, shops.json).".into();
@@ -83,7 +102,10 @@ impl EconomyView {
             }
         };
         let mut market = Market::default();
-        if let Err(e) = market.load(&goods, &towns, &shops).and_then(|()| market.check()) {
+        if let Err(e) = market
+            .load(&goods, &towns, &shops)
+            .and_then(|()| market.check())
+        {
             self.error = format!("The market book is wrong: {e}");
             return;
         }
@@ -92,7 +114,14 @@ impl EconomyView {
         self.loaded = true;
         self.start();
         if self.good.is_empty() || self.market.good(&self.good).is_none() {
-            self.good = self.market.buyers.iter().flat_map(|b| b.wants.iter()).map(|w| w.good.clone()).next().unwrap_or_default();
+            self.good = self
+                .market
+                .buyers
+                .iter()
+                .flat_map(|b| b.wants.iter())
+                .map(|w| w.good.clone())
+                .next()
+                .unwrap_or_default();
         }
     }
 
@@ -127,8 +156,16 @@ impl EconomyView {
 
     /// Who would buy the good: the ones that want it by name, then the Market scale when it is a basic good.
     pub fn buyers_of(&self, good: &str) -> Vec<String> {
-        let basic = self.market.good(good).is_some_and(|g| g.class == Class::Basic);
-        self.market.buyers.iter().filter(|b| b.wants.iter().any(|w| w.good == good) || (b.any_basic && basic)).map(|b| b.id.clone()).collect()
+        let basic = self
+            .market
+            .good(good)
+            .is_some_and(|g| g.class == Class::Basic);
+        self.market
+            .buyers
+            .iter()
+            .filter(|b| b.wants.iter().any(|w| w.good == good) || (b.any_basic && basic))
+            .map(|b| b.id.clone())
+            .collect()
     }
 
     /// The goods a buyer or the scale takes, to choose from.
@@ -171,14 +208,23 @@ impl Studio {
                 if v.fact_on(name) {
                     Market::fact_clear(&mut v.store, name);
                 } else {
-                    let value = v.market.towns.iter().flat_map(|t| t.need.iter()).flat_map(|n| n.facts.iter()).filter(|f| f.fact == *name).map(|f| f.min).fold(1.0, f32::max);
+                    let value = v
+                        .market
+                        .towns
+                        .iter()
+                        .flat_map(|t| t.need.iter())
+                        .flat_map(|n| n.facts.iter())
+                        .filter(|f| f.fact == *name)
+                        .map(|f| f.min)
+                        .fold(1.0, f32::max);
                     Market::fact_set(&mut v.store, name, value, 1);
                 }
             }
             EconomyCmd::Good(id) => v.good = id.clone(),
             EconomyCmd::Quality(i) => v.quality = (*i).min(QUALITIES.len() - 1),
             EconomyCmd::Sell(buyer, n) => {
-                let (good, clean, quality) = (v.good.clone(), v.clean_of(&v.good), v.quality_value());
+                let (good, clean, quality) =
+                    (v.good.clone(), v.clean_of(&v.good), v.quality_value());
                 for _ in 0..*n {
                     let q = v.market.sell(&mut v.store, buyer, &good, clean, quality);
                     v.says.push(q.say());
@@ -193,7 +239,9 @@ impl Studio {
 
 /// Reads the book when the panel is on screen and the project changed.
 pub fn sync(world: &mut World) {
-    let shown = world.get_resource::<crate::dock::DockState>().is_some_and(|d| d.shown(PANEL));
+    let shown = world
+        .get_resource::<crate::dock::DockState>()
+        .is_some_and(|d| d.shown(PANEL));
     if !shown {
         return;
     }
@@ -225,9 +273,29 @@ fn cmd(c: EconomyCmd) -> StudioCommand {
 
 /// A button that carries its id as a `Name` too (the scripted check finds controls by it).
 #[allow(clippy::too_many_arguments)]
-fn btn(c: &mut Commands, theme: &PrismTheme, parent: Entity, id: impl Into<std::borrow::Cow<'static, str>>, label: &str, icon: Option<Icon>, kind: ButtonKind, command: EconomyCmd) -> Entity {
+fn btn(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    id: impl Into<std::borrow::Cow<'static, str>>,
+    label: &str,
+    icon: Option<Icon>,
+    kind: ButtonKind,
+    command: EconomyCmd,
+) -> Entity {
     let id: std::borrow::Cow<'static, str> = id.into();
-    let e = ui::button(c, theme, parent, id.clone(), label, icon, None, kind, cmd(command), true);
+    let e = ui::button(
+        c,
+        theme,
+        parent,
+        id.clone(),
+        label,
+        icon,
+        None,
+        kind,
+        cmd(command),
+        true,
+    );
     c.entity(e).insert(Name::new(id));
     e
 }
@@ -236,7 +304,13 @@ pub fn build_page(world: &mut World, body: Entity) {
     let rev = world.resource::<Studio>().economy.rev;
     let root = world
         .spawn((
-            Node { flex_grow: 1.0, min_height: Val::Px(0.0), min_width: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() },
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
             ui::tid("studio.economy.root"),
             Name::new("studio.economy.root"),
             EconomyRoot { built: rev },
@@ -248,9 +322,17 @@ pub fn build_page(world: &mut World, body: Entity) {
 
 fn refresh(world: &mut World) {
     let rev = world.resource::<Studio>().economy.rev;
-    let stale: Vec<Entity> = world.query::<(Entity, &EconomyRoot)>().iter(world).filter(|(_, r)| r.built != rev).map(|(e, _)| e).collect();
+    let stale: Vec<Entity> = world
+        .query::<(Entity, &EconomyRoot)>()
+        .iter(world)
+        .filter(|(_, r)| r.built != rev)
+        .map(|(e, _)| e)
+        .collect();
     for root in stale {
-        let kids: Vec<Entity> = world.get::<Children>(root).map(|c| c.iter().collect()).unwrap_or_default();
+        let kids: Vec<Entity> = world
+            .get::<Children>(root)
+            .map(|c| c.iter().collect())
+            .unwrap_or_default();
         for k in kids {
             world.entity_mut(k).despawn();
         }
@@ -266,18 +348,37 @@ fn fill(world: &mut World, root: Entity) {
             let scroll = ui::scroll_area(c, root);
             let body = c
                 .spawn((
-                    Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)), ..default() },
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(8.0),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                        ..default()
+                    },
                     ui::tid("studio.economy.body"),
                     ChildOf(scroll),
                 ))
                 .id();
             if studio.session().is_none() {
-                ui::note(c, theme, body, TextRole::Body, token::TEXT_SECONDARY, "Open a project to see its market.");
+                ui::note(
+                    c,
+                    theme,
+                    body,
+                    TextRole::Body,
+                    token::TEXT_SECONDARY,
+                    "Open a project to see its market.",
+                );
                 return;
             }
             head(c, theme, body, v);
             if !v.loaded {
-                let n = ui::note(c, theme, body, TextRole::Body, token::TEXT_SECONDARY, v.error.clone());
+                let n = ui::note(
+                    c,
+                    theme,
+                    body,
+                    TextRole::Body,
+                    token::TEXT_SECONDARY,
+                    v.error.clone(),
+                );
                 c.entity(n).insert(Name::new("studio.economy.error"));
                 return;
             }
@@ -289,102 +390,432 @@ fn fill(world: &mut World, root: Entity) {
 }
 
 fn head(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &EconomyView) {
-    let row = c.spawn((Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, flex_wrap: FlexWrap::Wrap, row_gap: Val::Px(4.0), ..default() }, ChildOf(parent))).id();
-    btn(c, theme, row, "studio.economy.reload", "Read again", Some(Icon::Refresh), ButtonKind::Ghost, EconomyCmd::Reload);
-    let wide = ui::button(c, theme, row, "studio.economy.maximise", "Wide", Some(Icon::Maximize), None, ButtonKind::Ghost, StudioCommand::Dock(crate::dock::DockCmd::Maximise), true);
+    let row = c
+        .spawn((
+            Node {
+                column_gap: Val::Px(6.0),
+                align_items: AlignItems::Center,
+                flex_wrap: FlexWrap::Wrap,
+                row_gap: Val::Px(4.0),
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
+    btn(
+        c,
+        theme,
+        row,
+        "studio.economy.reload",
+        "Read again",
+        Some(Icon::Refresh),
+        ButtonKind::Ghost,
+        EconomyCmd::Reload,
+    );
+    let wide = ui::button(
+        c,
+        theme,
+        row,
+        "studio.economy.maximise",
+        "Wide",
+        Some(Icon::Maximize),
+        None,
+        ButtonKind::Ghost,
+        StudioCommand::Dock(crate::dock::DockCmd::Maximise),
+        true,
+    );
     c.entity(wide).insert(Name::new("studio.economy.maximise"));
     if v.loaded {
-        btn(c, theme, row, "studio.economy.reset", "Reset", None, ButtonKind::Ghost, EconomyCmd::Reset);
-        btn(c, theme, row, "studio.economy.day1", "+1 day", None, ButtonKind::Secondary, EconomyCmd::Day(1));
-        btn(c, theme, row, "studio.economy.day3", "+3 days", None, ButtonKind::Secondary, EconomyCmd::Day(3));
+        btn(
+            c,
+            theme,
+            row,
+            "studio.economy.reset",
+            "Reset",
+            None,
+            ButtonKind::Ghost,
+            EconomyCmd::Reset,
+        );
+        btn(
+            c,
+            theme,
+            row,
+            "studio.economy.day1",
+            "+1 day",
+            None,
+            ButtonKind::Secondary,
+            EconomyCmd::Day(1),
+        );
+        btn(
+            c,
+            theme,
+            row,
+            "studio.economy.day3",
+            "+3 days",
+            None,
+            ButtonKind::Secondary,
+            EconomyCmd::Day(3),
+        );
         let town = v.market.towns.first().map_or("", |t| t.name.as_str());
-        let l = ui::label(c, theme, row, TextRole::SmallStrong, token::TEXT_SECONDARY, format!("{town} · day {}", v.today()));
+        let l = ui::label(
+            c,
+            theme,
+            row,
+            TextRole::SmallStrong,
+            token::TEXT_SECONDARY,
+            format!("{town} · day {}", v.today()),
+        );
         c.entity(l).insert(Name::new("studio.economy.day"));
         let pot = Market::town_pot(&v.store, &v.market.town);
-        let l = ui::label(c, theme, row, TextRole::Small, token::TEXT_TERTIARY, format!("tax kept by the town {pot:.2}d · burned {:.2}d", Market::burned(&v.store)));
+        let l = ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Small,
+            token::TEXT_TERTIARY,
+            format!(
+                "tax kept by the town {pot:.2}d · burned {:.2}d",
+                Market::burned(&v.store)
+            ),
+        );
         c.entity(l).insert(Name::new("studio.economy.tax"));
     }
 }
 
 fn section_title(c: &mut Commands, theme: &PrismTheme, parent: Entity, text: &str) {
-    let l = ui::label(c, theme, parent, TextRole::SmallStrong, token::TEXT_SECONDARY, text);
-    c.entity(l).insert(Node { margin: UiRect::top(Val::Px(6.0)), ..default() });
+    let l = ui::label(
+        c,
+        theme,
+        parent,
+        TextRole::SmallStrong,
+        token::TEXT_SECONDARY,
+        text,
+    );
+    c.entity(l).insert(Node {
+        margin: UiRect::top(Val::Px(6.0)),
+        ..default()
+    });
 }
 
 fn facts(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &EconomyView) {
     section_title(c, theme, parent, "Facts of the day");
-    let row = c.spawn((Node { column_gap: Val::Px(6.0), row_gap: Val::Px(4.0), flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, ..default() }, ChildOf(parent))).id();
+    let row = c
+        .spawn((
+            Node {
+                column_gap: Val::Px(6.0),
+                row_gap: Val::Px(4.0),
+                flex_wrap: FlexWrap::Wrap,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
     for f in v.facts() {
         let on = v.fact_on(&f);
-        btn(c, theme, row, format!("studio.economy.fact.{f}"), &f, None, if on { ButtonKind::Secondary } else { ButtonKind::Ghost }, EconomyCmd::Fact(f.clone()));
+        btn(
+            c,
+            theme,
+            row,
+            format!("studio.economy.fact.{f}"),
+            &f,
+            None,
+            if on {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Ghost
+            },
+            EconomyCmd::Fact(f.clone()),
+        );
     }
 }
 
 fn ledger(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &EconomyView) {
     section_title(c, theme, parent, "Buyers: the purse of the day");
     for b in &v.market.buyers {
-        let row = c.spawn((Node { column_gap: Val::Px(10.0), align_items: AlignItems::Center, ..default() }, Name::new("studio.economy.buyer"), ChildOf(parent))).id();
-        let name = c.spawn((Node { width: Val::Px(150.0), flex_shrink: 0.0, ..default() }, ChildOf(row))).id();
-        ui::label(c, theme, name, TextRole::BodyStrong, token::TEXT_PRIMARY, b.name.clone());
+        let row = c
+            .spawn((
+                Node {
+                    column_gap: Val::Px(10.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Name::new("studio.economy.buyer"),
+                ChildOf(parent),
+            ))
+            .id();
+        let name = c
+            .spawn((
+                Node {
+                    width: Val::Px(150.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ChildOf(row),
+            ))
+            .id();
+        ui::label(
+            c,
+            theme,
+            name,
+            TextRole::BodyStrong,
+            token::TEXT_PRIMARY,
+            b.name.clone(),
+        );
         let left = v.market.purse_left(&v.store, &b.id);
-        let purse = ui::label(c, theme, row, TextRole::Small, token::TEXT_SECONDARY, format!("{left:.2} / {:.2}d", b.purse));
-        c.entity(purse).insert(Name::new(format!("studio.economy.purse.{}", b.id)));
+        let purse = ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Small,
+            token::TEXT_SECONDARY,
+            format!("{left:.2} / {:.2}d", b.purse),
+        );
+        c.entity(purse)
+            .insert(Name::new(format!("studio.economy.purse.{}", b.id)));
         let held: Vec<String> = b
             .wants
             .iter()
             .filter_map(|w| {
                 let n = v.market.held(&v.store, &b.id, &w.good);
-                (n > 0.05).then(|| format!("{} {n:.1}", v.market.good(&w.good).map_or(w.good.as_str(), |g| g.name.as_str())))
+                (n > 0.05).then(|| {
+                    format!(
+                        "{} {n:.1}",
+                        v.market
+                            .good(&w.good)
+                            .map_or(w.good.as_str(), |g| g.name.as_str())
+                    )
+                })
             })
             .collect();
         if !held.is_empty() {
-            ui::label(c, theme, row, TextRole::Caption, token::TEXT_TERTIARY, format!("holds {}", held.join(", ")));
+            ui::label(
+                c,
+                theme,
+                row,
+                TextRole::Caption,
+                token::TEXT_TERTIARY,
+                format!("holds {}", held.join(", ")),
+            );
         }
     }
     section_title(c, theme, parent, "Counters: what is on the shelf");
     for k in &v.market.counters {
-        let row = c.spawn((Node { column_gap: Val::Px(10.0), align_items: AlignItems::Center, flex_wrap: FlexWrap::Wrap, ..default() }, Name::new("studio.economy.counter"), ChildOf(parent))).id();
-        let name = c.spawn((Node { width: Val::Px(150.0), flex_shrink: 0.0, ..default() }, ChildOf(row))).id();
-        ui::label(c, theme, name, TextRole::BodyStrong, token::TEXT_PRIMARY, k.name.clone());
+        let row = c
+            .spawn((
+                Node {
+                    column_gap: Val::Px(10.0),
+                    align_items: AlignItems::Center,
+                    flex_wrap: FlexWrap::Wrap,
+                    ..default()
+                },
+                Name::new("studio.economy.counter"),
+                ChildOf(parent),
+            ))
+            .id();
+        let name = c
+            .spawn((
+                Node {
+                    width: Val::Px(150.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ChildOf(row),
+            ))
+            .id();
+        ui::label(
+            c,
+            theme,
+            name,
+            TextRole::BodyStrong,
+            token::TEXT_PRIMARY,
+            k.name.clone(),
+        );
         let shelf: Vec<String> = k
             .goods
             .iter()
             .map(|s| {
-                let name = v.market.good(&s.good).map_or(s.good.as_str(), |g| g.name.as_str());
-                if s.cap == 0 { format!("{name} {:.1}d", s.price) } else { format!("{name} {:.1}d ×{}", s.price, v.market.stock(&v.store, &k.id, &s.good)) }
+                let name = v
+                    .market
+                    .good(&s.good)
+                    .map_or(s.good.as_str(), |g| g.name.as_str());
+                if s.cap == 0 {
+                    format!("{name} {:.1}d", s.price)
+                } else {
+                    format!(
+                        "{name} {:.1}d ×{}",
+                        s.price,
+                        v.market.stock(&v.store, &k.id, &s.good)
+                    )
+                }
             })
             .collect();
-        ui::label(c, theme, row, TextRole::Small, token::TEXT_SECONDARY, shelf.join(" · "));
+        ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Small,
+            token::TEXT_SECONDARY,
+            shelf.join(" · "),
+        );
     }
 }
 
 fn calculator(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &EconomyView) {
     section_title(c, theme, parent, "What is it worth today?");
     let goods = v.goods_to_choose();
-    let chips = c.spawn((Node { column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), flex_wrap: FlexWrap::Wrap, ..default() }, ChildOf(parent))).id();
+    let chips = c
+        .spawn((
+            Node {
+                column_gap: Val::Px(4.0),
+                row_gap: Val::Px(4.0),
+                flex_wrap: FlexWrap::Wrap,
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
     for (id, name) in goods.iter().take(80) {
-        btn(c, theme, chips, format!("studio.economy.good.{id}"), name, None, if *id == v.good { ButtonKind::Secondary } else { ButtonKind::Ghost }, EconomyCmd::Good(id.clone()));
+        btn(
+            c,
+            theme,
+            chips,
+            format!("studio.economy.good.{id}"),
+            name,
+            None,
+            if *id == v.good {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Ghost
+            },
+            EconomyCmd::Good(id.clone()),
+        );
     }
-    let q = c.spawn((Node { column_gap: Val::Px(4.0), align_items: AlignItems::Center, ..default() }, ChildOf(parent))).id();
-    ui::label(c, theme, q, TextRole::Small, token::TEXT_TERTIARY, "quality");
+    let q = c
+        .spawn((
+            Node {
+                column_gap: Val::Px(4.0),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            ChildOf(parent),
+        ))
+        .id();
+    ui::label(
+        c,
+        theme,
+        q,
+        TextRole::Small,
+        token::TEXT_TERTIARY,
+        "quality",
+    );
     for (i, (word, _)) in QUALITIES.iter().enumerate() {
-        btn(c, theme, q, format!("studio.economy.quality.{word}"), word, None, if v.quality == i { ButtonKind::Secondary } else { ButtonKind::Ghost }, EconomyCmd::Quality(i));
+        btn(
+            c,
+            theme,
+            q,
+            format!("studio.economy.quality.{word}"),
+            word,
+            None,
+            if v.quality == i {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Ghost
+            },
+            EconomyCmd::Quality(i),
+        );
     }
     let clean = v.clean_of(&v.good);
-    ui::label(c, theme, parent, TextRole::Caption, token::TEXT_TERTIARY, format!("{} is worth {clean:.2}d clean", v.market.good(&v.good).map_or("", |g| g.name.as_str())));
+    ui::label(
+        c,
+        theme,
+        parent,
+        TextRole::Caption,
+        token::TEXT_TERTIARY,
+        format!(
+            "{} is worth {clean:.2}d clean",
+            v.market.good(&v.good).map_or("", |g| g.name.as_str())
+        ),
+    );
     for id in v.buyers_of(&v.good) {
-        let quote = v.market.quote_sell(&v.store, &id, &v.good, clean, v.quality_value());
-        let box_ = c.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), padding: UiRect::all(Val::Px(6.0)), ..default() }, BackgroundColor(theme.color(token::SURFACE_RAISED)), Name::new("studio.economy.quote"), ChildOf(parent))).id();
+        let quote = v
+            .market
+            .quote_sell(&v.store, &id, &v.good, clean, v.quality_value());
+        let box_ = c
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(2.0),
+                    padding: UiRect::all(Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(theme.color(token::SURFACE_RAISED)),
+                Name::new("studio.economy.quote"),
+                ChildOf(parent),
+            ))
+            .id();
         let top = ui::hbox(c, box_, 8.0);
-        let who = v.market.buyer(&id).map_or(id.as_str(), |b| b.name.as_str()).to_string();
-        ui::label(c, theme, top, TextRole::BodyStrong, token::TEXT_PRIMARY, who);
-        let price = if quote.ok() { format!("pays {:.2}d, you keep {:.2}d", quote.price, quote.net) } else { "will not buy".to_string() };
-        let l = ui::label(c, theme, top, TextRole::BodyStrong, if quote.ok() { token::TEXT_PRIMARY } else { token::STATUS_WARNING }, price);
-        c.entity(l).insert(Name::new(format!("studio.economy.price.{id}")));
-        btn(c, theme, top, format!("studio.economy.sell1.{id}"), "Sell 1", None, ButtonKind::Ghost, EconomyCmd::Sell(id.clone(), 1));
-        btn(c, theme, top, format!("studio.economy.sell6.{id}"), "Sell 6", None, ButtonKind::Ghost, EconomyCmd::Sell(id.clone(), 6));
+        let who = v
+            .market
+            .buyer(&id)
+            .map_or(id.as_str(), |b| b.name.as_str())
+            .to_string();
+        ui::label(
+            c,
+            theme,
+            top,
+            TextRole::BodyStrong,
+            token::TEXT_PRIMARY,
+            who,
+        );
+        let price = if quote.ok() {
+            format!("pays {:.2}d, you keep {:.2}d", quote.price, quote.net)
+        } else {
+            "will not buy".to_string()
+        };
+        let l = ui::label(
+            c,
+            theme,
+            top,
+            TextRole::BodyStrong,
+            if quote.ok() {
+                token::TEXT_PRIMARY
+            } else {
+                token::STATUS_WARNING
+            },
+            price,
+        );
+        c.entity(l)
+            .insert(Name::new(format!("studio.economy.price.{id}")));
+        btn(
+            c,
+            theme,
+            top,
+            format!("studio.economy.sell1.{id}"),
+            "Sell 1",
+            None,
+            ButtonKind::Ghost,
+            EconomyCmd::Sell(id.clone(), 1),
+        );
+        btn(
+            c,
+            theme,
+            top,
+            format!("studio.economy.sell6.{id}"),
+            "Sell 6",
+            None,
+            ButtonKind::Ghost,
+            EconomyCmd::Sell(id.clone(), 6),
+        );
         if !quote.ok() {
-            ui::note(c, theme, box_, TextRole::Small, token::TEXT_SECONDARY, quote.refusal.clone());
+            ui::note(
+                c,
+                theme,
+                box_,
+                TextRole::Small,
+                token::TEXT_SECONDARY,
+                quote.refusal.clone(),
+            );
         }
         for line in quote.lines() {
             let l = ui::label(c, theme, box_, TextRole::Small, token::TEXT_SECONDARY, line);
@@ -394,7 +825,14 @@ fn calculator(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &EconomyV
     if !v.says.is_empty() {
         section_title(c, theme, parent, "What the sales said");
         for s in &v.says {
-            let l = ui::note(c, theme, parent, TextRole::Small, token::TEXT_SECONDARY, s.clone());
+            let l = ui::note(
+                c,
+                theme,
+                parent,
+                TextRole::Small,
+                token::TEXT_SECONDARY,
+                s.clone(),
+            );
             c.entity(l).insert(Name::new("studio.economy.said"));
         }
     }

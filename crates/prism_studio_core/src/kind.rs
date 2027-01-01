@@ -277,7 +277,9 @@ impl KindRegistry {
         for m in packages {
             for d in &m.asset_kinds {
                 let id = KindId::new(d.id.clone());
-                let taken = self.get(&id).is_some_and(|s| s.meta.package.as_deref() != Some(&m.id))
+                let taken = self
+                    .get(&id)
+                    .is_some_and(|s| s.meta.package.as_deref() != Some(&m.id))
                     || self
                         .specs
                         .iter()
@@ -405,7 +407,11 @@ impl ReferenceReader for RelativePathReader {
                 before
                     .strip_suffix(':')
                     .map(str::trim_end)
-                    .filter(|b| b.ends_with(f) && !b[..b.len() - f.len()].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+                    .filter(|b| {
+                        b.ends_with(f)
+                            && !b[..b.len() - f.len()]
+                                .ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
                     .map(|_| ctx.text[l.clone()].to_string())
             })
         });

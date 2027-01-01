@@ -53,7 +53,12 @@ fn outlines(w: &mut World) -> Vec<[Vec3; 4]> {
     let sel = studio(w).scene.selection.clone();
     let shown = rt(w).by_id.clone();
     let mut st: SystemState<(
-        Query<(Entity, &Sprite, Option<&Anchor>, Option<&InheritedVisibility>)>,
+        Query<(
+            Entity,
+            &Sprite,
+            Option<&Anchor>,
+            Option<&InheritedVisibility>,
+        )>,
         Query<(&Transform, Option<&ChildOf>, Option<&SceneEntityId>)>,
         Res<Assets<Image>>,
         Res<Assets<TextureAtlasLayout>>,
@@ -105,10 +110,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             chrome.len() >= 2 && chrome.iter().all(|d| *d == Display::None),
             format!("the axis gizmo and the Persp/Ortho menu are hidden in 2D ({chrome:?})"),
         );
-        r.ok(
-            rt(w).cam.orthographic,
-            "the 2D view is orthographic",
-        );
+        r.ok(rt(w).cam.orthographic, "the 2D view is orthographic");
     });
 
     // The outline: a rect from the sprite's size and transform.
@@ -235,9 +237,6 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
             (local_x(w, "hero") + 60.0).abs() < 1e-3,
             "and the world follows it",
         );
-        r.ok(
-            rt(w).mode == EditMode::TwoD,
-            "the viewport stays in 2D",
-        );
+        r.ok(rt(w).mode == EditMode::TwoD, "the viewport stays in 2D");
     });
 }

@@ -152,7 +152,9 @@ fn cargo_text(new: &NewProject) -> String {
         Some(g) => format!(
             "\n# Runtime packages name `bevy_gobo`, `gobo` and `bevy_prism` by version; they are this copy.\n[patch.crates-io]\n{}bevy_gobo = {{ path = {} }}\ngobo = {{ path = {} }}\n",
             // a package that ships a shader depends on `bevy_prism` too
-            new.prism_path.as_ref().map_or(String::new(), |_| format!("{prism_dep}\n")),
+            new.prism_path
+                .as_ref()
+                .map_or(String::new(), |_| format!("{prism_dep}\n")),
             toml_edit::Value::from(g.join("bevy/bevy_gobo").to_string_lossy().as_ref()),
             toml_edit::Value::from(g.join("crates/gobo").to_string_lossy().as_ref()),
         ),
@@ -314,7 +316,10 @@ mod tests {
         assert!(project.compatibility().is_ok());
         assert!(project.manifest_doc().unknown_keys().is_empty());
         let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-        assert!(cargo.contains("bevy = { version = \"0.20.1\", default-features = false"), "{cargo}");
+        assert!(
+            cargo.contains("bevy = { version = \"0.20.1\", default-features = false"),
+            "{cargo}"
+        );
         assert!(cargo.contains("bevy_prism = \"0.9\""), "{cargo}");
         assert!(
             cargo.contains("prism_packages = { path = \".prism/gen/prism_packages\" }"),
@@ -368,7 +373,11 @@ mod tests {
         let ws = tempfile::tempdir().unwrap();
         let krate = ws.path().join("crates/bevy_prism");
         fs::create_dir_all(&krate).unwrap();
-        fs::write(krate.join("Cargo.toml"), "[package]\nname = \"bevy_prism\"\n").unwrap();
+        fs::write(
+            krate.join("Cargo.toml"),
+            "[package]\nname = \"bevy_prism\"\n",
+        )
+        .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut new = NewProject::new("g");
         new.prism_path = Some(ws.path().to_path_buf());
@@ -378,7 +387,11 @@ mod tests {
         let prism = doc["dependencies"]["bevy_prism"]["path"].as_str().unwrap();
         assert!(prism.ends_with("crates/bevy_prism"), "{cargo}");
         // Bevy's default audio clashes with Gobo's: no default features
-        assert_eq!(doc["dependencies"]["bevy"]["default-features"].as_bool(), Some(false), "{cargo}");
+        assert_eq!(
+            doc["dependencies"]["bevy"]["default-features"].as_bool(),
+            Some(false),
+            "{cargo}"
+        );
     }
 
     #[test]

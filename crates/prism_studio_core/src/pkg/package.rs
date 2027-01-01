@@ -255,12 +255,21 @@ impl AssetKindDecl {
     pub fn problems(&self) -> Vec<String> {
         let mut p = Vec::new();
         let at = format!("asset_kinds `{}`", self.id);
-        if self.id.is_empty() || !self.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            p.push(format!("{at}: `id` must be a name of letters, digits and `_`"));
+        if self.id.is_empty()
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            p.push(format!(
+                "{at}: `id` must be a name of letters, digits and `_`"
+            ));
         }
         let e = &self.ext;
         if e.len() < 2 || e.contains('/') || e.chars().any(char::is_whitespace) {
-            p.push(format!("{at}: `ext` must be a file name ending such as `.sheet.ron`"));
+            p.push(format!(
+                "{at}: `ext` must be a file name ending such as `.sheet.ron`"
+            ));
         }
         if let Some(r) = &self.refs
             && !Self::REFS.contains(&r.as_str())
@@ -273,7 +282,10 @@ impl AssetKindDecl {
         if let Some(v) = &self.preview
             && !Self::PREVIEWS.contains(&v.as_str())
         {
-            p.push(format!("{at}: `preview` is one of {}", Self::PREVIEWS.join(", ")));
+            p.push(format!(
+                "{at}: `preview` is one of {}",
+                Self::PREVIEWS.join(", ")
+            ));
         }
         if self.preview_cell.is_some() && self.preview.is_none() {
             p.push(format!("{at}: `preview_cell` needs `preview`"));
@@ -553,8 +565,14 @@ impl PackageManifest {
         }
         for (i, k) in raw.asset_kinds.iter().enumerate() {
             problems.extend(k.problems());
-            if raw.asset_kinds[..i].iter().any(|o| o.id == k.id || o.ext == k.ext) {
-                problems.push(format!("asset_kinds `{}`: its id or ext is declared twice", k.id));
+            if raw.asset_kinds[..i]
+                .iter()
+                .any(|o| o.id == k.id || o.ext == k.ext)
+            {
+                problems.push(format!(
+                    "asset_kinds `{}`: its id or ext is declared twice",
+                    k.id
+                ));
             }
         }
         if !problems.is_empty() {

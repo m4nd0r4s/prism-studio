@@ -8,7 +8,10 @@ use ron::Value;
 use crate::project::Project;
 
 /// The calls of a creature's voice (`creature.<voice>.<call>`); the rest of its banks are marks.
-pub const CALLS: [&str; 12] = ["idle", "alert", "hunt", "attack", "hurt", "flee", "die", "hungry", "fed", "digest", "warn", "feint"];
+pub const CALLS: [&str; 12] = [
+    "idle", "alert", "hunt", "attack", "hurt", "flee", "die", "hungry", "fed", "digest", "warn",
+    "feint",
+];
 
 /// The sound data types, one per file extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,7 +29,18 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [Kind::Bank, Kind::Mix, Kind::Space, Kind::Surface, Kind::Footwear, Kind::Impact, Kind::Class, Kind::Ambience, Kind::Music, Kind::Score];
+    pub const ALL: [Kind; 10] = [
+        Kind::Bank,
+        Kind::Mix,
+        Kind::Space,
+        Kind::Surface,
+        Kind::Footwear,
+        Kind::Impact,
+        Kind::Class,
+        Kind::Ambience,
+        Kind::Music,
+        Kind::Score,
+    ];
 
     pub fn extension(self) -> &'static str {
         match self {
@@ -60,7 +74,9 @@ impl Kind {
     }
 
     pub fn of_path(path: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|k| path.ends_with(k.extension()))
+        Kind::ALL
+            .into_iter()
+            .find(|k| path.ends_with(k.extension()))
     }
 
     pub fn section(self) -> Section {
@@ -90,7 +106,16 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [Section::Banks, Section::Spaces, Section::Ambience, Section::Grounds, Section::Impacts, Section::Voices, Section::Music, Section::Mix];
+    pub const ALL: [Section; 8] = [
+        Section::Banks,
+        Section::Spaces,
+        Section::Ambience,
+        Section::Grounds,
+        Section::Impacts,
+        Section::Voices,
+        Section::Music,
+        Section::Mix,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -169,12 +194,19 @@ pub struct Library {
 }
 
 fn text_of(v: &Value) -> Option<&str> {
-    if let Value::String(s) = v { Some(s) } else { None }
+    if let Value::String(s) = v {
+        Some(s)
+    } else {
+        None
+    }
 }
 
 fn field<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
     match v {
-        Value::Map(m) => m.iter().find(|(k, _)| text_of(k) == Some(name)).map(|(_, v)| v),
+        Value::Map(m) => m
+            .iter()
+            .find(|(k, _)| text_of(k) == Some(name))
+            .map(|(_, v)| v),
         _ => None,
     }
 }
@@ -194,16 +226,27 @@ fn strings(v: &Value, out: &mut Vec<String>) {
 }
 
 fn channel_of(raw: &str) -> Option<String> {
-    let word: String = raw.split("channel:").nth(1)?.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+    let word: String = raw
+        .split("channel:")
+        .nth(1)?
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
     (!word.is_empty()).then_some(word)
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(read) = std::fs::read_dir(dir) else { return };
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut entries: Vec<_> = read.flatten().map(|e| e.path()).collect();
     entries.sort();
     for path in entries {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         if path.is_dir() {
             if name != "target" && !name.starts_with('.') {
                 walk(&path, out);
@@ -220,8 +263,24 @@ fn is_sound_file(name: &str) -> bool {
 }
 
 fn read_entry(root: &str, rel: &str, kind: Kind, raw: &str) -> Entry {
-    let stem = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(kind.extension()).to_string();
-    let mut e = Entry { rel: rel.to_string(), root: root.to_string(), kind, id: stem, summary: String::new(), channel: None, looping: false, files: Vec::new(), banks: Vec::new(), readable: false };
+    let stem = rel
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel)
+        .trim_end_matches(kind.extension())
+        .to_string();
+    let mut e = Entry {
+        rel: rel.to_string(),
+        root: root.to_string(),
+        kind,
+        id: stem,
+        summary: String::new(),
+        channel: None,
+        looping: false,
+        files: Vec::new(),
+        banks: Vec::new(),
+        readable: false,
+    };
     let Ok(value) = ron::from_str::<Value>(raw) else {
         e.summary = "cannot be read".into();
         return e;
@@ -229,7 +288,10 @@ fn read_entry(root: &str, rel: &str, kind: Kind, raw: &str) -> Entry {
     e.readable = true;
     let values = field(&value, "values").unwrap_or(&value);
     for key in ["id", "name"] {
-        if let Some(id) = field(values, key).and_then(text_of).filter(|s| !s.is_empty()) {
+        if let Some(id) = field(values, key)
+            .and_then(text_of)
+            .filter(|s| !s.is_empty())
+        {
             e.id = id.to_string();
             break;
         }
@@ -237,14 +299,22 @@ fn read_entry(root: &str, rel: &str, kind: Kind, raw: &str) -> Entry {
     let mut names = Vec::new();
     strings(values, &mut names);
     let mut seen = BTreeSet::new();
-    e.files = names.iter().filter(|s| is_sound_file(s) && seen.insert((*s).clone())).cloned().collect();
+    e.files = names
+        .iter()
+        .filter(|s| is_sound_file(s) && seen.insert((*s).clone()))
+        .cloned()
+        .collect();
     // the strings that may be bank ids are matched against the real ids afterwards
     e.banks = names.into_iter().filter(|s| !is_sound_file(s)).collect();
     if kind == Kind::Bank {
         e.channel = channel_of(raw);
         e.looping = matches!(field(values, "looping"), Some(Value::Bool(true)));
         let mut parts = vec![e.channel.clone().unwrap_or_else(|| "Sfx".into())];
-        parts.push(format!("{} file{}", e.files.len(), if e.files.len() == 1 { "" } else { "s" }));
+        parts.push(format!(
+            "{} file{}",
+            e.files.len(),
+            if e.files.len() == 1 { "" } else { "s" }
+        ));
         if e.looping {
             parts.push("loop".into());
         }
@@ -256,33 +326,66 @@ fn read_entry(root: &str, rel: &str, kind: Kind, raw: &str) -> Entry {
 impl Entry {
     /// The project-relative path: the key of the document when it is open.
     pub fn doc(&self) -> String {
-        if self.root.is_empty() { self.rel.clone() } else { format!("{}/{}", self.root, self.rel) }
+        if self.root.is_empty() {
+            self.rel.clone()
+        } else {
+            format!("{}/{}", self.root, self.rel)
+        }
     }
 }
 
 impl Library {
     /// Reads the sound files of `roots` (asset roots, `(name in the manifest, directory)`) and the code in `code` (Gobo scripts and Rust sources) for who uses what. `overlay` replaces
     /// the text of a file by its project-relative path (the documents that are open and not saved).
-    pub fn scan(roots: &[(String, PathBuf)], code: &[PathBuf], overlay: &BTreeMap<String, String>) -> Library {
+    pub fn scan(
+        roots: &[(String, PathBuf)],
+        code: &[PathBuf],
+        overlay: &BTreeMap<String, String>,
+    ) -> Library {
         let mut lib = Library::default();
         let mut creatures: Vec<(String, String, String)> = Vec::new();
-        let doc_of = |root: &str, rel: &str| if root.is_empty() { rel.to_string() } else { format!("{root}/{rel}") };
+        let doc_of = |root: &str, rel: &str| {
+            if root.is_empty() {
+                rel.to_string()
+            } else {
+                format!("{root}/{rel}")
+            }
+        };
         for (name, root) in roots {
             let mut files = Vec::new();
             walk(root, &mut files);
             for f in files {
-                let rel = f.strip_prefix(root).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+                let rel = f
+                    .strip_prefix(root)
+                    .unwrap_or(&f)
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 let doc = doc_of(name, &rel);
                 if is_sound_file(&rel) {
                     lib.audio.push(rel);
                 } else if let Some(kind) = Kind::of_path(&rel) {
-                    let raw = overlay.get(&doc).cloned().or_else(|| std::fs::read_to_string(&f).ok()).unwrap_or_default();
+                    let raw = overlay
+                        .get(&doc)
+                        .cloned()
+                        .or_else(|| std::fs::read_to_string(&f).ok())
+                        .unwrap_or_default();
                     lib.entries.push(read_entry(name, &rel, kind, &raw));
                     lib.texts.push((rel.clone(), raw));
                 } else if rel.ends_with(".data.ron") {
-                    let raw = overlay.get(&doc).cloned().or_else(|| std::fs::read_to_string(&f).ok()).unwrap_or_default();
+                    let raw = overlay
+                        .get(&doc)
+                        .cloned()
+                        .or_else(|| std::fs::read_to_string(&f).ok())
+                        .unwrap_or_default();
                     if let Some(voice) = voice_of(&raw) {
-                        let name = rel.rsplit('/').next().unwrap_or(&rel).split('.').next().unwrap_or("").to_string();
+                        let name = rel
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(&rel)
+                            .split('.')
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
                         creatures.push((voice, name, rel));
                     }
                 }
@@ -300,27 +403,46 @@ impl Library {
                 }
             }
         }
-        lib.entries.sort_by(|a, b| (a.kind.section(), &a.id, &a.rel).cmp(&(b.kind.section(), &b.id, &b.rel)));
+        lib.entries.sort_by(|a, b| {
+            (a.kind.section(), &a.id, &a.rel).cmp(&(b.kind.section(), &b.id, &b.rel))
+        });
         lib.audio.sort();
-        let ids: BTreeSet<String> = lib.entries.iter().filter(|e| e.kind == Kind::Bank).map(|e| e.id.clone()).collect();
+        let ids: BTreeSet<String> = lib
+            .entries
+            .iter()
+            .filter(|e| e.kind == Kind::Bank)
+            .map(|e| e.id.clone())
+            .collect();
         for e in &mut lib.entries {
             e.banks.retain(|s| ids.contains(s));
             e.banks.sort();
             e.banks.dedup();
             if e.kind != Kind::Bank && e.readable {
-                e.summary = format!("{} bank{}", e.banks.len(), if e.banks.len() == 1 { "" } else { "s" });
+                e.summary = format!(
+                    "{} bank{}",
+                    e.banks.len(),
+                    if e.banks.len() == 1 { "" } else { "s" }
+                );
             }
         }
         let mut used: BTreeMap<String, BTreeSet<UsedBy>> = BTreeMap::new();
         for e in lib.entries.iter().filter(|e| e.kind != Kind::Bank) {
             for b in &e.banks {
-                used.entry(b.clone()).or_default().insert(UsedBy { kind: UsedKind::Data(e.kind), who: e.id.clone(), rel: e.rel.clone() });
+                used.entry(b.clone()).or_default().insert(UsedBy {
+                    kind: UsedKind::Data(e.kind),
+                    who: e.id.clone(),
+                    rel: e.rel.clone(),
+                });
             }
         }
         for (voice, name, rel) in &creatures {
             let prefix = format!("creature.{voice}.");
             for id in ids.iter().filter(|i| i.starts_with(&prefix)) {
-                used.entry(id.clone()).or_default().insert(UsedBy { kind: UsedKind::Creature, who: name.clone(), rel: rel.clone() });
+                used.entry(id.clone()).or_default().insert(UsedBy {
+                    kind: UsedKind::Creature,
+                    who: name.clone(),
+                    rel: rel.clone(),
+                });
             }
         }
         // the code: a bank id as a string literal
@@ -337,8 +459,13 @@ impl Library {
             } else {
                 continue;
             };
-            let Ok(text) = std::fs::read_to_string(&src) else { continue };
-            let shown = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let Ok(text) = std::fs::read_to_string(&src) else {
+                continue;
+            };
+            let shown = src
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let mut literals: BTreeSet<&str> = BTreeSet::new();
             for part in text.split('"').skip(1).step_by(2) {
                 if ids.contains(part) {
@@ -346,7 +473,11 @@ impl Library {
                 }
             }
             for id in literals {
-                used.entry(id.to_string()).or_default().insert(UsedBy { kind, who: shown.clone(), rel: name.clone() });
+                used.entry(id.to_string()).or_default().insert(UsedBy {
+                    kind,
+                    who: shown.clone(),
+                    rel: name.clone(),
+                });
             }
         }
         lib.used = used;
@@ -355,7 +486,12 @@ impl Library {
 
     /// The library of an open project.
     pub fn of_project(project: &Project, overlay: &BTreeMap<String, String>) -> Library {
-        let roots: Vec<(String, PathBuf)> = project.asset_roots().into_iter().filter(|r| r.only.is_none() && r.package.is_none()).map(|r| (r.name, r.path)).collect();
+        let roots: Vec<(String, PathBuf)> = project
+            .asset_roots()
+            .into_iter()
+            .filter(|r| r.only.is_none() && r.package.is_none())
+            .map(|r| (r.name, r.path))
+            .collect();
         let mut code: Vec<PathBuf> = roots.iter().map(|(_, p)| p.clone()).collect();
         code.push(project.root().join("src"));
         code.push(project.scripts_root());
@@ -365,7 +501,10 @@ impl Library {
     }
 
     pub fn in_section(&self, section: Section) -> Vec<&Entry> {
-        self.entries.iter().filter(|e| e.kind.section() == section).collect()
+        self.entries
+            .iter()
+            .filter(|e| e.kind.section() == section)
+            .collect()
     }
 
     pub fn entry(&self, rel: &str) -> Option<&Entry> {
@@ -373,30 +512,49 @@ impl Library {
     }
 
     pub fn bank(&self, id: &str) -> Option<&Entry> {
-        self.entries.iter().find(|e| e.kind == Kind::Bank && e.id == id)
+        self.entries
+            .iter()
+            .find(|e| e.kind == Kind::Bank && e.id == id)
     }
 
     pub fn used_by(&self, bank: &str) -> Vec<&UsedBy> {
-        self.used.get(bank).map(|s| s.iter().collect()).unwrap_or_default()
+        self.used
+            .get(bank)
+            .map(|s| s.iter().collect())
+            .unwrap_or_default()
     }
 
     /// The banks the files of `file` (a sound file) are played by.
     pub fn banks_playing(&self, file: &str) -> Vec<&Entry> {
-        self.entries.iter().filter(|e| e.kind == Kind::Bank && e.files.iter().any(|f| f == file)).collect()
+        self.entries
+            .iter()
+            .filter(|e| e.kind == Kind::Bank && e.files.iter().any(|f| f == file))
+            .collect()
     }
 
     /// Banks nothing names (neither data, a creature, nor code).
     pub fn unused_banks(&self) -> Vec<&Entry> {
-        self.entries.iter().filter(|e| e.kind == Kind::Bank && !self.used.contains_key(&e.id)).collect()
+        self.entries
+            .iter()
+            .filter(|e| e.kind == Kind::Bank && !self.used.contains_key(&e.id))
+            .collect()
     }
 
     /// The creature voices: every `creature.<voice>.<call>` bank grouped by voice.
     pub fn voices(&self) -> Vec<Voice> {
         let mut by: BTreeMap<String, Voice> = BTreeMap::new();
         for e in self.entries.iter().filter(|e| e.kind == Kind::Bank) {
-            let Some(rest) = e.id.strip_prefix("creature.") else { continue };
-            let Some((voice, call)) = rest.split_once('.') else { continue };
-            let v = by.entry(voice.to_string()).or_insert_with(|| Voice { name: voice.to_string(), calls: vec![None; CALLS.len()], marks: Vec::new() });
+            let Some(rest) = e.id.strip_prefix("creature.") else {
+                continue;
+            };
+            let Some((voice, call)) = rest.split_once('.') else {
+                continue;
+            };
+            let v = by.entry(voice.to_string()).or_insert_with(|| Voice {
+                name: voice.to_string(),
+                calls: vec![None; CALLS.len()],
+                marks: Vec::new(),
+            });
             match CALLS.iter().position(|c| *c == call) {
                 Some(i) => v.calls[i] = Some(e.id.clone()),
                 None => v.marks.push(e.id.clone()),
@@ -425,33 +583,74 @@ mod tests {
     }
 
     fn bank(id: &str, file: &str, channel: &str) -> String {
-        format!("(version: 1, type: \"SoundBank\", parent: None, values: (id: \"{id}\", channel: {channel}, variations: [(file: \"{file}\")], looping: false))")
+        format!(
+            "(version: 1, type: \"SoundBank\", parent: None, values: (id: \"{id}\", channel: {channel}, variations: [(file: \"{file}\")], looping: false))"
+        )
     }
 
     #[test]
     fn the_library_groups_files_and_says_who_uses_a_bank() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("assets");
-        write(&root, "data/s/a.sound.data.ron", &bank("fight.swing", "audio/a.wav", "Impacts"));
-        write(&root, "data/s/b.sound.data.ron", &bank("creature.wolf.hurt", "audio/b.ogg", "Voices"));
-        write(&root, "data/s/c.sound.data.ron", &bank("creature.wolf.howl", "audio/c.wav", "Voices"));
-        write(&root, "data/s/lone.sound.data.ron", &bank("lonely", "audio/l.wav", "Sfx"));
-        write(&root, "data/s/forest.ambience.data.ron", "(version: 1, type: \"Ambience\", parent: None, values: (name: \"forest\", beds: [(bank: \"fight.swing\")]))");
-        write(&root, "data/c/wolf.data.ron", "(version: 1, type: \"Creature\", parent: None, values: (sound: (material: \"flesh\", voice: \"wolf\")))");
+        write(
+            &root,
+            "data/s/a.sound.data.ron",
+            &bank("fight.swing", "audio/a.wav", "Impacts"),
+        );
+        write(
+            &root,
+            "data/s/b.sound.data.ron",
+            &bank("creature.wolf.hurt", "audio/b.ogg", "Voices"),
+        );
+        write(
+            &root,
+            "data/s/c.sound.data.ron",
+            &bank("creature.wolf.howl", "audio/c.wav", "Voices"),
+        );
+        write(
+            &root,
+            "data/s/lone.sound.data.ron",
+            &bank("lonely", "audio/l.wav", "Sfx"),
+        );
+        write(
+            &root,
+            "data/s/forest.ambience.data.ron",
+            "(version: 1, type: \"Ambience\", parent: None, values: (name: \"forest\", beds: [(bank: \"fight.swing\")]))",
+        );
+        write(
+            &root,
+            "data/c/wolf.data.ron",
+            "(version: 1, type: \"Creature\", parent: None, values: (sound: (material: \"flesh\", voice: \"wolf\")))",
+        );
         write(&root, "audio/a.wav", "");
         write(&root, "audio/b.ogg", "");
         let code = dir.path().join("src");
         write(&code, "main.rs", "fn main() { play(\"lonely\"); }");
-        write(&root, "scripts/x.gobo", "fn f() { sound::play(\"fight.swing\") }");
-        let lib = Library::scan(&[("assets".into(), root.clone())], &[code, root.join("scripts")], &BTreeMap::new());
+        write(
+            &root,
+            "scripts/x.gobo",
+            "fn f() { sound::play(\"fight.swing\") }",
+        );
+        let lib = Library::scan(
+            &[("assets".into(), root.clone())],
+            &[code, root.join("scripts")],
+            &BTreeMap::new(),
+        );
         assert_eq!(lib.in_section(Section::Banks).len(), 4);
         assert_eq!(lib.in_section(Section::Ambience).len(), 1);
         assert_eq!(lib.audio, vec!["audio/a.wav", "audio/b.ogg"]);
         let b = lib.bank("fight.swing").unwrap();
         assert_eq!(b.summary, "Impacts · 1 file");
-        let by: Vec<String> = lib.used_by("fight.swing").iter().map(|u| format!("{:?}:{}", u.kind, u.who)).collect();
+        let by: Vec<String> = lib
+            .used_by("fight.swing")
+            .iter()
+            .map(|u| format!("{:?}:{}", u.kind, u.who))
+            .collect();
         assert_eq!(by, vec!["Data(Ambience):forest", "Script:x.gobo"]);
-        assert_eq!(lib.used_by("creature.wolf.hurt")[0].kind, UsedKind::Creature);
+        assert_eq!(
+            lib.used_by("creature.wolf.hurt")[0].kind,
+            UsedKind::Creature
+        );
         assert_eq!(lib.used_by("lonely")[0].kind, UsedKind::Code);
         assert!(lib.unused_banks().is_empty());
         let voices = lib.voices();
@@ -465,13 +664,30 @@ mod tests {
     fn an_open_document_overrides_the_disk() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("assets");
-        write(&root, "a.sound.data.ron", &bank("one", "audio/a.wav", "Sfx"));
+        write(
+            &root,
+            "a.sound.data.ron",
+            &bank("one", "audio/a.wav", "Sfx"),
+        );
         let mut overlay = BTreeMap::new();
-        overlay.insert("assets/a.sound.data.ron".to_string(), bank("renamed", "audio/a.wav", "Sfx"));
-        overlay.insert("assets/new.sound.data.ron".to_string(), bank("fresh", "audio/n.wav", "Sfx"));
+        overlay.insert(
+            "assets/a.sound.data.ron".to_string(),
+            bank("renamed", "audio/a.wav", "Sfx"),
+        );
+        overlay.insert(
+            "assets/new.sound.data.ron".to_string(),
+            bank("fresh", "audio/n.wav", "Sfx"),
+        );
         let lib = Library::scan(&[("assets".into(), root)], &[], &overlay);
-        assert!(lib.bank("renamed").is_some() && lib.bank("one").is_none() && lib.bank("fresh").is_some());
+        assert!(
+            lib.bank("renamed").is_some()
+                && lib.bank("one").is_none()
+                && lib.bank("fresh").is_some()
+        );
         assert_eq!(lib.unused_banks().len(), 2);
-        assert_eq!(lib.bank("fresh").unwrap().doc(), "assets/new.sound.data.ron");
+        assert_eq!(
+            lib.bank("fresh").unwrap().doc(),
+            "assets/new.sound.data.ron"
+        );
     }
 }

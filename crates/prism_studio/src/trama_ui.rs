@@ -62,7 +62,18 @@ pub struct TramaView {
 
 impl Default for TramaView {
     fn default() -> Self {
-        Self { rev: 0, book: Book::default(), store: MapStore::default(), day: 1, error: None, level: 0.1, told: vec![], root: String::new(), loaded: false, problem: String::new() }
+        Self {
+            rev: 0,
+            book: Book::default(),
+            store: MapStore::default(),
+            day: 1,
+            error: None,
+            level: 0.1,
+            told: vec![],
+            root: String::new(),
+            loaded: false,
+            problem: String::new(),
+        }
     }
 }
 
@@ -94,7 +105,12 @@ impl TramaView {
 
     /// The ids of the people the tellings run between: the ones that are not the keeper.
     pub fn talkers(&self) -> Vec<String> {
-        self.book.people.iter().filter(|(_, p)| !p.keeper).map(|(id, _)| id.clone()).collect()
+        self.book
+            .people
+            .iter()
+            .filter(|(_, p)| !p.keeper)
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// What a deed of that kind is made of in the sandbox: its subject word, a count, its note.
@@ -110,10 +126,32 @@ impl TramaView {
             "gate_held" | "gate_broken" => "gate",
             other => other,
         };
-        let note = self.book.kinds.get(kind).and_then(|k| k.notes.keys().next().cloned()).unwrap_or_default();
+        let note = self
+            .book
+            .kinds
+            .get(kind)
+            .and_then(|k| k.notes.keys().next().cloned())
+            .unwrap_or_default();
         let witness = self.talkers().first().cloned().unwrap_or_default();
-        let trade = self.book.people.get(&witness).map(|p| p.trade.clone()).unwrap_or_default();
-        NewFact { kind: kind.into(), actor: HERO.into(), what: what.into(), count: 2, place: "square".into(), day: self.day, hour: 9.0, witnesses: vec![witness], cause: "the panel".into(), note, trade }
+        let trade = self
+            .book
+            .people
+            .get(&witness)
+            .map(|p| p.trade.clone())
+            .unwrap_or_default();
+        NewFact {
+            kind: kind.into(),
+            actor: HERO.into(),
+            what: what.into(),
+            count: 2,
+            place: "square".into(),
+            day: self.day,
+            hour: 9.0,
+            witnesses: vec![witness],
+            cause: "the panel".into(),
+            note,
+            trade,
+        }
     }
 }
 
@@ -142,12 +180,22 @@ impl Studio {
             }
             TramaCmd::Talk(days) => {
                 let book = v.book.clone();
-                let around: Vec<Presence> = v.talkers().into_iter().map(|id| Presence { id, place: "square".into(), at: [0.0, 0.0] }).collect();
+                let around: Vec<Presence> = v
+                    .talkers()
+                    .into_iter()
+                    .map(|id| Presence {
+                        id,
+                        place: "square".into(),
+                        at: [0.0, 0.0],
+                    })
+                    .collect();
                 let rate = v.rate();
                 let mut lines = vec![];
                 for _ in 0..*days {
                     for hour in 0..24 {
-                        for t in book.spread_with(&mut v.store, v.day, hour as f32 + 0.5, &around, rate) {
+                        for t in
+                            book.spread_with(&mut v.store, v.day, hour as f32 + 0.5, &around, rate)
+                        {
                             lines.push(t.line());
                         }
                     }
@@ -164,7 +212,9 @@ impl Studio {
 
 /// Reads the book when the panel is on screen and the project changed.
 pub fn sync(world: &mut World) {
-    let shown = world.get_resource::<crate::dock::DockState>().is_some_and(|d| d.shown(PANEL));
+    let shown = world
+        .get_resource::<crate::dock::DockState>()
+        .is_some_and(|d| d.shown(PANEL));
     if !shown {
         return;
     }
@@ -196,9 +246,29 @@ fn cmd(c: TramaCmd) -> StudioCommand {
 
 /// A button that carries its id as a `Name` too (the scripted check finds controls by it).
 #[allow(clippy::too_many_arguments)]
-fn btn(c: &mut Commands, theme: &PrismTheme, parent: Entity, id: impl Into<std::borrow::Cow<'static, str>>, label: &str, icon: Option<Icon>, kind: ButtonKind, command: TramaCmd) -> Entity {
+fn btn(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    parent: Entity,
+    id: impl Into<std::borrow::Cow<'static, str>>,
+    label: &str,
+    icon: Option<Icon>,
+    kind: ButtonKind,
+    command: TramaCmd,
+) -> Entity {
     let id: std::borrow::Cow<'static, str> = id.into();
-    let e = ui::button(c, theme, parent, id.clone(), label, icon, None, kind, cmd(command), true);
+    let e = ui::button(
+        c,
+        theme,
+        parent,
+        id.clone(),
+        label,
+        icon,
+        None,
+        kind,
+        cmd(command),
+        true,
+    );
     c.entity(e).insert(Name::new(id));
     e
 }
@@ -207,7 +277,13 @@ pub fn build_page(world: &mut World, body: Entity) {
     let rev = world.resource::<Studio>().trama.rev;
     let root = world
         .spawn((
-            Node { flex_grow: 1.0, min_height: Val::Px(0.0), min_width: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() },
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
             ui::tid("studio.trama.root"),
             Name::new("studio.trama.root"),
             TramaRoot { built: rev },
@@ -219,9 +295,17 @@ pub fn build_page(world: &mut World, body: Entity) {
 
 fn refresh(world: &mut World) {
     let rev = world.resource::<Studio>().trama.rev;
-    let stale: Vec<Entity> = world.query::<(Entity, &TramaRoot)>().iter(world).filter(|(_, r)| r.built != rev).map(|(e, _)| e).collect();
+    let stale: Vec<Entity> = world
+        .query::<(Entity, &TramaRoot)>()
+        .iter(world)
+        .filter(|(_, r)| r.built != rev)
+        .map(|(e, _)| e)
+        .collect();
     for root in stale {
-        let kids: Vec<Entity> = world.get::<Children>(root).map(|c| c.iter().collect()).unwrap_or_default();
+        let kids: Vec<Entity> = world
+            .get::<Children>(root)
+            .map(|c| c.iter().collect())
+            .unwrap_or_default();
         for k in kids {
             world.entity_mut(k).despawn();
         }
@@ -237,18 +321,37 @@ fn fill(world: &mut World, root: Entity) {
             let scroll = ui::scroll_area(c, root);
             let body = c
                 .spawn((
-                    Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)), ..default() },
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(8.0),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                        ..default()
+                    },
                     ui::tid("studio.trama.body"),
                     ChildOf(scroll),
                 ))
                 .id();
             if studio.session().is_none() {
-                ui::note(c, theme, body, TextRole::Body, token::TEXT_SECONDARY, "Open a project to see its Trama.");
+                ui::note(
+                    c,
+                    theme,
+                    body,
+                    TextRole::Body,
+                    token::TEXT_SECONDARY,
+                    "Open a project to see its Trama.",
+                );
                 return;
             }
             head(c, theme, body, v);
             if !v.loaded {
-                let n = ui::note(c, theme, body, TextRole::Body, token::TEXT_SECONDARY, v.problem.clone());
+                let n = ui::note(
+                    c,
+                    theme,
+                    body,
+                    TextRole::Body,
+                    token::TEXT_SECONDARY,
+                    v.problem.clone(),
+                );
                 c.entity(n).insert(Name::new("studio.trama.error"));
                 return;
             }
@@ -261,35 +364,118 @@ fn fill(world: &mut World, root: Entity) {
 }
 
 fn row(c: &mut Commands, parent: Entity) -> Entity {
-    c.spawn((Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, flex_wrap: FlexWrap::Wrap, row_gap: Val::Px(4.0), ..default() }, ChildOf(parent))).id()
+    c.spawn((
+        Node {
+            column_gap: Val::Px(6.0),
+            align_items: AlignItems::Center,
+            flex_wrap: FlexWrap::Wrap,
+            row_gap: Val::Px(4.0),
+            ..default()
+        },
+        ChildOf(parent),
+    ))
+    .id()
 }
 
 fn head(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &TramaView) {
     let r = row(c, parent);
-    btn(c, theme, r, "studio.trama.reload", "Read again", Some(Icon::Refresh), ButtonKind::Ghost, TramaCmd::Reload);
-    let wide = ui::button(c, theme, r, "studio.trama.maximise", "Wide", Some(Icon::Maximize), None, ButtonKind::Ghost, StudioCommand::Dock(crate::dock::DockCmd::Maximise), true);
+    btn(
+        c,
+        theme,
+        r,
+        "studio.trama.reload",
+        "Read again",
+        Some(Icon::Refresh),
+        ButtonKind::Ghost,
+        TramaCmd::Reload,
+    );
+    let wide = ui::button(
+        c,
+        theme,
+        r,
+        "studio.trama.maximise",
+        "Wide",
+        Some(Icon::Maximize),
+        None,
+        ButtonKind::Ghost,
+        StudioCommand::Dock(crate::dock::DockCmd::Maximise),
+        true,
+    );
     c.entity(wide).insert(Name::new("studio.trama.maximise"));
     if v.loaded {
-        btn(c, theme, r, "studio.trama.reset", "Reset", None, ButtonKind::Ghost, TramaCmd::Reset);
-        let sum = format!("{} people · {} kinds of deed · {} deeds made · {} tellings", v.book.people.len(), v.book.kinds.len(), v.book.facts(&v.store).len(), v.book.told_count(&v.store));
-        let l = ui::label(c, theme, r, TextRole::SmallStrong, token::TEXT_SECONDARY, sum);
+        btn(
+            c,
+            theme,
+            r,
+            "studio.trama.reset",
+            "Reset",
+            None,
+            ButtonKind::Ghost,
+            TramaCmd::Reset,
+        );
+        let sum = format!(
+            "{} people · {} kinds of deed · {} deeds made · {} tellings",
+            v.book.people.len(),
+            v.book.kinds.len(),
+            v.book.facts(&v.store).len(),
+            v.book.told_count(&v.store)
+        );
+        let l = ui::label(
+            c,
+            theme,
+            r,
+            TextRole::SmallStrong,
+            token::TEXT_SECONDARY,
+            sum,
+        );
         c.entity(l).insert(Name::new("studio.trama.sum"));
     }
 }
 
 fn section_title(c: &mut Commands, theme: &PrismTheme, parent: Entity, text: &str) {
-    let l = ui::label(c, theme, parent, TextRole::SmallStrong, token::TEXT_SECONDARY, text);
-    c.entity(l).insert(Node { margin: UiRect::top(Val::Px(6.0)), ..default() });
+    let l = ui::label(
+        c,
+        theme,
+        parent,
+        TextRole::SmallStrong,
+        token::TEXT_SECONDARY,
+        text,
+    );
+    c.entity(l).insert(Node {
+        margin: UiRect::top(Val::Px(6.0)),
+        ..default()
+    });
 }
 
 fn deeds(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &TramaView) {
-    section_title(c, theme, parent, "A deed of the player, seen by the first person of the book");
+    section_title(
+        c,
+        theme,
+        parent,
+        "A deed of the player, seen by the first person of the book",
+    );
     let r = row(c, parent);
     for kind in v.book.kinds.keys() {
-        btn(c, theme, r, format!("studio.trama.deed.{kind}"), &kind.replace('_', " "), None, ButtonKind::Ghost, TramaCmd::Deed(kind.clone()));
+        btn(
+            c,
+            theme,
+            r,
+            format!("studio.trama.deed.{kind}"),
+            &kind.replace('_', " "),
+            None,
+            ButtonKind::Ghost,
+            TramaCmd::Deed(kind.clone()),
+        );
     }
     for line in v.book.archive_lines(&v.store) {
-        let l = ui::note(c, theme, parent, TextRole::Caption, token::TEXT_TERTIARY, line);
+        let l = ui::note(
+            c,
+            theme,
+            parent,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            line,
+        );
         c.entity(l).insert(Name::new("studio.trama.fact"));
     }
 }
@@ -297,18 +483,65 @@ fn deeds(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &TramaView) {
 fn talk(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &TramaView) {
     section_title(c, theme, parent, "Talk");
     let r = row(c, parent);
-    for (id, label, rate) in [("book", "Error as the book says", None), ("never", "Never wrong", Some(0.0)), ("always", "Always wrong", Some(1.0))] {
-        let kind = if v.error == rate { ButtonKind::Primary } else { ButtonKind::Ghost };
-        btn(c, theme, r, format!("studio.trama.error.{id}"), label, None, kind, TramaCmd::Error(rate));
+    for (id, label, rate) in [
+        ("book", "Error as the book says", None),
+        ("never", "Never wrong", Some(0.0)),
+        ("always", "Always wrong", Some(1.0)),
+    ] {
+        let kind = if v.error == rate {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Ghost
+        };
+        btn(
+            c,
+            theme,
+            r,
+            format!("studio.trama.error.{id}"),
+            label,
+            None,
+            kind,
+            TramaCmd::Error(rate),
+        );
     }
-    let l = ui::label(c, theme, r, TextRole::SmallStrong, token::TEXT_PRIMARY, format!("error {:.0}%", v.rate() * 100.0));
+    let l = ui::label(
+        c,
+        theme,
+        r,
+        TextRole::SmallStrong,
+        token::TEXT_PRIMARY,
+        format!("error {:.0}%", v.rate() * 100.0),
+    );
     c.entity(l).insert(Name::new("studio.trama.rate"));
     let t = row(c, parent);
-    btn(c, theme, t, "studio.trama.talk", "A day of talk", None, ButtonKind::Primary, TramaCmd::Talk(1));
-    let l = ui::label(c, theme, t, TextRole::SmallStrong, token::TEXT_PRIMARY, format!("day {}", v.day));
+    btn(
+        c,
+        theme,
+        t,
+        "studio.trama.talk",
+        "A day of talk",
+        None,
+        ButtonKind::Primary,
+        TramaCmd::Talk(1),
+    );
+    let l = ui::label(
+        c,
+        theme,
+        t,
+        TextRole::SmallStrong,
+        token::TEXT_PRIMARY,
+        format!("day {}", v.day),
+    );
     c.entity(l).insert(Name::new("studio.trama.day"));
     for line in v.told.iter().take(14) {
-        let l = ui::note(c, theme, parent, TextRole::Caption, token::TEXT_TERTIARY, line.clone());
+        let l = ui::note(
+            c,
+            theme,
+            parent,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            line.clone(),
+        );
         c.entity(l).insert(Name::new("studio.trama.told"));
     }
 }
@@ -316,19 +549,89 @@ fn talk(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &TramaView) {
 fn people(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &TramaView) {
     section_title(c, theme, parent, "What each one believes of the player");
     for (id, p) in &v.book.people {
-        let card = c.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), padding: UiRect::all(Val::Px(6.0)), ..default() }, BackgroundColor(theme.color(token::SURFACE_RAISED)), Name::new("studio.trama.card"), ChildOf(parent))).id();
-        let top = c.spawn((Node { column_gap: Val::Px(8.0), row_gap: Val::Px(4.0), align_items: AlignItems::Center, flex_wrap: FlexWrap::Wrap, ..default() }, ChildOf(card))).id();
-        ui::label(c, theme, top, TextRole::BodyStrong, token::TEXT_PRIMARY, p.name.clone());
-        let trade = if p.trade.is_empty() { String::new() } else { format!(" · {}", p.trade) };
-        ui::label(c, theme, top, TextRole::Caption, token::TEXT_TERTIARY, format!("{}{}{}", p.voice, trade, if p.keeper { " · keeper of the truth" } else { "" }));
+        let card = c
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(2.0),
+                    padding: UiRect::all(Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(theme.color(token::SURFACE_RAISED)),
+                Name::new("studio.trama.card"),
+                ChildOf(parent),
+            ))
+            .id();
+        let top = c
+            .spawn((
+                Node {
+                    column_gap: Val::Px(8.0),
+                    row_gap: Val::Px(4.0),
+                    align_items: AlignItems::Center,
+                    flex_wrap: FlexWrap::Wrap,
+                    ..default()
+                },
+                ChildOf(card),
+            ))
+            .id();
+        ui::label(
+            c,
+            theme,
+            top,
+            TextRole::BodyStrong,
+            token::TEXT_PRIMARY,
+            p.name.clone(),
+        );
+        let trade = if p.trade.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", p.trade)
+        };
+        ui::label(
+            c,
+            theme,
+            top,
+            TextRole::Caption,
+            token::TEXT_TERTIARY,
+            format!(
+                "{}{}{}",
+                p.voice,
+                trade,
+                if p.keeper {
+                    " · keeper of the truth"
+                } else {
+                    ""
+                }
+            ),
+        );
         let opinion = v.book.opinion(&v.store, id);
-        let l = ui::label(c, theme, top, TextRole::SmallStrong, token::TEXT_SECONDARY, format!("opinion {opinion}"));
-        c.entity(l).insert(Name::new(format!("studio.trama.opinion.{id}")));
+        let l = ui::label(
+            c,
+            theme,
+            top,
+            TextRole::SmallStrong,
+            token::TEXT_SECONDARY,
+            format!("opinion {opinion}"),
+        );
+        c.entity(l)
+            .insert(Name::new(format!("studio.trama.opinion.{id}")));
         for t in v.book.thinks(&v.store, id) {
-            let line = if t.differs { format!("{}   ≠   the Archive: {}", t.text, t.truth) } else { t.text.clone() };
-            let colour = if t.differs { token::TEXT_PRIMARY } else { token::TEXT_SECONDARY };
+            let line = if t.differs {
+                format!("{}   ≠   the Archive: {}", t.text, t.truth)
+            } else {
+                t.text.clone()
+            };
+            let colour = if t.differs {
+                token::TEXT_PRIMARY
+            } else {
+                token::TEXT_SECONDARY
+            };
             let l = ui::note(c, theme, card, TextRole::Small, colour, line);
-            c.entity(l).insert(Name::new(if t.differs { format!("studio.trama.wrong.{id}") } else { format!("studio.trama.right.{id}") }));
+            c.entity(l).insert(Name::new(if t.differs {
+                format!("studio.trama.wrong.{id}")
+            } else {
+                format!("studio.trama.right.{id}")
+            }));
         }
     }
 }
@@ -337,14 +640,41 @@ fn signs(c: &mut Commands, theme: &PrismTheme, parent: Entity, v: &TramaView) {
     section_title(c, theme, parent, "The signs of the pressure of the wilds");
     let r = row(c, parent);
     for level in LEVELS {
-        let kind = if (v.level - level).abs() < 0.01 { ButtonKind::Primary } else { ButtonKind::Ghost };
-        btn(c, theme, r, format!("studio.trama.level.{}", (level * 100.0) as i32), &format!("{:.0}%", level * 100.0), None, kind, TramaCmd::Signs(level));
+        let kind = if (v.level - level).abs() < 0.01 {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Ghost
+        };
+        btn(
+            c,
+            theme,
+            r,
+            format!("studio.trama.level.{}", (level * 100.0) as i32),
+            &format!("{:.0}%", level * 100.0),
+            None,
+            kind,
+            TramaCmd::Signs(level),
+        );
     }
     if let Some(s) = v.book.sign(v.level) {
-        let l = ui::label(c, theme, r, TextRole::SmallStrong, token::TEXT_PRIMARY, format!("{} · {}", s.id, s.tags.join(", ")));
+        let l = ui::label(
+            c,
+            theme,
+            r,
+            TextRole::SmallStrong,
+            token::TEXT_PRIMARY,
+            format!("{} · {}", s.id, s.tags.join(", ")),
+        );
         c.entity(l).insert(Name::new("studio.trama.sign"));
         for line in &s.lines {
-            let l = ui::note(c, theme, parent, TextRole::Small, token::TEXT_SECONDARY, line.clone());
+            let l = ui::note(
+                c,
+                theme,
+                parent,
+                TextRole::Small,
+                token::TEXT_SECONDARY,
+                line.clone(),
+            );
             c.entity(l).insert(Name::new("studio.trama.sign_line"));
         }
     }

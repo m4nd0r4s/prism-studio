@@ -496,13 +496,20 @@ pub fn learn_kinds(registry: &KindRegistry) {
         let (Some(name), Some(label)) = (&m.name, &m.label) else {
             continue;
         };
-        let icon = m.icon.as_deref().and_then(icon_by_name).unwrap_or(Icon::File);
+        let icon = m
+            .icon
+            .as_deref()
+            .and_then(icon_by_name)
+            .unwrap_or(Icon::File);
         let known = map
             .get(spec.id.as_str())
             .is_some_and(|(n, l, i)| n == name && l == label && *i == icon);
         if !known {
             let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
-            map.insert(spec.id.as_str().to_string(), (leak(name), leak(label), icon));
+            map.insert(
+                spec.id.as_str().to_string(),
+                (leak(name), leak(label), icon),
+            );
         }
     }
 }
@@ -515,12 +522,7 @@ pub fn icon_by_name(name: &str) -> Option<Icon> {
 }
 
 fn declared(k: &KindId) -> Option<(&'static str, &'static str, Icon)> {
-    DECLARED
-        .read()
-        .ok()?
-        .as_ref()?
-        .get(k.as_str())
-        .copied()
+    DECLARED.read().ok()?.as_ref()?.get(k.as_str()).copied()
 }
 
 /// What a kind is called on a chip and in the list.

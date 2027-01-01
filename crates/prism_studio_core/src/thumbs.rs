@@ -273,7 +273,11 @@ fn make(
             if let Some(t) = cached(cache_dir, key) {
                 return Ok((Some(Preview::Image(t)), true));
             }
-            let t = crate::sound::analysis::picture(&crate::sound::analysis::decode(src)?, SIZE, SIZE / 2);
+            let t = crate::sound::analysis::picture(
+                &crate::sound::analysis::decode(src)?,
+                SIZE,
+                SIZE / 2,
+            );
             store(cache_dir, key, &t);
             Ok((Some(Preview::Image(t)), false))
         }

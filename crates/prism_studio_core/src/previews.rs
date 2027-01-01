@@ -246,7 +246,9 @@ pub fn ron_pair(text: &str, field: &str) -> Option<(u32, u32)> {
         if before_ok && let Some(v) = after.strip_prefix(':') {
             let v = v.trim_start().strip_prefix('(')?;
             let inner = &v[..v.find(')')?];
-            let mut it = inner.split(',').map(|n| n.trim().trim_end_matches(".0").parse::<u32>());
+            let mut it = inner
+                .split(',')
+                .map(|n| n.trim().trim_end_matches(".0").parse::<u32>());
             if let (Some(Ok(w)), Some(Ok(h))) = (it.next(), it.next()) {
                 return Some((w, h));
             }
@@ -444,7 +446,10 @@ pub fn card_from_json(text: &str) -> Option<Card> {
 /// Peaks per column of a sound file's samples (0..1), and its length in seconds (the decoder is `sound::analysis`).
 pub fn wav_peaks(src: &Path, columns: usize) -> Result<(Vec<f32>, f32), String> {
     let d = crate::sound::analysis::decode(src)?;
-    Ok((crate::sound::analysis::peaks(&d.mono(), columns), d.seconds()))
+    Ok((
+        crate::sound::analysis::peaks(&d.mono(), columns),
+        d.seconds(),
+    ))
 }
 
 /// The picture of a waveform: bars mirrored about the middle on a transparent ground.

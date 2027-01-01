@@ -164,7 +164,12 @@ fn package_mounts(project: &Project) -> Vec<(String, PathBuf)> {
 /// `package.toml`), then those the editor extensions registered.
 pub fn kind_registry(project: &Project, extension_kinds: &[(String, String)]) -> KindRegistry {
     let mut reg = KindRegistry::builtin();
-    reg.register_package_kinds(project.packages().iter().filter_map(|m| m.manifest.as_ref()));
+    reg.register_package_kinds(
+        project
+            .packages()
+            .iter()
+            .filter_map(|m| m.manifest.as_ref()),
+    );
     for (id, pattern) in extension_kinds {
         reg.register(crate::kind::KindSpec::new(
             crate::kind::KindId::new(id.clone()),

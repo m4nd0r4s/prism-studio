@@ -813,7 +813,17 @@ tolerance = { max_pixels = 0.0005, max_level = 1 }
         // and the struct really reads all of them (a key added to one side only is caught here)
         let m = parse_manifest(Path::new("Prism.toml"), text).unwrap();
         let e = m.export;
-        assert_eq!((e.prune, e.strip, e.zip, e.auto_bump), (Some(true), Some(true), Some(false), Some(false)));
-        assert_eq!((e.author.as_deref(), e.min_macos.as_deref(), e.out.as_deref()), (Some("a"), Some("12.0"), Some("dist")));
+        assert_eq!(
+            (e.prune, e.strip, e.zip, e.auto_bump),
+            (Some(true), Some(true), Some(false), Some(false))
+        );
+        assert_eq!(
+            (
+                e.author.as_deref(),
+                e.min_macos.as_deref(),
+                e.out.as_deref()
+            ),
+            (Some("a"), Some("12.0"), Some("dist"))
+        );
     }
 }

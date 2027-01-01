@@ -1051,7 +1051,11 @@ mod tests {
         }
         let report = run(&project);
         assert_eq!(codes(&report), ["catalog/untracked"]);
-        assert!(report.problems[0].message.contains("`pack` (30)"), "{:?}", report.problems);
+        assert!(
+            report.problems[0].message.contains("`pack` (30)"),
+            "{:?}",
+            report.problems
+        );
         assert_eq!(report.stats.untracked, 30);
     }
 

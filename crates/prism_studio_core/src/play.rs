@@ -787,7 +787,11 @@ impl Play {
 
     /// Sends a console command (`"<n> <verb> <argument>"`) to the game's `SoundLive`.
     pub fn send_sound_command(&self, command: String) {
-        self.want.sound_commands.lock().unwrap_or_else(|e| e.into_inner()).push(command);
+        self.want
+            .sound_commands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(command);
     }
 
     /// The game's sound board as BRP gave it (`SoundLive`), while the console asks for it.
@@ -2019,7 +2023,12 @@ fn link_thread(
             }
         }
         if sound {
-            let commands: Vec<String> = std::mem::take(&mut *want.sound_commands.lock().unwrap_or_else(|e| e.into_inner()));
+            let commands: Vec<String> = std::mem::take(
+                &mut *want
+                    .sound_commands
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()),
+            );
             for command in commands {
                 let _ = client.call(
                     "world.mutate_resources",
@@ -2029,8 +2038,15 @@ fn link_thread(
             }
             if sound_at.elapsed() >= Duration::from_millis(100) {
                 sound_at = Instant::now();
-                match client.call("world.get_resources", json!({"resource": "prism_sound::live::SoundLive"}), Duration::from_secs(2)) {
-                    Ok(v) => send(Msg::SoundLive(Some(v.get("value").cloned().unwrap_or(v))), false),
+                match client.call(
+                    "world.get_resources",
+                    json!({"resource": "prism_sound::live::SoundLive"}),
+                    Duration::from_secs(2),
+                ) {
+                    Ok(v) => send(
+                        Msg::SoundLive(Some(v.get("value").cloned().unwrap_or(v))),
+                        false,
+                    ),
                     Err(ClientError::Rpc { .. }) => send(Msg::SoundLive(None), false),
                     Err(_) => {}
                 }
