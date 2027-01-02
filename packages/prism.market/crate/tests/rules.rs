@@ -459,3 +459,23 @@ fn held_units_are_not_for_sale_and_the_restock_does_not_fill_them() {
     Market::release(&mut s, "smithy", "repair");
     assert_eq!(m.stock(&s, "smithy", "repair"), 3);
 }
+
+#[test]
+fn a_town_other_than_the_first_has_its_own_counters_under_its_own_names() {
+    let shops = r#"{"buyers": [{"id": "scale", "name": "Scale", "town": "casca", "purse": 3.0, "any_basic": true, "pay": 0.4}, {"id": "ferro_scale", "name": "Scale of Ferro", "town": "ferro", "purse": 3.0, "any_basic": true, "pay": 0.4}],
+      "counters": [{"id": "bakery", "name": "Bakery", "town": "casca", "goods": [{"good": "bread", "price": 2.0, "cap": 5, "restock": 5}]}, {"id": "ferro_bakery", "name": "Bakery of Ferro", "town": "ferro", "goods": [{"good": "bread", "price": 2.0, "cap": 9, "restock": 9}]}]}"#;
+    let mut m = Market::default();
+    m.load(GOODS, TOWNS, shops).unwrap();
+    // in the first town the names are the scripts' own
+    assert_eq!(m.local("bakery"), "bakery");
+    m.town = "ferro".into();
+    // in another town the same names mean its own counters and buyers
+    assert_eq!(m.local("bakery"), "ferro_bakery");
+    assert_eq!(m.local("scale"), "ferro_scale");
+    // what it has no counter for is the first town's
+    assert_eq!(m.local("bram"), "bram");
+    let mut s = MapStore::default();
+    assert_eq!(m.stock(&s, "ferro_bakery", "bread"), 9);
+    assert_eq!(m.stock(&s, "bakery", "bread"), 5);
+    let _ = &mut s;
+}

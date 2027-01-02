@@ -453,6 +453,16 @@ impl Market {
     pub fn good(&self, id: &str) -> Option<&Good> {
         self.goods.iter().find(|g| g.id == id)
     }
+    /// What a name of the game means in the town the player is in. The first town of the book is the game's own, and its counters and buyers have the names the scripts use (`scale`,
+    /// `bakery`); any other town keeps its own under `<town>_<name>` (its own stock, purse and prices), and a name it has no such thing for is the first town's.
+    pub fn local(&self, id: &str) -> String {
+        if self.town.is_empty() || self.towns.first().is_some_and(|t| t.id == self.town) {
+            return id.to_string();
+        }
+        let scoped = format!("{}_{id}", self.town);
+        if self.counters.iter().any(|c| c.id == scoped) || self.buyers.iter().any(|b| b.id == scoped) { scoped } else { id.to_string() }
+    }
+
     pub fn town_of(&self, id: &str) -> Option<&Town> {
         self.towns.iter().find(|t| t.id == id)
     }
@@ -931,6 +941,11 @@ fn read<R>(ctx: &mut HostCtx, f: impl FnOnce(&Market, &GoboSave) -> R) -> R {
     f(world.resource::<Market>(), world.resource::<GoboSave>())
 }
 
+/// The name of a counter or buyer as it is in the town the player is in.
+fn local(ctx: &mut HostCtx, id: String) -> String {
+    ctx.world().resource::<Market>().local(&id)
+}
+
 pub struct MarketApi;
 
 /// Prices with their reasons: quotes, sales, counters, facts of the game, and what the player has seen.
@@ -969,9 +984,11 @@ impl MarketApi {
         ctx.world().resource::<Market>().goods.iter().filter(|g| g.class == Class::Basic).map(|g| g.id.clone()).collect()
     }
     pub fn buyer_name(ctx: &mut HostCtx, buyer: String) -> String {
+        let buyer = local(ctx, buyer);
         ctx.world().resource::<Market>().buyer(&buyer).map(|b| b.name.clone()).unwrap_or_default()
     }
     pub fn counter_name(ctx: &mut HostCtx, counter: String) -> String {
+        let counter = local(ctx, counter);
         ctx.world().resource::<Market>().counter(&counter).map(|c| c.name.clone()).unwrap_or_default()
     }
     /// The buyers and the counters of a place of the game.
@@ -983,6 +1000,7 @@ impl MarketApi {
     }
     /// Does the buyer take the good (the scale takes every basic one)?
     pub fn wants(ctx: &mut HostCtx, buyer: String, good: String) -> bool {
+        let buyer = local(ctx, buyer);
         let m = ctx.world().resource::<Market>();
         match (m.buyer(&buyer), m.good(&good)) {
             (Some(b), Some(g)) => b.wants.iter().any(|w| w.good == good) || (b.any_basic && g.class == Class::Basic),
@@ -991,6 +1009,7 @@ impl MarketApi {
     }
     /// Does the counter sell the good?
     pub fn sells(ctx: &mut HostCtx, counter: String, good: String) -> bool {
+        let counter = local(ctx, counter);
         ctx.world().resource::<Market>().counter(&counter).is_some_and(|c| c.goods.iter().any(|s| s.good == good))
     }
 
@@ -1035,30 +1054,37 @@ impl MarketApi {
     // ---- holds and closings
     /// Holds back units of a good at a counter for this many days, today the first (the hurt lie in the tavern's beds): they are not for sale and the restock does not fill them.
     pub fn hold_back(ctx: &mut HostCtx, counter: String, good: String, units: i64, days: i64) {
+        let counter = local(ctx, counter);
         book(ctx, |_, s| Market::hold_back(s, &counter, &good, units, days));
     }
     /// The units held back now.
     pub fn held_back(ctx: &mut HostCtx, counter: String, good: String) -> i64 {
+        let counter = local(ctx, counter);
         read(ctx, |_, s| Market::held_back(s, &counter, &good))
     }
     pub fn release(ctx: &mut HostCtx, counter: String, good: String) {
+        let counter = local(ctx, counter);
         book(ctx, |_, s| Market::release(s, &counter, &good));
     }
     /// Shuts a buyer or a counter for this many days, today the first, with the reason it gives (`why_not`): it neither buys nor sells until `reopen` or the days are over.
     pub fn shut(ctx: &mut HostCtx, who: String, days: i64, reason: String) {
+        let who = local(ctx, who);
         book(ctx, |_, s| Market::shut(s, &who, days, &reason));
     }
     pub fn reopen(ctx: &mut HostCtx, who: String) {
+        let who = local(ctx, who);
         book(ctx, |_, s| Market::reopen(s, &who));
     }
     /// Why the buyer or counter is shut today (empty when it is open).
     pub fn shut_reason(ctx: &mut HostCtx, who: String) -> String {
+        let who = local(ctx, who);
         read(ctx, |_, s| Market::shut_reason(s, &who).unwrap_or_default())
     }
 
     // ---- selling
     /// What the buyer would pay (before the tax) for a unit worth `clean` days with this quality (0 to 1; -1 when the craft has none). 0 when he will not. Nothing changes.
     pub fn quote(ctx: &mut HostCtx, buyer: String, good: String, clean: f64, quality: f64) -> f64 {
+        let buyer = local(ctx, buyer);
         book(ctx, |m, s| {
             let q = m.quote_sell(s, &buyer, &good, clean as f32, quality as f32);
             let price = if q.ok() { q.price } else { 0.0 };
@@ -1068,6 +1094,7 @@ impl MarketApi {
     }
     /// Sells one unit: the days the seller keeps (after the tax), 0 when the buyer will not (`why_not` says why). The game puts the days in the life.
     pub fn sell(ctx: &mut HostCtx, buyer: String, good: String, clean: f64, quality: f64) -> f64 {
+        let buyer = local(ctx, buyer);
         book(ctx, |m, s| {
             let q = m.sell(s, &buyer, &good, clean as f32, quality as f32);
             let net = if q.ok() { q.net } else { 0.0 };
@@ -1079,10 +1106,12 @@ impl MarketApi {
     // ---- buying
     /// What the counter asks for one unit; -1 when it will not (out of stock, does not sell it). A `clean` over 0 is the day's price a craft names.
     pub fn ask(ctx: &mut HostCtx, counter: String, good: String, clean: f64) -> f64 {
+        let counter = local(ctx, counter);
         Self::ask_lot(ctx, counter, good, clean, 1.0)
     }
     /// The same for a number of units (kilos, loaves).
     pub fn ask_lot(ctx: &mut HostCtx, counter: String, good: String, clean: f64, units: f64) -> f64 {
+        let counter = local(ctx, counter);
         book(ctx, |m, s| {
             let q = m.ask(s, &counter, &good, clean as f32, units as f32);
             m.note(s, &counter, &good, q.price / (units as f32).max(1.0));
@@ -1093,6 +1122,7 @@ impl MarketApi {
     }
     /// The units were bought and paid: the shelf has less.
     pub fn take(ctx: &mut HostCtx, counter: String, good: String, units: f64) -> bool {
+        let counter = local(ctx, counter);
         book(ctx, |m, s| {
             let paid = m.last.price;
             m.take(s, &counter, &good, units as f32, paid);
@@ -1101,6 +1131,7 @@ impl MarketApi {
     }
     /// The units come back (the bag was full).
     pub fn give_back(ctx: &mut HostCtx, counter: String, good: String, units: f64) {
+        let counter = local(ctx, counter);
         book(ctx, |m, s| {
             let paid = m.last.price;
             m.give_back(s, &counter, &good, units as f32, paid);
@@ -1108,10 +1139,12 @@ impl MarketApi {
     }
     /// Units on the shelf; -1 without a limit.
     pub fn stock(ctx: &mut HostCtx, counter: String, good: String) -> i64 {
+        let counter = local(ctx, counter);
         read(ctx, |m, s| m.stock(s, &counter, &good))
     }
     /// Days of life that the buyer still spends today.
     pub fn purse_left(ctx: &mut HostCtx, buyer: String) -> f64 {
+        let buyer = local(ctx, buyer);
         read(ctx, |m, s| f64::from(m.purse_left(s, &buyer)))
     }
     /// Days agreed for work, a fee or a tip: no quote and no tax; the market keeps the count. The days.
@@ -1181,6 +1214,7 @@ impl MarketApi {
     }
     /// A line that tells what a buyer holds and has left today (a test).
     pub fn state_of(ctx: &mut HostCtx, buyer: String) -> String {
+        let buyer = local(ctx, buyer);
         read(ctx, |m, s| {
             let Some(b) = m.buyer(&buyer) else { return String::new() };
             let held: Vec<String> = b.wants.iter().map(|w| format!("{}={:.2}", w.good, m.held(s, &b.id, &w.good))).collect();
