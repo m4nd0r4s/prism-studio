@@ -5438,7 +5438,7 @@ dependencies = [
 
 [[package]]
 name = "prism_cli"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -5487,7 +5487,7 @@ dependencies = [
 
 [[package]]
 name = "prism_doc"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "ron",
  "serde",
@@ -5653,7 +5653,7 @@ dependencies = [
 
 [[package]]
 name = "prism_profiler"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "prism_slp",
@@ -5672,7 +5672,7 @@ dependencies = [
 
 [[package]]
 name = "prism_scene"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "prism_doc",
@@ -5702,7 +5702,7 @@ dependencies = [
 
 [[package]]
 name = "prism_slp"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "libc",
  "serde_json",
@@ -5736,7 +5736,7 @@ dependencies = [
 
 [[package]]
 name = "prism_studio"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "bevy_gobo",
@@ -5768,7 +5768,7 @@ dependencies = [
 
 [[package]]
 name = "prism_studio_core"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "globset",
  "gobo-core",
@@ -5800,7 +5800,7 @@ dependencies = [
 
 [[package]]
 name = "prism_studio_link"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "objc2-foundation 0.3.2",
@@ -6519,7 +6519,7 @@ dependencies = [
 
 [[package]]
 name = "spike_a_shell"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "bevy_prism",
@@ -6528,7 +6528,7 @@ dependencies = [
 
 [[package]]
 name = "spike_b2_subapp"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "spike_common",
@@ -6536,7 +6536,7 @@ dependencies = [
 
 [[package]]
 name = "spike_b_editworld"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "bevy_prism",
@@ -6545,25 +6545,25 @@ dependencies = [
 
 [[package]]
 name = "spike_cd_link"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "spike_common"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
 name = "spike_d_iosurface"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 
 [[package]]
 name = "spike_e_lossless"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "prism_asset",
  "ron",
@@ -6572,14 +6572,14 @@ dependencies = [
 
 [[package]]
 name = "spike_f_bsn"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
 name = "spike_g_fidelity"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "bevy_prism",
@@ -6589,7 +6589,7 @@ dependencies = [
 
 [[package]]
 name = "spike_game_stub"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bevy",
  "bevy_prism",

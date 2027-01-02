@@ -4,7 +4,9 @@ An editor and an opinionated workflow for [Bevy](https://bevyengine.org), built 
 
 Code, data and graph are three views of the same thing; the project on disk is the truth; everything hot-reloads, diffs cleanly and is testable; and the editor stays alive when the game does not compile.
 
-> Status: **Studio 0.4** (local tag `studio-v0.4`, 2026-12-15): the editor is built; the remaining roadmap is in beads.
+> Status: **0.1.0-beta.1**, the first version to download. macOS on Apple silicon. Formats can still change.
+
+**[Install it and make a first game](docs/install.md)**
 
 ## What it does
 
@@ -16,7 +18,7 @@ Code, data and graph are three views of the same thing; the project on disk is t
 - **Packages**: a local Marketplace, editor extensions and runtime packages (tween extras, Rapier physics, material packs, a dungeon generator).
 - **Templates, export, CLI**: templates and samples, Build and Export to a standalone folder, and `prism check` / `prism export` on the command line.
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed since 0.3.
+See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 
 - **Proposal:** [docs/studio-proposal.md](docs/studio-proposal.md): project, asset, instance, scene, prefab and variant, behaviours, the play model, the feature brainstorm, architecture and roadmap.
@@ -24,6 +26,6 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed since 0.3.
 - **Language:** [Gobo](../gobo/docs/language-proposal.md).
 - **Roadmap:** in beads (`bd ready`, `bd list --type epic`).
 
-During development the Studio depends on `../prism` and `../gobo` by path.
+To build it from source, clone [bevy_prism](https://github.com/m4nd0r4s/bevy_prism) as `../prism` and [gobo](https://github.com/m4nd0r4s/gobo) as `../gobo` (`ci/siblings.sh` does it, at the commits this repository is tested with), then `cargo run --release -p prism_studio`. `scripts/gate.sh` is the whole check.
 
-License: MIT OR Apache-2.0.
+License: [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), as you choose.

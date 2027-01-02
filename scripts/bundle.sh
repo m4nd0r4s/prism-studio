@@ -27,7 +27,7 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/gobo"
 cp "$target/release/prism-studio" "$target/release/prism" "$app/Contents/MacOS/"
 res="$app/Contents/Resources"
-git archive HEAD packages docs/studio.md docs/project.md docs/ui-and-gobo-modules.md \
+git archive HEAD packages docs/install.md docs/studio.md docs/project.md docs/ui-and-gobo-modules.md \
   docs/plugins-and-marketplace.md docs/extensions.md docs/export.md docs/templates.md docs/runtime-packages.md | tar -x -C "$res"
 git -C "$gobo" archive HEAD docs/guide | tar -x -C "$res/gobo"
 for f in LICENSE-MIT LICENSE-APACHE; do [[ -f $f ]] && cp "$f" "$res/"; done

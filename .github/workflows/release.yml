@@ -1,0 +1,75 @@
+name: release
+
+# Builds Prism Studio.app from a tag (v0.1.0-beta.1) and puts it in a DRAFT release: a person reads
+# it, tries it and publishes it. Started by hand it only keeps the app as an artifact of the run.
+# (Built here and not on a developer's computer, so that no personal folder is in the programs.)
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: prism-studio
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: prism-studio
+          fetch-depth: 0
+
+      - name: Sibling repos
+        run: ci/siblings.sh
+
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "tag $GITHUB_REF_NAME, version $version"; exit 1; }
+
+      - name: Rust
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
+
+      - name: Prism Studio.app
+        run: scripts/bundle.sh
+
+      - name: Try it as a new computer
+        run: |
+          new=$(mktemp -d); mkdir "$new/home"
+          ditto -x -k target/dist/*.zip "$new"
+          prism="$new/Prism Studio.app/Contents/MacOS/prism"
+          clean() { env -i HOME="$new/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$@"; }
+          clean "$prism" --version
+          clean "$prism" new "$new/game" --template empty-3d
+          clean "$prism" check "$new/game"
+          cat "$new/game/Cargo.toml"
+          ! grep -E 'path = "(/|\.\./)' "$new/game/Cargo.toml"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prism-Studio-macos-arm64
+          path: |
+            prism-studio/target/dist/*.zip
+            prism-studio/target/dist/*.sha256
+
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" target/dist/*.zip target/dist/*.sha256 \
+            --draft --prerelease --verify-tag --title "Prism Studio ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md

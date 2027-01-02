@@ -5,7 +5,8 @@
 #      purpose): prism_doc, prism_slp, prism_studio_core, prism_cli, prism_studio and
 #      prism_studio_link;
 #   2. cargo clippy --all-targets -D warnings, for the whole workspace;
-#   3. cargo test, for the whole workspace (unit, integration and doc tests).
+#   3. cargo test, for the whole workspace (unit, integration and doc tests);
+#   4. ci/pins.sh: a new project downloads the commits this repo builds with.
 #
 # Everything uses this repo's private target dir (./target), never a shared one, so other sessions
 # and other checkouts cannot lock or pollute it. Regenerable output goes with `cargo clean`.
@@ -54,6 +55,7 @@ step "fmt" cargo fmt --check "${FMT_CRATES[@]}"
 step "clippy" cargo clippy "${scope[@]}" --all-targets -- -D warnings
 # every failing test shows, not only the first crate's
 step "test" cargo test "${scope[@]}" --no-fail-fast
+step "pins" ci/pins.sh
 
 echo
 echo "=== gate summary (target dir: $CARGO_TARGET_DIR)"

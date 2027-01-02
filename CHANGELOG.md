@@ -1,9 +1,20 @@
 # Changelog
 
-Prism Studio, newest first. The milestones are local tags (`studio-v0.4`), nothing is published. 0.3 was
-the *Script* milestone (S11 to S13: the code editor, the debugger and the test runner).
+Prism Studio, newest first. 0.1.0-beta.1 is the first version that is published. The milestones
+before it (0.3 *Script*, 0.4) were local tags (`studio-v0.4`): their numbers are not versions of the app.
 
-## Unreleased
+## 0.1.0-beta.1
+
+### An app to download
+
+* **`Prism Studio.app`** (`scripts/bundle.sh`, `release.yml`): the Studio, the `prism` command, the packages of
+  the Marketplace and the guides. It works away from this repository: it finds Cargo when opened from the
+  Finder and fills the Marketplace on the first start. [docs/install.md](docs/install.md).
+* **New projects build on any computer**: `Cargo.toml` names Prism, Gobo and the Studio at fixed commits.
+* **Packages that build on another package compile from the Marketplace** (`prism.sound`, `prism.cutscene`,
+  `prism.forge`, `prism.smithing`, `prism.inventory`, `prism.ecology`, `prism.notebook`): they named the other
+  crate by its place in this repository, which is not there in `~/.prism`.
+* **Typing in a long session stays fast**: a hidden Marketplace was built again on every key.
 
 ### The Game tab's preview, the Problems panel and the stale Play checks (UX1c)
 
