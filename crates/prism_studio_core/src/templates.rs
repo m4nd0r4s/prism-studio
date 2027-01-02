@@ -197,9 +197,9 @@ use bevy_prism::prelude::PrismPlugins;
 /// when it holds `assets/`; otherwise the project (`cargo run`). A shipped game does not watch the
 /// scripts and does not write the editor's interface file.
 fn project_root() -> (PathBuf, bool) {
-    // a web build (`prism export --target web`): the page's folder serves `assets/`, and the
-    // scripts and text files come from the pack the binary embeds
-    if cfg!(target_arch = "wasm32") {
+    // the web and Android (`prism export --platform …`): the page's folder or the APK has
+    // `assets/`, and the scripts and text files come from the pack the binary embeds
+    if cfg!(any(target_arch = "wasm32", target_os = "android")) {
         return (PathBuf::new(), true);
     }
     if let Ok(exe) = std::env::current_exe()
@@ -225,6 +225,8 @@ fn log_plugin() -> bevy::log::LogPlugin {
     }
 }
 
+// (`bevy_main` is how an Android app starts it)
+#[bevy_main]
 fn main() -> AppExit {
     let (root, shipped) = project_root();
     let mut app = App::new();

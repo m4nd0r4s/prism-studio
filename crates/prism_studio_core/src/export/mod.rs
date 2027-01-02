@@ -15,10 +15,12 @@
 //!
 //! Target: the host (macOS `.app`; on Windows and Linux a folder), built natively. Another platform
 //! is only packaged from a binary built elsewhere (`--binary`); see [`NOT_YET`] and `docs/export.md`.
+//! `--platform android` makes an APK ([`android`]).
 //! `--platform web` builds for the browser on any host ([`web`]): `wasm32-unknown-unknown`, then
 //! `wasm-bindgen --target web`, an `index.html`, `assets/`, and the game's text files packed into
 //! the binary (`GOBO_PACK`, read through `gobo_core::vfs`); `--zip` makes the itch.io upload.
 
+pub mod android;
 pub mod builds;
 pub mod bundle;
 pub mod fields;
@@ -69,6 +71,8 @@ pub enum Os {
     Mac,
     Linux,
     Windows,
+    /// A phone (`--platform android`): an APK with the game as a library ([`android`]).
+    Android,
     /// The browser (`--platform web`): wasm32 + wasm-bindgen, an `index.html` beside `assets/`.
     Web,
 }
@@ -80,6 +84,7 @@ impl Os {
             "linux" => Some(Os::Linux),
             "windows" => Some(Os::Windows),
             "web" | "wasm32" => Some(Os::Web),
+            "android" => Some(Os::Android),
             _ => None,
         }
     }
@@ -89,8 +94,14 @@ impl Os {
         match self {
             Os::Windows => format!("{bin}.exe"),
             Os::Web => format!("{bin}.wasm"),
+            Os::Android => format!("lib{}.so", android::LIB),
             _ => bin.to_string(),
         }
+    }
+
+    /// Built from any computer, with tools of its own, instead of for the one it runs on.
+    pub fn is_cross(self) -> bool {
+        matches!(self, Os::Web | Os::Android)
     }
 }
 

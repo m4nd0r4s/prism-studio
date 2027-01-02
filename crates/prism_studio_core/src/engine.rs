@@ -19,12 +19,12 @@ pub struct Repo {
 /// `bevy_prism`; the commit is the one of `ci/siblings.txt`.
 pub const PRISM: Repo = Repo {
     url: "https://github.com/m4nd0r4s/bevy_prism",
-    rev: "ae398c62a49a448ef3fbfaeea4fb231c2736c1fd",
+    rev: "5430cde2801600578afdd97e12c84dae9f583d31",
 };
 /// Gobo; the commit is the one of `ci/siblings.txt`.
 pub const GOBO: Repo = Repo {
     url: "https://github.com/m4nd0r4s/gobo",
-    rev: "f6f7fb8849f801a17e4f2651a4145f4507e4dd7a",
+    rev: "ad21ec32d089b1420e88518ac8b540b66210ac3e",
 };
 /// This repository, for `prism_studio_link` and `prism_scene`: a pushed commit that has them as
 /// they are now. Move it on when one of them changes.

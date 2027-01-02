@@ -3,6 +3,11 @@
 Prism Studio, newest first. 0.1.0-beta.1 is the first version that is published. The milestones
 before it (0.3 *Script*, 0.4) were local tags (`studio-v0.4`): their numbers are not versions of the app.
 
+## Unreleased
+
+* **Games for Android**: `prism export --platform android` makes an APK (and the store's AAB with your key),
+  `--install` starts it on the connected phone or emulator. [docs/export.md](docs/export.md).
+
 ## 0.1.0-beta.1
 
 ### An app to download
@@ -14,6 +19,8 @@ before it (0.3 *Script*, 0.4) were local tags (`studio-v0.4`): their numbers are
 * **Packages that build on another package compile from the Marketplace** (`prism.sound`, `prism.cutscene`,
   `prism.forge`, `prism.smithing`, `prism.inventory`, `prism.ecology`, `prism.notebook`): they named the other
   crate by its place in this repository, which is not there in `~/.prism`.
+* **The sun of the 3D templates shines**: the scenes named a field Bevy 0.20 does not have, so the light was
+  left out, without a word. A game now writes an error for each component of a scene it cannot make.
 * **Typing in a long session stays fast**: a hidden Marketplace was built again on every key.
 
 ### The Game tab's preview, the Problems panel and the stale Play checks (UX1c)

@@ -315,7 +315,7 @@ What the Studio asks of upstream, in order of value: a `.bsn` loader; a **lossle
     entities: [
         ( id: "sun",  name: "Sun",
           components: {
-              "DirectionalLight": ( illuminance: 11000.0, shadows: true ),
+              "DirectionalLight": ( illuminance: 11000.0, shadow_maps_enabled: true ),
               "Transform": ( rotation: Euler(-0.9, 0.4, 0.0) ),
           } ),
 

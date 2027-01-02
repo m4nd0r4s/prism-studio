@@ -141,6 +141,39 @@ cross build can be packaged with `--binary`.
 | `windows-x86_64` | built on Windows: folder (checked in GitHub Actions) |
 | `macos-x86_64` | `rustup target add x86_64-apple-darwin`, then the same pipeline; a universal binary needs `lipo` |
 
+## Android (`--platform android`)
+
+```bash
+prism export --platform android              # dist/release/Title-android/Title-1.0.0-1.apk
+prism export --platform android --install    # and puts it on the connected phone or emulator, and starts it
+```
+
+What the computer needs, once:
+
+1. a JDK, 17 or newer (`brew install --cask temurin`);
+2. the Android SDK with an NDK. With [Android Studio](https://developer.android.com/studio): *SDK Manager ▸ SDK Tools*, tick *NDK (Side by side)*, *Android SDK Build-Tools* and *Android SDK Platform-Tools*. Without it: `brew install --cask android-commandlinetools`, then install `platform-tools`, `platforms/android-36`, `build-tools/36.0.0` and `ndk/29.0.14206865` with its `android sdk install`. `ANDROID_HOME` says where the SDK is when it is in another place;
+3. `rustup target add aarch64-linux-android`.
+
+Gradle is downloaded by the first export (into `~/.prism/tools/`, checked against its checksum). About 5 GB in all, and 4 GB more for an emulator.
+
+- **The entry point.** An Android app loads the game as a library: `#[bevy_main]` on the line above `fn main()`. New projects have it; the export says so when it is missing. `project_root()` is `""` on Android, as on the web (see the template's `main.rs`).
+- **The files.** Scripts, scenes, UI documents and the input map go into the library; images, sounds and models into the APK's `assets/`.
+- **The app.** The name, version, build number and icon are those of `[export]`; `identifier` is the application id (a `-` becomes `_`). Do not change it after the first upload to the store.
+- **The screen.** `[export.android] orientation = "landscape"` (the default), `"portrait"` or `"any"`.
+- **Saves** go to the app's own folder, and go away with the app.
+- **Which phones.** 64-bit ARM, Android 9 or newer, Vulkan 1.1.
+
+**The key.** Without one the APK is signed with a debug key: it installs, but the Play Store does not take it. For the store, make a key once and keep it (and its password) safe, outside the project: without it no update is possible.
+
+```bash
+keytool -genkeypair -v -keystore ~/keys/my-game.jks -alias my-game -keyalg RSA -keysize 4096 -validity 10000
+export PRISM_ANDROID_KEYSTORE=~/keys/my-game.jks PRISM_ANDROID_KEY_ALIAS=my-game
+export PRISM_ANDROID_KEYSTORE_PASSWORD=…        # never in a file of the project
+prism export --platform android                 # an .apk, and the .aab for the store
+```
+
+**The emulator** shows that the game works, not how fast it is: it draws with the computer's graphics chip. `adb logcat` has what the game prints.
+
 ## The web (`--platform web`)
 
 ```bash

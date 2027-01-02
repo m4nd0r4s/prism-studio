@@ -1,7 +1,7 @@
 //! `prism export` (S14): the pipeline of `prism_studio_core::export` with progress on the terminal.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use prism_studio_core::Project;
@@ -25,6 +25,15 @@ pub struct Args {
     pub target_dir: Option<PathBuf>,
     pub binary: Option<PathBuf>,
     pub json: bool,
+    /// Put the app on the connected phone and start it.
+    pub install: bool,
+}
+
+fn install(project: &Project, apk: &Path) -> Result<(), String> {
+    use prism_studio_core::export;
+    let cargo = export::cargo_info(project)?;
+    let id = export::settings(project, &cargo).identifier;
+    export::android::install(&export::android::find_tools()?, apk, &id)
 }
 
 fn fail(json: bool, message: &str) -> ExitCode {
@@ -112,6 +121,11 @@ pub fn run(a: Args) -> ExitCode {
                 {
                     say(&format!("warning: could not write the build number: {e}"));
                 }
+            }
+            if a.install
+                && let Err(e) = install(&project, &out.binary)
+            {
+                return fail(a.json, &e);
             }
             if a.json {
                 println!(

@@ -492,11 +492,11 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     let platform = o.platform.clone().unwrap_or_else(super::host_platform);
     let Some(os) = super::Os::of(&platform) else {
         return ExportOutcome::Failed(format!(
-            "unknown platform `{platform}` (windows-x86_64, linux-x86_64, macos-aarch64, web)"
+            "unknown platform `{platform}` (windows-x86_64, linux-x86_64, macos-aarch64, web, android)"
         ));
     };
-    // the web is built from any host (wasm32 is a Rust target like any other)
-    if os != super::Os::Web && platform != super::host_platform() && o.prebuilt.is_none() {
+    // the web and a phone are built from any host (a Rust target like any other)
+    if !os.is_cross() && platform != super::host_platform() && o.prebuilt.is_none() {
         let why = super::NOT_YET
             .iter()
             .find(|(n, _)| *n == platform)
@@ -515,6 +515,15 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
             return ExportOutcome::Failed(e);
         }
     }
+    // a phone needs Google's tools: the same
+    let android = if os == super::Os::Android && !o.dry_run {
+        match super::android::find_tools() {
+            Ok(t) => Some(t),
+            Err(e) => return ExportOutcome::Failed(e),
+        }
+    } else {
+        None
+    };
     let registry = KindRegistry::builtin();
     ctx.info(format!("checking the project for `{}`…", o.target));
     let v = super::validate(project, &registry, &o.target, o.prune);
@@ -605,21 +614,30 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         cleanup(&tmp);
         return e;
     }
-    // the web: the text files the Gobo plugins read go into the binary (`GOBO_PACK`)
+    // the web and a phone: the text files the Gobo plugins read go into the binary (`GOBO_PACK`)
     let mut o = o.clone();
-    if os == super::Os::Web {
+    if os.is_cross() {
         let pack_file = out.join(format!(".{}.gobo.pack", settings.title));
         match super::web::pack(&tmp).and_then(|(blob, n)| fs::write(&pack_file, blob).map(|()| n)) {
-            Ok(n) => ctx.info(format!("web: {n} text files packed into the binary")),
+            Ok(n) => ctx.info(format!("{n} text files packed into the binary")),
             Err(e) => {
                 cleanup(&tmp);
-                return ExportOutcome::Failed(format!("the web pack: {e}"));
+                return ExportOutcome::Failed(format!("the pack of the text files: {e}"));
             }
         }
-        // the scripts are in the pack; the page does not serve them
+        // the scripts are in the pack; they are not files of the game as well
         let _ = fs::remove_dir_all(tmp.join("scripts"));
         o.env
             .push(("GOBO_PACK".into(), pack_file.to_string_lossy().into_owned()));
+    }
+    if let Some(tools) = &android {
+        match tools.cargo_env() {
+            Ok(env) => o.env.extend(env),
+            Err(e) => {
+                cleanup(&tmp);
+                return ExportOutcome::Failed(e);
+            }
+        }
     }
     let o = &o;
     timer.lap("cook");
@@ -660,6 +678,8 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     report.binary_bytes = fs::metadata(&binary).map_or(0, |m| m.len());
     let result = if os == super::Os::Web {
         package_web(project, &tmp, &binary, &settings, &v, &report, ctx)
+    } else if let Some(tools) = &android {
+        package_android(project, tools, &tmp, &binary, &settings, &v, &report, ctx)
     } else {
         package(
             &tmp, &macos, &resources, &binary, &settings, &v, &report, os, ctx,
@@ -697,6 +717,8 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
     // what is in the bundle now (stripped, and signed)
     let exe_name = if os == super::Os::Web {
         format!("{}_bg.wasm", settings.bin)
+    } else if os == super::Os::Android {
+        format!("{}.apk", super::android::file_stem(&settings))
     } else {
         os.exe_name(&settings.bin)
     };
@@ -721,7 +743,7 @@ fn pipeline(project: &Project, o: &ExportOptions, ctx: &Ctx) -> ExportOutcome {
         );
         let path = out.join(name);
         ctx.info(format!("zipping to {}", path.display()));
-        let zipped = if os == super::Os::Web {
+        let zipped = if os.is_cross() {
             super::web::zip_contents(&app, &path)
         } else {
             bundle::zip(&app, &path)
@@ -857,6 +879,18 @@ fn compile(
         opts.extra_args
             .extend(["--target".to_string(), super::web::TARGET.to_string()]);
     }
+    let mut dir = project.root().to_path_buf();
+    if os == super::Os::Android {
+        opts.extra_args
+            .extend(["--target".to_string(), super::android::TARGET.to_string()]);
+        // the manifest is not the game's, its target folder is
+        opts.bin = None;
+        opts.target_dir = opts
+            .target_dir
+            .or_else(|| std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from))
+            .or_else(|| Some(project.root().join("target")));
+        dir = android_manifest(project).map_err(ExportOutcome::Failed)?;
+    }
     // the `studio` feature never ships, even when the game makes it a default
     let mut features = profile.features.clone();
     if cargo
@@ -876,7 +910,7 @@ fn compile(
     features.sort();
     features.dedup();
     opts.features = features;
-    let handle = BuildRunner::spawn(project, opts)
+    let handle = BuildRunner::spawn_in(&dir, opts)
         .map_err(|e| ExportOutcome::Failed(format!("cannot run cargo: {e}")))?;
     let mut state = BuildState::default();
     loop {
@@ -918,11 +952,107 @@ fn compile(
             )));
         }
     }
+    let libraries = state
+        .artifacts
+        .iter()
+        .filter(|a| os == super::Os::Android && a.target == super::android::LIB)
+        .flat_map(|a| a.filenames.iter().map(PathBuf::as_path));
     let bin_path = state
         .executables()
+        .chain(libraries)
         .find(|p| p.file_name().is_some_and(|n| *n == *os.exe_name(bin)))
         .map(Path::to_path_buf);
     bin_path.ok_or_else(|| ExportOutcome::Failed(format!("cargo built no binary named `{bin}`")))
+}
+
+/// The manifest the Android library is built from, beside the game's lock file; returns its folder.
+fn android_manifest(project: &Project) -> Result<PathBuf, String> {
+    let path = project.cargo_toml();
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = super::android::cargo_manifest(project.root(), &text)?;
+    let dir = project.root().join(super::android::GEN_DIR);
+    let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
+    fs::create_dir_all(&dir).map_err(fail)?;
+    fs::write(dir.join("Cargo.toml"), text).map_err(fail)?;
+    // the same versions as on this computer
+    let lock = project.root().join("Cargo.lock");
+    if lock.is_file() {
+        fs::copy(lock, dir.join("Cargo.lock")).map_err(fail)?;
+    }
+    Ok(dir)
+}
+
+/// Stage 4 for a phone: the APK; what was staged is in it, so it does not stay beside it.
+#[allow(clippy::too_many_arguments)]
+fn package_android(
+    project: &Project,
+    tools: &super::android::Tools,
+    dir: &Path,
+    library: &Path,
+    s: &super::Settings,
+    v: &Validation,
+    report: &ExportReport,
+    ctx: &Ctx,
+) -> Result<bool, ExportOutcome> {
+    let fail =
+        |what: &str, e: &dyn std::fmt::Display| ExportOutcome::Failed(format!("{what}: {e}"));
+    let home = crate::pkg::registry::home_dir()
+        .ok_or_else(|| ExportOutcome::Failed("no home folder for Gradle".into()))?;
+    let work = project.root().join("target/android");
+    // a folder Gradle can look at again: the staged one has another name every time it is moved
+    let assets = work.join("assets");
+    let _ = fs::remove_dir_all(&assets);
+    fs::create_dir_all(&work).map_err(|e| fail("the Gradle project", &e))?;
+    let staged = dir.join("assets");
+    fs::create_dir_all(&staged).map_err(|e| fail("assets", &e))?;
+    bundle::copy_tree(&staged, &assets, &|_| false, &|| ctx.cancelled())
+        .map_err(|e| fail("assets", &e))?;
+    fs::remove_dir_all(dir).map_err(|e| fail("the staged files", &e))?;
+    let (_, own_key) = super::android::package(
+        tools,
+        &super::android::App {
+            settings: s,
+            library,
+            assets: &assets,
+            work: &work,
+            out: dir,
+            orientation: project.manifest().export.android.orientation.as_deref(),
+        },
+        &home,
+        &|line| ctx.info(line),
+    )
+    .map_err(ExportOutcome::Failed)?;
+    if !own_key {
+        ctx.info("signed with the debug key: for trying it, not for the Play Store");
+    }
+    write_export_manifest(dir, s, v, report)?;
+    Ok(false)
+}
+
+/// `prism-export.json`: what was exported.
+fn write_export_manifest(
+    dir: &Path,
+    s: &super::Settings,
+    v: &Validation,
+    report: &ExportReport,
+) -> Result<(), ExportOutcome> {
+    let manifest = serde_json::json!({
+        "title": s.title,
+        "version": s.version,
+        "build": s.build,
+        "target": report.target,
+        "platform": report.platform,
+        "author": s.author,
+        "description": s.description,
+        "assets": v.plan.kept.len(),
+        "dropped": v.plan.dropped.len(),
+    });
+    fs::write(
+        dir.join("prism-export.json"),
+        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+    )
+    .map_err(|e| ExportOutcome::Failed(format!("prism-export.json: {e}")))?;
+    Ok(())
 }
 
 /// Stage 4 for the web: wasm-bindgen's output and `index.html` beside the staged `assets/`.
@@ -951,22 +1081,7 @@ fn package_web(
         super::web::index_html(&s.title, &s.bin),
     )
     .map_err(|e| fail("index.html", &e))?;
-    let manifest = serde_json::json!({
-        "title": s.title,
-        "version": s.version,
-        "build": s.build,
-        "target": report.target,
-        "platform": report.platform,
-        "author": s.author,
-        "description": s.description,
-        "assets": v.plan.kept.len(),
-        "dropped": v.plan.dropped.len(),
-    });
-    fs::write(
-        dir.join("prism-export.json"),
-        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
-    )
-    .map_err(|e| fail("prism-export.json", &e))?;
+    write_export_manifest(dir, s, v, report)?;
     Ok(false)
 }
 

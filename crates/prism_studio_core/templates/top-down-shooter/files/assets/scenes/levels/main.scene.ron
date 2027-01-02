@@ -10,7 +10,7 @@
             "Transform": ( translation: (0.0, 17.0, 6.0), rotation: Euler(-1.25, 0.0, 0.0) ),
         } ),
         ( id: "sun", name: "Sun", components: {
-            "DirectionalLight": ( illuminance: 13000.0, shadows: true ),
+            "DirectionalLight": ( illuminance: 13000.0, shadow_maps_enabled: true ),
             "Transform": ( rotation: Euler(-1.0, 0.4, 0.0) ),
         } ),
         ( id: "floor", name: "Floor", components: {

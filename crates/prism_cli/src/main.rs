@@ -103,7 +103,7 @@ enum Command {
         /// Check and plan only: print what would ship and what would be dropped.
         #[arg(long)]
         dry_run: bool,
-        /// The platform to export (`windows-x86_64`, `linux-x86_64`, `macos-aarch64`, `web`): the host's and `web` (wasm32, an index.html for itch.io) are built here; another one only packages a binary built elsewhere (`--binary`).
+        /// The platform to export (`windows-x86_64`, `linux-x86_64`, `macos-aarch64`, `web`, `android`): the host's, `web` (wasm32, an index.html for itch.io) and `android` (an APK) are built here; another one only packages a binary built elsewhere (`--binary`).
         #[arg(long, value_name = "OS-ARCH")]
         platform: Option<String>,
         /// `CARGO_TARGET_DIR` of the build.
@@ -112,6 +112,9 @@ enum Command {
         /// Package this binary instead of building (a build done elsewhere).
         #[arg(long, value_name = "FILE")]
         binary: Option<PathBuf>,
+        /// Put the app on the phone (or emulator) that is connected and start it (`--platform android`).
+        #[arg(long)]
+        install: bool,
         /// Print the result as JSON (progress goes to stderr).
         #[arg(long)]
         json: bool,
@@ -155,6 +158,7 @@ fn main() -> ExitCode {
             platform,
             target_dir,
             binary,
+            install,
             json,
         } => export::run(export::Args {
             path: path.unwrap_or_else(|| PathBuf::from(".")),
@@ -170,6 +174,7 @@ fn main() -> ExitCode {
             platform,
             target_dir,
             binary,
+            install,
             json,
         }),
         Command::Pkg { command } => pkg::run(command),

@@ -213,6 +213,8 @@ fn project_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+// (`bevy_main` is how an Android app starts it)
+#[bevy_main]
 fn main() {
     App::new()
         .add_plugins((

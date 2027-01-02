@@ -233,6 +233,23 @@ pub struct ExportSection {
     /// Where the exports go, from the project folder (default `dist/<profile>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out: Option<String>,
+    /// `[export.android]`: what only a phone asks.
+    #[serde(default, skip_serializing_if = "AndroidSection::is_empty")]
+    pub android: AndroidSection,
+}
+
+/// `[export.android]`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct AndroidSection {
+    /// How the screen is held: `landscape` (default), `portrait` or `any`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<String>,
+}
+
+impl AndroidSection {
+    fn is_empty(&self) -> bool {
+        *self == AndroidSection::default()
+    }
 }
 
 fn default_profile() -> String {
