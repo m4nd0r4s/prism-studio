@@ -10,6 +10,10 @@ Studio and CLI generate a crate at `<project>/.prism/gen/prism_packages`:
 
 - one path dependency per runtime package, pointing at its `crate/` in the registry cache
   (`~/.prism`);
+- for a package whose crate builds on another package's crate, a manifest of its own
+  (`crates/<id>/Cargo.toml`): the same sources, with the path dependency at the version this project
+  has. In your package write the path as it is in your checkout
+  (`prism_motion = { path = "../../prism.motion/crate" }`) and the package in `depends`;
 - one `PrismPackagesPlugin` that adds every package's plugin (`[rust] plugin` in `package.toml`,
   default `PrismPackagePlugin`). `[rust] category = "Physics (Rapier)"` names the Add Component
   category of the crate's components (default `Game (<crate>)`).

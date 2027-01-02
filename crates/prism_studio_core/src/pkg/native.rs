@@ -18,6 +18,13 @@
 //! is committed is what pins it: `[packages]` in `Prism.toml` and `prism.lock` (version and a
 //! content hash that covers the Rust sources, so a changed crate is refused).
 //!
+//! **A package that builds on another one's crate** (`prism_motion = { path =
+//! "../../prism.motion/crate" }`) says where that crate is in the author's checkout. In the cache
+//! the version is part of the path, and the version is the project's choice, so that path leads
+//! nowhere. Such a package gets a manifest of its own in the generated crate ([`SHIMS_DIR`]): its
+//! `Cargo.toml` with the sources where they are and its path dependencies at the installed crates.
+//! Every crate is then the same one for all that use it.
+//!
 //! The files of the generated crate are part of every install/remove/update **plan**
 //! ([`crate::pkg::install::plan`]), so the History step that undoes an install takes them back too.
 
@@ -37,6 +44,10 @@ pub const GEN_DIR: &str = ".prism/gen/prism_packages";
 
 /// The name of the generated crate (what the game's `Cargo.toml` depends on).
 pub const GEN_CRATE: &str = "prism_packages";
+
+/// Where the manifests of packages that build on another package's crate are, relative to
+/// [`GEN_DIR`]: one folder per package id.
+pub const SHIMS_DIR: &str = "crates";
 
 /// One dependency a package's crate declares, for the install confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +78,8 @@ pub struct NativePackage {
     pub plugin: String,
     /// What the crate depends on.
     pub deps: Vec<CrateDep>,
+    /// The crate's `Cargo.toml`, as it is.
+    pub manifest: String,
     /// Whether the crate has a `build.rs` (it runs at compile time).
     pub build_script: bool,
     /// The package ids it needs to be added after.
@@ -78,6 +91,7 @@ pub struct NativePackage {
 /// A crate's `Cargo.toml`, as much as the Studio needs.
 struct CrateInfo {
     name: String,
+    text: String,
     deps: Vec<CrateDep>,
 }
 
@@ -122,7 +136,7 @@ fn read_crate(dir: &Path) -> Result<CrateInfo, PkgError> {
             });
         }
     }
-    Ok(CrateInfo { name, deps })
+    Ok(CrateInfo { name, text, deps })
 }
 
 /// The runtime packages among `mounts`, with their crates read, in the order their plugins are
@@ -161,6 +175,7 @@ fn native_of(m: &PkgMount, man: &PackageManifest) -> Result<NativePackage, PkgEr
         crate_name: info.name,
         plugin: man.rust.plugin_name().to_string(),
         deps: info.deps,
+        manifest: info.text,
         after: man.depends.keys().cloned().collect(),
         category: man.rust.category.clone(),
     })
@@ -238,8 +253,129 @@ impl NativeNotice {
 
 // ---- the generated crate ------------------------------------------------------------------------
 
+/// The dependency tables of a manifest that count for a crate that is a dependency itself:
+/// `[dependencies]`, `[build-dependencies]` and those of each `[target.…]`.
+fn dependency_tables(doc: &mut toml_edit::DocumentMut) -> Vec<&mut dyn toml_edit::TableLike> {
+    let mut out: Vec<&mut dyn toml_edit::TableLike> = Vec::new();
+    for (key, item) in doc.iter_mut() {
+        let Some(t) = item.as_table_like_mut() else {
+            continue;
+        };
+        match key.get() {
+            "dependencies" | "build-dependencies" => out.push(t),
+            "target" => {
+                for (_, target) in t.iter_mut() {
+                    let Some(target) = target.as_table_like_mut() else {
+                        continue;
+                    };
+                    for (key, item) in target.iter_mut() {
+                        if matches!(key.get(), "dependencies" | "build-dependencies")
+                            && let Some(t) = item.as_table_like_mut()
+                        {
+                            out.push(t);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The crate a dependency is on: its `package`, or the name it has in the table.
+fn dependency_crate(key: &str, item: &dyn toml_edit::TableLike) -> String {
+    item.get("package")
+        .and_then(|p| p.as_str())
+        .unwrap_or(key)
+        .to_string()
+}
+
+/// Whether the package's crate names another installed package's crate by path.
+fn needs_shim(p: &NativePackage, packages: &[NativePackage]) -> bool {
+    let Ok(mut doc) = p.manifest.parse::<toml_edit::DocumentMut>() else {
+        return false;
+    };
+    dependency_tables(&mut doc).iter().any(|t| {
+        t.iter().any(|(key, item)| {
+            item.as_table_like().is_some_and(|d| {
+                let name = dependency_crate(key, d);
+                d.contains_key("path") && packages.iter().any(|q| q.crate_name == name)
+            })
+        })
+    })
+}
+
+/// The manifest of a package that builds on other packages' crates: its own `Cargo.toml`, with the
+/// sources where they are and every path dependency at the crate that is installed. `shims` are the
+/// ids that have such a manifest themselves.
+fn shim_manifest(
+    p: &NativePackage,
+    packages: &[NativePackage],
+    shims: &BTreeSet<&str>,
+) -> Option<String> {
+    let mut doc: toml_edit::DocumentMut = p.manifest.parse().ok()?;
+    // tests, examples and tools of the package are not the game's
+    for key in [
+        "workspace",
+        "dev-dependencies",
+        "bin",
+        "example",
+        "test",
+        "bench",
+    ] {
+        doc.remove(key);
+    }
+    for t in dependency_tables(&mut doc) {
+        for (key, item) in t.iter_mut() {
+            let Some(d) = item.as_table_like_mut() else {
+                continue;
+            };
+            let Some(path) = d.get("path").and_then(|x| x.as_str()).map(String::from) else {
+                continue;
+            };
+            let name = dependency_crate(key.get(), d);
+            let at = match packages.iter().find(|q| q.crate_name == name) {
+                Some(q) if shims.contains(q.id.as_str()) => format!("../{}", q.id),
+                Some(q) => q.crate_dir.to_string_lossy().into_owned(),
+                None => p.crate_dir.join(path).to_string_lossy().into_owned(),
+            };
+            d.insert("path", toml_edit::value(at));
+        }
+    }
+    let lib = doc
+        .entry("lib")
+        .or_insert_with(toml_edit::table)
+        .as_table_like_mut()?;
+    let source = lib
+        .get("path")
+        .and_then(|x| x.as_str())
+        .unwrap_or("src/lib.rs")
+        .to_string();
+    lib.insert(
+        "path",
+        toml_edit::value(p.crate_dir.join(source).to_string_lossy().into_owned()),
+    );
+    if p.build_script {
+        let build = p.crate_dir.join("build.rs").to_string_lossy().into_owned();
+        doc.get_mut("package")?
+            .as_table_like_mut()?
+            .insert("build", toml_edit::value(build));
+    }
+    Some(format!(
+        "# Generated by Prism Studio from {} {}: the crates it builds on, at the versions this\n\
+         # project has. Do not edit.\n{doc}",
+        p.id, p.version
+    ))
+}
+
 /// The text of the generated crate: `(path relative to the crate, contents)`.
-pub fn crate_files(packages: &[NativePackage]) -> Vec<(&'static str, String)> {
+pub fn crate_files(packages: &[NativePackage]) -> Vec<(String, String)> {
+    let shims: BTreeSet<&str> = packages
+        .iter()
+        .filter(|p| needs_shim(p, packages))
+        .map(|p| p.id.as_str())
+        .collect();
     let mut manifest = String::from(
         "# Generated by Prism Studio (`prism pkg install`) from prism.lock. Do not edit: it is made\n\
          # again by every install, remove and update, and it is git-ignored.\n\
@@ -255,7 +391,11 @@ pub fn crate_files(packages: &[NativePackage]) -> Vec<(&'static str, String)> {
         manifest += &format!(
             "{} = {{ path = {:?} }}\n",
             p.crate_name,
-            p.crate_dir.to_string_lossy()
+            if shims.contains(p.id.as_str()) {
+                format!("{SHIMS_DIR}/{}", p.id)
+            } else {
+                p.crate_dir.to_string_lossy().into_owned()
+            }
         );
     }
     let mut lib = String::from(
@@ -288,7 +428,16 @@ pub fn crate_files(packages: &[NativePackage]) -> Vec<(&'static str, String)> {
         lib += "\n";
     }
     lib += "];\n";
-    vec![("Cargo.toml", manifest), ("src/lib.rs", lib)]
+    let mut files = vec![
+        ("Cargo.toml".to_string(), manifest),
+        ("src/lib.rs".to_string(), lib),
+    ];
+    for p in packages.iter().filter(|p| shims.contains(p.id.as_str())) {
+        if let Some(text) = shim_manifest(p, packages, &shims) {
+            files.push((format!("{SHIMS_DIR}/{}/Cargo.toml", p.id), text));
+        }
+    }
+    files
 }
 
 /// The edits that bring the generated crate in line with `packages`. The crate is written when
@@ -300,7 +449,26 @@ pub fn edits(project_root: &Path, packages: &[NativePackage]) -> Vec<FileEdit> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for (rel, text) in crate_files(packages) {
+    let files = crate_files(packages);
+    // the manifests of packages that are gone
+    let mut old: Vec<PathBuf> = fs::read_dir(dir.join(SHIMS_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join("Cargo.toml"))
+        .filter(|p| !files.iter().any(|(rel, _)| dir.join(rel) == *p))
+        .collect();
+    old.sort();
+    for path in old {
+        if let Ok(before) = fs::read(&path) {
+            out.push(FileEdit {
+                path,
+                before: Some(before),
+                after: None,
+            });
+        }
+    }
+    for (rel, text) in files {
         let path = dir.join(rel);
         let before = fs::read(&path).ok();
         if before.as_deref() != Some(text.as_bytes()) {
@@ -423,6 +591,7 @@ mod tests {
                 name: "bevy".into(),
                 spec: "0.20".into(),
             }],
+            manifest: format!("[package]\nname = \"{krate}\"\n\n[dependencies]\nbevy = \"0.20\"\n"),
             build_script: false,
             after: after.iter().map(|s| s.to_string()).collect(),
             category: None,
@@ -455,6 +624,68 @@ mod tests {
         );
         let empty = crate_files(&[]);
         assert!(empty[1].1.contains("fn build(&self, _app: &mut App) {}"));
+    }
+
+    /// `a` on `b` on `c`, each by the path it has in the author's checkout.
+    fn chain() -> Vec<NativePackage> {
+        let mut a = pkg("t.a", "t_a", &["t.b"]);
+        a.manifest += "t_b = { path = \"../../t.b/crate\" }\nown = { path = \"own\" }\n\n\
+            [dev-dependencies]\nt_x = { path = \"../../t.x/crate\" }\n\n[workspace]\n";
+        let mut b = pkg("t.b", "t_b", &["t.c"]);
+        b.manifest += "c = { package = \"t_c\", path = \"../../t.c/crate\" }\n";
+        vec![pkg("t.c", "t_c", &[]), b, a]
+    }
+
+    #[test]
+    fn a_crate_on_another_packages_crate_gets_a_manifest_with_the_installed_one() {
+        let files = crate_files(&chain());
+        let at = |rel: &str| {
+            &files
+                .iter()
+                .find(|(r, _)| r == rel)
+                .unwrap_or_else(|| panic!("no {rel}"))
+                .1
+        };
+        let main = at("Cargo.toml");
+        assert!(main.contains("t_a = { path = \"crates/t.a\" }"), "{main}");
+        assert!(main.contains("t_b = { path = \"crates/t.b\" }"), "{main}");
+        let c = "/home/x/.prism/packages/t.c/1.0.0/crate";
+        assert!(
+            main.contains(&format!("t_c = {{ path = {c:?} }}")),
+            "{main}"
+        );
+        assert_eq!(files.len(), 4, "`t.c` builds on no package");
+
+        let a: toml_edit::DocumentMut = at("crates/t.a/Cargo.toml").parse().unwrap();
+        let home = "/home/x/.prism/packages/t.a/1.0.0/crate";
+        assert_eq!(a["dependencies"]["t_b"]["path"].as_str(), Some("../t.b"));
+        assert_eq!(
+            a["dependencies"]["own"]["path"].as_str(),
+            Some(format!("{home}/own").as_str())
+        );
+        assert_eq!(
+            a["lib"]["path"].as_str(),
+            Some(format!("{home}/src/lib.rs").as_str())
+        );
+        assert!(a.get("dev-dependencies").is_none() && a.get("workspace").is_none());
+        let b: toml_edit::DocumentMut = at("crates/t.b/Cargo.toml").parse().unwrap();
+        assert_eq!(b["dependencies"]["c"]["path"].as_str(), Some(c));
+    }
+
+    #[test]
+    fn the_manifest_of_a_removed_package_goes() {
+        let dir = std::env::temp_dir().join(format!("prism_shims_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        crate::pkg::install::apply_files(&edits(&dir, &chain())).unwrap();
+        let shim = dir.join(GEN_DIR).join("crates/t.a/Cargo.toml");
+        assert!(shim.is_file());
+        assert!(edits(&dir, &chain()).is_empty(), "nothing to do twice");
+        let left = edits(&dir, &chain()[..2]);
+        assert!(left.iter().any(|f| f.path == shim && f.after.is_none()));
+        crate::pkg::install::apply_files(&left).unwrap();
+        assert!(!shim.exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
