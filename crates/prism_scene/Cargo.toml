@@ -18,6 +18,7 @@ bevy = ["dep:bevy", "dep:ron", "dep:serde"]
 [dependencies]
 prism_doc = { path = "../prism_doc" }
 thiserror.workspace = true
-bevy = { workspace = true, optional = true }
+# not the workspace's `bevy` (3d and ui: the window, the gamepad: no `bevy_winit`, no `bevy_gilrs`): a game server links this crate too
+bevy = { version = "0.20.1", default-features = false, features = ["bevy_asset", "bevy_log", "bevy_pbr", "reflect_documentation"], optional = true }
 ron = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

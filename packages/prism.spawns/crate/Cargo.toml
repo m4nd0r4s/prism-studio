@@ -8,7 +8,7 @@ description = "prism.spawns: a region map of zones and the rules that decide whe
 # `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its copy with `[patch.crates-io]`.
 [dependencies]
 bevy = { version = "0.20", default-features = false, features = ["bevy_asset", "bevy_log"] }
-bevy_gobo = "0.0"
+bevy_gobo = { version = "0.0", default-features = false }
 gobo = "0.0"
 png = "0.18"
 ron = "0.12"

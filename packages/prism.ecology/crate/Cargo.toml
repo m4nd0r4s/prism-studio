@@ -10,7 +10,7 @@ description = "prism.ecology: what creatures eat, hunt and fear (a diet as data)
 # `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
 [dependencies]
 bevy = { version = "0.20", default-features = false, features = ["bevy_asset", "bevy_log"] }
-bevy_gobo = "0.0"
+bevy_gobo = { version = "0.0", default-features = false }
 gobo = "0.0"
 prism_spawns = { path = "../../prism.spawns/crate" }
 ron = "0.12"

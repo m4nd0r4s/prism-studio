@@ -9,7 +9,7 @@ description = "prism.creature-kit: what a creature is and what its attacks are, 
 # `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
 [dependencies]
 bevy = { version = "0.20", default-features = false, features = ["bevy_asset", "bevy_log"] }
-bevy_gobo = "0.0"
+bevy_gobo = { version = "0.0", default-features = false }
 gobo = "0.0"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }

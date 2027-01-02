@@ -11,7 +11,7 @@ description = "prism.walkmap: the ground people walk on (obstacles from the scen
 # With `default-features = false` the crate is only the rules (no engine): that is what a game's `rules` crate takes.
 [dependencies]
 bevy = { version = "0.20", default-features = false, optional = true }
-bevy_gobo = { version = "0.0", optional = true }
+bevy_gobo = { version = "0.0", default-features = false, optional = true }
 gobo = { version = "0.0", optional = true }
 
 [features]
