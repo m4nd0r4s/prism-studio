@@ -29,7 +29,7 @@ cargo install --path crates/prism_cli --locked   # the same, by hand
 |---|---|
 | `PRISM_STUDIO_CONFIG_DIR` | where per-user state lives (default `~/.config/prism-studio`): `recents.ron`, and `ui.ron` (the shell's layout) |
 | `PRISM_UI_PREFS` | the shell's layout file, if you want it elsewhere |
-| `PRISM_STUDIO_PRISM_PATH` | a local `bevy_prism` checkout that **New…** writes into the new project's `Cargo.toml` (it is not published yet) |
+| `PRISM_STUDIO_PRISM_PATH` | a local `bevy_prism` checkout that **New…** writes into the new project's `Cargo.toml`, in place of its repository |
 | `PRISM_STUDIO_CHECK=1` | the scripted check (below) |
 | `PRISM_STUDIO_SHOTS=<dir>` | with the check: save the pictures of the report |
 | `PRISM_STUDIO_STATS=1` | print start-up, idle-frame and memory numbers and exit |

@@ -139,8 +139,8 @@ Writes `Prism.toml`, a `Cargo.toml` (`bevy = "0.20.1"` and `bevy_prism`), `src/m
 overwrite and writes nothing in that case; an existing `.gitignore` only gets the missing lines. It
 runs no `cargo` and no `git`.
 
-`bevy_prism` is not published yet: pass `--prism-path <dir of the bevy_prism crate>` to depend on a
-local checkout by path. `--name` defaults to the directory name, made a valid package name.
+`bevy_prism` is not on crates.io yet: the project names its repository at a fixed commit. Pass `--prism-path <dir of the
+bevy_prism crate>` to depend on a local checkout by path instead (the project then builds only here). `--name` defaults to the directory name, made a valid package name.
 
 ### `prism check [path]`
 

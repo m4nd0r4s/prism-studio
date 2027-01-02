@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy_prism::inspector::theme::{PrismTheme, TextRole, layer, token};
 use bevy_prism::inspector::widgets::kit::ButtonKind;
+use prism_studio_core::engine::Engine;
 use prism_studio_core::onboarding::{self, Onboarding, TOUR};
 use prism_studio_core::session::Session;
 use prism_studio_core::{samples, templates};
@@ -108,17 +109,11 @@ impl Studio {
                     fx.push(toast_err("No such template", id));
                     return;
                 };
-                let Some(paths) = templates::Paths::detect() else {
-                    fx.push(toast_err(
-                        "Cannot make a template here",
-                        "A template's game depends on checkouts of Prism and Gobo: set PRISM_STUDIO_PRISM_PATH and PRISM_STUDIO_GOBO_PATH",
-                    ));
-                    return;
-                };
+                let from = Engine::detect();
                 let name = prism_studio_core::scaffold::name_from_dir(&dir);
                 let (d, n) = (dir.clone(), name.clone());
                 self.open_in_background(dir, name, true, None, fx, move || {
-                    templates::create(&d, &n, t, &paths, None).map(|_| ())
+                    templates::create(&d, &n, t, &from, None).map(|_| ())
                 });
             }
             WelcomeCmd::OpenSample(id) => self.open_sample(&id, fx),
@@ -134,18 +129,15 @@ impl Studio {
                 self.start_dialog(DialogKind::NewProject);
             }
             WelcomeCmd::CopySample { id, dir: Some(dir) } => {
-                let (Some(sample), Some(paths)) = (samples::get(&id), templates::Paths::detect())
-                else {
-                    fx.push(toast_err(
-                        "Cannot copy the sample",
-                        format!("{id}: not found, or the checkouts of Prism and Gobo are not here"),
-                    ));
+                let Some(sample) = samples::get(&id) else {
+                    fx.push(toast_err("No such sample", id));
                     return;
                 };
+                let from = Engine::detect();
                 let name = prism_studio_core::scaffold::name_from_dir(&dir);
                 let d = dir.clone();
                 self.open_in_background(dir, name, true, None, fx, move || {
-                    samples::write(&sample, &d, &paths)
+                    samples::write(&sample, &d, &from)
                 });
             }
             WelcomeCmd::TourStart => {
@@ -201,13 +193,11 @@ impl Studio {
     }
 
     fn open_sample(&mut self, id: &str, fx: &mut Vec<Effect>) {
-        let (Some(sample), Some(paths)) = (samples::get(id), templates::Paths::detect()) else {
-            fx.push(toast_err(
-                "Cannot open the sample",
-                format!("{id}: not found, or the checkouts of Prism and Gobo are not here"),
-            ));
+        let Some(sample) = samples::get(id) else {
+            fx.push(toast_err("No such sample", id));
             return;
         };
+        let from = Engine::detect();
         let cache = self
             .config_dir
             .clone()
@@ -216,7 +206,7 @@ impl Studio {
         let dir = cache.join("samples").join(&sample.id);
         let name = sample.name.clone();
         self.open_in_background(dir, name.clone(), true, Some(name), fx, move || {
-            samples::fresh_copy(&sample, &cache, &paths).map(|_| ())
+            samples::fresh_copy(&sample, &cache, &from).map(|_| ())
         });
     }
 

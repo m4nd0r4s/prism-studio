@@ -473,9 +473,9 @@ impl Studio {
         }
         let name = scaffold::name_from_dir(dir);
         let mut new = NewProject::new(name.clone()).with_main_scene();
-        // `bevy_prism` is not published: a generated project depends on a local checkout.
+        // it depends on Prism's repository, or on the checkout someone who works on Prism names here
         new.prism_path = std::env::var_os("PRISM_STUDIO_PRISM_PATH").map(PathBuf::from);
-        // runtime packages (K3) name `bevy_gobo` and `gobo` by version: a local Gobo checkout patches them
+        // runtime packages (K3) name `bevy_gobo` and `gobo` by version: a local Gobo checkout in place of its repository
         new.gobo_path = std::env::var_os("PRISM_STUDIO_GOBO_PATH").map(PathBuf::from);
         let (tx, rx) = std::sync::mpsc::channel();
         let (dir, wake) = (dir.to_path_buf(), self.wake.clone());

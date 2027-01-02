@@ -279,13 +279,8 @@ fn run_new_template(
             std::env::set_var("PRISM_STUDIO_GOBO_PATH", p);
         }
     }
-    let Some(paths) = templates::Paths::detect() else {
-        return fail(
-            json,
-            "the checkouts of bevy_prism and Gobo are not here: pass --prism-path and --gobo-path",
-        );
-    };
-    match templates::create(dir, name, template, &paths, None) {
+    let from = prism_studio_core::engine::Engine::detect();
+    match templates::create(dir, name, template, &from, None) {
         Ok(project) => {
             if json {
                 println!(

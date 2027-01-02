@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::catalog::{Catalog, CatalogEntry};
+use crate::engine;
 use crate::error::{Error, Result};
 use crate::manifest::{MANIFEST_FILE, ManifestDoc};
 use crate::project::Project;
@@ -16,7 +17,8 @@ pub struct NewProject {
     /// The Cargo package name and `project.name`.
     pub name: String,
     /// A local checkout of `bevy_prism` to depend on by path. Without it the generated
-    /// `Cargo.toml` names the version this Studio targets (not published yet at the time of S1).
+    /// `Cargo.toml` names the repository at the commit this Studio was made with (see
+    /// [`crate::engine`]).
     pub prism_path: Option<PathBuf>,
     /// A local checkout of Gobo (the folder with `bevy/bevy_gobo` and `crates/gobo`): the
     /// generated `Cargo.toml` points `[patch.crates-io]` at it, which runtime packages need
@@ -141,24 +143,30 @@ extensions = ["extensions"]
 }
 
 fn cargo_text(new: &NewProject) -> String {
-    let prism_dep = match &new.prism_path {
-        Some(path) => format!(
-            "bevy_prism = {{ path = {} }}",
-            toml_edit::Value::from(versions::bevy_prism_crate(path).to_string_lossy().as_ref())
-        ),
-        None => format!("bevy_prism = \"{}\"", versions::PRISM_MINOR),
+    let (prism, prism_patch) = match &new.prism_path {
+        Some(path) => {
+            let dep = format!(
+                "path = {}",
+                engine::path_value(&versions::bevy_prism_crate(path))
+            );
+            (dep.clone(), dep)
+        }
+        None => (engine::PRISM.dep(), engine::PRISM.dep()),
     };
+    let prism_dep = format!("bevy_prism = {{ {prism} }}");
     let patch = match &new.gobo_path {
         Some(g) => format!(
-            "\n# Runtime packages name `bevy_gobo`, `gobo` and `bevy_prism` by version; they are this copy.\n[patch.crates-io]\n{}bevy_gobo = {{ path = {} }}\ngobo = {{ path = {} }}\n",
-            // a package that ships a shader depends on `bevy_prism` too
-            new.prism_path
-                .as_ref()
-                .map_or(String::new(), |_| format!("{prism_dep}\n")),
-            toml_edit::Value::from(g.join("bevy/bevy_gobo").to_string_lossy().as_ref()),
-            toml_edit::Value::from(g.join("crates/gobo").to_string_lossy().as_ref()),
+            "\n# Runtime packages name `bevy_gobo`, `gobo` and `bevy_prism` by version; they are this copy.\n[patch.crates-io]\nbevy_prism = {{ {prism_patch} }}\nbevy_gobo = {{ path = {} }}\ngobo = {{ path = {} }}\n",
+            engine::path_value(&g.join("bevy/bevy_gobo")),
+            engine::path_value(&g.join("crates/gobo")),
         ),
-        None => String::new(),
+        None => format!(
+            "\n{}",
+            engine::patches().replace(
+                &format!("bevy_prism = {{ {} }}", engine::PRISM.dep()),
+                &format!("bevy_prism = {{ {prism_patch} }}"),
+            )
+        ),
     };
     format!(
         r#"[package]
@@ -320,7 +328,13 @@ mod tests {
             cargo.contains("bevy = { version = \"0.20.1\", default-features = false"),
             "{cargo}"
         );
-        assert!(cargo.contains("bevy_prism = \"0.9\""), "{cargo}");
+        let doc = cargo.parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(
+            doc["dependencies"]["bevy_prism"]["rev"].as_str(),
+            Some(engine::PRISM.rev),
+            "it builds on another computer: {cargo}"
+        );
+        assert!(!cargo.contains("path = \"/"), "{cargo}");
         assert!(
             cargo.contains("prism_packages = { path = \".prism/gen/prism_packages\" }"),
             "{cargo}"

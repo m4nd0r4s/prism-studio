@@ -14,7 +14,7 @@ The Welcome screen (the hub, while no project is open) has four parts: **Recent 
 | `ui-menu` | menu, settings, play and pause UI documents with controllers, over an orthographic backdrop | none |
 | `2d-pixel` | `Camera2d` + `PixelCamera` (320 x 180), a sample sprite sheet (`hero.sheet.ron`: idle, walk) and a hero behaviour moved with the keys | `prism.sprites` |
 
-Create one from the Welcome screen (**Create…** asks for the folder, like New project), or with `prism new <dir> --template <id>` (`prism templates` lists them). A template project depends on checkouts of Prism and Gobo by path (`PRISM_STUDIO_PRISM_PATH`, `PRISM_STUDIO_GOBO_PATH`, else the siblings `../prism` and `../gobo`).
+Create one from the Welcome screen (**Create…** asks for the folder, like New project), or with `prism new <dir> --template <id>` (`prism templates` lists them). Its `Cargo.toml` names the GitHub repositories of Prism, Gobo and the Studio at fixed commits (`prism_studio_core::engine`), so the project builds on any computer; the first build downloads them (about 400 MB). On a computer with checkouts of them (`PRISM_STUDIO_PRISM_PATH`, `PRISM_STUDIO_GOBO_PATH`, else the siblings `../prism` and `../gobo`) the Studio also writes `.cargo/config.toml`, which git ignores and which points Cargo at the checkouts; delete it to build as another computer does.
 
 The tilemap package is not used by the isometric template (the room is built from entities with colliders); it stays an option for a later template.
 

@@ -7,13 +7,14 @@
 //! `Prism.toml`, the files, the runtime packages the template names (installed the way
 //! `prism pkg install` does) and a catalog. The result opens, plays and passes `prism check`.
 //!
-//! A generated game depends on local checkouts of `bevy_prism`, Gobo and this repository's
-//! `prism_studio_link` crate by path ([`Paths`]), as the other projects
-//! of this stack do (none is published yet).
+//! A generated game depends on `bevy_prism`, Gobo and this repository's `prism_studio_link` at
+//! fixed commits of their repositories, and on the checkouts of this computer when it has them
+//! ([`crate::engine`]).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::engine::{self, Engine};
 use crate::kind::KindRegistry;
 use crate::pkg::install::{self, Op};
 use crate::pkg::registry::Registry;
@@ -136,48 +137,7 @@ fn file(rel: &str) -> Option<&'static [u8]> {
         .map(|(_, b)| *b)
 }
 
-/// Where the checkouts a generated game depends on are.
-#[derive(Clone, Debug)]
-pub struct Paths {
-    /// The `bevy_prism` crate (`.../prism/crates/bevy_prism`).
-    pub prism: PathBuf,
-    /// Gobo's repository (the folder with `bevy/bevy_gobo` and `crates/gobo`).
-    pub gobo: PathBuf,
-    /// This repository (the folder with `crates/prism_studio_link` and `packages/`).
-    pub studio: PathBuf,
-}
-
-impl Paths {
-    /// From `PRISM_STUDIO_PRISM_PATH` and `PRISM_STUDIO_GOBO_PATH` (as New project already reads
-    /// them), else the sibling checkouts of this repository (`../prism`, `../gobo`).
-    pub fn detect() -> Option<Paths> {
-        let studio = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let studio = studio.canonicalize().ok()?;
-        let sibling = |name: &str| studio.parent().map(|p| p.join(name));
-        let prism = std::env::var_os("PRISM_STUDIO_PRISM_PATH")
-            .map(|p| versions::bevy_prism_crate(&PathBuf::from(p)))
-            .or_else(|| sibling("prism").map(|p| p.join("crates/bevy_prism")))?;
-        let gobo = std::env::var_os("PRISM_STUDIO_GOBO_PATH")
-            .map(PathBuf::from)
-            .or_else(|| sibling("gobo"))?;
-        let ok = prism.join("Cargo.toml").is_file()
-            && gobo.join("bevy/bevy_gobo/Cargo.toml").is_file()
-            && studio.join("crates/prism_studio_link/Cargo.toml").is_file();
-        ok.then_some(Paths {
-            prism: prism.canonicalize().ok()?,
-            gobo: gobo.canonicalize().ok()?,
-            studio,
-        })
-    }
-}
-
-fn toml_path(p: &Path) -> String {
-    toml_edit::Value::from(p.to_string_lossy().as_ref()).to_string()
-}
-
-fn cargo_text(name: &str, paths: &Paths) -> String {
-    let gobo = |sub: &str| toml_path(&paths.gobo.join(sub));
-    let studio = |sub: &str| toml_path(&paths.studio.join(sub));
+fn cargo_text(name: &str) -> String {
     format!(
         r#"[package]
 name = "{name}"
@@ -188,14 +148,14 @@ publish = false
 [dependencies]
 # no default features: Bevy's own audio would clash with Gobo's (versions::BEVY_FEATURES)
 bevy = {{ version = "{bevy}", {bevy_features} }}
-bevy_prism = {{ path = {prism}, features = ["inspector"] }}
-bevy_gobo = {{ path = {bevy_gobo} }}
-bevy_gobo_scene = {{ path = {bevy_gobo_scene} }}
-bevy_gobo_ui = {{ path = {bevy_gobo_ui} }}
+bevy_prism = {{ {prism}, features = ["inspector"] }}
+bevy_gobo = {{ {gobo} }}
+bevy_gobo_scene = {{ {gobo} }}
+bevy_gobo_ui = {{ {gobo} }}
 # The runtime packages of prism.lock, plugged in (made by Prism Studio, git-ignored; docs/runtime-packages.md)
 prism_packages = {{ path = "{gen_dir}" }}
 # Prism Studio's link (Play): off by default, so a normal build and a shipped one do not have it
-prism_studio_link = {{ path = {link}, optional = true }}
+prism_studio_link = {{ {link}, optional = true }}
 
 [features]
 studio = ["dep:prism_studio_link"]
@@ -210,20 +170,13 @@ opt-level = 2
 opt-level = 3
 codegen-units = 16
 
-# The runtime packages' crates name `bevy_gobo`, `gobo` and `bevy_prism` by version; this points them at the copies above.
-[patch.crates-io]
-bevy_prism = {{ path = {prism} }}
-bevy_gobo = {{ path = {bevy_gobo} }}
-gobo = {{ path = {gobo_core} }}
-"#,
+{patches}"#,
         bevy = versions::BEVY_DEPENDENCY,
         bevy_features = versions::BEVY_FEATURES,
-        prism = toml_path(&paths.prism),
-        bevy_gobo = gobo("bevy/bevy_gobo"),
-        bevy_gobo_scene = gobo("bevy/bevy_gobo_scene"),
-        bevy_gobo_ui = gobo("bevy/bevy_gobo_ui"),
-        gobo_core = gobo("crates/gobo"),
-        link = studio("crates/prism_studio_link"),
+        prism = engine::PRISM.dep(),
+        gobo = engine::GOBO.dep(),
+        link = engine::STUDIO.dep(),
+        patches = engine::patches(),
         gen_dir = crate::pkg::native::GEN_DIR,
     )
 }
@@ -369,7 +322,7 @@ pub fn create(
     dir: &Path,
     name: &str,
     template: &Template,
-    paths: &Paths,
+    from: &Engine,
     registry: Option<Registry>,
 ) -> Result<Project, String> {
     let new = NewProject::new(name);
@@ -389,7 +342,10 @@ pub fn create(
         fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))
     };
     write("Prism.toml", manifest_text(name, template).as_bytes())?;
-    write("Cargo.toml", cargo_text(name, paths).as_bytes())?;
+    write("Cargo.toml", cargo_text(name).as_bytes())?;
+    if let Some(local) = &from.local {
+        write(engine::LOCAL_CONFIG, local.cargo_config().as_bytes())?;
+    }
     let main = MAIN_RS
         .replace("__TITLE__", template.title)
         .replace("__NAME__", name)
@@ -402,7 +358,7 @@ pub fn create(
     }
     let ignore = dir.join(".gitignore");
     let mut text = fs::read_to_string(&ignore).unwrap_or_default();
-    for line in ["scripts/pkg/", "Cargo.lock"] {
+    for line in ["scripts/pkg/", "Cargo.lock", engine::LOCAL_CONFIG] {
         if !text.lines().any(|l| l.trim() == line) {
             text.push_str(&format!("{line}\n"));
         }
@@ -415,7 +371,7 @@ pub fn create(
             None => Registry::open_default().map_err(|e| err(&e))?,
         };
         for id in template.packages {
-            install_package(dir, id, &mut reg, paths)?;
+            install_package(dir, id, &mut reg, from)?;
         }
     }
     let project = Project::open(dir).map_err(|e| err(&e))?;
@@ -423,17 +379,18 @@ pub fn create(
     Project::open(dir).map_err(|e| err(&e))
 }
 
-fn install_package(dir: &Path, id: &str, reg: &mut Registry, paths: &Paths) -> Result<(), String> {
+fn install_package(dir: &Path, id: &str, reg: &mut Registry, from: &Engine) -> Result<(), String> {
     let err = |e: &dyn std::fmt::Display| format!("{id}: {e}");
     if reg.latest(id).is_none() {
-        let folder = paths.studio.join("packages").join(id);
-        if folder.is_dir() {
-            reg.publish_local(&folder).map_err(|e| err(&e))?;
-        } else {
-            return Err(format!(
-                "the package {id} is not in the registry (publish it with scripts/seed-packages.sh)"
-            ));
-        }
+        let folder = from.packages.as_ref().map(|p| p.join(id));
+        match folder.filter(|f| f.is_dir()) {
+            Some(folder) => reg.publish_local(&folder).map_err(|e| err(&e))?,
+            None => {
+                return Err(format!(
+                    "the package {id} is not in the registry (publish it with scripts/seed-packages.sh)"
+                ));
+            }
+        };
     }
     let project = Project::open(dir).map_err(|e| err(&e))?;
     let plan = install::plan(
@@ -489,14 +446,25 @@ mod tests {
     #[test]
     fn the_generated_manifest_and_cargo_text_parse() {
         let t = get("empty-3d").unwrap();
-        let paths = Paths {
-            prism: "/p/prism/crates/bevy_prism".into(),
-            gobo: "/p/gobo".into(),
-            studio: "/p/studio".into(),
-        };
-        cargo_text("g", &paths)
-            .parse::<toml_edit::DocumentMut>()
-            .unwrap();
+        let cargo = cargo_text("g");
+        let doc = cargo.parse::<toml_edit::DocumentMut>().unwrap();
+        for (name, rev) in [
+            ("bevy_prism", engine::PRISM.rev),
+            ("bevy_gobo", engine::GOBO.rev),
+            ("bevy_gobo_scene", engine::GOBO.rev),
+            ("bevy_gobo_ui", engine::GOBO.rev),
+            ("prism_studio_link", engine::STUDIO.rev),
+        ] {
+            assert_eq!(
+                doc["dependencies"][name]["rev"].as_str(),
+                Some(rev),
+                "{name}"
+            );
+        }
+        assert!(
+            !cargo.contains("path = \"/"),
+            "no folder of this computer: {cargo}"
+        );
         manifest_text("g", t)
             .parse::<toml_edit::DocumentMut>()
             .unwrap();

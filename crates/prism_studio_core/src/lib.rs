@@ -55,6 +55,7 @@ pub mod dock;
 pub mod document;
 pub mod editor;
 pub mod embed;
+pub mod engine;
 pub mod error;
 pub mod export;
 pub mod ext;

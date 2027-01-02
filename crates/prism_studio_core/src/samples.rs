@@ -8,7 +8,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::templates::{self, Paths};
+use crate::engine::Engine;
+use crate::templates;
 
 /// What a sample is made of.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,12 +117,12 @@ fn absolute_paths(text: &str, base: &Path) -> String {
 }
 
 /// Writes the sample as a project in `dir` (made if missing; it must be empty or new).
-pub fn write(sample: &Sample, dir: &Path, paths: &Paths) -> Result<(), String> {
+pub fn write(sample: &Sample, dir: &Path, from: &Engine) -> Result<(), String> {
     match &sample.source {
         Source::Template(id) => {
             let t = templates::get(id).ok_or_else(|| format!("no template {id}"))?;
             let name = crate::scaffold::name_from_dir(dir);
-            templates::create(dir, &name, t, paths, None).map(|_| ())
+            templates::create(dir, &name, t, from, None).map(|_| ())
         }
         Source::Folder(src) => {
             if dir.join("Prism.toml").exists() {
@@ -141,12 +142,12 @@ pub fn write(sample: &Sample, dir: &Path, paths: &Paths) -> Result<(), String> {
 
 /// A fresh copy of the sample in `<cache>/samples/<id>`, for the Studio to open: what was there is
 /// replaced. Returns the folder.
-pub fn fresh_copy(sample: &Sample, cache: &Path, paths: &Paths) -> Result<PathBuf, String> {
+pub fn fresh_copy(sample: &Sample, cache: &Path, from: &Engine) -> Result<PathBuf, String> {
     let dir = cache.join("samples").join(&sample.id);
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    write(sample, &dir, paths)?;
+    write(sample, &dir, from)?;
     dir.canonicalize().map_err(|e| e.to_string())
 }
 
