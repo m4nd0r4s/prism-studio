@@ -70,6 +70,13 @@ impl Spawns {
     pub fn map_handle(&self) -> &Handle<RegionMap> {
         &self.map
     }
+    /// The id of the rule a creature was made by (or the label it was given), or empty.
+    pub fn rule_name<'a>(&'a self, of: &'a Spawned) -> &'a str {
+        match usize::try_from(of.rule) {
+            Ok(rule) => self.director.ids.get(rule).map_or("", String::as_str),
+            Err(_) => &of.label,
+        }
+    }
 }
 
 fn entity_of(e: EntityId) -> Entity {
@@ -230,11 +237,9 @@ impl Api {
     }
     /// The id of the rule a creature was made by, or empty.
     pub fn rule_of(ctx: &mut HostCtx, e: EntityId) -> String {
-        let (r, label) = ctx.world().get::<Spawned>(entity_of(e)).map_or((-1, String::new()), |s| (s.rule, s.label.clone()));
-        if r < 0 {
-            return label;
-        }
-        spawns(ctx).director.ids.get(r as usize).cloned().unwrap_or_default()
+        let world = ctx.world();
+        let Some(of) = world.get::<Spawned>(entity_of(e)) else { return String::new() };
+        world.resource::<Spawns>().rule_name(of).to_string()
     }
     /// How many of a rule are alive now.
     pub fn alive(ctx: &mut HostCtx, rule: String) -> i64 {
