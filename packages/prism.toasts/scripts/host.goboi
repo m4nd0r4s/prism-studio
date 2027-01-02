@@ -1,0 +1,12 @@
+// The interface of prism.toasts (made by `cargo test` in crate/): the toasts module.
+module toasts
+/// A short message. A longer one stays longer.
+fn say(text: string)
+/// A message with a warm edge: something did not work.
+fn warn(text: string)
+/// Where they come: at the `"top"` or the `"bottom"`, from the next one on.
+fn set_place(edge: string)
+/// How many pixels from that edge (32 at the start), from the next one on: more keeps them clear of a banner (`32.0 + ads::banner_height()`) or of a camera hole.
+fn set_margin(pixels: float)
+/// Takes them all away, also those that wait.
+fn clear()

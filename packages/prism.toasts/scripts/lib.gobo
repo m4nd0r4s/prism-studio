@@ -1,0 +1,1 @@
+// prism.toasts has no Gobo code of its own: `toasts::` is a host module (crate/).

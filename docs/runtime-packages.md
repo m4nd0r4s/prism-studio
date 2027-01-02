@@ -80,6 +80,7 @@ What only Java can do (an ad network, a store) a runtime package brings with an 
 java = "android/java/"                                             # the package's own classes
 dependencies = ["com.google.android.gms:play-services-ads:25.6.0"] # group:name:version, from Google's Maven and Maven Central
 permissions = ["android.permission.INTERNET"]
+providers = ["dev.prism.phone.Pictures"]                           # classes that hand a file to another app (<application id>.pictures)
 [android.meta_data]                                                # a project can say another value
 "com.example.KEY" = "the value for trying it"
 ```

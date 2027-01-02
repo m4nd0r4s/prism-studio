@@ -1,0 +1,20 @@
+// What is on the screen during a round (scripts/hud.gobo): the points, and the bubbles that may still get away.
+(
+    version: 1,
+    role: Level,
+    name: "HUD",
+    entities: [
+        ( id: "hud", name: "HUD", components: {
+            "hud::Hud": (),
+            "UiWidget": ( kind: Panel, class: "bar" ),
+        } ),
+        ( id: "points", name: "Points", parent: "hud", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "@points(n={points})" ),
+        } ),
+        ( id: "left", name: "Left", parent: "hud", components: {
+            "UiWidget": ( kind: Text, class: "warm" ),
+            "Text": ( "@left(n={left})" ),
+        } ),
+    ],
+)

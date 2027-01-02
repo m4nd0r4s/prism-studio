@@ -22,6 +22,7 @@ import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
 import com.google.android.gms.ads.rewarded.RewardedAd;
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
+import com.google.android.ump.ConsentDebugSettings;
 import com.google.android.ump.ConsentInformation;
 import com.google.android.ump.ConsentRequestParameters;
 import com.google.android.ump.UserMessagingPlatform;
@@ -73,7 +74,7 @@ public final class Ads {
     }
 
     /** Asks for consent where that is the law, then starts the network. */
-    public static void start(Activity activity, String audience, String rating) {
+    public static void start(Activity activity, String audience, String rating, boolean europe) {
         if (state == 1 || state == 2) return;
         state = 1;
         ui.post(() -> {
@@ -87,9 +88,16 @@ public final class Ads {
             MobileAds.setRequestConfiguration(c.build());
 
             ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
-            ConsentRequestParameters ask = new ConsentRequestParameters.Builder()
-                    .setTagForUnderAgeOfConsent(audience.equals("child"))
-                    .build();
+            ConsentRequestParameters.Builder q = new ConsentRequestParameters.Builder()
+                    .setTagForUnderAgeOfConsent(audience.equals("child"));
+            if (europe) {
+                // only an emulator is believed; it is asked again each time
+                info.reset();
+                q.setConsentDebugSettings(new ConsentDebugSettings.Builder(activity)
+                        .setDebugGeography(ConsentDebugSettings.DebugGeography.DEBUG_GEOGRAPHY_EEA)
+                        .build());
+            }
+            ConsentRequestParameters ask = q.build();
             info.requestConsentInfoUpdate(activity, ask,
                     () -> UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity, e -> {
                         if (e != null) Log.w(TAG, "consent form: " + e.getMessage());

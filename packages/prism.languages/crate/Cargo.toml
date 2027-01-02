@@ -1,0 +1,21 @@
+[package]
+name = "prism_languages"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.languages: the texts of a game in several languages; the lang Gobo module"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its
+# copies with `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["ui"] }
+bevy_gobo = "0.0"
+gobo = "0.0"
+
+# The languages the system is set to; Android says it to Java only.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+sys-locale = "0.3"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

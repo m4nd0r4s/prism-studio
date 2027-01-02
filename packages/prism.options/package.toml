@@ -1,0 +1,20 @@
+[package]
+id = "prism.options"
+version = "0.1.0"
+name = "Options"
+description = "The settings page every game needs, from a few lines of script: volumes, switches, choices and buttons that work with a finger, a mouse, the keys and a pad, apply at once and are remembered. Volumes and full screen need no code at all."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["ui", "settings", "options", "menu", "audio", "mobile", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "UI"

@@ -1,0 +1,474 @@
+// The host interface of this game: every type and module the scripts can use.
+// Written by bevy_gobo (GoboScriptsPlugin::write_interface); do not edit by hand.
+// The language server reads it, so `Transform`, your components and host modules are known.
+@component @module("bevy") struct Transform {
+    translation: Vec3 = Vec3::new(0.0, 0.0, 0.0),
+    rotation: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 },
+    scale: Vec3 = Vec3::new(1.0, 1.0, 1.0),
+}
+/// A host string in one slot: `str::of("..")` makes one, `str::get(s)` reads it.
+struct Str {
+    id: int,
+}
+@module("audio") enum Bus {
+    Master,
+    Sfx,
+    Music,
+    Ambience,
+    Voices,
+    Interface,
+}
+@message @module("scene") struct SceneLoaded {
+    entities: int,
+}
+
+@module("ui") struct Widget { h: int }
+@event @module("ui") struct Clicked { node: Entity }
+@event @module("ui") struct Changed { node: Entity, value: float }
+
+@module("input") enum Action {
+    Tap,
+}
+
+@module("ui") enum hud__Hud__nodes {
+    hud,
+    left,
+    points,
+}
+@module("ui") enum over__Over__nodes {
+    again,
+    again_label,
+    end,
+    home,
+    home_label,
+    over,
+    points,
+    record,
+    tell,
+    tell_label,
+}
+@module("ui") enum title__Title__nodes {
+    buzz,
+    buzz_label,
+    how,
+    name,
+    play,
+    play_label,
+    record,
+    title,
+    tongue,
+    tongue_label,
+}
+
+module entity
+/// Despawn `e` at the end of the current hook batch.
+fn despawn(e: Entity)
+fn is_alive(e: Entity) -> bool
+/// The entity with Bevy's `Name` `name` (the REPL's `entity::named("door_hall")`); traps
+/// when there is none.
+fn named(name: string) -> Entity
+module time
+/// Seconds of the current frame (or of the fixed step inside `fixed_update`).
+fn dt() -> float
+fn elapsed() -> float
+/// Stop game time (Bevy's `Time<Virtual>`): `dt` is 0 and `wait` does not advance until
+/// `time::resume()`. A pause menu is `@on(enter(Paused)) fn freeze() { time::pause() }`.
+fn pause()
+/// Start game time again after `time::pause()`.
+fn resume()
+module state
+/// `S::set(v)`: ask for variant number `tag` of the program's state `slot`, with its data
+/// (the integers and booleans, then the strings, in order).
+fn __set(slot: int, tag: int, ints: [int], strs: [string])
+/// The variant number of the program's state `slot`: now (`which` 0), just entered (1) or
+/// just left (2); -1 when there is none (a substate that does not exist, nothing entered).
+fn __tag(slot: int, which: int) -> int
+/// The `k`th integer (or boolean, 0 or 1) the variant carries.
+fn __int(slot: int, which: int, k: int) -> int
+/// The `k`th string the variant carries.
+fn __str(slot: int, which: int, k: int) -> string
+module audio
+/// Play a sound effect once on the `Sfx` bus. `volume` is 0 to 1 (more is louder), `pitch` 1.0 is the recorded speed.
+fn play(sound: Asset<Audio>, volume: float, pitch: float)
+/// Play a music track on the `Music` bus, looping. The track that is playing fades out over `fade` seconds while this one fades in; the same track again does nothing.
+fn play_music(track: Asset<Audio>, fade: float)
+/// Fade the music out over `fade` seconds.
+fn stop_music(fade: float)
+/// Start a sound effect that loops on the `Sfx` bus until `stop_loop` (a fire, a hum, a machine). Gives its id, which `set_loop` and `stop_loop` take; 0 when the value is not a sound asset.
+fn play_loop(sound: Asset<Audio>, volume: float, pitch: float) -> int
+/// Change the volume and the pitch of a looping effect (the id from `play_loop`). An id that has ended does nothing.
+fn set_loop(id: int, volume: float, pitch: float)
+/// Fade a looping effect out over `fade` seconds and end it.
+fn stop_loop(id: int, fade: float)
+/// Is the looping effect with this id still going?
+fn is_looping(id: int) -> bool
+/// Set the volume of a bus, 0 to 1 (up to 2). Saved with the preferences when the game uses `save`.
+fn set_volume(bus: Bus, volume: float)
+/// The volume of a bus.
+fn volume(bus: Bus) -> float
+/// Hear the blows, steps, creatures and trades through a head model (for headphones). Saved with the preferences; sounds that start after this use it.
+fn set_hrtf(on: bool)
+/// Is HRTF on?
+fn hrtf() -> bool
+/// No sound while the game window is not the one in front. Saved with the preferences.
+fn set_mute_unfocused(on: bool)
+/// Is the sound muted while the window is behind?
+fn mute_unfocused() -> bool
+/// Mute or unmute a bus (muting `Master` silences everything).
+fn set_muted(bus: Bus, muted: bool)
+/// Is the bus muted?
+fn is_muted(bus: Bus) -> bool
+module camera
+/// Shake the screen: `strength` 0 to 1, fading to nothing over `duration` seconds. Kicks add up (at most 1).
+fn shake(strength: float, duration: float)
+/// Is the screen shaking?
+fn is_shaking() -> bool
+/// Make the camera glide after `target`, keeping its framing (the offset it has now). `smoothing` is the time in seconds it takes to close most of the gap (0 follows at once).
+fn follow(target: Entity, smoothing: float)
+/// Stop following; the camera stays where it is.
+fn stop_follow()
+/// The point of the play plane (`z = 0`) under a window pixel (origin top left, like `input::mouse_position()`). `(0, 0, 0)` when there is no camera or window.
+fn screen_to_world(pixel: Vec2) -> Vec3
+/// The point of the plane `z = plane_z` under a window pixel.
+fn screen_to_plane(pixel: Vec2, plane_z: float) -> Vec3
+/// The window pixel (origin top left) where a world point is drawn. `(0, 0)` when there is no camera or window.
+fn world_to_screen(point: Vec3) -> Vec2
+module save
+/// Save an `int` under `key`. A key that starts with `prefs.` is a preference shared by every profile; any other key is progress of the current profile.
+fn set_int(key: string, value: int)
+/// Save a `float` under `key`.
+fn set_float(key: string, value: float)
+/// Save a `bool` under `key`.
+fn set_bool(key: string, value: bool)
+/// Save a `string` under `key`.
+fn set_string(key: string, value: string)
+/// The `int` saved under `key`, or `default` when there is none (or it is not a number).
+fn get_int(key: string, default: int) -> int
+/// The `float` saved under `key`, or `default`.
+fn get_float(key: string, default: float) -> float
+/// The `bool` saved under `key`, or `default`.
+fn get_bool(key: string, default: bool) -> bool
+/// The `string` saved under `key`, or `default`.
+fn get_string(key: string, default: string) -> string
+/// Is there a value under `key`?
+fn has(key: string) -> bool
+/// Forget the value under `key`.
+fn forget(key: string)
+/// Switch to another player's progress (a new profile starts empty). Preferences stay.
+fn use_profile(name: string)
+/// The profile in use (`"default"` until `use_profile`).
+fn profile() -> string
+/// Every profile that has progress.
+fn profiles() -> [string]
+/// Forget a profile's progress.
+fn delete_profile(name: string)
+/// The `string` another profile saved under `key`, without switching to it (a title screen that shows every life).
+fn peek_string(profile: string, key: string, default: string) -> string
+/// The `float` another profile saved under `key`, or `default`.
+fn peek_float(profile: string, key: string, default: float) -> float
+/// The `int` another profile saved under `key`, or `default`.
+fn peek_int(profile: string, key: string, default: int) -> int
+/// The `bool` another profile saved under `key`, or `default`.
+fn peek_bool(profile: string, key: string, default: bool) -> bool
+/// Does this profile have progress saved (a profile that was only switched to does not)?
+fn has_profile(name: string) -> bool
+/// Write the file now instead of at the next coalesced write.
+fn flush()
+module str
+/// The `Str` of a string (what a reflected component's `String` field holds).
+fn of(s: string) -> Str
+/// The string a `Str` holds.
+fn get(s: Str) -> string
+module app
+/// The environment variable `name`, or `default` when it is not set or empty (`app::env("VOLLEY_LEVEL", "levels/arena.scene.ron")`).
+fn env(name: string, default: string) -> string
+/// Show the main window of a game that opens it hidden (`Window { visible: false, .. }`), so that it never appears empty.
+fn show_window()
+/// Ask the app to exit (it finishes the frame first).
+fn quit()
+/// Start this game again (same program, same arguments and environment) once this process is gone, and exit. A game whose whole state lives in memory (another save profile, say) comes back clean this way. Call `save::flush()` first. A game run for a test (`GOBO_NO_RELAUNCH=1`) only exits.
+fn relaunch()
+module scene
+/// Unload the current scene and load this one (a `.scene.ron` the Studio wrote). It happens at the end of the frame; `SceneLoaded` and `scene::just_loaded()` tell the next frame it is there.
+fn change(path: string)
+/// As `change`, behind a fade to black and back: `seconds` out, the change, `seconds` in.
+fn fade_to(path: string, seconds: float)
+/// Load a scene on top of the current one, which stays (an overlay, a sub-level). Returns its root; `scene::unload(root)` takes it away.
+fn load(path: string) -> Entity
+/// Unload a scene loaded with `scene::load` (its root and everything in it).
+fn unload(root: Entity)
+/// The path of the current scene, `""` before the first `change`.
+fn current() -> string
+/// Is a `change` or a `fade_to` on its way? The current scene is leaving: it is still there (its behaviours still run) until the change is carried out at the end of the frame, or until a fade is black. A behaviour of the old scene that would act on the new state (end a level, count a kill) holds while this is true.
+fn changing() -> bool
+/// Is this the first frame after a scene was loaded?
+fn just_loaded() -> bool
+/// Spawn a prefab (a `.prefab.ron`, one root entity) at a position, now, and give back its root entity. Its behaviours attach at the end of the frame. It belongs to the current scene: `scene::change` takes it away. A prefab that cannot be read faults the calling system.
+fn instantiate(prefab: Asset<Prefab>, at: Vec3) -> Entity
+/// As `instantiate`, with overrides like an instance in a scene has: `{"root:Enemy.col": "3"}` sets a field of a component of the prefab's root entity (the value is RON text).
+fn instantiate_with(prefab: Asset<Prefab>, at: Vec3, overrides: Map<string, string>) -> Entity
+module asset
+/// A sound asset (`.wav`, `.ogg`, ..) by its path under the asset root.
+fn audio(path: string) -> Asset<Audio>
+/// A prefab (a `.prefab.ron`) by its path.
+fn prefab(path: string) -> Asset<Prefab>
+/// A material (`.mat.ron`) by its path.
+fn material(path: string) -> Asset<Material>
+/// A data asset (`.data.ron`) by its path.
+fn data_file(path: string) -> Asset<Data>
+/// The path an asset reference names (`""` for none): what `scene::change` and `scene::fade_to` take, for a level an `Asset<Prefab>` field (a data asset's, a behaviour's export) points at.
+fn path(a: Asset<Prefab>) -> string
+/// Fill the script `@resource struct` that the data asset's `type:` names with its values (the `parent:` chain applied; a field the asset does not set keeps the struct's default), and keep it up to date while the game runs: save the file and the resource changes. It takes effect at the end of the frame.
+fn bind(file: Asset<Data>)
+/// Start loading an asset by its path (a sound, a material, a scene, a data asset), so that `asset::ready` turns true when it is there.
+fn load(path: string)
+/// Has the asset been loaded? A scene or data asset is ready when its files read; anything else when the asset server has it (without an asset server, when the file exists). `asset::load` it first.
+fn ready(path: string) -> bool
+module ui
+/// Is the UI on screen already? False in the first frames, while the renderer still compiles what draws it: open the window (`app::show_window()`) and start heavy loading when it turns true.
+fn is_drawn() -> bool
+/// Does the player want the readable font everywhere ("Readable font always" in the settings)? Holding Shift over text shows it in the clear font either way.
+fn readable_always() -> bool
+/// Asks for the readable font everywhere (the setting); text the world wrote (`diegetic`) is never changed. The script keeps the choice in `save::set_bool("prefs.readable_always", ..)`.
+fn set_readable_always(on: bool)
+/// Is some UI text showing in the readable font right now (always on, or Shift held over a text)?
+fn readable_now() -> bool
+/// How many shader pipelines the renderer is still compiling. A loading screen stays until this is zero, or the things it hides appear one by one.
+fn compiling() -> int
+/// Spawn a `.ui.ron` as screen-space UI on the game camera. The entity is the document's root: its controller behaviour (the `"hud::Hud": ()` entry of the root) lives on it, and a reload of the file or of the script keeps that behaviour's state. A document that cannot be read faults the calling system.
+fn spawn(path: string) -> Entity
+/// Spawn a tree built with `ui::column(..)`, `ui::text(..)` and friends. It goes through the same spawner as a file: the entities are the ones a `.ui.ron` of the same tree makes.
+fn spawn_node(w: Widget) -> Entity
+/// Spawn a `.ui.ron` inside a widget of another UI (a slot), as a child of it. A UI prefab used as a widget.
+fn spawn_under(slot: Entity, path: string) -> Entity
+/// Build a widget tree inside a slot of an authored UI: what the slot held is removed first. Returns the root of the new part.
+/// The behaviour that calls it also hears `ui::Clicked` and `ui::Changed` of the widgets it built, wherever it lives (the document's controller hears them as well).
+fn fill(slot: Entity, w: Widget) -> Entity
+/// Take a UI document away, with its controller behaviour.
+fn despawn(root: Entity)
+/// The widget with this id in any document that is up; an entity that is not alive (`e.is_alive()`) when there is none.
+fn find(id: string) -> Entity
+/// The widget with this id in the document under `root`; a dead entity when there is none.
+fn find_in(root: Entity, id: string) -> Entity
+/// The button the pointer (or a finger) is pressing now; a dead entity when none is. To pick something up from a tray:
+/// the card that is held when the pointer leaves the tray is the one that goes with it.
+fn held() -> Entity
+/// The id of a widget (`""` for one without): which of many rows a `Clicked { node }` is about.
+fn id_of(node: Entity) -> string
+/// The document a widget is in; a dead entity when it is in none.
+fn root_of(node: Entity) -> Entity
+/// The text of a Text widget, or the label of a Button.
+fn set_text(node: Entity, text: string)
+/// The text of a Text or TextInput widget (the label of a Button).
+fn text_of(node: Entity) -> string
+/// How far a scroll box is scrolled, in pixels from the top, or from the left when it goes sideways (0 for a widget that does not scroll).
+fn scroll_of(node: Entity) -> float
+/// Scrolls a scroll box to this many pixels from the top (what is beyond the end of its content is cut off by the layout).
+/// A panel that is built again keeps its place with `let y = ui::scroll_of(box)`, the new tree, `ui::set_scroll(box, y)`: its content has no size until the frame after.
+fn set_scroll(node: Entity, y: float)
+/// Clicks a button (or flips a toggle) as the mouse would at the next frame: the method it names and `ui::Clicked` follow. For hands-free tests.
+fn click(node: Entity)
+/// Show or hide a widget with everything in it. A hidden widget takes no room in the layout. A reload of the file keeps it so.
+fn set_visible(node: Entity, visible: bool)
+/// The document the menu keys are for (`menu_up`, `menu_down`, `menu_left`, `menu_right`, `menu_confirm`, `menu_hold` of the input map): its buttons, sliders and toggles take the focus, which is styled like the pointer's `hover`. A dead entity ends it. The focus starts on the first widget; `ui::focus(node)` picks another.
+fn focus_scope(root: Entity)
+/// The menu keys are for no document: nothing has the focus.
+fn clear_focus_scope()
+/// Gives the focus to this widget as soon as it is on the screen (inside the document of `focus_scope`).
+fn focus(node: Entity)
+/// The widget that has the focus; a dead entity when none has.
+fn focused() -> Entity
+/// Does this widget have the focus?
+fn is_focused(node: Entity) -> bool
+/// A widget that is confirmed by holding the `menu_hold` action for this many seconds (a melt, a reset). 0 takes it away: a plain confirm clicks it again.
+fn set_hold(node: Entity, seconds: float)
+/// How far the hold on the focused widget is: 0 to 1.
+fn hold_progress() -> float
+/// Inside an `on_change` method of a `< value >` button: which way the player pushed, -1 (left) or 1 (right).
+fn nav_step() -> int
+/// A widget's `left`, `top`, `width`, `height` (pixels) or `opacity` (the alpha of its background, 0 to 1) moving from `from` to `to` over `seconds`, in `steps` whole steps (0 is smooth). A new glide of the same property replaces the running one.
+fn glide(node: Entity, prop: string, from: float, to: float, seconds: float, steps: int)
+/// A widget's `background`, text `color` or `border_color` moving between two colours (`"#rrggbb"` or `"#rrggbbaa"`), like `glide`.
+fn glide_color(node: Entity, prop: string, from: string, to: string, seconds: float, steps: int)
+/// Is this widget still moving?
+fn gliding(node: Entity) -> bool
+/// "Calm menus": every tween jumps to its end at once.
+fn set_calm(on: bool)
+/// A disabled widget does not react to the pointer and shows its `disabled` style.
+fn set_enabled(node: Entity, enabled: bool)
+/// The value of a Slider or a Progress.
+fn set_value(node: Entity, v: float)
+/// The value of a Slider or a Progress.
+fn value_of(node: Entity) -> float
+/// A Toggle's state.
+fn set_on(node: Entity, on: bool)
+/// A Toggle's state.
+fn is_on(node: Entity) -> bool
+/// The rows of a List.
+fn set_items(node: Entity, items: [string])
+/// A box. `props` is a list of `key: value` pairs separated by `;`: the layout and colours of the widget (`gap: 8; padding: 12; background: $panel`) and `id`, `class`, `on_click`, `on_change`.
+fn panel(props: string, kids: [Widget]) -> Widget
+/// A box that stacks its children top to bottom (`direction: column`).
+fn column(props: string, kids: [Widget]) -> Widget
+/// A box that lines its children up left to right (`direction: row`).
+fn row(props: string, kids: [Widget]) -> Widget
+/// A box whose children lie over each other (`display: stack`).
+fn stack(props: string, kids: [Widget]) -> Widget
+/// A box that lays its children out in a grid: `columns: 3`.
+fn grid(props: string, kids: [Widget]) -> Widget
+/// A box that scrolls its children with the wheel, or by dragging them (a finger); a button that is dragged is not clicked. `overflow: scroll_x` goes sideways.
+fn scroll(props: string, kids: [Widget]) -> Widget
+/// Text. `{name}` or `{name:0.0}` in it is bound to the field `name` of the document's controller: the text is rewritten only when the field's value changed (write a literal brace as `\{`).
+fn text(content: string, props: string) -> Widget
+/// A picture, by its path under the asset root.
+fn image(path: string, props: string) -> Widget
+/// A button. `on_click: pause` names a method of the controller (`fn pause(var self)`); every click is also the event `ui::Clicked`.
+fn button(label: string, props: string) -> Widget
+/// A button drawn with what is in it (a picture, a name and a price) instead of a label. The click is the whole box's.
+fn card(props: string, kids: [Widget]) -> Widget
+/// A slider: `min`, `max`, `value`, `step`, `on_change`.
+fn slider(props: string) -> Widget
+/// An on/off switch: `on: true`, `on_change`.
+fn toggle(label: string, props: string) -> Widget
+/// A bar that shows `value` (0 to 1) of its width.
+fn progress(props: string) -> Widget
+/// Rows of text.
+fn list(items: [string], props: string) -> Widget
+/// A line of editable text: `placeholder`, `on_change`.
+fn text_input(props: string) -> Widget
+module input
+/// Is the action held (a button down, an axis or vec2 pushed past half way)?
+fn pressed(action: Action) -> bool
+/// Did it start this frame?
+fn just_pressed(action: Action) -> bool
+/// Did it end this frame?
+fn just_released(action: Action) -> bool
+/// The value of an axis action, -1 to 1 (a button is 0 or 1; a vec2's x).
+fn axis(action: Action) -> float
+/// The value of a vec2 action, at most length 1 (an axis is `(x, 0)`).
+fn vec2(action: Action) -> Vec2
+/// The cursor in window pixels (origin top left); where it was last seen when it left.
+fn mouse_position() -> Vec2
+/// How far the mouse moved this frame, in pixels.
+fn mouse_delta() -> Vec2
+/// Switch an input context on (the `context` an action of the map names): its actions read
+/// again. Every context starts on.
+fn enable_context(name: string)
+/// Switch an input context off: its actions read as released until it is enabled again. The
+/// usual pairing is a state hook: `@on(enter(GameState::Menu)) fn f() { input::disable_context("game"); input::enable_context("menu") }`.
+fn disable_context(name: string)
+/// Is the input context on?
+fn context_enabled(name: string) -> bool
+/// Is a gamepad connected?
+fn gamepad_connected() -> bool
+/// What was pressed this frame (the first key, mouse button or gamepad button), as the text `rebind` takes
+/// (`"key:KeyF"`, `"mouse:Left"`, `"pad:South"`); `""` when nothing was. A controls screen waits for it.
+fn last_pressed() -> string
+/// Replace the bindings of an action by one: `"key:KeyF"`, `"mouse:Left"`, `"pad:South"`,
+/// `"padaxis:LeftStickX"`, `"stick:Left"`, `"chord:Shift+KeyW"`. `"up=key:KeyI"` (a direction, then
+/// a key) rebinds one direction of the action's WASD-style binding and keeps the rest (`up`,
+/// `down`, `left`, `right`; `neg`, `pos` of a two-key axis). False (and nothing changes) when the
+/// text is not a binding.
+fn rebind(action: Action, binding: string) -> bool
+/// Replace every binding of an action by these (`["key:KeyF", "pad:West"]`), and keep the change like a `rebind`.
+/// A controls screen reads `bindings`, swaps the keyboard's or the gamepad's and sets the whole list, so the
+/// other device keeps its buttons. False (and nothing changes) when a text is not a binding or the list is empty.
+fn set_bindings(action: Action, bindings: [string]) -> bool
+/// The bindings the action map gave an action, in the spelling `bindings` uses: to tell what a player changed.
+fn default_bindings(action: Action) -> [string]
+/// Put an action's bindings back as the action map has them.
+fn reset_bindings(action: Action)
+/// The keys of one direction of an action's WASD-style binding, as text (`"KeyW,ArrowUp"`;
+/// `""` when the action has no such direction): `input::slot(Action::Move, "up")`.
+fn slot(action: Action, slot: string) -> string
+/// The bindings of an action, in the spelling `rebind` takes (for a controls screen).
+fn bindings(action: Action) -> [string]
+module lang
+/// The text of a key in the player's language: `lang::t("menu.play")`, with values `lang::t("fish(n={n}, who={who})")`. `n` chooses the plural. In the interface write the key itself: `ui::set_text(node, "@menu.play")`.
+fn t(key: string) -> string
+/// Is there a text for this key?
+fn has(key: string) -> bool
+/// The codes of the languages of the game (`en`, `pt-BR`): the files of `assets/lang/`.
+fn all() -> [string]
+/// What a language calls itself, for the menu that chooses one.
+fn name_of(code: string) -> string
+/// The language that speaks now.
+fn current() -> string
+/// Another language, from now on and the next time the game starts.
+fn set(code: string)
+/// The next one of `all`: a button that goes through them.
+fn next()
+module phone
+/// Does the game run on a phone or a tablet?
+fn is_phone() -> bool
+/// A short touch under the finger: `"light"` (a button), `"medium"` (something lands), `"heavy"` (a hit).
+fn tap(kind: string)
+/// Vibrates for some seconds (5 at most), `strength` from 0 to 1. For a touch of the interface `tap` is better.
+fn vibrate(seconds: float, strength: float)
+/// The switch of your settings screen: off, `tap` and `vibrate` do nothing.
+fn set_vibration(on: bool)
+/// May the game send notifications? `"unasked"`, `"asking"`, `"allowed"`, `"refused"`.
+fn notifications() -> string
+/// Android's question, when the player has a reason to say yes (not on the first screen): it is asked twice at most, ever.
+fn ask_notifications()
+/// A notification some seconds from now, also when the game is closed. The same `id` again replaces the one that waits. The phone may take some minutes more.
+fn notify_in(id: string, title: string, text: string, seconds: float)
+/// Takes a notification back, one that waits or one that is shown.
+fn cancel(id: string)
+fn cancel_all()
+/// The `id` of the notification the player tapped to come here, said once; `""` when there was none.
+fn opened_by() -> string
+/// Keeps the screen on while nobody touches it: a cutscene, a game of waiting. Turn it off again.
+fn keep_awake(on: bool)
+/// Opens a web page or a mail (`https://…`, `mailto:…`) in its own app.
+fn open_link(url: string)
+/// Lets the player send a text with an app of their choice.
+fn share(text: string)
+/// The same with a picture of the next frame: hide the buttons first.
+fn share_picture(text: string)
+/// The stars of the store over the game, after a good moment. The store decides whether it shows them, and does not say.
+fn ask_review()
+module screen
+/// The game on the whole screen, without a border, or in its window.
+fn set_full(on: bool)
+/// Is the game on the whole screen?
+fn is_full() -> bool
+/// How much of the width and of the height of the window the 3D cameras draw, 0.25 to 1: less is faster and softer. The interface stays sharp.
+fn set_sharp(part: float)
+fn sharp() -> float
+/// The most pixels the 3D cameras draw, in millions, whatever the size of the window (0: no limit). A picture that is 60 a second in a small window stays so on a screen with four times the pixels.
+fn set_limit(millions: float)
+fn limit() -> float
+/// Keeps the game at so many pictures a second (30, 60; 0: off): the 3D cameras draw less when the pictures are late, and more again when there is time. `set_sharp` and `set_limit` stay the most it draws.
+fn set_auto(rate: float)
+fn is_auto() -> bool
+/// The side of the shadow map of the sun, in texels (512 to 8192; Bevy begins with 2048).
+fn set_shadows(size: int)
+fn shadows() -> int
+/// Wait for the screen before the next picture (no tearing), or draw as fast as it goes.
+fn set_sync(on: bool)
+fn is_sync() -> bool
+/// Has the player this window in front? (The system slows a hidden one down: its `rate` says nothing.)
+fn is_front() -> bool
+/// Pictures a second, over the last second or so.
+fn rate() -> float
+/// How many pixels the 3D cameras draw now: width and height.
+fn pixels() -> Vec2
+module touch
+/// A stick for an action with two directions, on the `"left"` or the `"right"` half of the screen: it appears under the finger.
+fn stick(action: string, side: string)
+/// A round button that presses an action. `x` and `y` are its middle, from the left and the top; negative: from the right and the bottom.
+fn button(action: string, label: string, x: float, y: float)
+/// Takes every control away.
+fn clear()
+/// Was the last input a finger? (Say "tap" and not "press R".)
+fn is_used() -> bool
+/// Does a finger that is on no control work as the mouse? It does from the start.
+fn set_mouse(on: bool)
+/// Keeps what is inside a widget of the interface (the root of a HUD, a menu) clear of a camera hole: its padding grows by what the hole takes. Once, after `ui::spawn`.
+fn keep_clear(node: Entity)
+/// How much of the left edge a camera hole takes, in the pixels of the interface.
+fn safe_left() -> float
+fn safe_top() -> float
+fn safe_right() -> float
+fn safe_bottom() -> float

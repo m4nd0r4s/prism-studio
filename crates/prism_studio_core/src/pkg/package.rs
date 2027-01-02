@@ -334,6 +334,10 @@ pub struct AndroidSpec {
     /// What the app asks Android to be allowed to do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<String>,
+    /// Classes of `java` that hand a file to another app (a `ContentProvider`): `dev.prism.phone.Pictures`
+    /// answers at `<application id>.pictures`, and only who is given the address may read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<String>,
     /// `<meta-data>` of the app; `[export.android] meta_data` of the project comes first.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_data: BTreeMap<String, String>,
@@ -363,6 +367,13 @@ impl AndroidSpec {
             if !word(n) || !n.contains('.') {
                 p.push(format!(
                     "android.permissions: `{n}` must be a whole name, like `android.permission.INTERNET`"
+                ));
+            }
+        }
+        for n in &self.providers {
+            if !word(n) || !n.contains('.') {
+                p.push(format!(
+                    "android.providers: `{n}` must be a class with its package, like `dev.prism.phone.Pictures`"
                 ));
             }
         }

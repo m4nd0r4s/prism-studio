@@ -1,0 +1,34 @@
+// The title: play, the language and the vibration. Controller of assets/ui/title.ui.ron; its fields are the `{name}`s in the texts.
+use game
+use game::Screen
+use lang
+use phone
+use save
+use state
+use ecs::{@behaviour, @on}
+
+@behaviour
+struct Title {
+    var tongue: string = ""
+    var buzz: string = "on"
+    var record: string = ""
+}
+
+impl Title {
+    @on(update)
+    fn update(var self, dt: float) {
+        self.tongue = lang::name_of(lang::current())
+        self.buzz = if game::buzz() { "on" } else { "off" }
+        let best = save::get_int("best", 0)
+        self.record = if best > 0 { lang::t("record(n={best})") } else { "" }
+    }
+
+    fn play(var self) { state::set(Screen::Playing) }
+    fn next_language(var self) { lang::next() }
+    fn switch_buzz(var self) {
+        let on = not game::buzz()
+        save::set_bool("prefs.buzz", on)
+        phone::set_vibration(on)
+        phone::tap("medium")
+    }
+}

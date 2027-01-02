@@ -1,0 +1,20 @@
+[package]
+id = "prism.chance"
+version = "0.1.0"
+name = "Chance"
+description = "Luck that is fair: tables where each thing has its weight, a promise that the rare one comes in time, bags that give everything once before anything twice, and numbers from a seed: a daily challenge, or a code to play what a friend played."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["random", "loot", "seed", "shuffle", "daily", "table", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Gameplay"

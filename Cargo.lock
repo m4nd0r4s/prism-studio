@@ -1124,6 +1124,7 @@ dependencies = [
  "ron",
  "serde",
  "symphonia",
+ "web-sys",
 ]
 
 [[package]]

@@ -1,0 +1,20 @@
+[package]
+id = "prism.languages"
+version = "0.1.0"
+name = "Languages"
+description = "A game in several languages: one text file per language, values and plurals in a text, the player's own language at the first start, a choice that is remembered, and an interface that changes language while it is on the screen. Says which texts a language lacks."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["language", "translation", "localization", "i18n", "text", "ui", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Languages"

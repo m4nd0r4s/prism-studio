@@ -1,6 +1,6 @@
 [package]
 id = "prism.ads"
-version = "0.1.0"
+version = "0.1.1"
 name = "Ads"
 description = "Ads in a mobile game: rewarded (watch to the end, get a life), full screen and banner, from Google AdMob on Android. Asks for consent where the law wants it, shows Google's test ads until you put your own ids in, and a stand-in ad on the computer."
 authors = ["Prism"]

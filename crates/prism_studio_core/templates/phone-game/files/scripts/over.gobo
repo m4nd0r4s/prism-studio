@@ -1,0 +1,30 @@
+// The end of a round: controller of assets/ui/over.ui.ron.
+use game::{Game, Screen}
+use lang
+use phone
+use save
+use state
+use ecs::{res, @behaviour, @on}
+
+@behaviour
+struct Over {
+    var points: int = 0
+    var record: string = ""
+}
+
+impl Over {
+    @on(update)
+    fn update(var self, dt: float) {
+        let g = res<Game>()
+        self.points = g.points
+        let best = save::get_int("best", 0)
+        self.record = if g.new_best { lang::t("record.new") } else { lang::t("record(n={best})") }
+    }
+
+    fn again(var self) { state::set(Screen::Playing) }
+    fn home(var self) { state::set(Screen::Title) }
+    fn tell(var self) {
+        let n = self.points
+        phone::share_picture(lang::t("share.text(n={n})"))
+    }
+}

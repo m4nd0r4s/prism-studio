@@ -1,0 +1,28 @@
+// The interface of prism.gestures (made by `cargo test` in crate/): the gestures module.
+module gestures
+/// A quick move of one finger: `"left"`, `"right"`, `"up"` or `"down"` on the frame it is long enough (the finger is still down); `""` else. `at` is where it began.
+fn swipe() -> string
+/// A finger came and went in one place.
+fn tapped() -> bool
+/// The second of two quick taps in one place. (The first was `tapped` already, and so is this one.)
+fn double_tapped() -> bool
+/// A finger has rested in one place for about half a second. Once; it is no tap when it goes.
+fn held() -> bool
+/// Where the last of them was, in the pixels of the window: for `camera::screen_to_world`. Between the fingers for a pinch.
+fn at() -> Vec2
+/// Is a finger on the screen (and not on a button)?
+fn is_down() -> bool
+/// Does a finger move over the screen?
+fn is_dragging() -> bool
+/// How far it moved in this frame, in the pixels of the window, y down. Two fingers together count too: a map moves while it is zoomed.
+fn drag() -> Vec2
+/// How much two fingers went apart in this frame: 1 is not at all, 1.1 a tenth further. Multiply your zoom by it. On the computer it is the wheel.
+fn pinch() -> float
+/// How far two fingers turned about each other in this frame, in radians; positive with the hands of a clock.
+fn twist() -> float
+/// Listens to how the phone is held. It costs battery: off when the game does not need it. `false`: this phone cannot tell.
+fn set_tilt(on: bool) -> bool
+/// How the phone is tilted from how it was held at the start, from -1 to 1 (30 degrees): `x` to the right, `y` away from the player. On the computer the arrow keys.
+fn tilt() -> Vec2
+/// The way the phone is held now is level: when a round begins, or for a button "centre".
+fn level()

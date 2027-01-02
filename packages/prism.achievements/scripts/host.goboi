@@ -1,0 +1,27 @@
+// The interface of prism.achievements (made by `cargo test` in crate/): the achievements module.
+module achievements
+/// The list of the game: a `.data.ron` of type `Achievements`. Once, when the game starts.
+fn open(path: string)
+/// One more, or `n` more, of what the achievement counts. When there are enough it is earned, once.
+fn add(id: string, n: int)
+/// The best so far: a level, a height, a score. A smaller one than before changes nothing.
+fn reach(id: string, n: int)
+/// Earned now, whatever it counts.
+fn unlock(id: string)
+fn is_earned(id: string) -> bool
+/// The `id` of an achievement that was just earned, each one once; `""` when there is none. For a sound, or a card of your own.
+fn news() -> string
+/// Every `id`, in the order of the file. Empty while it loads.
+fn all() -> [string]
+fn title(id: string) -> string
+/// What to do for it; `"?"` while it is a secret.
+fn text(id: string) -> string
+fn icon(id: string) -> string
+/// How many there are, up to `goal`.
+fn progress(id: string) -> int
+/// How many it takes.
+fn goal(id: string) -> int
+/// The card of this package (on at the start). Off: draw your own with `news`.
+fn set_card(on: bool)
+/// None was ever earned: for trying them, or for "erase everything".
+fn forget()

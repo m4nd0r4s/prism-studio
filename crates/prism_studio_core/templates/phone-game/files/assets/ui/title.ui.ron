@@ -1,0 +1,45 @@
+// The first screen (scripts/title.gobo). A text that starts with `@` is a key of assets/lang/*.lang.
+(
+    version: 1,
+    role: Level,
+    name: "Title",
+    entities: [
+        ( id: "title", name: "Title", components: {
+            "title::Title": (),
+            "UiWidget": ( kind: Panel, class: "page" ),
+        } ),
+        ( id: "name", name: "Name", parent: "title", components: {
+            "UiWidget": ( kind: Text, class: "title" ),
+            "Text": ( "@title" ),
+        } ),
+        ( id: "how", name: "How", parent: "title", components: {
+            "UiWidget": ( kind: Text, class: "small" ),
+            "Text": ( "@how" ),
+        } ),
+        ( id: "play", name: "Play", parent: "title", components: {
+            "UiWidget": ( kind: Button, on_click: "play" ),
+        } ),
+        ( id: "play_label", name: "Label", parent: "play", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "@play" ),
+        } ),
+        ( id: "tongue", name: "Tongue", parent: "title", components: {
+            "UiWidget": ( kind: Button, class: "choice", on_click: "next_language" ),
+        } ),
+        ( id: "tongue_label", name: "Label", parent: "tongue", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "{tongue}" ),
+        } ),
+        ( id: "buzz", name: "Buzz", parent: "title", components: {
+            "UiWidget": ( kind: Button, class: "choice", on_click: "switch_buzz" ),
+        } ),
+        ( id: "buzz_label", name: "Label", parent: "buzz", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "@buzz.{buzz}" ),
+        } ),
+        ( id: "record", name: "Record", parent: "title", components: {
+            "UiWidget": ( kind: Text, class: "warm" ),
+            "Text": ( "{record}" ),
+        } ),
+    ],
+)

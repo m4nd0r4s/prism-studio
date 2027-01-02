@@ -33,6 +33,16 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("public.app-category.utilities", "Utilities"),
 ];
 
+/// What the panel exports: the value of `[export] platform` and its name.
+pub const PLATFORMS: &[(&str, &str)] = &[("", "Computer"), ("android", "Android"), ("web", "Web")];
+
+/// `[export.android] orientation` and its name; the first is the default.
+pub const ORIENTATIONS: &[(&str, &str)] = &[
+    ("landscape", "Landscape"),
+    ("portrait", "Portrait"),
+    ("any", "Any"),
+];
+
 /// The icon must be at least this many pixels on a side (the icns goes up to 1024).
 pub const ICON_MIN_PX: u32 = 512;
 
@@ -52,6 +62,10 @@ pub enum Field {
     Out,
     /// The build profile exported by default.
     Target,
+    /// What it is built for (empty: this computer).
+    Platform,
+    /// How a phone is held (`[export.android]`).
+    Orientation,
     /// The Cargo features of a build profile, comma separated.
     Features(String),
     Strip,
@@ -76,6 +90,8 @@ impl Field {
             Field::Icon => "icon".into(),
             Field::Out => "out".into(),
             Field::Target => "target".into(),
+            Field::Platform => "platform".into(),
+            Field::Orientation => "orientation".into(),
             Field::Features(p) => format!("features.{p}"),
             Field::Strip => "strip".into(),
             Field::Zip => "zip".into(),
@@ -99,6 +115,8 @@ impl Field {
             Field::Icon => "Icon file",
             Field::Out => "Output folder",
             Field::Target => "Profile",
+            Field::Platform => "Platform",
+            Field::Orientation => "Screen",
             Field::Features(_) => "Features",
             Field::Strip => "Strip symbols",
             Field::Zip => "Also a zip",
@@ -110,6 +128,7 @@ impl Field {
     /// The key in `[export]`, when it is one.
     fn key(&self) -> Option<&'static str> {
         Some(match self {
+            Field::Platform => "platform",
             Field::Title => "title",
             Field::Identifier => "identifier",
             Field::Version => "version",
@@ -126,7 +145,7 @@ impl Field {
             Field::Zip => "zip",
             Field::Prune => "prune",
             Field::AutoBump => "auto_bump",
-            Field::Features(_) => return None,
+            Field::Features(_) | Field::Orientation => return None,
         })
     }
 }
@@ -265,6 +284,20 @@ pub fn check(project: &Project, field: &Field, text: &str) -> Check {
                 Check::err(format!("No build profile `{t}`"))
             }
         }
+        Field::Platform => {
+            if PLATFORMS.iter().any(|(id, _)| *id == t) || t == super::host_platform() {
+                Check::default()
+            } else {
+                Check::err(format!("`{t}`: android, web, or nothing for this computer"))
+            }
+        }
+        Field::Orientation => {
+            if ORIENTATIONS.iter().any(|(id, _)| *id == t) {
+                Check::default()
+            } else {
+                Check::err(format!("`{t}`: landscape, portrait or any"))
+            }
+        }
         Field::Features(_) => {
             for f in features_of(t) {
                 if super::is_studio_feature(&f) {
@@ -367,6 +400,8 @@ pub fn read(project: &Project, field: &Field) -> String {
         Field::Icon => s(&e.icon),
         Field::Out => s(&e.out),
         Field::Target => s(&e.target),
+        Field::Platform => s(&e.platform),
+        Field::Orientation => s(&e.android.orientation),
         Field::Features(p) => super::profiles(project.manifest())
             .into_iter()
             .find(|b| &b.name == p)
@@ -400,6 +435,14 @@ pub fn apply(doc: &mut ManifestDoc, field: &Field, text: &str) -> Result<(), Str
         }
         let arr: toml_edit::Array = list.iter().map(String::as_str).collect();
         return e(doc.set(&["targets", profile, "features"], arr));
+    }
+    if *field == Field::Orientation {
+        let key = ["export", "android", "orientation"];
+        return if t.is_empty() {
+            doc.remove(&key).map(drop).map_err(|e| e.to_string())
+        } else {
+            e(doc.set(&key, t))
+        };
     }
     let Some(key) = field.key() else {
         return Ok(());
@@ -490,6 +533,20 @@ pub fn icon_preview(project: &Project, icon: &str) -> Option<std::path::PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_platform_and_the_screen_land_in_the_manifest() {
+        let mut doc = ManifestDoc::parse("Prism.toml", "[project]\nname = \"g\"\n").unwrap();
+        apply(&mut doc, &Field::Platform, "android").unwrap();
+        apply(&mut doc, &Field::Orientation, "portrait").unwrap();
+        let e = &doc.manifest().export;
+        assert_eq!(e.platform.as_deref(), Some("android"));
+        assert_eq!(e.android.orientation.as_deref(), Some("portrait"));
+        apply(&mut doc, &Field::Platform, "").unwrap();
+        apply(&mut doc, &Field::Orientation, "").unwrap();
+        let e = &doc.manifest().export;
+        assert!(e.platform.is_none() && e.android.orientation.is_none());
+    }
 
     #[test]
     fn numbers_are_dotted_digits() {

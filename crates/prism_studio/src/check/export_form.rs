@@ -123,7 +123,8 @@ pub fn form(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         ui::entity(w, "studio.export.footer").is_some()
     });
     p.act(6, "the form: sections, rows, the sticky footer", |w, r| {
-        for sec in ["identity", "icon", "metadata", "build", "assets", "output"] {
+        for sec in [
+            "platform", "identity", "icon", "metadata", "build", "assets", "output"] {
             r.ok(
                 ui::entity(w, &format!("studio.export.section.{sec}")).is_some(),
                 format!("export form: the {sec} section"),
@@ -180,6 +181,35 @@ pub fn form(p: &mut Prog, shots: &Option<PathBuf>, tmp: &Path) {
         );
     });
     p.shot(shots, "export_form_top");
+
+    // for a phone: how it is held, and another button than Run
+    p.act(4, "export for Android", |w, _| {
+        set(w, Field::Platform, "android")
+    });
+    p.act(8, "the form for a phone", |w, r| {
+        for (id, there) in [
+            ("field.orientation.row", true),
+            ("install", true),
+            ("run", false),
+        ] {
+            r.ok(
+                ui::entity(w, &format!("studio.export.{id}")).is_some() == there,
+                format!("export form: for Android {id} is there: {there}"),
+            );
+        }
+        r.ok(
+            toml(w).contains("platform = \"android\""),
+            "export form: the platform is in Prism.toml",
+        );
+    });
+    p.shot(shots, "export_form_android");
+    p.act(4, "this computer again", |w, _| set(w, Field::Platform, ""));
+    p.act(6, "the form for this computer", |w, r| {
+        r.ok(
+            ui::entity(w, "studio.export.run").is_some() && read(w, &Field::Platform).is_empty(),
+            "export form: back to this computer",
+        );
+    });
 
     // the Assets plan (with an asset nothing uses, so there is something to drop)
     p.until("the assets plan is in", 180, |w| {

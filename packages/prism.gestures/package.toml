@@ -1,0 +1,23 @@
+[package]
+id = "prism.gestures"
+version = "0.1.0"
+name = "Gestures"
+description = "What fingers say: swipe, tap, double tap, hold, drag, pinch and twist, and how the phone is tilted. On the computer the mouse, its wheel and the arrow keys say the same, so the game is made and tried there."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["input", "touch", "gestures", "swipe", "pinch", "tilt", "mobile", "android", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Touch"
+
+[android]
+java = "android/java/"

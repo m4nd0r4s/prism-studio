@@ -1,0 +1,27 @@
+// The water: an upright view that always shows at least 9 x 16 units, whatever the phone (a taller one sees more of it).
+(
+    version: 1,
+    role: Level,
+    name: "Main",
+    entities: [
+        ( id: "camera", name: "Camera", components: {
+            "Camera3d": (),
+            "Transform": ( translation: (0.0, 0.0, 20.0) ),
+            "Camera": ( clear_color: Custom(Srgba((red: 0.03, green: 0.16, blue: 0.24, alpha: 1.0))) ),
+            "Projection": Orthographic(( near: 0.0, far: 1000.0, viewport_origin: (0.5, 0.5), scaling_mode: AutoMin(min_width: 9.0, min_height: 16.0), scale: 1.0, area: (min: (-1.0, -1.0), max: (1.0, 1.0)) )),
+        } ),
+        ( id: "sun", name: "Sun", components: {
+            "DirectionalLight": ( illuminance: 9000.0 ),
+            "Transform": ( rotation: Euler(-0.7, 0.5, 0.0) ),
+        } ),
+        ( id: "far", name: "Far sand", components: {
+            "Transform": ( translation: (0.0, -9.6, -12.0) ),
+            "PrimitiveMesh": ( shape: Quad(60.0, 5.0), color: (0.07, 0.3, 0.38) ),
+        } ),
+        ( id: "near", name: "Near sand", components: {
+            "Transform": ( translation: (0.0, -10.6, -10.0) ),
+            "PrimitiveMesh": ( shape: Quad(60.0, 5.0), color: (0.1, 0.38, 0.44) ),
+        } ),
+        ( id: "sea", name: "Sea", components: { "sea::Sea": ( first_gap: 1.0, min_gap: 0.35 ) } ),
+    ],
+)

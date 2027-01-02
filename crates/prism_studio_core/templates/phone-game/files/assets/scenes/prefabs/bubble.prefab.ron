@@ -1,0 +1,13 @@
+// A bubble (scripts/bubble.gobo).
+(
+    version: 1,
+    role: Prefab,
+    name: "Bubble",
+    entities: [
+        ( id: "bubble", name: "Bubble", components: {
+            "Transform": ( translation: (0.0, 0.0, 0.0) ),
+            "PrimitiveMesh": ( shape: Sphere(0.85), color: (0.35, 0.85, 0.95) ),
+            "bubble::Bubble": ( size: 0.85, speed: 3.0, points: 1 ),
+        } ),
+    ],
+)

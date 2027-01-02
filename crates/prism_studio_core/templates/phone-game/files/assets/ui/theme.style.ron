@@ -1,0 +1,48 @@
+// The look of the UI: colours and sizes as tokens, and the classes the widgets name. Big letters and big buttons: a finger is
+// wider than a mouse, and a phone is held at arm's length.
+(
+    tokens: {
+        "ink": "#eafcff",
+        "quiet": "#9fd4dd",
+        "warm": "#ffb86b",
+        "button": "#ff8a5c",
+        "button_hover": "#ff9c74",
+        "button_press": "#e06f42",
+        "button_off": "#6b5a55",
+        "glass": "#ffffff1f",
+        "glass_press": "#ffffff3d",
+        // the font of every text, with the letters of most languages of Europe (Bevy's own has only those of English)
+        "font": "fonts/FiraSans-Regular.ttf",
+        "text_size": 26.0,
+        "title_size": 52.0,
+        "small_size": 19.0,
+    },
+    classes: {
+        "page": ( width: "100%", height: "100%", direction: "column", align: "center", justify: "center", gap: 22.0, padding: [24.0, 24.0] ),
+        "bar": ( width: "100%", direction: "row", align: "start", justify: "between", padding: [18.0, 22.0] ),
+        "title": ( font: "$font", color: "$ink", font_size: "$title_size", text_align: "center" ),
+        "label": ( font: "$font", color: "$ink", font_size: "$text_size", text_align: "center" ),
+        "warm": ( font: "$font", color: "$warm", font_size: "$text_size", text_align: "center" ),
+        "small": ( font: "$font", color: "$quiet", font_size: "$small_size", text_align: "center" ),
+        "button": (
+            background: "$button",
+            padding: [18.0, 40.0],
+            radius: 34.0,
+            hover: (background: "$button_hover"),
+            pressed: (background: "$button_press"),
+            disabled: (background: "$button_off"),
+            min_width: 240.0,
+            justify: "center",
+            align: "center",
+        ),
+        "choice": (
+            background: "$glass",
+            padding: [13.0, 26.0],
+            radius: 26.0,
+            pressed: (background: "$glass_press"),
+            min_width: 240.0,
+            justify: "center",
+            align: "center",
+        ),
+    },
+)

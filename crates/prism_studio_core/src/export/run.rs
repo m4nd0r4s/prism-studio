@@ -969,7 +969,10 @@ fn compile(
 fn android_manifest(project: &Project) -> Result<PathBuf, String> {
     let path = project.cargo_toml();
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let text = super::android::cargo_manifest(project.root(), &text)?;
+    let text = {
+        let small = project.manifest().export.android.small.unwrap_or(true);
+        super::android::cargo_manifest(project.root(), &text, small)?
+    };
     let dir = project.root().join(super::android::GEN_DIR);
     let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
     fs::create_dir_all(&dir).map_err(fail)?;
@@ -1010,6 +1013,14 @@ fn package_android(
     fs::remove_dir_all(dir).map_err(|e| fail("the staged files", &e))?;
     let natives = crate::pkg::native::native_packages(project.packages())
         .map_err(|e| fail("the packages", &e))?;
+    // Android takes a PNG; the icon can be the `.icns` the Studio made of one
+    let s = &super::Settings {
+        icon: s
+            .icon
+            .as_ref()
+            .and_then(|i| super::fields::icon_preview(project, &i.to_string_lossy())),
+        ..s.clone()
+    };
     let extras = super::android::Extras::of(&natives, &project.manifest().export.android.meta_data);
     let (_, own_key) = super::android::package(
         tools,

@@ -1,0 +1,25 @@
+[package]
+id = "prism.store"
+version = "0.1.0"
+name = "Store"
+description = "Sells things in a mobile game: what is bought once and kept (no ads, a new chapter) and what is used up (coins), through Google Play on Android. Nothing paid for is lost when the game is closed, and a stand-in shop on the computer tries it all without money."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["store", "shop", "purchases", "billing", "mobile", "android", "monetization", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Store"
+
+[android]
+java = "android/java/"
+dependencies = ["com.android.billingclient:billing:9.2.1"]
+permissions = ["android.permission.INTERNET", "com.android.vending.BILLING"]

@@ -10,6 +10,7 @@
 //! * `is_used()`: the player's last input was a finger;
 //! * `safe_left()`, `safe_right()`, `safe_top()`, `safe_bottom()`: how much of each edge a camera hole
 //!   or a round corner takes;
+//! * `keep_clear(node)`: a widget of the interface whose content stays out of that by itself;
 //! * `set_mouse(on)`: a finger that is on no control works as the mouse (on from the start).
 //!
 //! The controls are hidden until the first touch, so one build is right for a computer too. A
@@ -385,6 +386,29 @@ fn safe_area(mut touch: ResMut<Touch>, windows: Query<&Window, With<PrimaryWindo
     }
 }
 
+/// An interface node whose padding grows by the safe area; it keeps the padding of its document.
+#[derive(Component, Clone, Copy)]
+struct Clear(UiRect);
+
+fn keep_clear(touch: Res<Touch>, mut nodes: Query<(&mut Node, Ref<Clear>)>) {
+    let add = |own: Val, safe: f32| match own {
+        _ if safe <= 0.0 => own,
+        Val::Px(v) => px(v + safe),
+        _ => px(safe),
+    };
+    for (mut node, own) in &mut nodes {
+        if !touch.is_changed() && !own.is_changed() {
+            continue;
+        }
+        let UiRect { left, right, top, bottom } = own.0;
+        let s = touch.safe;
+        let padding = UiRect { left: add(left, s.x), top: add(top, s.y), right: add(right, s.z), bottom: add(bottom, s.w) };
+        if node.padding != padding {
+            node.padding = padding;
+        }
+    }
+}
+
 // ---- the Gobo module ------------------------------------------------------------------------------
 
 pub struct Api;
@@ -427,6 +451,16 @@ impl Api {
     pub fn set_mouse(ctx: &mut HostCtx, on: bool) {
         ctx.world().resource_mut::<Touch>().mouse = on;
     }
+    /// Keeps what is inside a widget of the interface (the root of a HUD, a menu) clear of a camera hole: its padding grows by what the hole takes. Once, after `ui::spawn`.
+    pub fn keep_clear(ctx: &mut HostCtx, node: gobo::EntityId) -> Result<(), String> {
+        let e = Entity::from_bits(node.0);
+        let world = ctx.world();
+        if world.get::<Clear>(e).is_none() {
+            let own = world.get::<Node>(e).ok_or("touch::keep_clear: this is not a widget of the interface")?.padding;
+            world.entity_mut(e).insert(Clear(own));
+        }
+        Ok(())
+    }
     /// How much of the left edge a camera hole takes, in the pixels of the interface.
     pub fn safe_left(ctx: &mut HostCtx) -> f64 {
         ctx.world().resource::<Touch>().safe.x as f64
@@ -461,7 +495,7 @@ fn systems(app: &mut App) {
     app.init_resource::<Touch>().add_message::<TouchInput>().add_message::<AppLifecycle>();
     app.add_systems(PreUpdate, fingers.after(bevy::input::InputSystems).before(InputActionSet));
     app.add_systems(PreUpdate, pointer.after(InputActionSet));
-    app.add_systems(Update, (safe_area, build, draw).chain());
+    app.add_systems(Update, (safe_area, keep_clear, build, draw).chain());
 }
 
 /// The text of `scripts/host.goboi`: the interface of `touch` for the language server.
@@ -472,6 +506,7 @@ pub fn interface() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
     fn app() -> App {
         let mut app = App::new();
@@ -545,6 +580,21 @@ mod tests {
         let t = Touch { safe: Vec4::new(40.0, 0.0, 30.0, 0.0), ..default() };
         assert_eq!(t.place(Vec2::new(80.0, -80.0), Vec2::new(800.0, 400.0)), Vec2::new(120.0, 320.0));
         assert_eq!(t.place(Vec2::new(-80.0, 80.0), Vec2::new(800.0, 400.0)), Vec2::new(690.0, 80.0));
+    }
+
+    #[test]
+    fn a_menu_stays_clear_of_it_too() {
+        let mut app = app();
+        let menu = app.world_mut().spawn((Node::default(), Clear(UiRect::all(px(10))))).id();
+        let padding = |app: &App| app.world().get::<Node>(menu).unwrap().padding;
+        app.update();
+        assert_eq!(padding(&app), UiRect::all(px(10)));
+        // (the phone answers after some frames, and again when it is turned)
+        for top in [40.0, 0.0] {
+            app.world_mut().run_system_once(move |mut t: ResMut<Touch>| t.safe.y = top).unwrap();
+            app.world_mut().run_system_once(keep_clear).unwrap();
+            assert_eq!(padding(&app), UiRect { top: px(10.0 + top), ..UiRect::all(px(10)) });
+        }
     }
 
     #[test]

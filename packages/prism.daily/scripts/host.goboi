@@ -1,0 +1,30 @@
+// The interface of prism.daily (made by `cargo test` in crate/): the daily module.
+module daily
+/// Was today's reward not collected yet?
+fn is_new_day() -> bool
+/// Takes today's reward: which day in a row it is, from 1. A second time on the same day it gives 0.
+fn collect() -> int
+/// How many days in a row were collected; 0 when one was missed.
+fn streak() -> int
+/// Starts a timer, or starts it again. It goes on while the game is closed.
+fn start(id: string, seconds: float)
+/// Seconds until the timer is done; 0 when it is, or when it was never started.
+fn left(id: string) -> float
+/// Was it started, and is it done?
+fn is_ready(id: string) -> bool
+/// The timer was never started; and something that fills up is full.
+fn forget(id: string)
+/// How many there are now of something that fills up by itself: one more every `seconds`, up to `most`. Full at the start.
+fn count(id: string, most: int, seconds: float) -> int
+/// Takes one away; `false` when there is none.
+fn spend(id: string, most: int, seconds: float) -> bool
+/// Gives `n` more, also above `most`: a present, a purchase.
+fn add(id: string, most: int, seconds: float, n: int)
+/// Seconds until the next one is there; 0 when it is full.
+fn next(id: string, most: int, seconds: float) -> float
+/// Seconds between the last time the game was played and this start; 0 at the very first one. The same until the game is closed.
+fn away() -> float
+/// Seconds as a clock says them: `"3:59:08"`, `"4:05"`.
+fn text(seconds: float) -> string
+/// While you make the game: the clock is that many hours later than it is, until the game is closed. A shipped game does not listen to it.
+fn pretend(hours: float)

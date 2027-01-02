@@ -55,10 +55,10 @@ fn number(what: &str) -> i32 {
     with(what, |env, c, _| env.call_static_method(c, what, "()I", &[])?.i())
 }
 
-pub fn start(audience: &str, rating: &str) {
+pub fn start(audience: &str, rating: &str, europe: bool) {
     with("start", |env, c, a| {
         let (who, rating) = (env.new_string(audience)?, env.new_string(rating)?);
-        env.call_static_method(c, "start", format!("({ACTIVITY}{STRING}{STRING})V"), &[a.into(), (&who).into(), (&rating).into()])?.v()
+        env.call_static_method(c, "start", format!("({ACTIVITY}{STRING}{STRING}Z)V"), &[a.into(), (&who).into(), (&rating).into(), JValue::Bool(europe.into())])?.v()
     });
 }
 

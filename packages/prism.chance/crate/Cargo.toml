@@ -1,0 +1,16 @@
+[package]
+name = "prism_chance"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "prism.chance: weighted tables, bags and seeded numbers; the chance Gobo module"
+
+# `bevy_gobo` and `gobo` are named by version: the game's Cargo.toml points them at its
+# copies with `[patch.crates-io]` (docs/runtime-packages.md), so the package and the game share one of each.
+[dependencies]
+bevy = { version = "0.20", default-features = false }
+bevy_gobo = "0.0"
+gobo = "0.0"
+# which day it is where the player is, on every system
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }

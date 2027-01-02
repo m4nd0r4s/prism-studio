@@ -1,0 +1,1 @@
+// prism.store has no Gobo code of its own: `store::` is a host module (crate/).

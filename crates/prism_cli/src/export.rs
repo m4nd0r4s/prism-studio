@@ -29,7 +29,7 @@ pub struct Args {
     pub install: bool,
 }
 
-fn install(project: &Project, apk: &Path) -> Result<(), String> {
+fn install(project: &Project, apk: &Path) -> Result<String, String> {
     use prism_studio_core::export;
     let cargo = export::cargo_info(project)?;
     let id = export::settings(project, &cargo).identifier;
@@ -63,7 +63,7 @@ pub fn run(a: Args) -> ExitCode {
         o.strip = Some(false);
     }
     o.dry_run = a.dry_run;
-    o.platform = a.platform.clone();
+    o.platform = a.platform.clone().or_else(|| e.platform.clone());
     o.version = a.version.clone();
     o.target_dir = a.target_dir.clone();
     o.prebuilt = a.binary.clone();
@@ -122,10 +122,11 @@ pub fn run(a: Args) -> ExitCode {
                     say(&format!("warning: could not write the build number: {e}"));
                 }
             }
-            if a.install
-                && let Err(e) = install(&project, &out.binary)
-            {
-                return fail(a.json, &e);
+            if a.install {
+                match install(&project, &out.binary) {
+                    Ok(phone) => say(&format!("   started on {phone}")),
+                    Err(e) => return fail(a.json, &e),
+                }
             }
             if a.json {
                 println!(

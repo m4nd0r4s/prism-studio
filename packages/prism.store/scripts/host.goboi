@@ -1,0 +1,28 @@
+// The interface of prism.store (made by `cargo test` in crate/): the store module.
+module store
+/// Something the game sells, with the id it has in the Play Console: `"keep"` (bought once: no ads, a chapter) or `"use"` (used up: coins). `price` is only what the stand-in on the computer says. Before `start`.
+fn sell(id: string, kind: string, price: string)
+/// Asks the store for the prices and for what the player has. Once, when the game starts.
+fn start()
+/// `"off"`, `"starting"`, `"ready"`, or `"none"`: no store here now (no network, no account); it is tried again by itself.
+fn state() -> string
+/// What it costs, in the player's money and as the store writes it; `""` while it is not known: then do not offer it.
+fn price(id: string) -> string
+/// Its name in the Play Console, in the player's language; on the computer the id.
+fn title(id: string) -> string
+/// Opens the store's sheet over the game; `false` when it cannot be bought now. How it ended is in `result`.
+fn buy(id: string) -> bool
+/// Is the store's sheet over the game?
+fn is_open() -> bool
+/// How the sheet ended, said once: `"bought"`, `"pending"` (to be paid in a shop, maybe days later), `"cancelled"`, `"failed"`; `""` while there is nothing to say. For a message: what the player has is in `owns` and `paid`.
+fn result() -> string
+/// Does the player have this `"keep"` thing? Also without a network, on a new phone, and no longer when the money was given back.
+fn owns(id: string) -> bool
+/// The id of a `"use"` thing that is paid for and not given yet; `""` when there is none. Give it, save the game, then call `given`. It stays here until then, also when the game is closed in between.
+fn paid() -> string
+/// The player has it now: it can be bought again.
+fn given(id: string)
+/// Asks again for what was bought: for the button "restore purchases". It happens by itself when the game comes back to the front.
+fn restore()
+/// On the computer: nothing was ever bought. On a phone it does nothing.
+fn forget()

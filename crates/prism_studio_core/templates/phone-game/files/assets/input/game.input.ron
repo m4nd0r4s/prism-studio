@@ -1,0 +1,6 @@
+// The controls. A finger works as the mouse (the package prism.touch), so one action is enough for the phone and the computer.
+(
+    actions: [
+        (name: "tap", kind: Button, bindings: [Mouse("Left")]),
+    ],
+)

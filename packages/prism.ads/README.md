@@ -56,7 +56,7 @@ Until you say otherwise every ad is one of Google's **test ads**. To earn money:
 
 4. In AdMob, "Privacy & messaging", make the consent message for Europe. Without it `start` finds no form and European players
    may get no ads. When `ads::has_privacy_choices()`, the settings screen must have an entry that calls
-   `ads::show_privacy_choices()`.
+   `ads::show_privacy_choices()`. To see the form in the emulator, call `ads::pretend_europe()` before `start`.
 
 **Never click your own real ads**: Google closes accounts for it. Debug builds always use test ads; for a release build that only
 testers have, `ads::set_test(true)`.

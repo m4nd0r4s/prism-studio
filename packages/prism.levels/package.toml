@@ -1,0 +1,20 @@
+[package]
+id = "prism.levels"
+version = "0.1.0"
+name = "Levels"
+description = "The levels of a game, one after the other: stars and best score of each, which ones are open, gates that ask for stars, and a page to choose one that works with a finger, a mouse, the keys and a pad. All of it is in the save."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["levels", "stars", "menu", "progress", "mobile", "ui", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "UI"

@@ -10,6 +10,8 @@ fn clear()
 fn is_used() -> bool
 /// Does a finger that is on no control work as the mouse? It does from the start.
 fn set_mouse(on: bool)
+/// Keeps what is inside a widget of the interface (the root of a HUD, a menu) clear of a camera hole: its padding grows by what the hole takes. Once, after `ui::spawn`.
+fn keep_clear(node: Entity)
 /// How much of the left edge a camera hole takes, in the pixels of the interface.
 fn safe_left() -> float
 fn safe_top() -> float

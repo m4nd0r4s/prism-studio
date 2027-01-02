@@ -10,15 +10,18 @@
         "button_hover": "#24508a",
         "button_press": "#3b7bc4",
         "button_off": "#0d1a30",
+        // the font of every text, with the letters of most languages of Europe (Bevy's own has only those of English)
+        "font": "fonts/FiraSans-Regular.ttf",
         "text_size": 26.0,
         "title_size": 54.0,
         "small_size": 18.0,
     },
     classes: {
-        "hud-score": ( color: "$ink", font_size: "$text_size", position: "absolute", left: 28.0, top: 20.0 ),
-        "hud-lives": ( color: "$warm", font_size: "$text_size", position: "absolute", right: 28.0, top: 20.0 ),
+        "hud-score": ( color: "$ink", font: "$font", font_size: "$text_size", position: "absolute", left: 28.0, top: 20.0 ),
+        "hud-lives": ( color: "$warm", font: "$font", font_size: "$text_size", position: "absolute", right: 28.0, top: 20.0 ),
         "banner": (
             color: "$ink",
+            font: "$font",
             font_size: "$title_size",
             text_align: "center",
             position: "absolute",
@@ -28,9 +31,9 @@
             justify: "center",
         ),
         "veil": ( background: "$shade", direction: "column", align: "center", justify: "center", gap: 24.0, z: 50 ),
-        "title": ( color: "$ink", font_size: "$title_size", text_align: "center" ),
-        "small": ( color: "$accent", font_size: "$small_size", text_align: "center" ),
-        "label": ( color: "$ink", font_size: "$text_size" ),
+        "title": ( color: "$ink", font: "$font", font_size: "$title_size", text_align: "center" ),
+        "small": ( color: "$accent", font: "$font", font_size: "$small_size", text_align: "center" ),
+        "label": ( color: "$ink", font: "$font", font_size: "$text_size" ),
         "button": (
             background: "$button",
             padding: [10.0, 36.0],

@@ -1,0 +1,24 @@
+// The interface of prism.chance (made by `cargo test` in crate/): the chance module.
+module chance
+/// A table: a name for each thing, and how often it comes beside the others (80, 19, 1).
+fn table(id: string, names: [string], weights: [float])
+/// The thing `name` comes within `most` draws of the table at the latest. How long it has waited is in the save.
+fn promise(id: string, name: string, most: int)
+/// One thing from a table.
+fn draw(id: string) -> string
+/// A bag: `take` gives everything in it once, in any order, before it is filled again.
+fn bag(id: string, names: [string])
+/// One thing out of a bag.
+fn take(id: string) -> string
+/// From here on everything drawn under this name follows from the text: the same text gives the same, everywhere. Capital or small letters are one.
+fn seed(id: string, text: string)
+/// A number from `from` to `to`.
+fn number(id: string, from: float, to: float) -> float
+/// A whole number from `from` to `to`, both among them: a die is `whole("die", 1, 6)`.
+fn whole(id: string, from: int, to: int) -> int
+/// True in this part of the cases: 0.25 is one in four.
+fn happens(id: string, part: float) -> bool
+/// The day of the player's calendar, `"2027-01-02"`: the seed of a daily challenge.
+fn today() -> string
+/// A new code of six signs, easy to read aloud: a seed a player can give to a friend.
+fn new_code() -> string

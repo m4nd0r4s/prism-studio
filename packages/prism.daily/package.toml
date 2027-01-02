@@ -1,0 +1,20 @@
+[package]
+id = "prism.daily"
+version = "0.1.0"
+name = "Daily"
+description = "A game that goes on while it is closed: a reward for each day and the days in a row, things that are ready after hours (a crop, a chest), lives that come back by themselves, and how long the player was away. Setting the clock back does not help."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["gameplay", "daily", "streak", "energy", "idle", "timer", "mobile", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Time"

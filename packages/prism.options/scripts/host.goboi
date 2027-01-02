@@ -1,0 +1,30 @@
+// The interface of prism.options (made by `cargo test` in crate/): the options module.
+module options
+/// A row with a bar from 0 to 1. `volume`, `sfx`, `music`, `ambience`, `voices` and `interface` are the volumes of these buses and apply by themselves.
+fn slider(id: string, label: string, start: float)
+/// A row with a switch. `full` is the full screen, and applies by itself.
+fn toggle(id: string, label: string, start: bool)
+/// A row with one of a few names; `start` is its number, from 0.
+fn choice(id: string, label: string, names: [string], start: int)
+/// A row that is pressed: `changed` says its id.
+fn button(id: string, label: string)
+/// The words over the page, and on the button that closes it.
+fn set_title(title: string, back: string)
+/// The colours of the page, as `"#101820"`: what is behind, the letters, and what is on.
+fn set_colours(back: string, ink: string, accent: string)
+/// Takes a row away.
+fn remove(id: string)
+/// Shows the page over the game, which stands still until it is closed.
+fn open()
+fn close()
+fn is_open() -> bool
+/// The id of a row the player changed or pressed, each time once; `""` when there is none.
+fn changed() -> string
+/// What a slider says, from 0 to 1.
+fn value(id: string) -> float
+/// Is a switch on?
+fn is_on(id: string) -> bool
+/// The number of the chosen name, from 0.
+fn chosen(id: string) -> int
+/// Sets a row from a script: 0 to 1, 0 or 1, or the number of a name. `changed` does not tell it.
+fn set_value(id: string, value: float)

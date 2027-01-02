@@ -1,0 +1,26 @@
+[package]
+id = "prism.phone"
+version = "0.1.0"
+name = "Phone"
+description = "What a phone can do and a computer cannot: vibrate, call the player back with a notification hours later, share a text or a picture of the game, keep the screen on, open a link, ask for a review in the store. Android now; on a computer it says what it would do."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["mobile", "android", "vibration", "haptics", "notifications", "share", "review", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Phone"
+
+[android]
+java = "android/java/"
+dependencies = ["androidx.work:work-runtime:2.12.0", "com.google.android.play:review:2.0.2"]
+permissions = ["android.permission.VIBRATE", "android.permission.POST_NOTIFICATIONS"]
+providers = ["dev.prism.phone.Pictures"]

@@ -13,6 +13,7 @@ The Welcome screen (the hub, while no project is open) has four parts: **Recent 
 | `isometric-puzzle` | one room, a fixed isometric camera, click to select a crate, push it with the keys; blocked pushes are decided by a Rapier raycast | `prism.physics-rapier` |
 | `ui-menu` | menu, settings, play and pause UI documents with controllers, over an orthographic backdrop | none |
 | `2d-pixel` | `Camera2d` + `PixelCamera` (320 x 180), a sample sprite sheet (`hero.sheet.ron`: idle, walk) and a hero behaviour moved with the keys | `prism.sprites` |
+| `phone-game` | a whole small game for a phone held upright: title, round, end and best score, English and Portuguese, sound, vibration; `[export]` is set to Android | `prism.touch`, `prism.phone`, `prism.languages`, `prism.screen` |
 
 Create one from the Welcome screen (**Create…** asks for the folder, like New project), or with `prism new <dir> --template <id>` (`prism templates` lists them). Its `Cargo.toml` names the GitHub repositories of Prism, Gobo and the Studio at fixed commits (`prism_studio_core::engine`), so the project builds on any computer; the first build downloads them (about 400 MB). On a computer with checkouts of them (`PRISM_STUDIO_PRISM_PATH`, `PRISM_STUDIO_GOBO_PATH`, else the siblings `../prism` and `../gobo`) the Studio also writes `.cargo/config.toml`, which git ignores and which points Cargo at the checkouts; delete it to build as another computer does.
 
@@ -22,7 +23,7 @@ Prefabs in the templates are `.prefab.ron` files (`top-down-shooter`: `scenes/pr
 
 ## Samples
 
-Volley (when it is next to the Studio) and the five templates. **Open** makes a fresh copy in the Studio's config folder (`samples/<id>`, made again each time), opens it and says so in the title (`· sample`) and in a toast: nothing done there is kept. **Copy…** asks for a folder and opens an editable copy. A true read-only mode does not exist in the Studio yet (follow-up).
+Volley (when it is next to the Studio) and the six templates. **Open** makes a fresh copy in the Studio's config folder (`samples/<id>`, made again each time), opens it and says so in the title (`· sample`) and in a toast: nothing done there is kept. **Copy…** asks for a folder and opens an editable copy. A true read-only mode does not exist in the Studio yet (follow-up).
 
 ## The tour
 

@@ -1,0 +1,33 @@
+// The interface of prism.levels (made by `cargo test` in crate/): the levels module.
+module levels
+/// How many levels there are. They are counted from 1.
+fn set_count(n: int)
+fn count() -> int
+/// A gate: this level opens only with so many stars of all levels together.
+fn ask(level: int, stars: int)
+/// The player came through a level, with 0 to 3 stars and some points. The best of each is kept, and the next one opens. True when it was better than before.
+fn finish(level: int, stars: int, points: int) -> bool
+/// The best stars of a level, 0 to 3.
+fn stars(level: int) -> int
+/// The most points of a level.
+fn points(level: int) -> int
+/// May it be played?
+fn is_open(level: int) -> bool
+/// Did the player come through it?
+fn is_done(level: int) -> bool
+/// The level to play now: the first open one that was not done, or else the first that lacks a star. 0 without levels.
+fn next() -> int
+/// The stars of all levels together.
+fn total() -> int
+/// Forgets every result.
+fn reset()
+/// Shows the page with all levels, at the one to play now.
+fn open_page()
+fn close_page()
+fn is_page() -> bool
+/// The level the player picked on the page, said once; 0 when there is none. The page is closed by then.
+fn chosen() -> int
+/// The words over the page, and on the button that closes it.
+fn set_title(title: string, back: string)
+/// The colours of the page, as `"#101820"`: what is behind, the numbers, and the stars.
+fn set_colours(back: string, ink: string, stars: string)

@@ -1,0 +1,22 @@
+# The texts of the game, in the language it is written in. Copy the file for another one: assets/lang/<code>.lang
+language = English
+source = yes
+
+title = BUBBLES
+how = Pop them before they get away.
+play = Play
+buzz.on = Vibration: on
+buzz.off = Vibration: off
+
+points = {n}
+left.one = {n} may escape
+left.other = {n} may escape
+
+over = The end
+record = Best: {n}
+record.new = A new best!
+again = Again
+share = Share
+share.text.one = I popped {n} bubble. And you?
+share.text.other = I made {n} points. And you?
+home = Home

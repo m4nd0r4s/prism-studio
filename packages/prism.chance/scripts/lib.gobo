@@ -1,0 +1,1 @@
+// prism.chance has no Gobo code of its own: `chance::` is a host module (crate/).

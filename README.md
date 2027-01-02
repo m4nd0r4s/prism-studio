@@ -21,6 +21,7 @@ Code, data and graph are three views of the same thing; the project on disk is t
 See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 
+- **A game for a phone:** [docs/phone-game.md](docs/phone-game.md): from the template to the store.
 - **Proposal:** [docs/studio-proposal.md](docs/studio-proposal.md): project, asset, instance, scene, prefab and variant, behaviours, the play model, the feature brainstorm, architecture and roadmap.
 - **Mockups:** [docs/mockups/](docs/mockups/) (HTML with PNG screenshots).
 - **Language:** [Gobo](../gobo/docs/language-proposal.md).

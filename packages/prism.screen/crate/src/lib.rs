@@ -4,6 +4,7 @@
 //! * `set_sharp(part)` / `sharp()`: how much of the window's pixels the 3D cameras draw (1: all). The picture is enlarged under
 //!   the interface, which stays sharp;
 //! * `set_limit(millions)` / `limit()`: no more pixels than so many, whatever the window has;
+//! * `set_auto(rate)` / `is_auto()`: as sharp as the computer or phone can at so many pictures a second;
 //! * `set_shadows(size)` / `shadows()`: the side of the sun's shadow map;
 //! * `set_sync(on)` / `is_sync()`: wait for the screen;
 //! * `rate()`: pictures a second; `pixels()`: what the 3D cameras draw now.
@@ -18,6 +19,9 @@ use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode, Win
 use bevy_gobo::{GoboRuntime, HostCtx, ScriptSet};
 use gobo::core::schema::Value;
 
+mod auto;
+pub use auto::Auto;
+
 /// What the game asked for.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
@@ -27,12 +31,14 @@ pub struct Screen {
     pub sharp: f32,
     /// The most pixels the 3D cameras draw, whatever the window has (0: no limit).
     pub limit: f32,
+    /// Chooses a part itself, so that the pictures come in time.
+    pub auto: Auto,
     /// Pictures a second, smoothed.
     pub rate: f32,
 }
 impl Default for Screen {
     fn default() -> Self {
-        Self { full: None, sync: None, shadows: None, sharp: 1.0, limit: 0.0, rate: 0.0 }
+        Self { full: None, sync: None, shadows: None, sharp: 1.0, limit: 0.0, auto: Auto::default(), rate: 0.0 }
     }
 }
 
@@ -40,7 +46,8 @@ impl Screen {
     /// The part of the width and of the height of this window that is drawn.
     pub fn part(&self, window: UVec2) -> f32 {
         let all = window.x as f32 * window.y as f32;
-        if self.limit > 0.0 && all > 0.0 { self.sharp.min((self.limit / all).sqrt()) } else { self.sharp }
+        let most = if self.limit > 0.0 && all > 0.0 { self.sharp.min((self.limit / all).sqrt()) } else { self.sharp };
+        (most * self.auto.part()).max(most.min(0.25))
     }
 }
 
@@ -81,9 +88,10 @@ fn window(screen: Res<Screen>, mut windows: Query<&mut Window, With<PrimaryWindo
     }
 }
 
-fn rate(time: Res<Time<Real>>, mut screen: ResMut<Screen>) {
+fn rate(time: Res<Time<Real>>, mut screen: ResMut<Screen>, windows: Query<&Window, With<PrimaryWindow>>) {
     let dt = time.delta_secs();
     if dt > 0.0 {
+        screen.auto.frame(dt, windows.single().is_ok_and(|w| w.focused));
         let now = 1.0 / dt;
         screen.rate = if screen.rate <= 0.0 { now } else { screen.rate + (now - screen.rate) * (dt / 0.8).min(1.0) };
     }
@@ -96,7 +104,7 @@ fn smaller(
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<(Entity, &Camera, &mut RenderTarget), With<Camera3d>>,
+    mut cameras: Query<(Entity, &mut RenderTarget, &mut Projection), With<Camera3d>>,
 ) {
     let Ok(window) = windows.single() else { return };
     let full = window.physical_size();
@@ -108,8 +116,11 @@ fn smaller(
     if part > 0.995 {
         if let Some((camera, picture)) = small.shows.take() {
             for &e in &small.cameras {
-                if let Ok((_, _, mut t)) = cameras.get_mut(e) {
+                if let Ok((_, mut t, mut p)) = cameras.get_mut(e) {
                     *t = RenderTarget::Window(WindowRef::Primary);
+                    // Bevy does not look at a target that changed: without this the camera, and the interface with its
+                    // buttons, keep the size of the small picture
+                    p.set_changed();
                 }
             }
             commands.entity(camera).despawn();
@@ -119,7 +130,7 @@ fn smaller(
         return;
     }
     let size = drawn(full, part);
-    if small.shows.is_none() && !cameras.iter().any(|(_, _, t)| on_window(t)) {
+    if small.shows.is_none() && !cameras.iter().any(|(_, t, _)| on_window(t)) {
         return; // no 3D camera in the window: none yet, or a film
     }
     let image = match &small.image {
@@ -138,10 +149,11 @@ fn smaller(
     // as many logical pixels as the window has: what a script measures on the picture stays right
     let factor = size.x as f32 / window.width().max(1.0);
     small.cameras.retain(|e| cameras.contains(*e));
-    for (e, _, mut t) in &mut cameras {
+    for (e, mut t, mut p) in &mut cameras {
         let ours = small.cameras.contains(&e);
         if on_window(&t) || (ours && resized) {
             *t = RenderTarget::Image(ImageRenderTarget { handle: image.clone(), scale_factor: factor });
+            p.set_changed();
             if !ours {
                 small.cameras.push(e);
             }
@@ -199,6 +211,17 @@ impl Api {
     }
     pub fn limit(ctx: &mut HostCtx) -> f64 {
         (ctx.world().resource::<Screen>().limit / 1.0e6) as f64
+    }
+    /// Keeps the game at so many pictures a second (30, 60; 0: off): the 3D cameras draw less when the pictures are late, and more again when there is time. `set_sharp` and `set_limit` stay the most it draws.
+    pub fn set_auto(ctx: &mut HostCtx, rate: f64) {
+        let mut s = ctx.world().resource_mut::<Screen>();
+        let want = rate.clamp(0.0, 240.0) as f32;
+        if s.auto.want != want {
+            s.auto = Auto::new(want);
+        }
+    }
+    pub fn is_auto(ctx: &mut HostCtx) -> bool {
+        ctx.world().resource::<Screen>().auto.want > 0.0
     }
     /// The side of the shadow map of the sun, in texels (512 to 8192; Bevy begins with 2048).
     pub fn set_shadows(ctx: &mut HostCtx, size: i64) {
@@ -283,9 +306,12 @@ mod tests {
         app.world_mut().resource_mut::<Screen>().sharp = 0.7;
         app.update();
         assert_eq!(app.world().resource::<Assets<Image>>().get(&t.handle).unwrap().size(), UVec2::new(700, 420));
+        let looked = |app: &App| app.world().entity(c).get_ref::<Projection>().unwrap().last_changed();
+        let before = looked(&app);
         app.world_mut().resource_mut::<Screen>().sharp = 1.0;
         app.update();
         assert!(matches!(app.world().get::<RenderTarget>(c), Some(RenderTarget::Window(_))));
+        assert_ne!(looked(&app), before, "Bevy measures the window again only when the projection changes");
         assert_eq!(app.world_mut().query::<&UiTargetCamera>().iter(app.world()).count(), 0, "nothing is left behind");
     }
 

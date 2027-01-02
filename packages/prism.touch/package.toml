@@ -1,6 +1,6 @@
 [package]
 id = "prism.touch"
-version = "0.1.0"
+version = "0.1.1"
 name = "Touch"
 description = "Play with fingers: sticks and buttons on the screen that drive the same input actions as keys and pads, a finger that works as the mouse, and the part of the screen a camera hole does not cover."
 authors = ["Prism"]

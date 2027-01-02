@@ -3,6 +3,42 @@
 Prism Studio, newest first. 0.1.0-beta.1 is the first version that is published. The milestones
 before it (0.3 *Script*, 0.4) were local tags (`studio-v0.4`): their numbers are not versions of the app.
 
+## Not released yet
+
+### Games for a phone
+
+* **The Export panel makes phone games**: a platform (computer, Android, web), how the phone is held, what is missing
+  on this computer to build for it, and *Install on phone* when it is done. `Prism.toml` keeps it (`[export] platform`).
+* **A third smaller**: the library of an Android export is built for size, and the code that runs every frame for speed
+  (`[export.android] small = false` takes the game's own profile).
+* **Template *Phone game***: a whole small game for one finger, held upright, in two languages, and a guide
+  from there to the store: [docs/phone-game.md](docs/phone-game.md).
+* **The save of a game on a phone and on the web is kept**: it was only in memory there, and gone with the app. On the web it is in the
+  browser's `localStorage`. Export the game again to get it.
+* **Buttons of the interface answer a finger**: Gobo did not take the press of a finger that had left the screen for a click.
+* **Accents**: the font of a game that names none has only the letters of English. New projects come with Fira Sans, and the token `font` of
+  the style sheet is now the font of every text, also of what packages write.
+* `prism check` and the export know the actions of an input map and the widgets of a UI document before the game ran with them;
+  they called scripts that use a new one wrong.
+* A package can bring `<provider>`s to the Android app (`[android] providers`).
+
+### New packages
+
+* **`prism.phone`**: vibration, notifications (also with the game closed), share a text or a picture, the store's stars, links,
+  keep the screen on.
+* **`prism.languages`**: the texts of a game in several languages, with plurals; the interface changes while it is on the screen.
+* **`prism.store`**: things to buy, through Google Play: kept or used up, nothing paid for is lost, a stand-in shop on the computer.
+* **`prism.gestures`**: swipe, tap, double tap, hold, drag, pinch, twist and tilt.
+* **`prism.options`**: a settings page from a few lines; volumes and full screen apply by themselves.
+* **`prism.daily`**: a reward for each day, timers and lives that go on while the game is closed.
+* **`prism.achievements`**: a list in one file, counted, remembered and announced with a card.
+* **`prism.toasts`**: short messages over the game.
+* **`prism.levels`**: numbered levels with stars, gates and the page to choose one.
+* **`prism.chance`**: loot tables with a promise, bags, and seeds for a daily challenge or a code to share.
+* `prism.screen` 0.2: `set_auto(60.0)` draws fewer pixels on a slow phone; the interface no longer keeps the size of a
+  smaller picture after the whole one is back. `prism.touch` 0.1.1: `keep_clear(node)` keeps a menu away
+  from the camera hole. `prism.ads` 0.1.1: `pretend_europe()` shows the consent form in the emulator.
+
 ## 0.1.0-beta.1
 
 ### Games for a phone

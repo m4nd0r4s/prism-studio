@@ -39,7 +39,13 @@ pub struct Template {
     pub tags: &'static [&'static str],
     /// The window title of the game.
     pub title: &'static str,
+    /// The window on a computer: wide, or upright as a phone is held.
+    pub window: (u32, u32),
+    /// More of `Prism.toml`.
+    pub manifest: &'static str,
 }
+
+const WIDE: (u32, u32) = (1280, 720);
 
 const ALL: &[Template] = &[
     Template {
@@ -51,6 +57,8 @@ const ALL: &[Template] = &[
         packages: &[],
         tags: &["3D", "scene", "Gobo"],
         title: "Empty 3D",
+        window: WIDE,
+        manifest: "",
     },
     Template {
         id: "top-down-shooter",
@@ -61,6 +69,8 @@ const ALL: &[Template] = &[
         packages: &["prism.tween-extras"],
         tags: &["3D", "action", "prefabs", "UI", "tween-extras"],
         title: "Top-down shooter",
+        window: WIDE,
+        manifest: "",
     },
     Template {
         id: "isometric-puzzle",
@@ -71,6 +81,8 @@ const ALL: &[Template] = &[
         packages: &["prism.physics-rapier"],
         tags: &["3D", "puzzle", "isometric", "raycast", "physics-rapier"],
         title: "Isometric puzzle",
+        window: WIDE,
+        manifest: "",
     },
     Template {
         id: "ui-menu",
@@ -81,6 +93,8 @@ const ALL: &[Template] = &[
         packages: &[],
         tags: &["UI", "menu", "settings", "save"],
         title: "UI menu",
+        window: WIDE,
+        manifest: "",
     },
     Template {
         id: "2d-pixel",
@@ -91,6 +105,27 @@ const ALL: &[Template] = &[
         packages: &["prism.sprites"],
         tags: &["2D", "sprites", "pixel-art", "sprites-package"],
         title: "2D pixel",
+        window: WIDE,
+        manifest: "",
+    },
+    Template {
+        id: "phone-game",
+        name: "Phone game",
+        tagline: "Pop the bubbles: a small, whole game for one finger, held upright.",
+        description: "A title, a round, an end with the best score, in English and Portuguese, with sound and vibration. The interface \
+                      stays clear of the camera hole and a slow phone draws fewer pixels. The export panel is set to Android, upright; \
+                      on the computer the mouse is the finger.",
+        packages: &[
+            "prism.touch",
+            "prism.phone",
+            "prism.languages",
+            "prism.screen",
+        ],
+        tags: &["phone", "Android", "touch", "portrait", "languages"],
+        title: "Bubbles",
+        window: (405, 720),
+        manifest: "\n[export]\n# what Export makes: \"android\", \"web\", or without it a game for this computer\nplatform = \"android\"\n\n\
+                   [export.android]\norientation = \"portrait\"\n",
     },
 ];
 
@@ -247,7 +282,7 @@ fn main() -> AppExit {
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "__TITLE__".into(),
-                    resolution: (1280, 720).into(),
+                    resolution: __WINDOW__.into(),
                     ..default()
                 }),
                 ..default()
@@ -309,10 +344,11 @@ root = "scripts"
 edit_world = "stock"
 play = "process"
 extensions = ["extensions"]
-"#,
+{more}"#,
         prism = versions::PRISM_MINOR,
         bevy = versions::BEVY_MINOR,
         scene = t.startup_scene(),
+        more = t.manifest,
     )
 }
 
@@ -350,6 +386,7 @@ pub fn create(
     }
     let main = MAIN_RS
         .replace("__TITLE__", template.title)
+        .replace("__WINDOW__", &format!("{:?}", template.window))
         .replace("__NAME__", name)
         .replace("__PRISM__", versions::PRISM_MINOR);
     write("src/main.rs", main.as_bytes())?;
@@ -441,13 +478,12 @@ mod tests {
                 t.id
             );
         }
-        assert_eq!(all().len(), 5);
+        assert_eq!(all().len(), 6);
         assert!(get("empty-3d").is_some() && get("nope").is_none());
     }
 
     #[test]
     fn the_generated_manifest_and_cargo_text_parse() {
-        let t = get("empty-3d").unwrap();
         let cargo = cargo_text("g");
         let doc = cargo.parse::<toml_edit::DocumentMut>().unwrap();
         for (name, rev) in [
@@ -467,8 +503,11 @@ mod tests {
             !cargo.contains("path = \"/"),
             "no folder of this computer: {cargo}"
         );
-        manifest_text("g", t)
-            .parse::<toml_edit::DocumentMut>()
-            .unwrap();
+        for t in all() {
+            let text = manifest_text("g", t);
+            crate::manifest::parse_manifest(Path::new("Prism.toml"), &text)
+                .unwrap_or_else(|e| panic!("{}: {e:?}", t.id));
+        }
+        assert!(manifest_text("g", get("phone-game").unwrap()).contains("portrait"));
     }
 }

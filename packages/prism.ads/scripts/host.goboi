@@ -12,6 +12,8 @@ fn set_test(on: bool)
 fn set_audience(who: string)
 /// The strongest ads that may come: `"G"`, `"PG"`, `"T"` or `"MA"`. Before `start`.
 fn set_rating(rating: string)
+/// To see the consent form while you make the game: an emulator says it is in Europe, and is asked at every start. Before `start`; take it out before you publish (a player's phone does not listen to it).
+fn pretend_europe()
 /// Gets an ad of this kind, so that it is there when the moment comes; after each one the next is fetched by itself.
 fn prepare(kind: string)
 /// Is there an ad to show now? Offer "watch an ad for a life" only then.

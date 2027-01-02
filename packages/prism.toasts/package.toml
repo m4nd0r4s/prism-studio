@@ -1,0 +1,20 @@
+[package]
+id = "prism.toasts"
+version = "0.1.0"
+name = "Toasts"
+description = "Short messages that come and go over the game: saved, no network, a new fish in the book. Up to three at a time, the others wait their turn."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["ui", "messages", "toast", "notification", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "UI"

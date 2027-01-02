@@ -1,0 +1,20 @@
+language = Português
+
+title = BOLHAS
+how = Estoure antes que escapem.
+play = Jogar
+buzz.on = Vibração: ligada
+buzz.off = Vibração: desligada
+
+points = {n}
+left.one = {n} pode escapar
+left.other = {n} podem escapar
+
+over = Fim
+record = Recorde: {n}
+record.new = Novo recorde!
+again = De novo
+share = Compartilhar
+share.text.one = Fiz {n} ponto. E você?
+share.text.other = Fiz {n} pontos. E você?
+home = Início

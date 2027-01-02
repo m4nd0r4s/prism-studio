@@ -1,0 +1,16 @@
+// The interface of prism.languages (made by `cargo test` in crate/): the lang module.
+module lang
+/// The text of a key in the player's language: `lang::t("menu.play")`, with values `lang::t("fish(n={n}, who={who})")`. `n` chooses the plural. In the interface write the key itself: `ui::set_text(node, "@menu.play")`.
+fn t(key: string) -> string
+/// Is there a text for this key?
+fn has(key: string) -> bool
+/// The codes of the languages of the game (`en`, `pt-BR`): the files of `assets/lang/`.
+fn all() -> [string]
+/// What a language calls itself, for the menu that chooses one.
+fn name_of(code: string) -> string
+/// The language that speaks now.
+fn current() -> string
+/// Another language, from now on and the next time the game starts.
+fn set(code: string)
+/// The next one of `all`: a button that goes through them.
+fn next()

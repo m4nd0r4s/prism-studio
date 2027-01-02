@@ -1,0 +1,85 @@
+// The state of the game and its flow: the title, a round, the end. Every `.gobo` file in this folder is a module.
+use audio
+use asset
+use phone
+use save
+use scene
+use screen
+use state
+use touch
+use ui
+use ecs::{res, @resource, @on}
+use state::@state
+
+@state enum Screen {
+    Title,
+    Playing,
+    Over,
+}
+
+// How many may get away in a round.
+fn most() -> int { 5 }
+
+@resource struct Game {
+    points: int = 0,
+    lost: int = 0,
+    new_best: bool = false,
+}
+
+// Shows one of the UI documents. Its content stays clear of the camera hole of the phone.
+fn show(id: string) {
+    for old in ["title", "hud", "over"] {
+        let e = ui::find(old)
+        if e.is_alive() { ui::despawn(ui::root_of(e)) }
+    }
+    touch::keep_clear(ui::spawn("ui/{id}.ui.ron"))
+}
+
+// Does the phone vibrate? The choice is a preference (`prefs.`), which every save shares.
+fn buzz() -> bool { save::get_bool("prefs.buzz", true) }
+
+@on(enter(Screen::Title))
+fn title() {
+    phone::set_vibration(buzz())
+    screen::set_auto(60.0)      // a slow phone draws fewer pixels, and stays fluid
+    scene::change("scenes/levels/main.scene.ron")
+    show("title")
+}
+
+@on(enter(Screen::Playing))
+fn begin() {
+    var g = res<mut Game>()
+    g.points = 0
+    g.lost = 0
+    g.new_best = false
+    scene::change("scenes/levels/main.scene.ron")
+    show("hud")
+}
+
+@on(enter(Screen::Over))
+fn end() {
+    var g = res<mut Game>()
+    if g.points > save::get_int("best", 0) {
+        g.new_best = true
+        save::set_int("best", g.points)
+    }
+    phone::tap("heavy")
+    show("over")
+}
+
+// A bubble was popped.
+fn popped(points: int) {
+    var g = res<mut Game>()
+    g.points += points
+    audio::play(asset::audio("audio/pop.wav"), 0.8, if points > 1 { 1.5 } else { 1.0 })
+    phone::tap("light")
+}
+
+// A bubble got away.
+fn escaped() {
+    var g = res<mut Game>()
+    g.lost += 1
+    audio::play(asset::audio("audio/lost.wav"), 0.7, 1.0)
+    phone::tap("medium")
+    if g.lost >= most() { state::set(Screen::Over) }
+}

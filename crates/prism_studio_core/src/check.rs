@@ -8,7 +8,7 @@
 //! The same report feeds the CLI (`--json` for CI and the Studio) and, later, the Problems panel.
 //! Problem `code`s are stable identifiers of the form `area/what`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -192,6 +192,129 @@ pub fn check_path(start: &Path, registry: &KindRegistry) -> CheckReport {
     }
 }
 
+/// The actions of the project's input maps, as the scripts call them.
+fn input_actions(project: &Project) -> BTreeSet<String> {
+    let mut maps = Vec::new();
+    for root in project.asset_roots() {
+        crate::script::walk(&root.path, 0, &["ron"], &mut maps);
+    }
+    (maps.iter())
+        .filter(|f| f.to_string_lossy().ends_with(".input.ron"))
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .filter_map(|t| crate::input_map::InputMap::read(&t).ok())
+        .flat_map(|m| m.actions)
+        .map(|a| crate::input_map::variant_name(&a.name))
+        .collect()
+}
+
+/// The scenes and UI documents of a project, by their asset path.
+struct Documents<'a>(&'a Project);
+
+impl prism_scene::resolve::SceneLoader for Documents<'_> {
+    fn load(&self, path: &str) -> Result<std::sync::Arc<prism_scene::Scene>, String> {
+        let file = (self.0.asset_roots().iter())
+            .map(|r| r.path.join(path))
+            .find(|f| f.is_file())
+            .ok_or_else(|| format!("{path} is not there"))?;
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        prism_scene::format::read(&text)
+            .map(std::sync::Arc::new)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Can it be written as a Gobo name (and is it no keyword)?
+fn is_plain_name(id: &str) -> bool {
+    use gobo_core::syntax::{SyntaxKind, lexer::lex};
+    let mut diags = Vec::new();
+    let tokens = lex(id, &mut diags);
+    diags.is_empty()
+        && tokens
+            .iter()
+            .filter(|t| t.kind != SyntaxKind::Eof)
+            .map(|t| t.kind)
+            .eq([SyntaxKind::Ident])
+}
+
+/// The widget ids of every UI document with a controller, as the running game names them
+/// (`bevy_gobo_ui`'s `iface.rs`): the enum `hud__Hud__nodes` and its variants.
+fn ui_nodes(project: &Project) -> std::collections::BTreeMap<String, BTreeSet<String>> {
+    use prism_scene::{resolve, ui};
+    let docs = Documents(project);
+    let mut out = std::collections::BTreeMap::new();
+    for root in project.asset_roots() {
+        let mut files = Vec::new();
+        crate::script::walk(&root.path, 0, &["ron"], &mut files);
+        files.retain(|f| {
+            f.file_name()
+                .is_some_and(|n| ui::is_ui(&n.to_string_lossy()))
+        });
+        files.sort();
+        for f in files {
+            let rel = relative_to(&root.path, &f);
+            let Ok(scene) = resolve::SceneLoader::load(&docs, &rel) else {
+                continue;
+            };
+            let flat = resolve::resolve(&scene, &docs).scene;
+            let Some((controller, _)) = ui::controller(&flat) else {
+                continue;
+            };
+            let ids = (ui::widgets(&flat).into_iter())
+                .map(|w| w.id.replace('.', "__"))
+                .filter(|id| is_plain_name(id) && !id.starts_with('_'))
+                .collect();
+            // (the first document of a controller is the one the game takes)
+            out.entry(format!("{}__nodes", controller.replace("::", "__")))
+                .or_insert(ids);
+        }
+    }
+    out
+}
+
+/// The interface with these variants in the enum of a host module; one that is not there is added.
+/// `None` when there is nothing to change.
+fn with_enum(interface: &str, module: &str, name: &str, want: &BTreeSet<String>) -> Option<String> {
+    let head = format!("@module(\"{module}\") enum {name} {{");
+    let list: String = want.iter().map(|a| format!("    {a},\n")).collect();
+    let Some(from) = interface.find(&head).map(|i| i + head.len()) else {
+        // types stand before the first module's functions
+        let at = (interface.starts_with("module ").then_some(0))
+            .or_else(|| interface.find("\nmodule ").map(|i| i + 1))?;
+        return Some(format!(
+            "{}{head}\n{list}}}\n\n{}",
+            &interface[..at],
+            &interface[at..]
+        ));
+    };
+    let to = from + interface[from..].find('}')?;
+    let have: BTreeSet<&str> = interface[from..to]
+        .split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .collect();
+    if have.iter().copied().eq(want.iter().map(String::as_str)) {
+        return None;
+    }
+    Some(format!(
+        "{}\n{list}{}",
+        &interface[..from],
+        &interface[to..]
+    ))
+}
+
+/// `host.goboi` as the game would write it now: with the actions of the input maps and the widget
+/// ids of the UI documents that are newer than its last run.
+fn current_interface(project: &Project, mut text: String) -> String {
+    let actions = input_actions(project);
+    if !actions.is_empty() {
+        text = with_enum(&text, "input", "Action", &actions).unwrap_or(text);
+    }
+    for (name, ids) in ui_nodes(project) {
+        text = with_enum(&text, "ui", &name, &ids).unwrap_or(text);
+    }
+    text
+}
+
 /// Whether the Gobo scripts compile: an error for each place where they do not. A game with one
 /// starts and then does nothing, so an export stops here. Apart from [`check_project`], which the
 /// Studio runs all the time and which has its own live analysis of the scripts.
@@ -199,6 +322,11 @@ pub fn check_scripts(project: &Project) -> Vec<Problem> {
     let Some(mut host) = crate::script::ScriptHost::open(&project.scripts_root()) else {
         return Vec::new();
     };
+    // the running game writes `host.goboi`: what was made since is not in it
+    let interface = project.scripts_root().join("host.goboi");
+    if let Ok(text) = std::fs::read_to_string(&interface) {
+        host.set_text(&interface, &current_interface(project, text));
+    }
     let mut out = Vec::new();
     for file in host.files() {
         let Some(report) = host.analyse(&file) else {
@@ -948,6 +1076,54 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:#?}");
         assert!(found[0].file.as_deref().unwrap().ends_with("bad.gobo"));
         assert_eq!(found[0].line, Some(2));
+    }
+
+    #[test]
+    fn an_action_is_known_before_the_game_ran() {
+        let (_g, project) = temp_project();
+        let (dir, map) = (
+            project.scripts_root(),
+            project.asset_roots()[0].path.join("input"),
+        );
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&map).unwrap();
+        let host = "module input\n@module(\"input\") enum Action {\n    Fire,\n}\nfn pressed(a: Action) -> bool\n";
+        fs::write(dir.join("host.goboi"), host).unwrap();
+        let script = "use input::Action\nfn f() -> bool { input::pressed(Action::OpenMap) }\n";
+        fs::write(dir.join("a.gobo"), script).unwrap();
+        assert_eq!(check_scripts(&project).len(), 1, "no such action anywhere");
+        let text = "(actions: [(name: \"fire\", kind: Button, bindings: []), (name: \"open_map\", kind: Button, bindings: [])])";
+        fs::write(map.join("game.input.ron"), text).unwrap();
+        assert_eq!(check_scripts(&project), []);
+    }
+
+    #[test]
+    fn a_widget_is_known_before_the_game_ran() {
+        let (_g, project) = temp_project();
+        let (dir, ui) = (
+            project.scripts_root(),
+            project.asset_roots()[0].path.join("ui"),
+        );
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&ui).unwrap();
+        let interface = |ids: &str| {
+            let text = format!("{ids}module ui\nfn set_text(node: Entity, text: string)\n");
+            current_interface(&project, text)
+        };
+        assert!(!interface("").contains("enum"));
+        let doc = r#"(version: 1, role: Level, name: "HUD", entities: [
+            ( id: "hud", name: "HUD", components: { "hud::Hud": () } ),
+            ( id: "score", name: "Score", parent: "hud", components: { "UiWidget": ( kind: Text ), "Text": ("0") } ),
+            ( id: "_dot", name: "Dot", parent: "hud", components: { "UiWidget": ( kind: Panel ) } ),
+            ( id: "continue", name: "Go", parent: "hud", components: { "UiWidget": ( kind: Button ) } ),
+        ])"#;
+        fs::write(ui.join("hud.ui.ron"), doc).unwrap();
+        let want = "@module(\"ui\") enum hud__Hud__nodes {\n    hud,\n    score,\n}";
+        assert!(interface("").starts_with(want), "{}", interface(""));
+        // one that is older than the document
+        let old = "@module(\"ui\") enum hud__Hud__nodes {\n    hud,\n    lives,\n}\n\n";
+        assert!(interface(old).starts_with(want), "{}", interface(old));
+        assert_eq!(interface(old).matches("enum").count(), 1);
     }
 
     #[test]

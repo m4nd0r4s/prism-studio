@@ -1,0 +1,19 @@
+// The HUD: controller of assets/ui/hud.ui.ron.
+use game
+use game::Game
+use ecs::{res, @behaviour, @on}
+
+@behaviour
+struct Hud {
+    var points: int = 0
+    var left: int = 0
+}
+
+impl Hud {
+    @on(update)
+    fn update(var self, dt: float) {
+        let g = res<Game>()
+        self.points = g.points
+        self.left = game::most() - g.lost
+    }
+}

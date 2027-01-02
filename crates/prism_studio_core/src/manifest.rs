@@ -194,6 +194,9 @@ pub struct ExportSection {
     /// The build profile exported by default (a `[targets.<name>]`); default `release`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// What is exported when nobody says it: `android` or `web`; default: this computer's system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     /// Asset path globs that always ship (what the reference graph cannot see: a path built at run
     /// time).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -244,6 +247,9 @@ pub struct AndroidSection {
     /// How the screen is held: `landscape` (default), `portrait` or `any`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<String>,
+    /// Build the release library for size (default on); `false` takes the game's own profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small: Option<bool>,
     /// `<meta-data>` of the app, such as your app id at an ad network; it replaces the value a
     /// package comes with.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -553,6 +559,15 @@ static SCHEMA: Known = Known::Table(&[
             ("prune", Known::Leaf),
             ("auto_bump", Known::Leaf),
             ("out", Known::Leaf),
+            ("platform", Known::Leaf),
+            (
+                "android",
+                Known::Table(&[
+                    ("orientation", Known::Leaf),
+                    ("small", Known::Leaf),
+                    ("meta_data", Known::Named(&Known::Leaf)),
+                ]),
+            ),
         ]),
     ),
     ("packages", Known::Named(&Known::Leaf)),
@@ -800,6 +815,14 @@ tolerance = { max_pixels = 0.0005, max_level = 1 }
             matches!(err, Error::NewerFormat { found: 9, .. }),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn the_keys_of_a_phone_are_known() {
+        let text = "format = 1\n[project]\nname = \"g\"\nprism = \"0.9\"\n[export]\nplatform = \"android\"\n\
+                    [export.android]\norientation = \"portrait\"\nsmall = false\n[export.android.meta_data]\n\"a.b.C\" = \"1\"\n";
+        let d = ManifestDoc::parse("Prism.toml", text).unwrap();
+        assert!(d.unknown_keys().is_empty(), "{:?}", d.unknown_keys());
     }
 
     #[test]

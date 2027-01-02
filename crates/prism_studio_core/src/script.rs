@@ -658,7 +658,7 @@ pub fn migrate_scene(text: &str, table: &ScriptTable) -> Option<(String, Vec<Ren
     Some((out, notes))
 }
 
-fn walk(dir: &Path, depth: usize, kinds: &[&str], out: &mut Vec<PathBuf>) {
+pub(crate) fn walk(dir: &Path, depth: usize, kinds: &[&str], out: &mut Vec<PathBuf>) {
     if depth > 8 {
         return;
     }

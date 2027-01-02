@@ -1,0 +1,1 @@
+// prism.languages has no Gobo code of its own: `lang::` is a host module (crate/).

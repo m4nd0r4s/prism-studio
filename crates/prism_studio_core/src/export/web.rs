@@ -32,7 +32,9 @@ pub const TARGET: &str = "wasm32-unknown-unknown";
 
 /// Extensions of the files packed into the binary: what the Gobo plugins read without the asset
 /// server. Images, sounds and models stay files, fetched over HTTP.
-pub const PACKED_EXT: &[&str] = &["gobo", "goboi", "ron", "toml", "json", "txt", "ttf", "otf"];
+pub const PACKED_EXT: &[&str] = &[
+    "gobo", "goboi", "ron", "toml", "json", "txt", "lang", "ttf", "otf",
+];
 
 /// Whether `rel` (a path inside the staged bundle) goes into the pack.
 pub fn packed(rel: &str) -> bool {

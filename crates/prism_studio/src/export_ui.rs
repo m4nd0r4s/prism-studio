@@ -5,6 +5,7 @@
 //! commands, the form and the toast.
 //!
 //! ```text
+//!  Platform   this computer, Android or the web; for a phone: how it is held, the tools it needs
 //!  Identity   name, bundle id, version, build number (+ Bump), author, copyright
 //!  Icon       preview, a PNG or an ICNS, Generate .icns
 //!  Metadata   description, category, minimum macOS
@@ -153,6 +154,8 @@ pub struct ExportUi {
     plan_slot: PlanSlot,
     pub picker: PickBackend,
     picking: Option<PendingPick>,
+    /// The phone that is being given the app: its name, or why not.
+    installing: Option<Mutex<Receiver<Result<String, String>>>>,
     /// The icon picture shown: (the file and its stamp, the picture).
     icon_pic: Option<(String, Handle<Image>)>,
 }
@@ -169,6 +172,7 @@ impl Default for ExportUi {
             plan_slot: PlanSlot::Idle,
             picker: PickBackend::native(),
             picking: None,
+            installing: None,
             icon_pic: None,
         }
     }
@@ -238,6 +242,8 @@ pub enum ExportCmd {
     RevealBuild(PathBuf),
     /// Open the exported app.
     Run,
+    /// Put the exported app on the connected phone and start it.
+    Install,
     /// Open `Prism.toml` (the profiles and `[export]` live there).
     EditManifest,
 }
@@ -283,6 +289,7 @@ impl Studio {
                 fields::project_path(s.project(), &p)
             }
             Field::Target => self.export_target(),
+            Field::Orientation => fields::ORIENTATIONS[0].0.into(),
             _ => String::new(),
         }
     }
@@ -435,6 +442,7 @@ impl Studio {
                     open_in_os(&["-n"], &path);
                 }
             }
+            ExportCmd::Install => self.export_install(fx),
             ExportCmd::EditManifest => {
                 self.run(
                     StudioCommand::OpenDocument {
@@ -445,6 +453,40 @@ impl Studio {
                 );
             }
         }
+    }
+
+    /// The platform the panel exports: `android`, `web`, or nothing for this computer.
+    pub fn export_platform(&self) -> String {
+        self.export_shown(&Field::Platform)
+    }
+
+    /// Gives the phone the app on a thread (it takes seconds); [`Studio::export_poll`] tells how it went.
+    fn export_install(&mut self, fx: &mut Vec<Effect>) {
+        if self.export_ui.installing.is_some() {
+            return;
+        }
+        let Some(s) = self.session() else { return };
+        let Some((apk, settings)) = s
+            .export_state()
+            .output()
+            .map(|o| o.binary.clone())
+            .filter(|p| p.extension().is_some_and(|e| e == "apk"))
+            .zip(export_settings(s.project()))
+        else {
+            fx.push(toast_err("Nothing to install", "Export for Android first."));
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            let _ = tx
+                .send(export::android::find_tools().and_then(|tools| {
+                    export::android::install(&tools, &apk, &settings.identifier)
+                }));
+            wake.wake();
+        });
+        self.export_ui.installing = Some(Mutex::new(rx));
+        self.revs.pages += 1;
     }
 
     /// The zip if there is one (it is what you send), else the bundle.
@@ -471,11 +513,13 @@ impl Studio {
         let zip = self.export_flag(&Field::Zip);
         let prune = self.export_flag(&Field::Prune);
         let bump = self.export_flag(&Field::AutoBump);
+        let platform = Some(self.export_platform()).filter(|p| !p.is_empty());
         let Some(s) = &mut self.session else { return };
         let current = s.project().manifest().export.build.unwrap_or(0);
         let mut o = ExportOptions::new(&target);
         o.zip = zip;
         o.prune = prune;
+        o.platform = platform;
         if bump {
             o.build = Some(current + 1);
         }
@@ -507,6 +551,12 @@ impl Studio {
                 if bump && let Err(e) = s.set_export_build(out.build) {
                     fx.push(toast_err("The build number was not written", e));
                 }
+                let phone = out.binary.extension().is_some_and(|e| e == "apk");
+                let (id, button) = if phone {
+                    ("studio.export.install", "Install on phone")
+                } else {
+                    ("studio.export.reveal", "Reveal in Finder")
+                };
                 fx.push(Effect::Toast(
                     ShowToast::success(
                         "Exported",
@@ -518,7 +568,7 @@ impl Studio {
                             human_bytes(out.report.bundle_bytes)
                         ),
                     )
-                    .action("studio.export.reveal", "Reveal in Finder"),
+                    .action(id, button),
                 ));
             }
             ExportOutcome::Blocked => {
@@ -590,6 +640,25 @@ impl Studio {
                 if let Some(path) = a {
                     self.export_picked(kind, &path, fx);
                 }
+                changed = true;
+            }
+        }
+        if let Some(rx) = &self.export_ui.installing {
+            let got = match rx.lock().unwrap_or_else(|e| e.into_inner()).try_recv() {
+                Ok(r) => Some(r),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("the install stopped".into())),
+            };
+            if let Some(r) = got {
+                self.export_ui.installing = None;
+                fx.push(match r {
+                    Ok(phone) => Effect::Toast(ShowToast::success(
+                        "Installed",
+                        format!("The game started on {phone}."),
+                    )),
+                    Err(e) => toast_err("Not installed", e),
+                });
+                self.revs.pages += 1;
                 changed = true;
             }
         }
@@ -741,6 +810,10 @@ fn open_in_os(flags: &[&str], path: &Path) {
 struct View {
     open: bool,
     running: bool,
+    platform: String,
+    /// What the platform lacks on this computer.
+    missing: Option<String>,
+    installing: bool,
     target: String,
     profiles: Vec<(String, String, Vec<String>)>,
     summary: String,
@@ -771,6 +844,9 @@ fn view(studio: &Studio) -> View {
     let mut v = View {
         open: false,
         running: false,
+        platform: String::new(),
+        missing: None,
+        installing: false,
         target: String::new(),
         profiles: Vec::new(),
         summary: String::new(),
@@ -805,6 +881,11 @@ fn view(studio: &Studio) -> View {
     v.open = true;
     v.running = s.export_running();
     v.target = studio.export_target();
+    v.platform = studio.export_platform();
+    if v.platform == "android" {
+        v.missing = export::android::find_tools().err();
+    }
+    v.installing = studio.export_ui.installing.is_some();
     v.profiles = export::profiles(m)
         .into_iter()
         .map(|p| (p.name, p.cargo_profile, p.features))
@@ -822,6 +903,8 @@ fn view(studio: &Studio) -> View {
         Field::Icon,
         Field::Out,
         Field::Target,
+        Field::Platform,
+        Field::Orientation,
     ];
     all.extend(v.profiles.iter().map(|p| Field::Features(p.0.clone())));
     for f in all {
@@ -854,7 +937,11 @@ fn view(studio: &Studio) -> View {
                 st.version,
                 st.build,
                 v.target,
-                export::host_platform()
+                if v.platform.is_empty() {
+                    export::host_platform()
+                } else {
+                    v.platform.clone()
+                }
             )
         })
         .unwrap_or_default();
@@ -1261,6 +1348,7 @@ pub fn build_page(world: &mut World, body: Entity) {
             ))
             .id();
         head(c, theme, col, &v);
+        platform_section(c, theme, col, &v);
         identity(c, theme, col, &v);
         icon_section(c, theme, col, &v, pic);
         metadata(c, theme, col, &v);
@@ -1291,7 +1379,11 @@ fn head(c: &mut Commands, theme: &PrismTheme, col: Entity, v: &View) {
         top,
         TextRole::Title,
         token::TEXT_PRIMARY,
-        "Export for macOS",
+        match v.platform.as_str() {
+            "android" => "Export for Android",
+            "web" => "Export for the web",
+            _ => "Export for macOS",
+        },
     );
     ui::label(
         c,
@@ -1626,6 +1718,101 @@ fn metadata(c: &mut Commands, theme: &PrismTheme, col: Entity, v: &View) {
         1.0,
         "The oldest macOS that opens the app. Empty: 12.0.",
     );
+}
+
+/// A dropdown whose entries are `(value, name)`.
+fn choice_row(
+    c: &mut Commands,
+    theme: &PrismTheme,
+    body: Entity,
+    v: &View,
+    f: Field,
+    choices: &[(&str, &str)],
+    doc: &str,
+) {
+    let id = format!("studio.export.field.{}", f.id());
+    let (row, slot) = spawn_property_row(
+        c,
+        theme,
+        body,
+        format!("{id}.row"),
+        f.label(),
+        Pillar::Tools,
+        Some(doc),
+        RowInit {
+            modified: Some(v.written.contains(&f)),
+            ..default()
+        },
+    );
+    c.entity(row).insert(Name::new(format!("{id}.row")));
+    let shown = v.shown.get(&f).map_or("", String::as_str);
+    let sel = choices.iter().position(|(id, _)| *id == shown).unwrap_or(0);
+    let mut spec = EnumSpec::new(
+        choices
+            .iter()
+            .map(|(_, n)| n.to_string())
+            .collect::<Vec<_>>(),
+    );
+    spec.pillar = Pillar::Tools;
+    let e = spawn_enum_field(c, theme, slot, id, spec, sel);
+    let values = choices.iter().map(|(id, _)| id.to_string()).collect();
+    c.entity(e).insert((KitField, ExportEnum(f, values)));
+}
+
+fn platform_section(c: &mut Commands, theme: &PrismTheme, col: Entity, v: &View) {
+    let fs = [Field::Platform, Field::Orientation];
+    let errors = problems_in(v, &fs) + usize::from(v.missing.is_some());
+    let Some(body) = section(c, theme, col, v, "platform", "Platform", errors) else {
+        return;
+    };
+    choice_row(
+        c,
+        theme,
+        body,
+        v,
+        Field::Platform,
+        fields::PLATFORMS,
+        "What the game is built for: this computer, an Android phone, or the browser (experimental). The export for Windows and Linux is made on those systems.",
+    );
+    match v.platform.as_str() {
+        "android" => {
+            choice_row(
+                c,
+                theme,
+                body,
+                v,
+                Field::Orientation,
+                fields::ORIENTATIONS,
+                "How the phone is held: [export.android] orientation.",
+            );
+            note(
+                c,
+                theme,
+                body,
+                "An .apk to install, and the .aab for the Play Store when your key is in the environment (docs/export.md).",
+            );
+        }
+        "web" => note(
+            c,
+            theme,
+            body,
+            "A folder for a web server; with the zip on, the upload for itch.io. Needs a browser with WebGPU.",
+        ),
+        _ => {}
+    }
+    if let Some(why) = &v.missing {
+        let row = controls(c, body);
+        c.entity(row).insert(tid("studio.export.missing"));
+        ui::icon(c, theme, row, Icon::Error, 14.0, token::STATUS_ERROR);
+        ui::label(
+            c,
+            theme,
+            row,
+            TextRole::Small,
+            token::TEXT_PRIMARY,
+            format!("Cannot build for Android yet: {why}"),
+        );
+    }
 }
 
 fn build_section(c: &mut Commands, theme: &PrismTheme, col: Entity, v: &View) {
@@ -2323,14 +2510,35 @@ fn footer(c: &mut Commands, theme: &PrismTheme, root: Entity, v: &View) {
         ExportCmd::Reveal,
         success,
     );
-    action(
-        c,
-        theme,
-        buttons,
-        ("run", "Run build", Icon::Play, ButtonKind::Secondary),
-        ExportCmd::Run,
-        success,
-    );
+    // what was built, not what the form says now
+    let built = match &v.outcome {
+        Some(ExportOutcome::Success(o)) => o.report.platform.as_str(),
+        _ => v.platform.as_str(),
+    };
+    if built == "android" {
+        let label = if v.installing {
+            "Installing…"
+        } else {
+            "Install on phone"
+        };
+        action(
+            c,
+            theme,
+            buttons,
+            ("install", label, Icon::Play, ButtonKind::Secondary),
+            ExportCmd::Install,
+            success && !v.installing,
+        );
+    } else if built != "web" {
+        action(
+            c,
+            theme,
+            buttons,
+            ("run", "Run build", Icon::Play, ButtonKind::Secondary),
+            ExportCmd::Run,
+            success,
+        );
+    }
     let start = action(
         c,
         theme,
@@ -2357,6 +2565,9 @@ fn on_toast_action(ev: On<ToastAction>, mut out: MessageWriter<StudioCommand>) {
     match ev.id.as_str() {
         "studio.export.reveal" => {
             out.write(StudioCommand::Export(ExportCmd::Reveal));
+        }
+        "studio.export.install" => {
+            out.write(StudioCommand::Export(ExportCmd::Install));
         }
         "studio.export.show" => {
             out.write(StudioCommand::Export(ExportCmd::Show));

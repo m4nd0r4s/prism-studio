@@ -148,6 +148,9 @@ prism export --platform android              # dist/release/Title-android/Title-
 prism export --platform android --install    # and puts it on the connected phone or emulator, and starts it
 ```
 
+In the Studio: *Export*, **Platform: Android**, then *Install on phone*. `[export] platform = "android"` in `Prism.toml` makes it what
+`prism export` does without `--platform`.
+
 What the computer needs, once:
 
 1. a JDK, 17 or newer (`brew install --cask temurin`);
@@ -160,8 +163,11 @@ Gradle is downloaded by the first export (into `~/.prism/tools/`, checked agains
 - **The files.** Scripts, scenes, UI documents and the input map go into the library; images, sounds and models into the APK's `assets/`.
 - **The app.** The name, version, build number and icon are those of `[export]`; `identifier` is the application id (a `-` becomes `_`). Do not change it after the first upload to the store.
 - **The screen.** `[export.android] orientation = "landscape"` (the default), `"portrait"` or `"any"`.
+- **The size.** A release build is made for a small download: link-time optimisation and `opt-level = "s"`, with Gobo, the entity
+  system and the physics still at full speed. `[export.android] small = false` takes the game's own `[profile.release]`.
 - **Saves** go to the app's own folder, and go away with the app. What is not written yet is written when the player leaves the app.
 - **Fingers.** The package `prism.touch` puts sticks and buttons on the screen that drive the input actions.
+- **Vibration, notifications, sharing**: the package `prism.phone`.
 - **Ads.** The package `prism.ads`. Your app id goes into `[export.android.meta_data]`, which is the `<meta-data>` of the app; its values come before a package's.
 - **Which phones.** 64-bit ARM, Android 9 or newer, Vulkan 1.1.
 
@@ -198,7 +204,7 @@ version against `Cargo.lock` before it compiles.
 - Rendering is WebGPU (`bevy_gobo` turns on Bevy's `webgpu` on wasm): Prism needs compute shaders;
   WebGL 2 is not supported. Chrome, Edge and Safari 26 have WebGPU; Firefox has it behind a flag.
 - Audio is `bevy_gobo`'s engine on Web Audio (`cpal`); the page resumes it on the first click or key.
-- The save lives in memory for the page's life (no `localStorage` yet).
+- The save is in the browser's `localStorage`, for the address of the page: another address, another browser or a private window starts anew.
 - The inspector's renderer-buffer overlay (`bevy_dev_tools`) is left out on the web.
 
 ## In the Studio

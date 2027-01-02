@@ -1,6 +1,6 @@
 [package]
 name = "prism_screen"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "prism.screen: the screen Gobo module (full screen, render scale, shadows, vertical sync)"

@@ -1,0 +1,56 @@
+// A bubble (or a pearl): it rises and sways, a tap pops it, and at the top it is gone.
+use camera
+use game
+use game::Screen
+use input
+use input::Action
+use math
+use math::Vec2
+use rand
+use ecs::{Entity, @behaviour, @on}
+use bevy::Transform
+use state::@in_state
+use editor::{@range, @unit}
+
+@in_state(Screen::Playing)
+@behaviour(requires: [Transform])
+struct Bubble {
+    export @range(0.2, 2) size: float = 0.85
+    export @range(0.5, 12) @unit("units/s") speed: float = 3.0
+    export points: int = 1
+    var x: float = 0.0
+    var time: float = 0.0
+}
+
+impl Bubble {
+    @on(start)
+    fn start(var self, t: Transform) {
+        self.x = t.translation.x
+        self.time = rand::float() * 6.0
+    }
+
+    @on(update)
+    fn update(var self, dt: float, e: Entity, var t: Transform) {
+        self.time += dt
+        t.translation.y += self.speed * dt
+        t.translation.x = self.x + math::sin(self.time * 2.2) * 0.35
+
+        if input::just_pressed(Action::Tap) {
+            let at = camera::screen_to_world(input::mouse_position())
+            let dx = at.x - t.translation.x
+            let dy = at.y - t.translation.y
+            // a finger is not exact: a little beside the bubble counts
+            let reach = self.size + 0.45
+            if dx * dx + dy * dy < reach * reach {
+                game::popped(self.points)
+                e.despawn()
+                return
+            }
+        }
+        // the corner of the screen tells how high this phone is
+        if t.translation.y > camera::screen_to_world(Vec2::new(0.0, 0.0)).y + self.size {
+            e.despawn()
+            game::escaped()
+        }
+    }
+}

@@ -574,6 +574,7 @@ table!(export_table, EXPORT, crate::export_ui::ExportCmd, {
     ExportCmd::Reveal => Undo::Not(RUN),
     ExportCmd::RevealBuild(..) => Undo::Not(RUN),
     ExportCmd::Run => Undo::Not(RUN),
+    ExportCmd::Install => Undo::Not(RUN),
     ExportCmd::EditManifest => Undo::Not(VIEW),
 });
 

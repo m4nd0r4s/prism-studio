@@ -1,0 +1,1 @@
+// prism.gestures has no Gobo code of its own: `gestures::` is a host module (crate/).

@@ -57,6 +57,9 @@ pub struct Ads {
     test: bool,
     audience: String,
     rating: String,
+    /// An emulator plays a phone in Europe.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    europe: bool,
     standin: standin::StandIn,
 }
 
@@ -81,7 +84,7 @@ impl Api {
     pub fn start(ctx: &mut HostCtx) {
         let mut a = ads(ctx);
         #[cfg(target_os = "android")]
-        device::start(&a.audience, &a.rating);
+        device::start(&a.audience, &a.rating, a.europe);
         a.standin.start();
     }
     /// `"off"`, `"starting"`, `"ready"`, or `"refused"`: the player said no, and there are no ads.
@@ -124,6 +127,10 @@ impl Api {
         }
         ads(ctx).rating = rating;
         Ok(())
+    }
+    /// To see the consent form while you make the game: an emulator says it is in Europe, and is asked at every start. Before `start`; take it out before you publish (a player's phone does not listen to it).
+    pub fn pretend_europe(ctx: &mut HostCtx) {
+        ads(ctx).europe = true;
     }
     /// Gets an ad of this kind, so that it is there when the moment comes; after each one the next is fetched by itself.
     pub fn prepare(ctx: &mut HostCtx, kind: String) -> Result<(), String> {

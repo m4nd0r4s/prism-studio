@@ -1,0 +1,45 @@
+// The end of a round (scripts/over.gobo).
+(
+    version: 1,
+    role: Level,
+    name: "Over",
+    entities: [
+        ( id: "over", name: "Over", components: {
+            "over::Over": (),
+            "UiWidget": ( kind: Panel, class: "page" ),
+        } ),
+        ( id: "end", name: "End", parent: "over", components: {
+            "UiWidget": ( kind: Text, class: "title" ),
+            "Text": ( "@over" ),
+        } ),
+        ( id: "points", name: "Points", parent: "over", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "@points(n={points})" ),
+        } ),
+        ( id: "record", name: "Record", parent: "over", components: {
+            "UiWidget": ( kind: Text, class: "warm" ),
+            "Text": ( "{record}" ),
+        } ),
+        ( id: "again", name: "Again", parent: "over", components: {
+            "UiWidget": ( kind: Button, on_click: "again" ),
+        } ),
+        ( id: "again_label", name: "Label", parent: "again", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "@again" ),
+        } ),
+        ( id: "tell", name: "Tell", parent: "over", components: {
+            "UiWidget": ( kind: Button, class: "choice", on_click: "tell" ),
+        } ),
+        ( id: "tell_label", name: "Label", parent: "tell", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "@share" ),
+        } ),
+        ( id: "home", name: "Home", parent: "over", components: {
+            "UiWidget": ( kind: Button, class: "choice", on_click: "home" ),
+        } ),
+        ( id: "home_label", name: "Label", parent: "home", components: {
+            "UiWidget": ( kind: Text, class: "label" ),
+            "Text": ( "@home" ),
+        } ),
+    ],
+)

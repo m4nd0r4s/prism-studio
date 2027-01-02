@@ -1,0 +1,13 @@
+// A pearl: small and fast, and worth five bubbles (scripts/bubble.gobo).
+(
+    version: 1,
+    role: Prefab,
+    name: "Pearl",
+    entities: [
+        ( id: "bubble", name: "Pearl", components: {
+            "Transform": ( translation: (0.0, 0.0, 0.0) ),
+            "PrimitiveMesh": ( shape: Sphere(0.5), color: (1.0, 0.72, 0.42) ),
+            "bubble::Bubble": ( size: 0.5, speed: 5.0, points: 5 ),
+        } ),
+    ],
+)
