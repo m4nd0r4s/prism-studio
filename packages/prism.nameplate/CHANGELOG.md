@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.3.3
+- A plate whose `level` is 0 or less is the name alone: no health bar, and no grade line unless it has a word or a status icon (a person's plate, whose life is a candle and not a bar).
 ## 1.3.2
 - A plate whose `level` is 0 or less shows the name alone (no `Lv 0`), for somebody whose level is not known.
 ## 1.3.1

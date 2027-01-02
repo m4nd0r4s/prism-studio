@@ -34,7 +34,7 @@ impl Default for Nameplate {
     }
 }
 
-/// The name shown before the level ("Moss Boar"). Empty shows only the level; a level of 0 or less shows only the name.
+/// The name shown before the level ("Moss Boar"). Empty shows only the level; a level of 0 or less shows only the name (no bar, and no grade line unless it has a word or a status icon).
 #[derive(Component, Default, Clone, Debug)]
 pub struct NameplateName(pub String);
 
@@ -99,6 +99,9 @@ struct Plate {
     gem: Entity,
     fill: Entity,
     chip: Entity,
+    /// The grade line and the bar: a plate that shows the name alone hides them.
+    grade: Entity,
+    bar: Entity,
     trail: f32,
     /// Where the status icons go, and the ones drawn now.
     row: Entity,
@@ -209,7 +212,7 @@ fn spawn(mut commands: Commands, style: Option<Res<NameplateStyle>>, new: Query<
             ))
             .add_children(&[head, grade, bar])
             .id();
-        commands.entity(owner).insert(Plate { level, tag, gem, fill, chip, trail: 1.0, row, shown: vec![] });
+        commands.entity(owner).insert(Plate { level, tag, gem, fill, chip, grade, bar, trail: 1.0, row, shown: vec![] });
         commands.entity(owner).insert(PlateRoot(root));
     }
 }
@@ -298,6 +301,17 @@ fn place(
         }
         if let Ok(mut c) = backgrounds.get_mut(plate.gem) {
             c.0 = colour;
+        }
+        // the name alone (a level of 0 or less): no bar, and the grade line only while it has a word or a status icon
+        let alone = np.level <= 0;
+        let grade_line = !alone || tag.is_some_and(|t| !t.0.is_empty()) || statuses.is_some_and(|s| !s.0.is_empty());
+        for (entity, shows) in [(plate.grade, grade_line), (plate.bar, !alone)] {
+            if let Ok(mut n) = nodes.get_mut(entity) {
+                let display = if shows { Display::Flex } else { Display::None };
+                if n.display != display {
+                    n.display = display;
+                }
+            }
         }
         let f = np.fraction.clamp(0.0, 1.0);
         plate.trail = if plate.trail < f { f } else { (plate.trail - dt * 0.6).max(f) };
