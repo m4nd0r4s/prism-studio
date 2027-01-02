@@ -1652,6 +1652,25 @@ impl Inventory {
         self.take_one(idx)
     }
 
+    /// The card of a piece that is not in this bag (a trade token, `Bread|3|0|-|0.000` or `Salt=2`): the piece is laid down for a moment, read, and taken away.
+    pub fn inspect_token(&mut self, token: &str) -> Vec<String> {
+        let mut piece = match parse_piece(&token.replacen("|-|", "|P-1,-1|", 1)) {
+            Some(p) => p,
+            None => match token.rsplit_once('=') {
+                Some((name, n)) => Piece { name: name.to_string(), count: n.parse().unwrap_or(1), rot: 0, place: Place::Pack(-1, -1), wear: 0.0, edge: 1.0, uid: 0, meta: None, broken: false },
+                None => return vec![],
+            },
+        };
+        if matches!(piece.place, Place::Sheathed(_)) {
+            piece.place = Place::Pack(-1, -1);
+        }
+        self.pieces.push(piece);
+        let idx = self.pieces.len() - 1;
+        let card = self.inspect(idx);
+        self.pieces.pop();
+        card
+    }
+
     /// What there is to read about a piece: its names, who made it and how, what it is made of, how worn it is, what is left, the seal, its history.
     pub fn inspect(&self, idx: usize) -> Vec<String> {
         let p = &self.pieces[idx];
@@ -2024,6 +2043,12 @@ impl Inventory {
                 for _ in 0..n {
                     self.add(name);
                 }
+            }
+        }
+        // what came from another person's hand (a trade) has no place yet: it is put away, or lies at the feet
+        for &i in &saved {
+            if self.pieces[i].place == Place::Pack(-1, -1) && self.stow(i).is_none() {
+                self.pieces[i].place = Place::Ground(self.hero.0, self.hero.1);
             }
         }
         for &i in &saved {

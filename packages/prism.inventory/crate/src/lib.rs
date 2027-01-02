@@ -537,6 +537,10 @@ impl InventoryApi {
     pub fn card(ctx: &mut HostCtx, uid: i64) -> String {
         with(ctx, |b| b.find(uid as u32).map_or(String::new(), |i| b.inspect(i).join(" / ")))
     }
+    /// The card of something that is not in the bag but offered by another person (a trade token such as `Bread|3|0|-|0.000` or `Salt=2`), as text (lines joined by " / ").
+    pub fn inspect_text(ctx: &mut HostCtx, token: String) -> String {
+        with(ctx, |b| b.inspect_token(&token).join(" / "))
+    }
     pub fn integrity(ctx: &mut HostCtx, uid: i64) -> f64 {
         with(ctx, |b| b.find(uid as u32).map_or(-1.0, |i| f64::from(1.0 - b.pieces[i].wear)))
     }
