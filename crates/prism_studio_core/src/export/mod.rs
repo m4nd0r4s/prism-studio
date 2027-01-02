@@ -514,6 +514,7 @@ pub fn validate(
     };
     let settings = settings(project, cargo.as_ref().unwrap_or(&fallback));
     let mut problems = check_project(project, registry).problems;
+    problems.extend(crate::check::check_scripts(project));
     // the check's infos (refs/not-scanned) are noise in an export
     problems.retain(|p| p.severity != Severity::Info);
     let mut push = |severity: Severity, code: &str, message: String| {

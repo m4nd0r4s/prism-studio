@@ -204,6 +204,9 @@ pub struct PackageManifest {
     pub contents: Contents,
     /// `[rust]`: how the runtime crate is plugged in.
     pub rust: RustSpec,
+    /// `[android]`: what the package adds to an Android export besides its crate.
+    #[serde(default, skip_serializing_if = "AndroidSpec::is_empty")]
+    pub android: AndroidSpec,
     /// `[[asset_kinds]]`: the kinds of asset file the package gives a project (a runtime package's
     /// loader reads them), so the Studio's browser and Details recognise them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -303,7 +306,76 @@ struct RawFile {
     #[serde(default)]
     rust: RustSpec,
     #[serde(default)]
+    android: AndroidSpec,
+    #[serde(default)]
     asset_kinds: Vec<AssetKindDecl>,
+}
+
+/// The `[android]` table of a runtime package: what only Java can do (a store, an ad network), for
+/// `prism export --platform android`.
+///
+/// ```toml
+/// [android]
+/// java = "android/java/"                                            # the package's own classes
+/// dependencies = ["com.google.android.gms:play-services-ads:25.6.0"] # Gradle downloads them
+/// permissions = ["android.permission.INTERNET"]
+/// [android.meta_data]                                                # a project can say another value
+/// "com.example.KEY" = "the value for trying it"
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AndroidSpec {
+    /// A folder of Java sources (`dev/prism/ads/Ads.java`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java: Option<String>,
+    /// Libraries, as `group:name:version`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+    /// What the app asks Android to be allowed to do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
+    /// `<meta-data>` of the app; `[export.android] meta_data` of the project comes first.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta_data: BTreeMap<String, String>,
+}
+
+impl AndroidSpec {
+    pub fn is_empty(&self) -> bool {
+        *self == AndroidSpec::default()
+    }
+
+    /// These go into a build script and a manifest: nothing but names may pass.
+    fn problems(&self) -> Vec<String> {
+        let word = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        };
+        let mut p = Vec::new();
+        for d in &self.dependencies {
+            if d.split(':').count() != 3 || !d.split(':').all(word) {
+                p.push(format!(
+                    "android.dependencies: `{d}` must be `group:name:version`"
+                ));
+            }
+        }
+        for n in &self.permissions {
+            if !word(n) || !n.contains('.') {
+                p.push(format!(
+                    "android.permissions: `{n}` must be a whole name, like `android.permission.INTERNET`"
+                ));
+            }
+        }
+        for k in self.meta_data.keys().filter(|k| !word(k)) {
+            p.push(format!("android.meta_data: `{k}` is not a name"));
+        }
+        if let Some(d) = &self.java
+            && let Err(e) = check_rel("android.java", d)
+        {
+            p.push(e);
+        }
+        p
+    }
 }
 
 /// The `[rust]` table of a runtime package: what the generated `prism_packages` crate adds.
@@ -563,6 +635,10 @@ impl PackageManifest {
         {
             problems.push(format!("rust.plugin: `{p}` is not a Rust type name"));
         }
+        problems.extend(raw.android.problems());
+        if !raw.android.is_empty() && !kinds.contains(&Kind::Runtime) {
+            problems.push("`[android]` is for kind `runtime`: add it to `kinds`".into());
+        }
         for (i, k) in raw.asset_kinds.iter().enumerate() {
             problems.extend(k.problems());
             if raw.asset_kinds[..i]
@@ -601,6 +677,7 @@ impl PackageManifest {
             gallery: r.gallery,
             contents: raw.contents,
             rust: raw.rust,
+            android: raw.android,
             asset_kinds: raw.asset_kinds,
         })
     }
@@ -706,6 +783,26 @@ impl PackageManifest {
             }
             if let Some(c) = &self.rust.category {
                 s += &format!("category = {}\n", q(c));
+            }
+        }
+        if !self.android.is_empty() {
+            s += "\n[android]\n";
+            if let Some(d) = &self.android.java {
+                s += &format!("java = {}\n", q(d));
+            }
+            for (key, v) in [
+                ("dependencies", &self.android.dependencies),
+                ("permissions", &self.android.permissions),
+            ] {
+                if !v.is_empty() {
+                    s += &format!("{key} = {}\n", list(v.iter().map(|a| q(a)).collect()));
+                }
+            }
+            if !self.android.meta_data.is_empty() {
+                s += "[android.meta_data]\n";
+                for (k, v) in &self.android.meta_data {
+                    s += &format!("{} = {}\n", q(k), q(v));
+                }
             }
         }
         for k in &self.asset_kinds {
@@ -862,6 +959,13 @@ impl Package {
                     "contents.{what} = \"{d}\": the folder does not exist or is empty"
                 ));
             }
+        }
+        if let Some(d) = &m.android.java
+            && !has_dir(d)
+        {
+            problems.push(format!(
+                "android.java = \"{d}\": the folder does not exist or is empty"
+            ));
         }
         for p in m.thumbnail.iter().chain(m.gallery.iter()) {
             if !has(p) {
@@ -1133,5 +1237,24 @@ depends = { "x" = "^1", "prism.ok" = "nope" }
         std::os::unix::fs::symlink("/etc/passwd", dir.path().join("assets/p")).unwrap();
         let e = collect_files(dir.path()).unwrap_err().to_string();
         assert!(e.contains("links"), "{e}");
+    }
+
+    #[test]
+    fn what_a_package_adds_to_android_is_read_written_and_checked() {
+        let head = "[package]\nid = \"a.b\"\nversion = \"1.0.0\"\nkinds = [\"runtime\"]\n[contents]\nrust = \"crate/\"\n[android]\n";
+        let m = parse(&format!(
+            "{head}java = \"android/java/\"\ndependencies = [\"com.x:y-z:1.2.0\"]\npermissions = [\"android.permission.INTERNET\"]\n[android.meta_data]\n\"com.x.KEY\" = \"a~b\"\n"
+        ))
+        .unwrap();
+        assert_eq!(m.android.meta_data["com.x.KEY"], "a~b");
+        assert_eq!(parse(&m.to_toml()).unwrap(), m);
+        for bad in [
+            "dependencies = [\"com.x:y\"]",
+            "dependencies = [\"com.x:y:1\\\")\"]",
+            "permissions = [\"INTERNET\"]",
+            "java = \"../x\"",
+        ] {
+            assert!(parse(&format!("{head}{bad}\n")).is_err(), "{bad}");
+        }
     }
 }

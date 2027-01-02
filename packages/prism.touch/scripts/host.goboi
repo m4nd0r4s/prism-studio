@@ -1,0 +1,17 @@
+// The interface of prism.touch (made by `cargo test` in crate/): the touch module.
+module touch
+/// A stick for an action with two directions, on the `"left"` or the `"right"` half of the screen: it appears under the finger.
+fn stick(action: string, side: string)
+/// A round button that presses an action. `x` and `y` are its middle, from the left and the top; negative: from the right and the bottom.
+fn button(action: string, label: string, x: float, y: float)
+/// Takes every control away.
+fn clear()
+/// Was the last input a finger? (Say "tap" and not "press R".)
+fn is_used() -> bool
+/// Does a finger that is on no control work as the mouse? It does from the start.
+fn set_mouse(on: bool)
+/// How much of the left edge a camera hole takes, in the pixels of the interface.
+fn safe_left() -> float
+fn safe_top() -> float
+fn safe_right() -> float
+fn safe_bottom() -> float

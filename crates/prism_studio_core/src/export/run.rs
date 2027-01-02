@@ -1008,10 +1008,14 @@ fn package_android(
     bundle::copy_tree(&staged, &assets, &|_| false, &|| ctx.cancelled())
         .map_err(|e| fail("assets", &e))?;
     fs::remove_dir_all(dir).map_err(|e| fail("the staged files", &e))?;
+    let natives = crate::pkg::native::native_packages(project.packages())
+        .map_err(|e| fail("the packages", &e))?;
+    let extras = super::android::Extras::of(&natives, &project.manifest().export.android.meta_data);
     let (_, own_key) = super::android::package(
         tools,
         &super::android::App {
             settings: s,
+            extras: &extras,
             library,
             assets: &assets,
             work: &work,

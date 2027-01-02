@@ -26,12 +26,14 @@
 //! and `PRISM_ANDROID_KEY_PASSWORD` (default: the keystore's). They are only ever read from the
 //! environment, by Gradle: nothing of them is written to a file.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{Settings, web::which};
+use crate::pkg::native::NativePackage;
 
 /// The Rust target: every phone of the last years is arm64, and so is the emulator of an Apple silicon Mac.
 pub const TARGET: &str = "aarch64-linux-android";
@@ -331,6 +333,33 @@ fn xml(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// What the packages of a project and its `[export.android]` add to the app.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Extras {
+    /// Libraries for Gradle, as `group:name:version` (of two versions Gradle takes the newer).
+    pub dependencies: BTreeSet<String>,
+    pub permissions: BTreeSet<String>,
+    pub meta_data: BTreeMap<String, String>,
+    /// Folders of Java classes.
+    pub java: Vec<PathBuf>,
+}
+
+impl Extras {
+    /// `own`: the project's `meta_data`, which comes before a package's.
+    pub fn of(packages: &[NativePackage], own: &BTreeMap<String, String>) -> Extras {
+        let mut x = Extras::default();
+        for p in packages {
+            x.dependencies
+                .extend(p.android.dependencies.iter().cloned());
+            x.permissions.extend(p.android.permissions.iter().cloned());
+            x.java.extend(p.java.clone());
+            x.meta_data.extend(p.android.meta_data.clone());
+        }
+        x.meta_data.extend(own.clone());
+        x
+    }
+}
+
 /// A text in a Kotlin string.
 fn kotlin(text: &str) -> String {
     let text = text
@@ -357,6 +386,7 @@ pub fn file_stem(s: &Settings) -> String {
 /// The Gradle project: `(path, contents)`. `assets` is the folder that becomes the APK's `assets/`.
 pub fn gradle_files(
     s: &Settings,
+    more: &Extras,
     assets: &Path,
     ndk_version: &str,
     turn: Option<&str>,
@@ -367,11 +397,32 @@ pub fn gradle_files(
     } else {
         ""
     };
+    let permissions: String = (more.permissions.iter())
+        .map(|p| format!("    <uses-permission android:name=\"{}\" />\n", xml(p)))
+        .collect();
+    let meta: String = (more.meta_data.iter())
+        .map(|(k, v)| {
+            format!(
+                "        <meta-data android:name=\"{}\" android:value=\"{}\" />\n",
+                xml(k),
+                xml(v)
+            )
+        })
+        .collect();
+    let dependencies: String = (more.dependencies.iter())
+        .map(|d| format!("    implementation({})\n", kotlin(d)))
+        .collect();
+    let java: String = (more.java.iter())
+        .map(|d| {
+            let d = kotlin(&d.to_string_lossy());
+            format!("    sourceSets[\"main\"].java.srcDir({d})\n")
+        })
+        .collect();
     let manifest = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
-    <application
+{permissions}    <application
         android:label="{label}"{icon}
         android:appCategory="game"
         android:allowBackup="true"
@@ -389,7 +440,7 @@ pub fn gradle_files(
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-    </application>
+{meta}    </application>
 </manifest>
 "#,
         label = xml(&s.title),
@@ -480,7 +531,7 @@ android {{
         }}
     }}
     sourceSets["main"].assets.srcDir({assets})
-    // the library is already what it has to be
+{java}    // the library is already what it has to be
     packaging {{ jniLibs.keepDebugSymbols += "**/*.so" }}
     // Android leaves out names that start with a dot or `_`; the game decides what ships
     androidResources {{ ignoreAssetsPattern = "!.DS_Store" }}
@@ -490,7 +541,7 @@ android {{
 dependencies {{
     implementation("androidx.appcompat:appcompat:{APPCOMPAT}")
     implementation("androidx.games:games-activity:{GAMES_ACTIVITY}")
-}}
+{dependencies}}}
 "#,
         ndk = kotlin(ndk_version),
         id = kotlin(&id),
@@ -563,6 +614,7 @@ fn gradle(home: &Path, say: &dyn Fn(String)) -> Result<PathBuf, String> {
 /// What [`package`] needs to know.
 pub struct App<'a> {
     pub settings: &'a Settings,
+    pub extras: &'a Extras,
     /// The library Cargo built.
     pub library: &'a Path,
     /// The folder that becomes the APK's `assets/`.
@@ -589,7 +641,7 @@ pub fn package(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    for (rel, text) in gradle_files(s, app.assets, &ndk, app.orientation)? {
+    for (rel, text) in gradle_files(s, app.extras, app.assets, &ndk, app.orientation)? {
         let path = app.work.join(rel);
         write(&path, text.as_bytes()).map_err(|e| fail(&path, e))?;
     }
@@ -725,7 +777,14 @@ mod tests {
 
     #[test]
     fn the_app_says_what_the_project_says() {
-        let files = gradle_files(&settings(), Path::new("/p/assets"), NDK, None).unwrap();
+        let files = gradle_files(
+            &settings(),
+            &Extras::default(),
+            Path::new("/p/assets"),
+            NDK,
+            None,
+        )
+        .unwrap();
         let at = |rel: &str| &files.iter().find(|(r, _)| r == rel).unwrap().1;
         let manifest = at("src/main/AndroidManifest.xml");
         assert!(manifest.contains("android:label=\"Half &amp; Light\""));
@@ -733,7 +792,35 @@ mod tests {
         let build = at("build.gradle.kts");
         assert!(build.contains("applicationId = \"dev.prism.half_light\""));
         assert!(build.contains("versionCode = 7") && build.contains("versionName = \"1.2.0\""));
-        assert!(gradle_files(&settings(), Path::new("/p"), NDK, Some("round")).is_err());
+        assert!(
+            gradle_files(
+                &settings(),
+                &Extras::default(),
+                Path::new("/p"),
+                NDK,
+                Some("round")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_package_brings_its_library_and_the_project_its_own_key() {
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let more = Extras {
+            dependencies: ["com.x:ads:1.0".to_string()].into(),
+            permissions: ["android.permission.INTERNET".to_string()].into(),
+            meta_data: [pair("com.x.KEY", "mine \"&\"")].into(),
+            java: vec!["/pkg/android/java".into()],
+        };
+        let files = gradle_files(&settings(), &more, Path::new("/p"), NDK, None).unwrap();
+        let at = |rel: &str| &files.iter().find(|(r, _)| r == rel).unwrap().1;
+        let manifest = at("src/main/AndroidManifest.xml");
+        assert!(manifest.contains("<uses-permission android:name=\"android.permission.INTERNET\""));
+        assert!(manifest.contains("\"com.x.KEY\" android:value=\"mine &quot;&amp;&quot;\""));
+        let build = at("build.gradle.kts");
+        assert!(build.contains("implementation(\"com.x:ads:1.0\")\n}"));
+        assert!(build.contains("java.srcDir(\"/pkg/android/java\")"));
     }
 
     #[test]

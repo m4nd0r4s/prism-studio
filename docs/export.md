@@ -160,7 +160,9 @@ Gradle is downloaded by the first export (into `~/.prism/tools/`, checked agains
 - **The files.** Scripts, scenes, UI documents and the input map go into the library; images, sounds and models into the APK's `assets/`.
 - **The app.** The name, version, build number and icon are those of `[export]`; `identifier` is the application id (a `-` becomes `_`). Do not change it after the first upload to the store.
 - **The screen.** `[export.android] orientation = "landscape"` (the default), `"portrait"` or `"any"`.
-- **Saves** go to the app's own folder, and go away with the app.
+- **Saves** go to the app's own folder, and go away with the app. What is not written yet is written when the player leaves the app.
+- **Fingers.** The package `prism.touch` puts sticks and buttons on the screen that drive the input actions.
+- **Ads.** The package `prism.ads`. Your app id goes into `[export.android.meta_data]`, which is the `<meta-data>` of the app; its values come before a package's.
 - **Which phones.** 64-bit ARM, Android 9 or newer, Vulkan 1.1.
 
 **The key.** Without one the APK is signed with a debug key: it installs, but the Play Store does not take it. For the store, make a key once and keep it (and its password) safe, outside the project: without it no update is possible.

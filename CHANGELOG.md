@@ -3,12 +3,19 @@
 Prism Studio, newest first. 0.1.0-beta.1 is the first version that is published. The milestones
 before it (0.3 *Script*, 0.4) were local tags (`studio-v0.4`): their numbers are not versions of the app.
 
-## Unreleased
-
-* **Games for Android**: `prism export --platform android` makes an APK (and the store's AAB with your key),
-  `--install` starts it on the connected phone or emulator. [docs/export.md](docs/export.md).
-
 ## 0.1.0-beta.1
+
+### Games for a phone
+
+* **Android**: `prism export --platform android` makes an APK (and the store's AAB with your key),
+  `--install` starts it on the connected phone or emulator. [docs/export.md](docs/export.md).
+* **`prism.touch`**: sticks and buttons on the screen that drive the game's input actions, and the part of the
+  screen a camera hole takes. The scripts do not change.
+* **`prism.ads`**: rewarded, full-screen and banner ads (Google AdMob), with the consent form, test ads until you
+  put your own ids in, and a stand-in on the computer.
+* A package can bring Java classes, libraries and permissions to the Android app (`[android]` in its `package.toml`).
+* A game writes its save when the player leaves the app.
+* **`prism check` and the export compile the Gobo scripts**: a game with an error in one was exported, and stood still.
 
 ### An app to download
 

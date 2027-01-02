@@ -244,6 +244,10 @@ pub struct AndroidSection {
     /// How the screen is held: `landscape` (default), `portrait` or `any`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<String>,
+    /// `<meta-data>` of the app, such as your app id at an ad network; it replaces the value a
+    /// package comes with.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub meta_data: std::collections::BTreeMap<String, String>,
 }
 
 impl AndroidSection {

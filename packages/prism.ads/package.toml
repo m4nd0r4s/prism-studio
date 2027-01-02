@@ -1,0 +1,29 @@
+[package]
+id = "prism.ads"
+version = "0.1.0"
+name = "Ads"
+description = "Ads in a mobile game: rewarded (watch to the end, get a life), full screen and banner, from Google AdMob on Android. Asks for consent where the law wants it, shows Google's test ads until you put your own ids in, and a stand-in ad on the computer."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["ads", "admob", "mobile", "android", "rewarded", "monetization", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Ads"
+
+[android]
+java = "android/java/"
+dependencies = ["com.google.android.gms:play-services-ads:25.6.0"]
+permissions = ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"]
+
+# Google's id for trying it. Yours goes into the game's Prism.toml, `[export.android.meta_data]`.
+[android.meta_data]
+"com.google.android.gms.ads.APPLICATION_ID" = "ca-app-pub-3940256099942544~3347511713"

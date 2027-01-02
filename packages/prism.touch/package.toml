@@ -1,0 +1,20 @@
+[package]
+id = "prism.touch"
+version = "0.1.0"
+name = "Touch"
+description = "Play with fingers: sticks and buttons on the screen that drive the same input actions as keys and pads, a finger that works as the mouse, and the part of the screen a camera hole does not cover."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["touch", "mobile", "android", "input", "controls", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Touch"

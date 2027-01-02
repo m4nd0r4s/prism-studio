@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 
 use super::install::FileEdit;
 use super::lock::PkgMount;
-use super::package::{PackageManifest, PkgError};
+use super::package::{AndroidSpec, PackageManifest, PkgError};
 use super::semver::Version;
 use crate::project::Project;
 use crate::versions::BEVY_MINOR;
@@ -86,6 +86,10 @@ pub struct NativePackage {
     pub after: Vec<String>,
     /// The Add Component category of its components (`[rust] category`).
     pub category: Option<String>,
+    /// What it adds to an Android app.
+    pub android: AndroidSpec,
+    /// The folder of its Java classes (absolute).
+    pub java: Option<PathBuf>,
 }
 
 /// A crate's `Cargo.toml`, as much as the Studio needs.
@@ -178,6 +182,8 @@ fn native_of(m: &PkgMount, man: &PackageManifest) -> Result<NativePackage, PkgEr
         manifest: info.text,
         after: man.depends.keys().cloned().collect(),
         category: man.rust.category.clone(),
+        java: (man.android.java.as_deref()).map(|d| m.dir.join(d.trim_end_matches('/'))),
+        android: man.android.clone(),
     })
 }
 
@@ -209,6 +215,8 @@ pub struct NativeNotice {
     pub deps: Vec<CrateDep>,
     pub build_script: bool,
     pub linked: bool,
+    /// Java libraries and permissions an Android export gets.
+    pub android: AndroidSpec,
 }
 
 impl NativeNotice {
@@ -220,6 +228,7 @@ impl NativeNotice {
             deps: p.deps.clone(),
             build_script: p.build_script,
             linked: p.linked,
+            android: p.android.clone(),
         }
     }
 
@@ -246,6 +255,19 @@ impl NativeNotice {
                 "  It has a build script (build.rs): that runs on this machine when the game is built."
                     .into(),
             );
+        }
+        let a = &self.android;
+        if !a.dependencies.is_empty() {
+            v.push(format!(
+                "  On Android it adds the libraries {}.",
+                a.dependencies.join(", ")
+            ));
+        }
+        if !a.permissions.is_empty() {
+            v.push(format!(
+                "  On Android it asks for {}.",
+                a.permissions.join(", ")
+            ));
         }
         v
     }
@@ -595,6 +617,8 @@ mod tests {
             build_script: false,
             after: after.iter().map(|s| s.to_string()).collect(),
             category: None,
+            android: AndroidSpec::default(),
+            java: None,
         }
     }
 

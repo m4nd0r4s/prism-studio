@@ -192,6 +192,38 @@ pub fn check_path(start: &Path, registry: &KindRegistry) -> CheckReport {
     }
 }
 
+/// Whether the Gobo scripts compile: an error for each place where they do not. A game with one
+/// starts and then does nothing, so an export stops here. Apart from [`check_project`], which the
+/// Studio runs all the time and which has its own live analysis of the scripts.
+pub fn check_scripts(project: &Project) -> Vec<Problem> {
+    let Some(mut host) = crate::script::ScriptHost::open(&project.scripts_root()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for file in host.files() {
+        let Some(report) = host.analyse(&file) else {
+            continue;
+        };
+        let rel = relative_to(project.root(), &file);
+        for d in report.diagnostics {
+            if d.severity != crate::script::Sev::Error {
+                continue;
+            }
+            let code = if d.code.is_empty() {
+                "script/error".to_string()
+            } else {
+                format!("script/{}", d.code)
+            };
+            out.push(Problem::new(Severity::Error, &code, d.message).at(
+                rel.clone(),
+                Some(d.line),
+                Some(d.col),
+            ));
+        }
+    }
+    out
+}
+
 /// Check an open project.
 pub fn check_project(project: &Project, registry: &KindRegistry) -> CheckReport {
     let mut report = CheckReport {
@@ -902,6 +934,20 @@ mod tests {
 
     fn fixed(project: &Project) {
         repair::fix_all(project, &KindRegistry::builtin()).unwrap();
+    }
+
+    #[test]
+    fn a_script_that_does_not_compile_is_an_error_with_its_place() {
+        let (_g, project) = temp_project();
+        let dir = project.scripts_root();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("fine.gobo"), "fn two() -> int { 2 }\n").unwrap();
+        assert_eq!(check_scripts(&project), []);
+        fs::write(dir.join("bad.gobo"), "\nfn f() -> int { nothing_here() }\n").unwrap();
+        let found = check_scripts(&project);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].file.as_deref().unwrap().ends_with("bad.gobo"));
+        assert_eq!(found[0].line, Some(2));
     }
 
     #[test]

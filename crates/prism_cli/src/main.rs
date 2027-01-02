@@ -13,7 +13,7 @@ mod pkg;
 
 use clap::{Parser, Subcommand};
 use prism_studio_core::Project;
-use prism_studio_core::check::{CheckReport, check_path};
+use prism_studio_core::check::{CheckReport, check_path, check_scripts};
 use prism_studio_core::kind::KindRegistry;
 use prism_studio_core::repair::{self, FixReport};
 use prism_studio_core::scaffold::{NewProject, create_project, name_from_dir};
@@ -349,7 +349,10 @@ fn run_check(path: &Path, json: bool, fix: bool, strict: bool) -> ExitCode {
             }
         }
     }
-    let report = check_path(path, &registry);
+    let mut report = check_path(path, &registry);
+    if let Ok(project) = Project::open(path) {
+        report.problems.extend(check_scripts(&project));
+    }
     let ok = report.passed(strict);
     if json {
         let out = CheckOutput {

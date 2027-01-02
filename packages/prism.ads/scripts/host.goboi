@@ -1,0 +1,32 @@
+// The interface of prism.ads (made by `cargo test` in crate/): the ads module.
+module ads
+/// Asks for consent where the law wants it (Europe), then starts the ad network. Once, when the first menu is up.
+fn start()
+/// `"off"`, `"starting"`, `"ready"`, or `"refused"`: the player said no, and there are no ads.
+fn state() -> string
+/// Your ad unit for a kind (`"rewarded"`, `"interstitial"`, `"banner"`) on a platform (`"android"`, `"ios"`). Without one it is a test ad.
+fn set_unit(kind: string, platform: string, id: string)
+/// Test ads even where there are units: for a release build that only you and your testers have.
+fn set_test(on: bool)
+/// Who plays: `"child"`, `"teen"` or `"everyone"`. Before `start`. A game for children must say so.
+fn set_audience(who: string)
+/// The strongest ads that may come: `"G"`, `"PG"`, `"T"` or `"MA"`. Before `start`.
+fn set_rating(rating: string)
+/// Gets an ad of this kind, so that it is there when the moment comes; after each one the next is fetched by itself.
+fn prepare(kind: string)
+/// Is there an ad to show now? Offer "watch an ad for a life" only then.
+fn is_ready(kind: string) -> bool
+/// Shows the ad; `false` when there is none. The game stands still until it is over; then `result` has the end.
+fn show(kind: string) -> bool
+/// How the ad ended, said once: `"rewarded"` (watched: give what was promised), `"closed"`, `"failed"`; `""` while there is nothing to say.
+fn result(kind: string) -> string
+/// Is an ad over the game now?
+fn is_showing() -> bool
+/// A banner at the `"top"` or the `"bottom"` of the screen.
+fn show_banner(edge: string)
+fn hide_banner()
+/// How much of the screen the banner takes, in the pixels of the interface; 0 while there is none.
+fn banner_height() -> float
+/// Must the settings screen have an entry "privacy choices"? (Where consent was asked, the player may change the answer.)
+fn has_privacy_choices() -> bool
+fn show_privacy_choices()

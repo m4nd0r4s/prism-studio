@@ -10,10 +10,10 @@ The first version of Prism Studio that you can download: an editor for games mad
 * Play inside the editor; scripts and data change while the game runs.
 * A code editor for Gobo with completion and a debugger.
 * Five templates, and a Marketplace with more than fifty packages.
-* Build and export for macOS.
+* Build and export for macOS, and for Android (tried on an emulator so far), with touch controls and ads as packages.
 
 **Known limits**
 
-* macOS on Apple silicon only. The export to the web is experimental. There is no export to phones yet.
+* macOS on Apple silicon only. The export to the web is experimental. There is no export to the iPhone yet.
 * The first build of a game downloads about 400 MB and takes several minutes.
 * The Marketplace has the packages that came with the app; there is no online one yet.

@@ -24,7 +24,7 @@ pub const PRISM: Repo = Repo {
 /// Gobo; the commit is the one of `ci/siblings.txt`.
 pub const GOBO: Repo = Repo {
     url: "https://github.com/m4nd0r4s/gobo",
-    rev: "ad21ec32d089b1420e88518ac8b540b66210ac3e",
+    rev: "5afed218bb1e80c7682a39e7b2596d83bdac1b16",
 };
 /// This repository, for `prism_studio_link` and `prism_scene`: a pushed commit that has them as
 /// they are now. Move it on when one of them changes.

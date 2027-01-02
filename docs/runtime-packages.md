@@ -70,6 +70,24 @@ Dev loop: `prism pkg install --path <dir> --link --yes`, `cargo test -p <crate>`
 `UPDATE_GOBOI=1` to regenerate the interface. Crate names that start with `prism_` are listed in
 Add Component only because they belong to an installed runtime package.
 
+### Android
+
+What only Java can do (an ad network, a store) a runtime package brings with an `[android]` table in `package.toml`;
+`prism export --platform android` puts it into the app, other exports do not look at it:
+
+```toml
+[android]
+java = "android/java/"                                             # the package's own classes
+dependencies = ["com.google.android.gms:play-services-ads:25.6.0"] # group:name:version, from Google's Maven and Maven Central
+permissions = ["android.permission.INTERNET"]
+[android.meta_data]                                                # a project can say another value
+"com.example.KEY" = "the value for trying it"
+```
+
+The crate calls the classes with `jni` (`packages/prism.ads/crate/src/device.rs`): `bevy::android::ANDROID_APP` has the VM and the
+activity. A thread of Rust's own does not find the app's classes by name: ask the activity's class loader. The install
+confirmation names the libraries and the permissions.
+
 Example: `packages/prism.tween-extras` (`Bob` component, `tweenx::{bob, stop_bob, pop}`,
 `juice.gobo`), used by Volley's gems and shots.
 
