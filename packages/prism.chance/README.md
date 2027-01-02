@@ -5,7 +5,7 @@ Luck that is fair, and luck that can be repeated.
 ```gobo
 use chance
 
-@on(startup)
+@on(enter(Screen::Title))
 fn begin() {
     chance::table("chest", ["coins", "potion", "crown"], [80.0, 19.0, 1.0])
     chance::promise("chest", "crown", 60)                  // nobody opens sixty chests for nothing

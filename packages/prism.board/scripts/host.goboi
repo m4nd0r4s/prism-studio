@@ -1,0 +1,72 @@
+// The interface of prism.board (made by `cargo test` in crate/): the board module.
+module board
+/// An empty board. One of the same name is gone.
+fn new(id: string, width: int, height: int)
+/// The pieces that come from here on follow from the text: the same text, the same game.
+fn seed(id: string, text: string)
+/// The cell at a place, `(0, 0)` at the bottom left; -1 beside the board.
+fn cell(id: string, x: int, y: int) -> int
+/// The column of a cell.
+fn x(id: string, cell: int) -> int
+/// The row of a cell, from below.
+fn y(id: string, cell: int) -> int
+/// The column where the piece of this cell was before the last move.
+fn from_x(id: string, cell: int) -> int
+/// The row where the piece of this cell was before the last move; a new one comes from above the board.
+fn from_y(id: string, cell: int) -> int
+/// What is in a cell: a kind from 1 up, 0 for nothing, -1 for a wall or beside the board.
+fn get(id: string, cell: int) -> int
+/// Puts a kind in a cell: 0 empties it, -1 makes it a wall.
+fn set(id: string, cell: int, kind: int)
+/// A piece in any empty cell: which cell, or -1 when the board is full.
+fn add(id: string, kind: int) -> int
+/// All cells with this in them; 0 finds the empty ones.
+fn find(id: string, kind: int) -> [int]
+/// Pieces of `kinds` kinds (3 at the least) everywhere, without a line of three, and with a move that makes one. False when the board is too small for a move.
+fn fill(id: string, kinds: int) -> bool
+/// Two neighbours change places if that makes a line of three; else nothing happens, and it is false.
+fn swap(id: string, a: int, b: int) -> bool
+/// The cells in a line of `least` or more of one kind, across or upright.
+fn lines(id: string, least: int) -> [int]
+/// Two cells whose swap makes a line; empty when there is no move left.
+fn hint(id: string) -> [int]
+/// The same pieces in other places, with a move again. False when these pieces have none.
+fn shuffle(id: string) -> bool
+/// The pieces of one kind that touch, from this cell on, itself among them.
+fn group(id: string, cell: int) -> [int]
+/// The cells of the row of this cell, without walls.
+fn row(id: string, cell: int) -> [int]
+/// The cells of the column of this cell, without walls.
+fn column(id: string, cell: int) -> [int]
+/// The cells at most `reach` away to each side, corners too: what a bomb takes.
+fn around(id: string, cell: int, reach: int) -> [int]
+/// Empties cells: how many pieces went.
+fn remove(id: string, cells: [int]) -> int
+/// Pieces fall where nothing is under them: the cells where those that fell are now.
+fn fall(id: string) -> [int]
+/// New pieces of `kinds` kinds from above, after `fall`: their cells.
+fn refill(id: string, kinds: int) -> [int]
+/// Everything slides one way, `(-1, 0)` is left; two equal ones that meet become one of the next kind. True when something moved.
+fn slide(id: string, dx: int, dy: int) -> bool
+/// The cells where the last slide made one of two.
+fn joined(id: string) -> [int]
+/// Is there a slide that moves something?
+fn can_slide(id: string) -> bool
+/// A block, turned to the right. It is drawn with text, the top row first: `["#..", "###"]`.
+fn turn(block: [string]) -> [string]
+/// Is there room for the block with its lower left corner at this cell?
+fn fits(id: string, cell: int, shape: [string]) -> bool
+/// Puts a block down, with its lower left corner at this cell. False where it does not fit: then nothing changes.
+fn put(id: string, cell: int, shape: [string], kind: int) -> bool
+/// Is there room for the block anywhere, as it is turned now?
+fn room_for(id: string, shape: [string]) -> bool
+/// The cells of the rows without a gap.
+fn full_rows(id: string) -> [int]
+/// The cells of the columns without a gap.
+fn full_columns(id: string) -> [int]
+/// Empty rows go and everything above comes down as it is, for blocks that fall: how many went.
+fn close_rows(id: string) -> int
+/// The board as a text, for `save::set_string`.
+fn text(id: string) -> string
+/// The board from a text of `text`. False when it is none, and the board stays as it was.
+fn read(id: string, text: string) -> bool

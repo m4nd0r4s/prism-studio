@@ -1,0 +1,1 @@
+// prism.board has no Gobo code of its own: `board::` is a host module (crate/).

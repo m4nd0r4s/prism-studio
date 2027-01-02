@@ -6,7 +6,7 @@ The levels of a game, how well the player did in each, and the page to choose on
 use levels
 use state
 
-@on(startup)
+@on(enter(Screen::Title))
 fn begin() {
     levels::set_count(40)
     levels::ask(11, 20)                                    // level 11 opens with 20 stars

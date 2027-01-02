@@ -30,6 +30,8 @@ orientation = "portrait"     # or "landscape", "any"
 | a settings page | `prism.options` |
 | a reward each day, lives that come back | `prism.daily` |
 | loot, shuffled pieces, the same level for everybody today | `prism.chance` |
+| a puzzle on a grid: three in a row, groups, numbers that join, blocks | `prism.board` |
+| coins, hats and upgrades to spend them on | `prism.wallet` |
 | goals, and short messages | `prism.achievements`, `prism.toasts` |
 | ads; things to buy | `prism.ads`, `prism.store` |
 

@@ -15,6 +15,7 @@ before it (0.3 *Script*, 0.4) were local tags (`studio-v0.4`): their numbers are
   from there to the store: [docs/phone-game.md](docs/phone-game.md).
 * **The save of a game on a phone and on the web is kept**: it was only in memory there, and gone with the app. On the web it is in the
   browser's `localStorage`. Export the game again to get it.
+* **`prism check` reads the style sheets**: a prop or a value that does nothing is a warning with its line, before the game runs.
 * **Buttons of the interface answer a finger**: Gobo did not take the press of a finger that had left the screen for a click.
 * **Accents**: the font of a game that names none has only the letters of English. New projects come with Fira Sans, and the token `font` of
   the style sheet is now the font of every text, also of what packages write.
@@ -35,6 +36,8 @@ before it (0.3 *Script*, 0.4) were local tags (`studio-v0.4`): their numbers are
 * **`prism.toasts`**: short messages over the game.
 * **`prism.levels`**: numbered levels with stars, gates and the page to choose one.
 * **`prism.chance`**: loot tables with a promise, bags, and seeds for a daily challenge or a code to share.
+* **`prism.board`**: the rules of puzzles on a grid: three in a row, groups that pop, numbers that join, blocks that must fit.
+* **`prism.wallet`**: coins, prices, upgrades, and what the player has on.
 * `prism.screen` 0.2: `set_auto(60.0)` draws fewer pixels on a slow phone; the interface no longer keeps the size of a
   smaller picture after the whole one is back. `prism.touch` 0.1.1: `keep_clear(node)` keeps a menu away
   from the camera hole. `prism.ads` 0.1.1: `pretend_europe()` shows the consent form in the emulator.

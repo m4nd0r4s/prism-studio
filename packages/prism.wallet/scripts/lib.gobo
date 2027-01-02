@@ -1,0 +1,1 @@
+// prism.wallet has no Gobo code of its own: `wallet::` is a host module (crate/).

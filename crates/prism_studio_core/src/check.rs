@@ -352,6 +352,64 @@ pub fn check_scripts(project: &Project) -> Vec<Problem> {
     out
 }
 
+/// The style sheets (`.style.ron`): a prop or a value that the UI would leave out, which until now only
+/// the running game said.
+fn check_styles(project: &Project, report: &mut CheckReport) {
+    use prism_scene::ui::{StyleSheet, check_props};
+    for root in project.asset_roots() {
+        let mut files = Vec::new();
+        crate::script::walk(&root.path, 0, &["ron"], &mut files);
+        files.retain(|f| f.to_string_lossy().ends_with(".style.ron"));
+        files.sort();
+        for f in files {
+            let Ok(text) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            let rel = relative_to(project.root(), &f);
+            let sheet = match StyleSheet::read(&text) {
+                Ok(sheet) => sheet,
+                Err(e) => {
+                    report.problems.push(
+                        Problem::new(Severity::Error, "style/invalid", e.to_string())
+                            .at(rel, None, None),
+                    );
+                    continue;
+                }
+            };
+            for (class, prop, why) in check_props(&sheet) {
+                // (one that comes from `extends` is said where it is written)
+                if !sheet.classes[&class].iter().any(|(k, _)| *k == prop) {
+                    continue;
+                }
+                let message = format!("class `{class}`: {why}");
+                report
+                    .problems
+                    .push(Problem::new(Severity::Warning, "style/prop", message).at(
+                        rel.clone(),
+                        line_of_prop(&text, &class, &prop),
+                        None,
+                    ));
+            }
+        }
+    }
+}
+
+/// The line (from 1) where the class of a style sheet sets the prop.
+fn line_of_prop(text: &str, class: &str, prop: &str) -> Option<usize> {
+    let classes = text.find("classes")?;
+    let name = format!("\"{class}\"");
+    let class = (text[classes..]
+        .match_indices(&name)
+        .map(|(i, _)| classes + i))
+    .find(|i| text[i + name.len()..].trim_start().starts_with(':'))?;
+    let at = (text[class..].match_indices(prop).map(|(i, _)| class + i)).find(|&i| {
+        let before = text[..i].chars().next_back();
+        !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '"' | '$'))
+            && text[i + prop.len()..].trim_start().starts_with(':')
+    })?;
+    Some(text[..at].matches('\n').count() + 1)
+}
+
 /// Check an open project.
 pub fn check_project(project: &Project, registry: &KindRegistry) -> CheckReport {
     let mut report = CheckReport {
@@ -363,6 +421,7 @@ pub fn check_project(project: &Project, registry: &KindRegistry) -> CheckReport 
     check_packages(project, &mut report);
     check_runtime_packages(project, &mut report);
     crate::check_sound::check_sound(project, &mut report);
+    check_styles(project, &mut report);
 
     let scan = match Scan::run(project, registry, None) {
         Ok(scan) => scan,
@@ -1124,6 +1183,46 @@ mod tests {
         let old = "@module(\"ui\") enum hud__Hud__nodes {\n    hud,\n    lives,\n}\n\n";
         assert!(interface(old).starts_with(want), "{}", interface(old));
         assert_eq!(interface(old).matches("enum").count(), 1);
+    }
+
+    #[test]
+    fn a_style_that_does_nothing_is_said_with_its_line() {
+        let (_g, project) = temp_project();
+        let ui = project.asset_roots()[0].path.join("ui");
+        fs::create_dir_all(&ui).unwrap();
+        let sheet = ui.join("theme.style.ron");
+        let text = |justify: &str, color: &str| {
+            format!(
+                "(\n  version: 1,\n  tokens: {{ \"ink\": \"#102030\" }},\n  classes: {{\n    \"bar\": (\n      align_self: center,\n      justify: {justify},\n    ),\n    \"top\": (extends: [\"bar\"], hover: (color: \"{color}\")),\n  }},\n)\n"
+            )
+        };
+        let of_styles = || {
+            let all = run(&project).problems;
+            (all.into_iter().filter(|p| p.code.starts_with("style/"))).collect::<Vec<_>>()
+        };
+        fs::write(&sheet, text("\"between\"", "$ink")).unwrap();
+        assert_eq!(of_styles(), []);
+
+        fs::write(&sheet, text("\"space_between\"", "$inc")).unwrap();
+        let found = of_styles();
+        let lines: Vec<_> = found.iter().map(|p| p.line).collect();
+        assert_eq!(lines, [Some(7), Some(9)], "{found:#?}");
+        assert!(found[0].message.contains("between"), "{found:#?}");
+        assert!(found.iter().all(|p| p.severity == Severity::Warning));
+
+        fs::write(&sheet, "(version: 1, colours: {})").unwrap();
+        assert_eq!(of_styles()[0].code, "style/invalid");
+    }
+
+    #[test]
+    fn a_broken_style_sheet_is_one_problem() {
+        let (_g, project) = temp_project();
+        let ui = project.asset_roots()[0].path.join("ui");
+        fs::create_dir_all(&ui).unwrap();
+        fs::write(ui.join("theme.style.ron"), "(version: 1, classes: {").unwrap();
+        let report = run(&project);
+        let errors = report.errors();
+        assert_eq!(errors, 1, "{:#?}", report.problems);
     }
 
     #[test]

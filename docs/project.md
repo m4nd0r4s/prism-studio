@@ -157,6 +157,7 @@ Run from anywhere inside a project. It reports, as `file:line:column: severity[c
 | `catalog/vanished` | error | the file is gone; says where it moved, or that it was deleted |
 | `catalog/untracked`, `catalog/missing` | warning | an asset without a catalog line; no catalog |
 | `refs/dangling` | error | the reference's file, line and column, with a hint after a move |
+| `style/prop`, `style/invalid` | warning, error | a prop or a value of a `.style.ron` that the UI leaves out (`justify: space_between`); a sheet that does not read |
 | `refs/unreadable` | warning | a file whose references could not be read |
 | `refs/not-scanned` | info | kinds whose references cannot be read yet (scenes, until S4) |
 

@@ -1,0 +1,20 @@
+[package]
+id = "prism.wallet"
+version = "0.1.0"
+name = "Wallet"
+description = "The coins a player earns and what they buy with them: prices, things that are bought once (a hat, a trail) or get better step by step, what is worn now, and large numbers written short. All of it is in the save."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["coins", "currency", "shop", "skins", "upgrades", "idle", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Gameplay"

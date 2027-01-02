@@ -1,0 +1,30 @@
+// The interface of prism.wallet (made by `cargo test` in crate/): the wallet module.
+module wallet
+/// The player gets coins of this name.
+fn earn(coin: string, n: int)
+/// How many the player has.
+fn has(coin: string) -> int
+/// Takes coins. False when there are not enough: then none is taken.
+fn pay(coin: string, n: int) -> bool
+/// What a thing costs. Said at each start.
+fn price(thing: string, coin: string, n: int)
+/// The thing can be bought `most` times, and each time costs `times` as much as the one before.
+fn steps(thing: string, most: int, times: float)
+/// What the thing, or its next step, costs; 0 when there is nothing more to buy.
+fn cost(thing: string) -> int
+/// Is there something to buy, and enough to pay it?
+fn can_buy(thing: string) -> bool
+/// Pays and gives the thing. False when there is not enough, or nothing more to buy.
+fn buy(thing: string) -> bool
+/// Gives the thing, or its next step, without paying.
+fn give(thing: string)
+/// Does the player have it?
+fn owns(thing: string) -> bool
+/// How many steps of it the player has.
+fn level(thing: string) -> int
+/// The player has this on now, in this place (`"head"`); `""` takes it off.
+fn wear(place: string, thing: string)
+/// What is on in this place, `""` for nothing.
+fn worn(place: string) -> string
+/// A large number in a few signs: `1.2K`, `34.5M`.
+fn short(n: int) -> string

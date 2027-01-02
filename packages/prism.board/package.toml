@@ -1,0 +1,20 @@
+[package]
+id = "prism.board"
+version = "0.1.0"
+name = "Board"
+description = "The rules of puzzles on a grid: three in a row, groups that pop, numbers that slide and join, blocks that must fit. What falls and from where, for the animation, a move that is left, and never a board without one."
+authors = ["Prism"]
+license = "MIT OR Apache-2.0"
+tags = ["puzzle", "grid", "match-3", "merge", "blocks", "2048", "rust"]
+kinds = ["runtime"]
+requires = { studio = "^0.1", prism = "^0.9", gobo = "^0.1", bevy = "^0.20" }
+depends = {  }
+provides = []
+permissions = []
+
+[contents]
+scripts = "scripts/"
+rust = "crate/"
+
+[rust]
+category = "Gameplay"
