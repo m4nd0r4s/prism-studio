@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.3.2
+- A plate whose `level` is 0 or less shows the name alone (no `Lv 0`), for somebody whose level is not known.
 ## 1.3.1
 - A creature whose anchor (the point above its head) is past the edge of the screen but whose feet are on it still has a plate: it is kept inside the screen like any plate at the edge (it used to vanish as soon as the anchor left the screen).
 ## 1.2.1

@@ -15,6 +15,15 @@ pub enum Layer {
     UpperBody,
 }
 
+/// What was asked of a body, for a game that shows it to somebody else (see [`Motion::record`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Asked {
+    Play { clip: usize, upper: bool, rate: f32 },
+    Hold { clip: usize, upper: bool, rate: f32 },
+    Stop,
+    Idle { clip: usize },
+}
+
 /// Seconds an old pose takes to become the new one.
 const MELT: f32 = 0.28;
 /// Seconds an action takes to take over, and to give the body back.
@@ -98,6 +107,9 @@ pub struct Motion {
     lean: Vec2,
     last_speed: f32,
     last_heading: f32,
+    /// Keeps what is asked of the body (an action, a stop, what it does at rest) for [`Motion::take_log`].
+    pub record: bool,
+    log: Vec<Asked>,
 }
 
 /// A gait, and where in it the left leg is furthest ahead, so that gaits of different lengths step together.
@@ -147,6 +159,8 @@ impl Motion {
             lean: Vec2::ZERO,
             last_speed: 0.0,
             last_heading: 0.0,
+            record: false,
+            log: Vec::new(),
         }
     }
 
@@ -168,6 +182,9 @@ impl Motion {
     /// What the body does when it neither walks nor acts. Starts at `phase`, unless it is this clip already.
     pub fn set_idle(&mut self, clip: usize, phase: f32) {
         if self.idle != clip || self.is_new() {
+            if self.record {
+                self.log.push(Asked::Idle { clip });
+            }
             self.idle = clip;
             self.idle_phase = phase;
             self.rounds = 0;
@@ -191,6 +208,18 @@ impl Motion {
 
     /// An action on top of everything else, once (a looped clip goes on until [`Motion::stop`]).
     pub fn play(&mut self, clip: usize, layer: Layer, rate: f32) {
+        if self.record {
+            self.log.push(Asked::Play { clip, upper: layer == Layer::UpperBody, rate });
+        }
+        self.begin(clip, layer, rate);
+    }
+
+    /// What was asked since the last call, oldest first (nothing unless [`Motion::record`] is on).
+    pub fn take_log(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.log)
+    }
+
+    fn begin(&mut self, clip: usize, layer: Layer, rate: f32) {
         let mut next = Action { clip, layer, rate, ..default() };
         if let Some(mut old) = self.action.take() {
             old.melt.start();
@@ -202,13 +231,19 @@ impl Motion {
 
     /// The same, but the last pose stays: a fall, a block.
     pub fn hold(&mut self, clip: usize, layer: Layer, rate: f32) {
-        self.play(clip, layer, rate);
+        if self.record {
+            self.log.push(Asked::Hold { clip, upper: layer == Layer::UpperBody, rate });
+        }
+        self.begin(clip, layer, rate);
         if let Some(action) = &mut self.action {
             action.hold = true;
         }
     }
 
     pub fn stop(&mut self) {
+        if self.record {
+            self.log.push(Asked::Stop);
+        }
         if let Some(action) = &mut self.action {
             action.ending = true;
         }

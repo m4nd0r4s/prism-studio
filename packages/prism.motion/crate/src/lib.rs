@@ -19,7 +19,7 @@ mod skeleton;
 pub use child_bones::ChildBones;
 pub use humanoid::{BoneSocket, Humanoid, HumanoidSkin, adult};
 pub use library::{Clip, Frame, Library, Mark, clip, library, SWING_LEAD};
-pub use motion::{Layer, Motion, face_towards};
+pub use motion::{Asked, Layer, Motion, face_towards};
 pub use rig::{Hold, Rig};
 pub use skeleton::{Joint, MotionMark};
 

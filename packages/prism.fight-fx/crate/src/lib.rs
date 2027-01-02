@@ -174,9 +174,19 @@ impl Shake {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FightFxSet;
 
+/// What a body's owner asked of the effects on it, for a game that shows that body to others (see [`Fx::journal`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Played {
+    Recipe { id: String, body: Option<Entity>, at: Vec3, towards: Vec3, scale: f32, seconds: f32 },
+    Wash { body: Entity, colour: Vec3, seconds: f32 },
+    Blink { body: Entity, seconds: f32 },
+}
+
 /// What was asked of the effects and is not yet in the world.
 #[derive(Resource, Default)]
 pub struct Fx {
+    /// When on, the recipes, washes and blinks asked for by scripts are also kept here, for the game to take and tell others.
+    pub journal: Option<Vec<Played>>,
     sprays: Vec<Spray>,
     warnings: [Warning; 2],
     /// real seconds the game still crawls
@@ -190,6 +200,16 @@ pub struct Fx {
 }
 
 impl Fx {
+    /// Washes a body with a colour, from Rust (what a script's `effects::wash` does).
+    pub fn wash_body(&mut self, body: Entity, colour: Vec3, seconds: f32) {
+        self.washes.push((body, colour, seconds));
+    }
+
+    /// A white blink on a body, from Rust.
+    pub fn blink_body(&mut self, body: Entity, seconds: f32) {
+        self.whites.push((body, seconds));
+    }
+
     /// A burst by its name, from Rust (the forge's sparks, steam and embers).
     pub fn burst_named(&mut self, name: &str, at: Vec3, towards: Vec3, amount: f32, small: bool) {
         if let Some(burst) = NAMES.iter().position(|n| *n == name) {
@@ -332,12 +352,20 @@ impl EffectsApi {
     }
     /// A white blink on a body (an entity with the material of the people), lasting this many seconds.
     pub fn blink(ctx: &mut HostCtx, body: gobo::EntityId, seconds: f64) {
-        ctx.world().resource_mut::<Fx>().whites.push((Entity::from_bits(body.0), seconds as f32));
+        let mut fx = ctx.world().resource_mut::<Fx>();
+        if let Some(journal) = &mut fx.journal {
+            journal.push(Played::Blink { body: Entity::from_bits(body.0), seconds: seconds as f32 });
+        }
+        fx.whites.push((Entity::from_bits(body.0), seconds as f32));
     }
     /// Washes a body with a colour (it pulses a little) for this many seconds: the sign of poison, a bleed, a stun. Ask again to keep it.
     #[gobo(values, sig = "(body: Entity, colour: Vec3, seconds: float)")]
     pub fn wash(ctx: &mut HostCtx, body: gobo::EntityId, colour: Value, seconds: f64) {
-        ctx.world().resource_mut::<Fx>().washes.push((Entity::from_bits(body.0), vec3(&colour), seconds as f32));
+        let mut fx = ctx.world().resource_mut::<Fx>();
+        if let Some(journal) = &mut fx.journal {
+            journal.push(Played::Wash { body: Entity::from_bits(body.0), colour: vec3(&colour), seconds: seconds as f32 });
+        }
+        fx.washes.push((Entity::from_bits(body.0), vec3(&colour), seconds as f32));
     }
     /// Plays a recipe of the game's data (`Recipes`, see `recipes.rs`) at a point: `towards` is the way it faces (a direction, or the far end of a cord), `scale` multiplies its sizes and `seconds` is how long
     /// its layers that last do (a stance, a status). Nothing happens, and a line is written, when there is no such recipe.
@@ -371,6 +399,9 @@ fn play(ctx: &mut HostCtx, id: &str, at: Vec3, towards: Vec3, body: Option<Entit
     world.resource_scope(|world, recipes: Mut<Recipes>| {
         world.resource_scope(|world, mut shake: Mut<Shake>| {
             let mut fx = world.resource_mut::<Fx>();
+            if let Some(journal) = &mut fx.journal {
+                journal.push(Played::Recipe { id: id.to_string(), body, at, towards, scale, seconds });
+            }
             if !fx.play(&recipes, &mut shake, id, at, towards, body, scale, seconds) {
                 warn!("prism.fight-fx: no recipe `{id}`");
             }

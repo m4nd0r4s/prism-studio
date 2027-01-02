@@ -34,7 +34,7 @@ impl Default for Nameplate {
     }
 }
 
-/// The name shown before the level ("Moss Boar"). Empty shows only the level.
+/// The name shown before the level ("Moss Boar"). Empty shows only the level; a level of 0 or less shows only the name.
 #[derive(Component, Default, Clone, Debug)]
 pub struct NameplateName(pub String);
 
@@ -276,9 +276,12 @@ fn place(
         }
         let colour = Color::srgb(np.colour.x, np.colour.y, np.colour.z);
         if let Ok(mut t) = texts.get_mut(plate.level) {
-            let s = match name.map(|n| n.0.as_str()).filter(|n| !n.is_empty()) {
-                Some(n) => format!("{n}  Lv {}", np.level),
-                None => format!("Lv {}", np.level),
+            // a level of 0 or less is a plate that shows the name alone (somebody whose level is not known)
+            let s = match (name.map(|n| n.0.as_str()).filter(|n| !n.is_empty()), np.level > 0) {
+                (Some(n), true) => format!("{n}  Lv {}", np.level),
+                (Some(n), false) => n.to_string(),
+                (None, true) => format!("Lv {}", np.level),
+                (None, false) => String::new(),
             };
             if t.0 != s {
                 t.0 = s;
