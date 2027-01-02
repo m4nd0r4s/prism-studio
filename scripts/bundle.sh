@@ -68,5 +68,6 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 zip="$out/Prism-Studio-$version-macos-$arch.zip"
 ditto -c -k --keepParent "$app" "$zip"
-shasum -a 256 "$zip" | tee "$zip.sha256"
+# (the name alone, so that `shasum -c` works beside a download)
+(cd "$out" && shasum -a 256 "${zip##*/}" | tee "${zip##*/}.sha256")
 du -sh "$app" "$zip"
