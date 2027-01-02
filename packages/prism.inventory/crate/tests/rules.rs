@@ -987,3 +987,45 @@ fn the_tier_is_saved_with_the_piece_and_a_tiered_piece_never_stacks() {
     let (_, max) = c.condition(i).unwrap();
     assert!(max > 80.0 * rules_tier(1) * 0.97 && max < 80.0 * rules_tier(1), "whetting takes a little, once: {max}");
 }
+
+#[test]
+fn a_drop_is_offered_to_the_world_and_what_is_everybodys_is_not_saved() {
+    let mut b = bag();
+    b.hero = (3.0, 3.0);
+    b.add("Bread");
+    let bread = b.pieces.iter().position(|p| p.name == "Bread").unwrap();
+    b.drop_piece(bread, Some((3.5, 3.0)));
+    // the drop is offered: its text carries the spot
+    let offers = b.offers();
+    assert_eq!(offers.len(), 1);
+    assert!(offers[0].1.starts_with("Bread|1|0|G3.50,3.00|"), "{}", offers[0].1);
+    // the world did not take it: it stays the hero's own and is not offered again
+    b.keep_own(offers[0].0);
+    assert!(b.offers().is_empty());
+    // a laid hide is never offered
+    b.add("Hide roll");
+    let hide = b.pieces.iter().position(|p| p.name == "Hide roll").unwrap();
+    b.drop_piece(hide, Some((3.0, 3.5)));
+    assert!(b.offers().is_empty());
+    // the world took a piece the hero offered; another person's drop is drawn as a piece lying there
+    b.add("Salt");
+    let salt = b.pieces.iter().position(|p| p.name == "Salt").unwrap();
+    b.drop_piece(salt, Some((3.2, 3.0)));
+    let (uid, _) = b.offers()[0].clone();
+    b.given_to_the_world(uid);
+    assert!(b.find(uid).is_none());
+    let foreign = b.lay_foreign("Bread|2|0|G4.00,3.00|0.000||0|1.000", 77);
+    assert_ne!(foreign, 0);
+    assert_eq!(b.foreign_pieces(), vec![(77, foreign, (4.0, 3.0))]);
+    assert!(!b.dump().contains("G4.00,3.00"), "what is everybody's is not saved: {}", b.dump());
+    // reaching for it is not picking it up: the world is asked
+    let near = b.pieces.iter().position(|p| p.foreign == 77).unwrap();
+    assert!(b.pick_up(near).is_err());
+    assert!(b.pick_up(near).is_err());
+    assert_eq!(b.claims, vec![77], "asked once");
+    // the world's answer: the piece goes into the pack, the drawing of the record goes away
+    assert!(matches!(b.receive("Bread|2|0|G4.00,3.00|0.000||0|1.000"), Some(Added::Pack | Added::Stacked)));
+    b.drop_foreign(77);
+    assert!(b.foreign_pieces().is_empty());
+    assert_eq!(b.count("Bread"), 2);
+}

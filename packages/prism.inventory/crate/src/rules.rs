@@ -419,11 +419,15 @@ pub struct Piece {
     pub meta: Option<Meta>,
     /// Worn out: it stays as it is, of no use, until someone repairs it.
     pub broken: bool,
+    /// When people play together: 0 for a piece of this bag; else the number of the world's record a piece on the ground stands for. It is everybody's: it is never saved, and only the world's word takes it (`claims`).
+    pub foreign: u32,
+    /// Put on the ground by its owner and waiting to be offered to the world (read by the game that plays with others; alone nothing ever asks).
+    pub offer: bool,
 }
 
 impl Piece {
     pub fn new(name: &str, place: Place) -> Piece {
-        Piece { name: name.to_string(), count: 1, rot: 0, place, wear: 0.0, edge: 1.0, uid: 0, meta: None, broken: false }
+        Piece { name: name.to_string(), count: 1, rot: 0, place, wear: 0.0, edge: 1.0, uid: 0, meta: None, broken: false, foreign: 0, offer: false }
     }
     /// What it is called: its own name if it has one.
     pub fn shown(&self) -> String {
@@ -574,6 +578,8 @@ pub struct Inventory {
     pub table: Table,
     /// How wet it is where the hero stands (0 to 1: rain, swamp). What lies in the open rusts by it.
     pub wet: f32,
+    /// The records of the world the hero reached for (`pick_up` of a piece that is everybody's): the game that plays with others asks the world for each.
+    pub claims: Vec<u32>,
 }
 
 impl Inventory {
@@ -1092,6 +1098,8 @@ impl Inventory {
         }
         let (x, z) = self.next_drop();
         self.put(idx, Place::Ground(x, z), 0);
+        // what did not fit lies at the hero's feet for everybody when people play together
+        self.offer(uid);
         (Added::Ground, uid)
     }
 
@@ -1291,6 +1299,14 @@ impl Inventory {
         if !matches!(self.pieces[idx].place, Place::Ground(..)) {
             return Err("It is not on the ground".into());
         }
+        if self.pieces[idx].foreign != 0 {
+            // everybody's: only the world's word gives it, and who reaches first gets it
+            let record = self.pieces[idx].foreign;
+            if !self.claims.contains(&record) {
+                self.claims.push(record);
+            }
+            return Err("You reach for it".into());
+        }
         if let Some(to) = (0..self.pieces.len()).find(|&t| self.can_stack(idx, t) && self.carried(t)) {
             self.stack_into(idx, to);
             return Ok(Added::Stacked);
@@ -1335,6 +1351,8 @@ impl Inventory {
         };
         let rot = self.pieces[idx].rot;
         self.put(idx, Place::Ground(x, z), rot);
+        let uid = self.pieces[idx].uid;
+        self.offer(uid);
     }
 
     /// Puts a thing of the world on the ground at a point (a drop of a creature, a reward left on the floor).
@@ -1657,7 +1675,7 @@ impl Inventory {
         let mut piece = match parse_piece(&token.replacen("|-|", "|P-1,-1|", 1)) {
             Some(p) => p,
             None => match token.rsplit_once('=') {
-                Some((name, n)) => Piece { name: name.to_string(), count: n.parse().unwrap_or(1), rot: 0, place: Place::Pack(-1, -1), wear: 0.0, edge: 1.0, uid: 0, meta: None, broken: false },
+                Some((name, n)) => Piece { name: name.to_string(), count: n.parse().unwrap_or(1), rot: 0, place: Place::Pack(-1, -1), wear: 0.0, edge: 1.0, uid: 0, meta: None, broken: false, foreign: 0, offer: false },
                 None => return vec![],
             },
         };
@@ -1980,25 +1998,114 @@ impl Inventory {
         Ok(time)
     }
 
-    /// The bag as text for a save.
+    /// The bag as text for a save. What is everybody's on the ground (`foreign`) is not the bag's and is not written.
     pub fn dump(&self) -> String {
         let mut out: Vec<String> = vec![];
         if self.laid {
             out.push("@laid".into());
         }
-        for p in &self.pieces {
-            let place = match p.place {
-                Place::Sheathed(u) => format!("I{}", self.find(u).unwrap_or(9999)),
-                Place::Pack(x, y) => format!("P{x},{y}"),
-                Place::Hide(x, y) => format!("H{x},{y}"),
-                Place::Strap(s, at) => format!("S{}:{at}", s.name()),
-                Place::Worn(w) => format!("W{}", w.name()),
-                Place::Ground(x, z) => format!("G{x:.2},{z:.2}"),
-            };
-            let meta = p.meta.as_ref().map(Meta::encode).unwrap_or_default();
-            out.push(format!("{}|{}|{}|{}|{:.3}|{}|{}|{:.3}", p.name, p.count, p.rot, place, p.wear, meta, u8::from(p.broken), p.edge));
+        let kept: Vec<usize> = (0..self.pieces.len()).filter(|&i| self.pieces[i].foreign == 0).collect();
+        let saved_at = |uid: u32| self.find(uid).and_then(|i| kept.iter().position(|k| *k == i)).unwrap_or(9999);
+        for &i in &kept {
+            out.push(self.piece_text(&self.pieces[i], &saved_at));
         }
         out.join(";")
+    }
+
+    fn piece_text(&self, p: &Piece, saved_at: &dyn Fn(u32) -> usize) -> String {
+        let place = match p.place {
+            Place::Sheathed(u) => format!("I{}", saved_at(u)),
+            Place::Pack(x, y) => format!("P{x},{y}"),
+            Place::Hide(x, y) => format!("H{x},{y}"),
+            Place::Strap(s, at) => format!("S{}:{at}", s.name()),
+            Place::Worn(w) => format!("W{}", w.name()),
+            Place::Ground(x, z) => format!("G{x:.2},{z:.2}"),
+        };
+        let meta = p.meta.as_ref().map(Meta::encode).unwrap_or_default();
+        format!("{}|{}|{}|{}|{:.3}|{}|{}|{:.3}", p.name, p.count, p.rot, place, p.wear, meta, u8::from(p.broken), p.edge)
+    }
+
+    // ---- people who play together: the ground is one for everybody
+
+    /// What the hero put down that may be offered to the world: the number of each piece and its text.
+    pub fn offers(&self) -> Vec<(u32, String)> {
+        self.pieces.iter().filter(|p| p.offer && p.foreign == 0 && matches!(p.place, Place::Ground(..))).map(|p| (p.uid, self.piece_text(p, &|_| 9999))).collect()
+    }
+
+    /// Marks a piece on the ground as one to offer to the world (alone nobody asks for offers).
+    pub fn offer(&mut self, uid: u32) {
+        if let Some(i) = self.find(uid)
+            && matches!(self.pieces[i].place, Place::Ground(..))
+            && self.pieces[i].foreign == 0
+            && self.def(&self.pieces[i].name).kind != "hide"
+        {
+            self.pieces[i].offer = true;
+        }
+    }
+
+    /// The world did not take the offer (or nobody could ask): the piece stays the hero's own, where it lies.
+    pub fn keep_own(&mut self, uid: u32) {
+        if let Some(i) = self.find(uid) {
+            self.pieces[i].offer = false;
+        }
+    }
+
+    /// The world took the piece the hero offered: it is on the world's ground now and leaves this bag.
+    pub fn given_to_the_world(&mut self, uid: u32) {
+        if let Some(i) = self.find(uid) {
+            self.pieces.remove(i);
+            self.touch();
+        }
+    }
+
+    /// A piece of the world's ground drawn here as a piece lying on it: its number, 0 when the text is not a piece on the ground.
+    pub fn lay_foreign(&mut self, token: &str, record: u32) -> u32 {
+        let Some(mut piece) = parse_piece(token).filter(|p| matches!(p.place, Place::Ground(..))) else { return 0 };
+        if !self.ready {
+            return 0;
+        }
+        piece.uid = self.mint();
+        piece.foreign = record;
+        let uid = piece.uid;
+        self.pieces.push(piece);
+        self.touch();
+        uid
+    }
+
+    /// The numbers of the records of the world's ground drawn in this bag, each with the number of its piece.
+    pub fn foreign_pieces(&self) -> Vec<(u32, u32, (f32, f32))> {
+        self.pieces.iter().filter(|p| p.foreign != 0).filter_map(|p| if let Place::Ground(x, z) = p.place { Some((p.foreign, p.uid, (x, z))) } else { None }).collect()
+    }
+
+    /// Stops drawing the piece of a record.
+    pub fn drop_foreign(&mut self, record: u32) {
+        let before = self.pieces.len();
+        self.pieces.retain(|p| p.foreign != record);
+        if self.pieces.len() != before {
+            self.touch();
+        }
+    }
+
+    /// The world gave the hero a piece it took off its ground (the text as the world keeps it): it goes into the pack as if picked up, or lies at the hero's feet as their own.
+    pub fn receive(&mut self, token: &str) -> Option<Added> {
+        let mut piece = parse_piece(token)?;
+        piece.foreign = 0;
+        piece.offer = false;
+        piece.uid = self.mint();
+        piece.place = Place::Ground(0.0, 0.0);
+        self.pieces.push(piece);
+        let idx = self.pieces.len() - 1;
+        self.touch();
+        if let Some(to) = (0..idx).find(|&t| self.pieces[t].foreign == 0 && self.can_stack(idx, t) && self.carried(t)) {
+            self.stack_into(idx, to);
+            return Some(Added::Stacked);
+        }
+        if let Some(added) = self.stow(idx) {
+            return Some(added);
+        }
+        let (x, z) = self.next_drop();
+        self.put(idx, Place::Ground(x, z), 0);
+        Some(Added::Ground)
     }
 
     /// Reads a save. Before the item data is loaded the text waits (`settle`).
@@ -2123,5 +2230,5 @@ fn parse_piece(token: &str) -> Option<Piece> {
     let meta = f.next().filter(|m| !m.is_empty()).map(Meta::decode);
     let broken = f.next() == Some("1");
     let edge = f.next().and_then(|e| e.parse().ok()).unwrap_or(1.0);
-    Some(Piece { name, count, rot, place, wear, edge, uid: 0, meta, broken })
+    Some(Piece { name, count, rot, place, wear, edge, uid: 0, meta, broken, foreign: 0, offer: false })
 }

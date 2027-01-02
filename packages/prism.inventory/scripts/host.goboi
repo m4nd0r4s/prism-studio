@@ -49,6 +49,10 @@ fn add_unique(item: string) -> int
 fn add_stamped(item: string, maker: string, place: string, grade: string, day: int) -> int
 /// Lays a piece on the ground at a point of the world (a drop, a reward left on the floor): its number. Fill it in with `set_field`.
 fn lay(item: string, x: float, z: float) -> int
+/// Lays a piece on the ground like `lay`, and offers it to the world when people play together (a harvest, a reward left on the floor: everybody sees it and the first to reach takes it). Alone it is `lay`.
+fn lay_for_all(item: string, x: float, z: float) -> int
+/// Offers a piece that lies on the ground to the world (a script that filled it in with `set_field` first).
+fn offer(uid: int)
 /// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), part ("blade=iron"), measure ("length=0.9"), note (one more line of history).
 fn set_field(uid: int, key: string, value: string) -> bool
 /// What was measured on a piece under this name ("length", "weight"), 0 when nothing was.
@@ -121,6 +125,8 @@ fn wield_edged() -> bool
 fn edge(uid: int) -> float
 /// The inspect card of a piece as text (lines joined by " / "), empty when there is no such piece.
 fn card(uid: int) -> string
+/// The card of something that is not in the bag but offered by another person (a trade token such as `Bread|3|0|-|0.000` or `Salt=2`), as text (lines joined by " / ").
+fn inspect_text(token: string) -> string
 fn integrity(uid: int) -> float
 /// Sets the edge of a piece (for tests, and for the trades that grind and polish).
 fn set_edge(uid: int, edge: float)

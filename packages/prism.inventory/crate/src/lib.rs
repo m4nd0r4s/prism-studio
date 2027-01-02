@@ -329,6 +329,21 @@ impl InventoryApi {
         }
         with(ctx, |b| i64::from(b.lay(&item, None, (x as f32, z as f32))))
     }
+    /// Lays a piece on the ground like `lay`, and offers it to the world when people play together (a harvest, a reward left on the floor: everybody sees it and the first to reach takes it). Alone it is `lay`.
+    pub fn lay_for_all(ctx: &mut HostCtx, item: String, x: f64, z: f64) -> i64 {
+        if item.is_empty() || item.contains([';', '=', '|']) {
+            return 0;
+        }
+        with(ctx, |b| {
+            let uid = b.lay(&item, None, (x as f32, z as f32));
+            b.offer(uid);
+            i64::from(uid)
+        })
+    }
+    /// Offers a piece that lies on the ground to the world (a script that filled it in with `set_field` first).
+    pub fn offer(ctx: &mut HostCtx, uid: i64) {
+        with(ctx, |b| b.offer(uid as u32));
+    }
     /// Writes what is known of a piece: maker, when, place, grade, title, seal, durability (its own points), charges, material ("hide@moss boar you hunted", one more each time), part ("blade=iron"), measure ("length=0.9"), note (one more line of history).
     pub fn set_field(ctx: &mut HostCtx, uid: i64, key: String, value: String) -> bool {
         with(ctx, |b| {
