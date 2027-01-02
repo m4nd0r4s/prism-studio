@@ -33,11 +33,11 @@ pub struct Sample {
 pub fn volley_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("PRISM_STUDIO_VOLLEY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../volley"));
+        .or_else(|| Some(crate::installed::checkout()?.join("../volley")))?;
     dir.join("Prism.toml").is_file().then_some(dir)
 }
 
-/// The samples this computer has: Volley when it is there, then the four templates.
+/// The samples this computer has: Volley when it is there, then the templates.
 pub fn all() -> Vec<Sample> {
     let mut out = Vec::new();
     if let Some(dir) = volley_dir() {

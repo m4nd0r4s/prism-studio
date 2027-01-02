@@ -245,7 +245,7 @@ pub fn run(p: &mut Prog, shots: &Option<PathBuf>, root: &Path) {
     small_window(p);
     p.act(6, "Welcome: what the screen has", |w, r| {
         let n = templates::all().len();
-        r.ok(n == 4, format!("four templates ({n})"));
+        r.ok(n == 5, format!("five templates ({n})"));
         for t in templates::all() {
             r.ok(
                 has_button(w, |c| {

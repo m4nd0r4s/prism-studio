@@ -10,6 +10,14 @@ use prism_studio::{Options, app, budget, check, stats};
 
 fn main() -> AppExit {
     let started = std::time::Instant::now();
+    // An app opened from the Finder does not have the folder of `cargo` in its PATH.
+    if let Some(path) = prism_studio_core::installed::path_with_tools(
+        std::env::var_os("PATH"),
+        std::env::home_dir().as_deref(),
+    ) {
+        // SAFETY: nothing else is running yet: this is the first thing `main` does.
+        unsafe { std::env::set_var("PATH", path) };
+    }
     let mut options = Options::from_env();
     // The scripted check points everything at a temporary directory before anything else.
     let check = check::Check::from_env(&mut options);
@@ -23,6 +31,20 @@ fn main() -> AppExit {
         // SAFETY: nothing else is running yet: this is the first thing `main` does, before Bevy
         // starts any thread.
         unsafe { std::env::set_var(bevy_prism::inspector::theme::PREFS_ENV, dir.join("ui.ron")) };
+    }
+    // A downloaded Studio brings the packages of its Marketplace.
+    if check.is_none()
+        && let (Some(resources), Some(home)) = (
+            prism_studio_core::installed::resources(),
+            prism_studio_core::pkg::registry::home_dir(),
+        )
+        && let Err(e) = prism_studio_core::installed::seed_registry(
+            &resources.join("packages"),
+            &home,
+            env!("CARGO_PKG_VERSION"),
+        )
+    {
+        eprintln!("the packages of the Marketplace: {e}");
     }
     let (check_is_none, budget_is_none) = (check.is_none(), budget.is_none());
     let mut app = app(options);

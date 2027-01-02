@@ -111,10 +111,17 @@ pub struct LearnLink {
     pub path: Option<PathBuf>,
 }
 
-/// The docs this Studio was built beside: this repository's `docs/` and Gobo's `docs/guide/`.
+/// The docs this Studio was built beside (this repository's `docs/` and Gobo's `docs/guide/`), or
+/// the copies in the app.
 pub fn learn_links() -> Vec<LearnLink> {
-    let studio = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let gobo = studio.join("../gobo");
+    let studio = crate::installed::checkout()
+        .or_else(crate::installed::resources)
+        .unwrap_or_default();
+    let gobo = if studio.join("gobo").is_dir() {
+        studio.join("gobo")
+    } else {
+        studio.join("../gobo")
+    };
     let at = |root: &Path, rel: &str| {
         let p = root.join(rel);
         p.is_file().then(|| p.canonicalize().unwrap_or(p))

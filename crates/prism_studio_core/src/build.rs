@@ -723,6 +723,17 @@ pub(crate) fn cargo_program(options: &CargoOptions) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("cargo"))
 }
 
+/// Says what to do when there is no `cargo` at all.
+fn no_cargo(e: std::io::Error) -> std::io::Error {
+    if e.kind() != std::io::ErrorKind::NotFound {
+        return e;
+    }
+    std::io::Error::new(
+        e.kind(),
+        "Rust is not installed (there is no `cargo`): install it from https://rustup.rs, then try again",
+    )
+}
+
 pub struct BuildRunner;
 
 impl BuildRunner {
@@ -755,7 +766,7 @@ impl BuildRunner {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        let mut child = command.spawn()?;
+        let mut child = command.spawn().map_err(no_cargo)?;
         let stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take().expect("piped");
 

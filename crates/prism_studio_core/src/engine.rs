@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::versions;
+use crate::{installed, versions};
 
 /// A repository at a commit.
 #[derive(Clone, Copy, Debug)]
@@ -129,11 +129,7 @@ impl Engine {
     /// From `PRISM_STUDIO_PRISM_PATH` and `PRISM_STUDIO_GOBO_PATH`, else the sibling checkouts of
     /// this repository (`../prism`, `../gobo`); a Studio that was downloaded has neither.
     pub fn detect() -> Engine {
-        let studio = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .canonicalize()
-            .ok()
-            .filter(|s| s.join("crates/prism_studio_link/Cargo.toml").is_file());
+        let studio = installed::checkout();
         let local = studio.clone().and_then(|studio| {
             let sibling = |name: &str| studio.parent().map(|p| p.join(name));
             let prism = std::env::var_os("PRISM_STUDIO_PRISM_PATH")
@@ -151,14 +147,9 @@ impl Engine {
                 studio,
             })
         });
-        // beside the program in a downloaded Studio (`Prism Studio.app/Contents/Resources`)
-        let shipped = || {
-            let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-            Some(exe.parent()?.parent()?.join("Resources/packages"))
-        };
         let packages = studio
+            .or_else(installed::resources)
             .map(|s| s.join("packages"))
-            .or_else(shipped)
             .filter(|p| p.is_dir());
         Engine { local, packages }
     }

@@ -66,6 +66,7 @@ pub mod history;
 pub mod import;
 pub mod index;
 pub mod input_map;
+pub mod installed;
 pub mod instance;
 pub mod kind;
 pub mod library;
