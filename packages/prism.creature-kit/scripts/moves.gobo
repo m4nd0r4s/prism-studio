@@ -194,6 +194,7 @@ fn deliver(creature: Entity, id: string, centre: Vec3) -> bool {
             if gap < reach + 4.0 { who.trigger(Swing { by: creature, id: creaturekit::index(creature, "moves", id), centre: centre, heading: heading(creature), damage: damage }) }
             hit = hit or gap < reach
         } else if gap < reach {
+            print("FX swing {creaturekit::text(creature, "moves.{id}.id")} gap {gap:.1} reach {reach:.1}")
             land(creature, id, who, place.translation, centre, heading(creature), damage)
             hit = true
         }
