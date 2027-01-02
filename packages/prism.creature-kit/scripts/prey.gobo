@@ -1,0 +1,16 @@
+// A quarry whose creatures live in another process: put on the player who plays here. The blows told from there are judged where the player stands now.
+use ecs::{@behaviour, @on}
+use bevy::Transform
+use pkg::prism_creature_kit::core::{Quarry, Swing}
+use pkg::prism_creature_kit::moves
+
+@behaviour(requires: [Transform, Quarry])
+struct Prey {
+}
+
+impl Prey {
+    @on(event)
+    fn swung(self, swing: Swing, t: Transform) {
+        let _landed = moves::meet(swing, self.entity, t.translation)
+    }
+}

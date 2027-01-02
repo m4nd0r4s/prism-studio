@@ -6,7 +6,7 @@
 // A species brain keeps no state of its own: what changes lives in the pieces (`Creature`, `Mover`, `Pose`, ..), which the moves and the systems share.
 use ecs::Entity
 use pkg::prism_creature_kit::appetite
-use pkg::prism_creature_kit::core::{Mood, thinking}
+use pkg::prism_creature_kit::core::{Mood, held}
 use pkg::prism_creature_kit::moves
 
 trait Brain {
@@ -19,8 +19,8 @@ trait Brain {
 /// The life of a creature: calm, angry, scared (it runs), allied (the game leads it), fallen (and back). Never ends.
 coro live<T: Brain>(brain: T, creature: Entity) {
     loop {
-        // paused (the game turned thinking off): it holds where it is until it is on again
-        if not thinking() { wait_until { thinking() } }
+        // paused (the game turned thinking off), or only a puppet of one that lives elsewhere: it holds where it is until it is on again
+        if held(creature) { wait_until { not held(creature) } }
         moves::rest(creature)
         match moves::mood(creature) {
             Mood::Calm => {
@@ -28,24 +28,24 @@ coro live<T: Brain>(brain: T, creature: Entity) {
                 if appetite::withdrawing(creature) {
                     race {
                         moves::withdraw(creature)
-                        wait_until { not thinking() or moves::mood(creature) != Mood::Calm or not appetite::withdrawing(creature) }
+                        wait_until { held(creature) or moves::mood(creature) != Mood::Calm or not appetite::withdrawing(creature) }
                     }
                 } else if moves::errand(creature) {
                     // sent to something, after someone, or away from a point (the game, or a package such as prism.ecology, said): it does that until it is over or its mood changes
                     race {
                         moves::run_errand(creature)
-                        wait_until { not thinking() or moves::mood(creature) != Mood::Calm or not moves::errand(creature) or appetite::withdrawing(creature) }
+                        wait_until { held(creature) or moves::mood(creature) != Mood::Calm or not moves::errand(creature) or appetite::withdrawing(creature) }
                     }
                 } else if appetite::lured(creature) {
                     // a drop of life has lain on the ground long enough: it goes and eats it (the game does the eating once it is near)
                     race {
                         moves::go_to(creature, appetite::lure_place(creature), 1.5, 25.0)
-                        wait_until { not thinking() or moves::mood(creature) != Mood::Calm or not appetite::lured(creature) or appetite::withdrawing(creature) or moves::errand(creature) }
+                        wait_until { held(creature) or moves::mood(creature) != Mood::Calm or not appetite::lured(creature) or appetite::withdrawing(creature) or moves::errand(creature) }
                     }
                 } else {
                     race {
                         brain.roam()
-                        wait_until { not thinking() or moves::mood(creature) != Mood::Calm or appetite::withdrawing(creature) or appetite::lured(creature) or moves::errand(creature) }
+                        wait_until { held(creature) or moves::mood(creature) != Mood::Calm or appetite::withdrawing(creature) or appetite::lured(creature) or moves::errand(creature) }
                     }
                 }
             }
@@ -54,20 +54,20 @@ coro live<T: Brain>(brain: T, creature: Entity) {
                 if appetite::fleeing(creature) {
                     race {
                         moves::flee(creature)
-                        wait_until { not thinking() or moves::mood(creature) != Mood::Angry or not appetite::fleeing(creature) }
+                        wait_until { held(creature) or moves::mood(creature) != Mood::Angry or not appetite::fleeing(creature) }
                     }
                 } else {
                     race {
                         brain.fight()
-                        wait_until { not thinking() or moves::mood(creature) != Mood::Angry or appetite::fleeing(creature) }
+                        wait_until { held(creature) or moves::mood(creature) != Mood::Angry or appetite::fleeing(creature) }
                     }
                 }
             }
             Mood::Scared => race {
                 moves::flee(creature)
-                wait_until { not thinking() or moves::mood(creature) != Mood::Scared }
+                wait_until { held(creature) or moves::mood(creature) != Mood::Scared }
             }
-            Mood::Ally => wait_until { not thinking() or moves::mood(creature) != Mood::Ally },
+            Mood::Ally => wait_until { held(creature) or moves::mood(creature) != Mood::Ally },
             Mood::Dead => moves::fall(creature),
         }
     }

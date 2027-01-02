@@ -321,7 +321,7 @@ fn grip_of(creature: Entity) -> float {
 fn digest(dt: float) {
     let pace = res<Digestion>().pace
     for (entity, own, creature, body, roam, senses) in query<Entity, mut Appetite, mut Creature, mut Mover, mut Roam, mut Senses>() {
-        if not creature.loaded or creature.mood == Mood::Dead or creature.mood == Mood::Ally { continue }
+        if not creature.loaded or creature.puppet or creature.mood == Mood::Dead or creature.mood == Mood::Ally { continue }
         let greed = creaturekit::number(entity, "appetite.greed")
         if greed <= 0.0 { continue }
         let moved = math::min(own.stomach, digest_rate(entity, creature.level, own.tier) * pace * dt)

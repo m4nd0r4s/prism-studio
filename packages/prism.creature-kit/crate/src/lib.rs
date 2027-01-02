@@ -737,6 +737,67 @@ fn found<'a>(world: &'a World, e: EntityId, path: &str) -> Option<&'a serde_json
     lookup(&kit_of(world, e)?.json, path).filter(|v| !v.is_null())
 }
 
+/// What a creature remembers of each one who hurt it.
+#[derive(Component, Debug, Default)]
+pub struct Grudges {
+    pub list: Vec<Grudge>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Grudge {
+    pub who: Entity,
+    /// All the health this one took from it.
+    pub total: f64,
+    /// The same, fading: half of it is gone every `FADES_IN` seconds since `at`.
+    recent: f64,
+    at: f64,
+}
+
+/// Seconds in which the heat of a blow halves.
+const FADES_IN: f64 = 6.0;
+
+impl Grudge {
+    fn heat(&self, now: f64) -> f64 {
+        self.recent * 0.5f64.powf((now - self.at).max(0.0) / FADES_IN)
+    }
+}
+
+impl Grudges {
+    pub fn blame(&mut self, who: Entity, amount: f64, now: f64) {
+        if amount <= 0.0 || !amount.is_finite() {
+            return;
+        }
+        match self.list.iter_mut().find(|g| g.who == who) {
+            Some(g) => {
+                (g.recent, g.at) = (g.heat(now) + amount, now);
+                g.total += amount;
+            }
+            None => self.list.push(Grudge { who, total: amount, recent: amount, at: now }),
+        }
+    }
+    pub fn heat(&self, who: Entity, now: f64) -> f64 {
+        self.list.iter().find(|g| g.who == who).map_or(0.0, |g| g.heat(now))
+    }
+    /// The part of the harm that one did, 0 to 1. The parts of everybody add up to 1.
+    pub fn share(&self, who: Entity) -> f64 {
+        let all: f64 = self.list.iter().map(|g| g.total).sum();
+        let own = self.list.iter().find(|g| g.who == who).map_or(0.0, |g| g.total);
+        if all > 0.0 { own / all } else { 0.0 }
+    }
+}
+
+/// The paths of every patch the data describes, in the order of the data: two copies of the same data agree on the numbers.
+pub fn patch_paths(kit: &Kit) -> Vec<String> {
+    let mut paths = vec!["trail.patch".to_string(), "puddle".to_string()];
+    paths.extend(kit.moves.iter().map(|m| format!("moves.{}.patch", m.id)));
+    paths.extend(kit.reacts.iter().map(|r| format!("reacts.{}.patch", r.id)));
+    paths
+}
+
+fn now(world: &World) -> f64 {
+    world.get_resource::<Time>().map_or(0.0, |t| t.elapsed_secs_f64())
+}
+
 /// The `creaturekit` module: what scripts can call.
 pub struct Api;
 #[gobo::module(name = "creaturekit", ctx = HostCtx)]
@@ -771,6 +832,50 @@ impl Api {
     /// Is there anything at this path (a channel of a pose that is set, a move)?
     pub fn has(ctx: &mut HostCtx, e: EntityId, path: String) -> bool {
         found(ctx.world(), e, &path).is_some()
+    }
+    /// The place of an element in a list of the data by its `id` (-1: there is none): an event carries the number of a move, the paths take it as they take the id.
+    pub fn index(ctx: &mut HostCtx, e: EntityId, list: String, id: String) -> i64 {
+        let items = found(ctx.world(), e, &list).and_then(|v| v.as_array());
+        items.and_then(|a| a.iter().position(|item| item.get("id").and_then(|v| v.as_str()) == Some(&id))).map_or(-1, |i| i as i64)
+    }
+    /// The number of a patch of the data by its path (-1: the data has none there), and the path back from the number: both sides of a game over a network read the same data.
+    pub fn patch_index(ctx: &mut HostCtx, e: EntityId, path: String) -> i64 {
+        kit_of(ctx.world(), e).and_then(|kit| patch_paths(kit).iter().position(|p| *p == path)).map_or(-1, |i| i as i64)
+    }
+    pub fn patch_path(ctx: &mut HostCtx, e: EntityId, index: i64) -> String {
+        kit_of(ctx.world(), e).and_then(|kit| patch_paths(kit).get(usize::try_from(index).ok()?).cloned()).unwrap_or_default()
+    }
+
+    // ---- who did it
+
+    /// Who set off the event being handled (the creature itself when nobody did: a system, a test).
+    pub fn cause(ctx: &mut HostCtx, e: EntityId) -> EntityId {
+        ctx.cause().map_or(e, |who| EntityId(who.to_bits()))
+    }
+    /// Did the event being handled come from another process (the real creature, of which this one is the puppet)?
+    pub fn received(ctx: &mut HostCtx) -> bool {
+        ctx.received()
+    }
+    /// The creature remembers that `who` took `amount` of its health.
+    pub fn blame(ctx: &mut HostCtx, e: EntityId, who: EntityId, amount: f64) {
+        let now = now(ctx.world());
+        let Ok(mut creature) = ctx.world().get_entity_mut(Entity::from_bits(e.0)) else { return };
+        creature.entry::<Grudges>().or_default().get_mut().blame(Entity::from_bits(who.0), amount, now);
+    }
+    /// How much health this one took from it lately (half of it is forgotten every 6 seconds).
+    pub fn grudge(ctx: &mut HostCtx, e: EntityId, who: EntityId) -> f64 {
+        let now = now(ctx.world());
+        ctx.world().get::<Grudges>(Entity::from_bits(e.0)).map_or(0.0, |g| g.heat(Entity::from_bits(who.0), now))
+    }
+    /// The part of all the harm done to it that this one did, 0 to 1 (0 when nobody is to blame).
+    pub fn share(ctx: &mut HostCtx, e: EntityId, who: EntityId) -> f64 {
+        ctx.world().get::<Grudges>(Entity::from_bits(e.0)).map_or(0.0, |g| g.share(Entity::from_bits(who.0)))
+    }
+    /// It forgets who hurt it (it came back to life).
+    pub fn forget(ctx: &mut HostCtx, e: EntityId) {
+        if let Ok(mut creature) = ctx.world().get_entity_mut(Entity::from_bits(e.0)) {
+            creature.remove::<Grudges>();
+        }
     }
     /// How many elements a list has (`moves`, `moves.charge.windup`).
     pub fn count(ctx: &mut HostCtx, e: EntityId, path: String) -> i64 {

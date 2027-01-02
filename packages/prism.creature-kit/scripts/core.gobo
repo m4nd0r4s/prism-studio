@@ -4,6 +4,7 @@
 // and to the quarry (`Blow`); a behaviour of the game on the same entity turns them into particles, damage numbers and drops.
 use ecs::{query, res, Entity, @component, @event, @resource}
 use bevy::Transform
+use creaturekit
 use math
 use math::Vec3
 
@@ -16,7 +17,7 @@ enum Mood {
     Ally,
 }
 
-/// What creatures hunt (the player): a game adds it to its player. A clever creature reads how much breath it has left (the game says: 0 to 1).
+/// What creatures hunt (a player): a game adds it to each of its players. Every creature has its own quarry (`quarry_of`). A clever creature reads how much breath it has left (the game says: 0 to 1).
 @component
 struct Quarry {
     breath: float = 1.0,
@@ -26,6 +27,10 @@ struct Quarry {
     lead: float = 0.0,
     /// How far the quarry is noticed, as a share of the usual (a game veils it: 0.5 halves the distance at which a calm creature feels crowded).
     veil: float = 1.0,
+    /// How strong it is (the level of the player), for a creature that is gentle with the weak.
+    level: int = 1,
+    /// It plays in another process: the blows that may reach it are told to it (`Swing`), and it judges them where it stands (`moves::meet`).
+    remote: bool = false,
 }
 
 /// Creatures notice the quarry only while this is on (a game turns it off on its menus).
@@ -60,11 +65,22 @@ struct Creature {
     return_unseen: float = 40.0,
     burn_rate: float = 4.0,
     loaded: bool = false,
+    /// It lives in another process and is only drawn here: nothing here moves it, hurts it or thinks for it. What changes comes from the real one.
+    puppet: bool = false,
+}
+
+/// Who a creature is after (an ally: who it stands for), and for how long. The kit puts it on every creature when its data has loaded.
+@component
+struct Hunt {
+    prey: Entity,
+    on: bool = false,
+    since: float = 0.0,
 }
 
 impl Creature {
     /// Takes health off. It falls when there is none left.
     fn hurt(var self, amount: float) {
+        if self.puppet { return }
         self.health_left -= amount
         print("FX creature health {self.health_left:.1}")
         if self.health_left <= 0.0 { self.mood = Mood::Dead }
@@ -276,6 +292,31 @@ struct Blow {
     slow: float,
 }
 
+/// A move lands near a quarry that plays in another process. It judges the blow there, where it stands when it sees it (`moves::meet`), with the same data: `id` is the number of the move.
+@event
+struct Swing {
+    by: Entity,
+    id: int,
+    centre: Vec3,
+    heading: float,
+    /// What the creature hits for now, before the move's own share.
+    damage: float,
+}
+
+/// A patch of the creature's data (`creaturekit::patch_path`) was laid, for those who only watch.
+@event
+struct Laid {
+    patch: int,
+    at: Vec3,
+}
+
+/// Fire touched the ground there: the patches within `reach` catch (`patches::ignite`).
+@event
+struct Kindled {
+    at: Vec3,
+    reach: float,
+}
+
 /// What can be wrong with the quarry for a while. The game's rules decide what each one does.
 enum Ailment {
     Slowed,
@@ -391,34 +432,112 @@ fn flat_direction(from: Vec3, to: Vec3) -> Vec3 {
 }
 
 fn has_quarry() -> bool {
-    for (_quarry, _place) in query<Quarry, Transform>() { return true }
+    for _quarry in query<Quarry>() { return true }
     false
 }
 
-fn quarry_position() -> Vec3 {
-    for (_quarry, place) in query<Quarry, Transform>() { return place.translation }
+// ---- the quarry of a creature: who it is after, else the nearest. Everything a creature does about a player goes through these.
+
+/// The quarry nearest to a place.
+fn nearest_quarry(at: Vec3) -> Entity? {
+    var best = 1000000.0
+    var found: Entity? = none
+    for (entity, _quarry, place) in query<Entity, Quarry, Transform>() {
+        let gap = flat_distance(at, place.translation)
+        if gap < best {
+            best = gap
+            found = Some(entity)
+        }
+    }
+    found
+}
+
+/// How far the nearest quarry is from a place (very far when there is none).
+fn quarry_gap(at: Vec3) -> float {
+    if let Some(who) = nearest_quarry(at) {
+        if let Some(place) = who.get<Transform>() { return flat_distance(at, place.translation) }
+    }
+    1000000.0
+}
+
+/// Who this creature is after, as long as that one is there; else the nearest quarry.
+fn quarry_of(creature: Entity) -> Entity? {
+    if let Some(hunt) = creature.get<Hunt>() {
+        if hunt.on {
+            if let Some(_there) = hunt.prey.get<Quarry>() { return Some(hunt.prey) }
+        }
+    }
+    if let Some(place) = creature.get<Transform>() { return nearest_quarry(place.translation) }
+    none
+}
+
+fn quarry_position(creature: Entity) -> Vec3 {
+    if let Some(who) = quarry_of(creature) {
+        if let Some(place) = who.get<Transform>() { return place.translation }
+    }
     Vec3::zero()
 }
 
-/// How many seconds longer the quarry is warned of a blow (0 for a plain eye).
-fn quarry_lead() -> float {
-    for quarry in query<Quarry>() { return quarry.lead }
+/// How many seconds longer its quarry is warned of a blow (0 for a plain eye).
+fn quarry_lead(creature: Entity) -> float {
+    if let Some(who) = quarry_of(creature) {
+        if let Some(quarry) = who.get<Quarry>() { return quarry.lead }
+    }
     0.0
 }
 
-/// How far the quarry is noticed, as a share of the usual (1 plain, 0.5 veiled).
-fn quarry_veil() -> float {
-    for quarry in query<Quarry>() { return quarry.veil }
+/// How much breath its quarry has left, 0 to 1 (a clever creature reads it to know when to press).
+fn quarry_breath(creature: Entity) -> float {
+    if let Some(who) = quarry_of(creature) {
+        if let Some(quarry) = who.get<Quarry>() { return if quarry.pinned >= 0.0 { quarry.pinned } else { quarry.breath } }
+    }
     1.0
 }
 
-/// How much breath the quarry has left, 0 to 1 (a clever creature reads it to know when to press).
-fn quarry_breath() -> float {
-    for quarry in query<Quarry>() { return if quarry.pinned >= 0.0 { quarry.pinned } else { quarry.breath } }
-    1.0
-}
-
-fn quarry_entity() -> Entity? {
-    for (entity, _quarry) in query<Entity, Quarry>() { return Some(entity) }
+/// The player behind `who`: itself, or the one a creature fights for.
+fn player_behind(who: Entity) -> Entity? {
+    if let Some(_quarry) = who.get<Quarry>() { return Some(who) }
+    if let Some(core) = who.get<Creature>() {
+        if core.mood == Mood::Ally {
+            if let Some(hunt) = who.get<Hunt>() { if hunt.on { return Some(hunt.prey) } }
+        }
+    }
     none
+}
+
+/// Who did what the creature is being told (the event being handled): the player behind it. With a single player in the world, a blow of nobody (a trap, a seal that burns by itself) is theirs.
+fn culprit(creature: Entity) -> Entity? {
+    let by = creaturekit::cause(creature)
+    if by != creature {
+        if let Some(player) = player_behind(by) { return Some(player) }
+    }
+    var only: Entity? = none
+    var count = 0
+    for (entity, _quarry) in query<Entity, Quarry>() {
+        only = Some(entity)
+        count += 1
+    }
+    if count == 1 and by == creature { return only }
+    none
+}
+
+/// The creature turns to `who` (an ally: stands for them) and stays with them for at least `seconds` more than it would.
+fn turn_to(creature: Entity, who: Entity, seconds: float) {
+    if let Some(hunt) = creature.get<mut Hunt>() {
+        hunt.prey = who
+        hunt.on = true
+        hunt.since = 0.0 - seconds
+    }
+}
+
+/// The creature puts the harm of the event being handled (`amount` of its health) down to who did it.
+fn blame(creature: Entity, amount: float) {
+    if let Some(who) = culprit(creature) { creaturekit::blame(creature, who, amount) }
+}
+
+/// A puppet is held too: it only shows what the real creature does.
+fn held(creature: Entity) -> bool {
+    if not thinking() { return true }
+    if let Some(core) = creature.get<Creature>() { return core.puppet }
+    false
 }

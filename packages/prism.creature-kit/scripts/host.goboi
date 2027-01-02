@@ -14,5 +14,22 @@ fn text(e: Entity, path: string) -> string
 fn flag(e: Entity, path: string) -> bool
 /// Is there anything at this path (a channel of a pose that is set, a move)?
 fn has(e: Entity, path: string) -> bool
+/// The place of an element in a list of the data by its `id` (-1: there is none): an event carries the number of a move, the paths take it as they take the id.
+fn index(e: Entity, list: string, id: string) -> int
+/// The number of a patch of the data by its path (-1: the data has none there), and the path back from the number: both sides of a game over a network read the same data.
+fn patch_index(e: Entity, path: string) -> int
+fn patch_path(e: Entity, index: int) -> string
+/// Who set off the event being handled (the creature itself when nobody did: a system, a test).
+fn cause(e: Entity) -> Entity
+/// Did the event being handled come from another process (the real creature, of which this one is the puppet)?
+fn received() -> bool
+/// The creature remembers that `who` took `amount` of its health.
+fn blame(e: Entity, who: Entity, amount: float)
+/// How much health this one took from it lately (half of it is forgotten every 6 seconds).
+fn grudge(e: Entity, who: Entity) -> float
+/// The part of all the harm done to it that this one did, 0 to 1 (0 when nobody is to blame).
+fn share(e: Entity, who: Entity) -> float
+/// It forgets who hurt it (it came back to life).
+fn forget(e: Entity)
 /// How many elements a list has (`moves`, `moves.charge.windup`).
 fn count(e: Entity, path: string) -> int

@@ -9,7 +9,7 @@ use asset
 use creaturekit
 use math
 use math::Vec3
-use pkg::prism_creature_kit::core::{Afflictions, Ailed, Ailment, Creature, Cue, CueKind, Latch, Mood, Mover, flat_distance, has_quarry, quarry_entity, quarry_position}
+use pkg::prism_creature_kit::core::{Afflictions, Ailed, Ailment, Creature, Cue, CueKind, Latch, Mood, Mover, Kindled, Laid, Quarry, flat_distance}
 use scene
 
 @component
@@ -47,6 +47,14 @@ fn ailment_named(name: string) -> Ailment {
 
 /// Lays the patch that the data of the creature describes at `path` ("moves.trail.patch", "trail") at a point on the ground.
 fn lay(creature: Entity, path: string, at: Vec3) {
+    if let Some(core) = creature.get<Creature>() { if core.puppet { return } }
+    let patch = creaturekit::patch_index(creature, path)
+    if patch >= 0 { creature.trigger(Laid { patch: patch, at: at }) }
+    put(creature, path, at)
+}
+
+/// Puts the patch on the ground. A puppet's patch is put when the real one's is told (`Laid`): `put(creature, creaturekit::patch_path(creature, laid.patch), laid.at)`.
+fn put(creature: Entity, path: string, at: Vec3) {
     let prefab = creaturekit::text(creature, "{path}.prefab")
     if prefab == "" { return }
     let made = scene::instantiate(asset::prefab(prefab), at)
@@ -72,10 +80,21 @@ fn lay(creature: Entity, path: string, at: Vec3) {
 /// Fire touches the ground at `at`: every patch that burns within `reach` catches.
 fn ignite(at: Vec3, reach: float) {
     var lit = 0
+    var owners: [Entity] = []
     for (patch, t) in query<mut Patch, Transform>() {
         if patch.flammable > 0.0 and patch.burning <= 0.0 and flat_distance(at, t.translation) < reach + patch.radius {
             patch.burning = patch.flammable
             lit += 1
+            owners.push(patch.owner)
+        }
+    }
+    // the real patches of a puppet lie where the real creature is: it is told of the fire
+    for owner in owners {
+        if let Some(core) = owner.get<Creature>() {
+            if core.puppet {
+                owner.trigger(Kindled { at: at, reach: reach })
+                break
+            }
         }
     }
     print("FX ignite {lit} patches")
@@ -118,27 +137,27 @@ fn tend(dt: float) {
             }
         }
         for (creature, afflictions, t) in query<Creature, mut Afflictions, Transform>() {
-            if creature.mood == Mood::Dead { continue }
+            if creature.mood == Mood::Dead or creature.puppet { continue }
             for place in fire {
                 if t.translation.y < 2.0 and flat_distance(place, t.translation) < 1.6 { afflictions.burning = math::max(afflictions.burning, 3.0) }
             }
         }
     }
-    if not has_quarry() { return }
-    let quarry = quarry_position()
-    for (patch, t) in query<mut Patch, Transform>() {
-        if not patch.has_effect { continue }
-        if flat_distance(quarry, t.translation) < patch.radius {
-            patch.inside += dt
-            if patch.inside >= patch.delay {
-                if let Some(who) = quarry_entity() {
+    for (who, quarry, place) in query<Entity, Quarry, Transform>() {
+        // one that plays in another process judges the patches there
+        if quarry.remote { continue }
+        for (patch, t) in query<mut Patch, Transform>() {
+            if not patch.has_effect { continue }
+            if flat_distance(place.translation, t.translation) < patch.radius {
+                patch.inside += dt
+                if patch.inside >= patch.delay {
                     who.trigger(Ailed { attacker: patch.owner, ailment: patch.ailment, seconds: patch.effect, strength: patch.strength })
+                    // it says it again in half a second, for as long as the quarry stands there
+                    patch.inside = patch.delay - 0.5
                 }
-                // it says it again in half a second, for as long as the quarry stands there
-                patch.inside = patch.delay - 0.5
+            } else {
+                patch.inside = 0.0
             }
-        } else {
-            patch.inside = 0.0
         }
     }
 }
@@ -154,7 +173,7 @@ struct Trail {
 @system(Update)
 fn drip(dt: float) {
     for (entity, trail, body, creature, t) in query<Entity, mut Trail, Mover, Creature, Transform>() {
-        if creature.mood == Mood::Dead or not creaturekit::ready(entity) or not creaturekit::has(entity, "trail") { continue }
+        if creature.mood == Mood::Dead or creature.puppet or not creaturekit::ready(entity) or not creaturekit::has(entity, "trail") { continue }
         let step = body.step
         trail.walked += step.length()
         if trail.walked >= creaturekit::number(entity, "trail.every") {

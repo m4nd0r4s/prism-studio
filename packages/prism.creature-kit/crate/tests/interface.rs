@@ -126,3 +126,17 @@ fn a_look_is_checked() {
     assert!(with(&mark("").replace("Gold", "Shiny")).is_err(), "unknown grade");
     assert!(with(&format!("{}, {}", mark(""), mark(""))).is_err(), "one entry per grade");
 }
+
+#[test]
+fn a_creature_remembers_who_hurt_it() {
+    use bevy::prelude::Entity;
+    let (first, second) = (Entity::from_raw_u32(1).unwrap(), Entity::from_raw_u32(2).unwrap());
+    let mut grudges = prism_creature_kit::Grudges::default();
+    assert_eq!(grudges.share(first), 0.0);
+    grudges.blame(first, 30.0, 0.0);
+    grudges.blame(second, 10.0, 12.0);
+    grudges.blame(second, f64::NAN, 12.0);
+    assert_eq!((grudges.share(first), grudges.share(second)), (0.75, 0.25), "the parts add up to the whole life");
+    assert!((grudges.heat(first, 12.0) - 7.5).abs() < 1e-9, "two halvings in 12 seconds");
+    assert!(grudges.heat(second, 12.0) > grudges.heat(first, 12.0), "the last one to hurt it is hotter");
+}

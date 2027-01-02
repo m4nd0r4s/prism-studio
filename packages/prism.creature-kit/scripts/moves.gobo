@@ -10,7 +10,7 @@ use math
 use math::Vec3
 use pkg::prism_creature_kit::appetite
 use pkg::prism_creature_kit::appetite::Appetite
-use pkg::prism_creature_kit::core::{Afflictions, Hampered, Ailed, Attacked, Bitten, Blow, Drained, Errand, ErrandKind, Latch, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, is_silenced, quarry_entity, quarry_lead, quarry_position, strength_of, tempo_of}
+use pkg::prism_creature_kit::core::{Afflictions, Hampered, Ailed, Attacked, Bitten, Blow, Drained, Errand, ErrandKind, Latch, Quarry, Swing, Thirst, Creature, Cue, CueKind, Died, Mood, Mover, Pose, Roam, Returned, Senses, Shape, Warned, direction_of, flat_direction, flat_distance, heading_to, is_silenced, quarry_of, quarry_gap, quarry_lead, quarry_position, strength_of, tempo_of}
 use pkg::prism_creature_kit::patches
 use rand
 use time::wait
@@ -40,7 +40,7 @@ fn mood(creature: Entity) -> Mood {
 }
 
 fn gap(creature: Entity) -> float {
-    flat_distance(here(creature), quarry_position())
+    flat_distance(here(creature), quarry_position(creature))
 }
 
 /// A point `metres` in front of the creature, `height` above the ground.
@@ -50,14 +50,14 @@ fn ahead(creature: Entity, metres: float, height: float) -> Vec3 {
 
 /// Is the quarry behind it (more than a quarter turn from where it looks)?
 fn quarry_behind(creature: Entity) -> bool {
-    let to_quarry = flat_direction(here(creature), quarry_position())
+    let to_quarry = flat_direction(here(creature), quarry_position(creature))
     to_quarry.dot(direction_of(heading(creature))) < 0.0
 }
 
 /// Has the quarry gone beyond the territory around its home?
 fn lost_interest(creature: Entity) -> bool {
     if let Some(core) = creature.get<Creature>() {
-        if let Some(senses) = creature.get<Senses>() { return flat_distance(core.home, quarry_position()) > senses.territory }
+        if let Some(senses) = creature.get<Senses>() { return flat_distance(core.home, quarry_position(creature)) > senses.territory }
     }
     false
 }
@@ -82,14 +82,14 @@ fn set_mood(creature: Entity, mood: Mood) {
 
 /// Turns towards the quarry.
 fn face(creature: Entity) {
-    let target = quarry_position()
+    let target = quarry_position(creature)
     let here_now = here(creature)
     if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = heading_to(here_now, target) }
 }
 
 /// Aims at a point to the side of the quarry, so that it walks round it.
 fn turn_round(creature: Entity, side: float) {
-    let target = quarry_position()
+    let target = quarry_position(creature)
     let here_now = here(creature)
     if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = heading_to(here_now, target) + side * 1.4 }
 }
@@ -180,29 +180,55 @@ fn strike_allies(creature: Entity, id: string, centre: Vec3) {
     }
 }
 
-/// The blow of a move lands on the quarry, if it is within reach of the point `centre`.
+/// The blow of a move lands on every quarry within reach of the point `centre`. One that plays in another process is told of it and judges it there. Gives whether it reached somebody, as far as is known here.
 fn deliver(creature: Entity, id: string, centre: Vec3) -> bool {
     strike_allies(creature, id, centre)
-    let at = "moves.{id}.strike"
-    if flat_distance(centre, quarry_position()) >= creaturekit::number(creature, "{at}.reach") { return false }
+    let reach = creaturekit::number(creature, "moves.{id}.strike.reach")
     var damage = 0.0
     if let Some(core) = creature.get<Creature>() { damage = core.damage * might(creature) }
+    var hit = false
+    for (who, quarry, place) in query<Entity, Quarry, Transform>() {
+        let gap = flat_distance(centre, place.translation)
+        if quarry.remote {
+            // 4 metres of slack: it may have moved that much from where it is known to be
+            if gap < reach + 4.0 { who.trigger(Swing { by: creature, id: creaturekit::index(creature, "moves", id), centre: centre, heading: heading(creature), damage: damage }) }
+            hit = hit or gap < reach
+        } else if gap < reach {
+            land(creature, id, who, place.translation, centre, heading(creature), damage)
+            hit = true
+        }
+    }
+    hit
+}
+
+/// A blow told from another process (`Swing`) meets the quarry `who`, who stands at `stands` now: it lands if it still reaches. The creature is the puppet of the one that struck.
+fn meet(swing: Swing, who: Entity, stands: Vec3) -> bool {
+    let id = "{swing.id}"
+    if swing.id < 0 or not creaturekit::has(swing.by, "moves.{id}") { return false }
+    let gap = flat_distance(swing.centre, stands)
+    let reach = creaturekit::number(swing.by, "moves.{id}.strike.reach")
+    print("FX swing {creaturekit::text(swing.by, "moves.{id}.id")} gap {gap:.1} reach {reach:.1}")
+    if gap >= reach { return false }
+    land(swing.by, id, who, stands, swing.centre, swing.heading, swing.damage)
+    true
+}
+
+/// What a move does to the quarry it reached: the drink, the ailment and the blow its data says.
+fn land(creature: Entity, id: string, who: Entity, stands: Vec3, centre: Vec3, towards: float, damage: float) {
+    let at = "moves.{id}.strike"
     // a thief of life does not hurt: it drinks
     let drink = creaturekit::number(creature, "{at}.drain")
     if drink > 0.0 {
-        if let Some(quarry) = quarry_entity() { quarry.trigger(Drained { by: creature, days: drink }) }
-        return true
+        who.trigger(Drained { by: creature, days: drink })
+        return
     }
-    let along = if creaturekit::flag(creature, "{at}.push_away") { flat_direction(centre, quarry_position()) } else { direction_of(heading(creature)) }
+    let along = if creaturekit::flag(creature, "{at}.push_away") { flat_direction(centre, stands) } else { direction_of(towards) }
     let ailment = creaturekit::text(creature, "{at}.ailment")
     if ailment != "" {
-        if let Some(quarry) = quarry_entity() { quarry.trigger(Ailed { attacker: creature, ailment: patches::ailment_named(ailment), seconds: creaturekit::number(creature, "{at}.ailment_for"), strength: creaturekit::number(creature, "{at}.ailment_strength") }) }
+        who.trigger(Ailed { attacker: creature, ailment: patches::ailment_named(ailment), seconds: creaturekit::number(creature, "{at}.ailment_for"), strength: creaturekit::number(creature, "{at}.ailment_strength") })
     }
-    if creaturekit::number(creature, "{at}.damage") <= 0.0 { return true }
-    if let Some(quarry) = quarry_entity() {
-        quarry.trigger(Blow { attacker: creature, damage: damage * creaturekit::number(creature, "{at}.damage"), stamina: creaturekit::number(creature, "{at}.stamina"), push: along * creaturekit::number(creature, "{at}.push"), knocks_down: creaturekit::flag(creature, "{at}.knocks_down"), slow: creaturekit::number(creature, "{at}.slow") })
-    }
-    true
+    if creaturekit::number(creature, "{at}.damage") <= 0.0 { return }
+    who.trigger(Blow { attacker: creature, damage: damage * creaturekit::number(creature, "{at}.damage"), stamina: creaturekit::number(creature, "{at}.stamina"), push: along * creaturekit::number(creature, "{at}.push"), knocks_down: creaturekit::flag(creature, "{at}.knocks_down"), slow: creaturekit::number(creature, "{at}.slow") })
 }
 
 fn strike(creature: Entity, id: string) {
@@ -221,7 +247,7 @@ coro play_beat(creature: Entity, id: string, at: string) {
     }
     // a warned quarry with a keen eye is given the lead as more windup: the blow comes later than it would, and the ring is up all that time
     let warns = creaturekit::flag(creature, "{at}.warn")
-    let lead = if warns { quarry_lead() } else { 0.0 }
+    let lead = if warns { quarry_lead(creature) } else { 0.0 }
     if warns { warn(creature, id, lead) }
     if creaturekit::has(creature, "{at}.climb") { fly_to(creature, creaturekit::number(creature, "{at}.climb"), creaturekit::number(creature, "{at}.climb_speed")) }
     if creaturekit::flag(creature, "{at}.patch") { lay_patch(creature, "moves.{id}.patch") }
@@ -257,7 +283,7 @@ fn charging(creature: Entity) -> bool {
 /// The body of a charging creature reaches the quarry: the blow lands and the charge is over.
 fn run_over(creature: Entity, id: string) -> bool {
     let chest = ahead(creature, creaturekit::number(creature, "moves.{id}.run.chest"), 0.0)
-    if flat_distance(chest, quarry_position()) > creaturekit::number(creature, "moves.{id}.run.reach") { return false }
+    if quarry_gap(chest) > creaturekit::number(creature, "moves.{id}.run.reach") { return false }
     if let Some(mover) = creature.get<mut Mover>() { mover.charging = false }
     let _hit = deliver(creature, id, chest)
     true
@@ -349,15 +375,15 @@ fn release(creature: Entity) {
         latch.on = false
     }
     if not held { return }
-    if let Some(mover) = creature.get<mut Mover>() { mover.knock = flat_direction(quarry_position(), here(creature)) * 4.0 }
+    if let Some(mover) = creature.get<mut Mover>() { mover.knock = flat_direction(quarry_position(creature), here(creature)) * 4.0 }
     weakpoints::close(creature, creaturekit::text(creature, "latch.opening"))
 }
 
 /// The leech has reached the quarry: it holds on and drinks every `every` seconds until something makes it let go.
 coro cling(creature: Entity, id: string) {
     let at = "moves.{id}.latch"
-    if flat_distance(here(creature), quarry_position()) > creaturekit::number(creature, "{at}.reach") { return }
-    let around = flat_direction(quarry_position(), here(creature)) * creaturekit::number(creature, "{at}.around")
+    if flat_distance(here(creature), quarry_position(creature)) > creaturekit::number(creature, "{at}.reach") { return }
+    let around = flat_direction(quarry_position(creature), here(creature)) * creaturekit::number(creature, "{at}.around")
     if let Some(latch) = creature.get<mut Latch>() {
         latch.on = true
         latch.around = around
@@ -371,7 +397,7 @@ coro cling(creature: Entity, id: string) {
     race {
         wait(if grip < 1.0 { creaturekit::number(creature, "{at}.every") * grip * pace } else { 100000.0 })
         loop {
-            if let Some(quarry) = quarry_entity() { quarry.trigger(Drained { by: creature, days: creaturekit::number(creature, "{at}.days") }) }
+            if let Some(quarry) = quarry_of(creature) { quarry.trigger(Drained { by: creature, days: creaturekit::number(creature, "{at}.days") }) }
             if opening != "" { weakpoints::open_for(creature, opening, 2.0) }
             wait(creaturekit::number(creature, "{at}.every") * pace)
         }
@@ -656,7 +682,7 @@ coro flee(creature: Entity) {
     }
     pose_to(creature, "head_down", -0.3)
     for _stretch in 0..4 {
-        let away = heading_to(quarry_position(), here(creature))
+        let away = heading_to(quarry_position(creature), here(creature))
         let back_home = flat_distance(home, here(creature)) > territory * 0.7
         let way = if back_home { heading_to(here(creature), home) } else { away + rand::range(-0.9, 0.9) }
         if let Some(mover) = creature.get<mut Mover>() { mover.wanted_heading = way }
@@ -682,7 +708,7 @@ coro wait_to_return(creature: Entity) {
         return
     }
     wait(seconds)
-    wait_until { flat_distance(home, quarry_position()) > unseen }
+    wait_until { quarry_gap(home) > unseen }
 }
 
 /// Falls on its back, and comes back to its home when its time is up and nobody is looking (unless something else changes its mood first).
@@ -715,6 +741,7 @@ coro fall(creature: Entity) {
         afflictions.slowed = 0.0
     }
     rest(creature)
+    creaturekit::forget(creature)
     if let Some(core) = creature.get<mut Creature>() { core.mood = Mood::Calm }
     creature.trigger(Returned {})
 }

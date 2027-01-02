@@ -11,7 +11,7 @@ use time::wait
 
 /// The quarry is out of breath (a heavy blow or a dodge would leave it open).
 fn winded(creature: Entity) -> bool {
-    quarry_breath() < 0.3
+    quarry_breath(creature) < 0.3
 }
 
 /// Shows the first `beats` beats of the windup of a move (the head goes down, the dust rises, the lane may flash) and then stops: nothing lands.
@@ -53,7 +53,7 @@ coro mend(creature: Entity, seconds: float, share: float) {
     moves::walk_at(creature, creaturekit::number(creature, "body.walk") * 1.6)
     moves::pose_to(creature, "head_down", -0.2)
     for _stride in 0..3 {
-        moves::turn_to(creature, moves::here(creature) + (moves::here(creature) - quarry_position()))
+        moves::turn_to(creature, moves::here(creature) + (moves::here(creature) - quarry_position(creature)))
         wait(0.6)
     }
     moves::walk_at(creature, 0.0)
@@ -61,7 +61,7 @@ coro mend(creature: Entity, seconds: float, share: float) {
     var healed = 0.0
     var quiet = true
     for _tick in 0..((seconds / 0.25) as int) {
-        if quiet and flat_distance(moves::here(creature), quarry_position()) <= 3.0 { quiet = false }
+        if quiet and flat_distance(moves::here(creature), quarry_position(creature)) <= 3.0 { quiet = false }
         if quiet {
             wait(0.25)
             if let Some(core) = creature.get<mut Creature>() {
